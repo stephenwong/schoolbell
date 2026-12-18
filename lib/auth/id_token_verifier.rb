@@ -3,7 +3,7 @@
 require "faraday"
 require "json"
 require "jwt"
-require "rack/utils"
+require_relative "../security/token_compare"
 
 module SchoolBell
   module Auth
@@ -45,15 +45,9 @@ module SchoolBell
       private
 
       def verify_nonce!(actual_nonce, expected_nonce)
-        return if secure_token_match?(actual_nonce, expected_nonce)
+        return if Security::TokenCompare.secure_match?(actual_nonce, expected_nonce)
 
         raise InvalidIdTokenError, "ID token nonce mismatch"
-      end
-
-      def secure_token_match?(actual, expected)
-        a = actual.to_s
-        b = expected.to_s
-        !a.empty? && !b.empty? && Rack::Utils.secure_compare(a, b)
       end
 
       def fetch_jwks

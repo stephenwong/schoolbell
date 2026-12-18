@@ -22,113 +22,53 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       )
     end
 
-    context "when syncing an all-day event" do
-      let(:event_data) do
-        {
-          title: "Pupil Free Day",
-          start_date: "2026-10-12",
-          end_date: nil,
-          all_day: true,
-          year_groups: ["K-6"],
-          location: "School Campus",
-          action_required: false,
-          source_quote: "Monday 12 October is a Pupil Free Day. See https://evil.example.com/phish",
-          page_number: 2
-        }
+    it "inserts a new all-day event built by EventBuilder" do
+      event_data = {
+        title: "Pupil Free Day",
+        start_date: "2026-10-12",
+        all_day: true,
+        year_groups: ["K-6"],
+        location: "School Campus",
+        source_quote: "See https://evil.example.com/phish",
+        page_number: 2
+      }
+      captured_event = nil
+      expect(calendar_service).to receive(:insert_event) do |cal_id, gcal_event, **kwargs|
+        expect(cal_id).to eq("shared-family@group.calendar.google.com")
+        expect(kwargs).not_to have_key(:send_updates)
+        captured_event = gcal_event
+        created_event
       end
 
-      it "inserts an event with exclusive end.date and sanitized description" do
-        captured_event = nil
-        expect(calendar_service).to receive(:insert_event) do |cal_id, gcal_event, **kwargs|
-          expect(cal_id).to eq("shared-family@group.calendar.google.com")
-          expect(kwargs).not_to have_key(:send_updates)
-          captured_event = gcal_event
-          created_event
-        end
+      result = sync_service.sync_event(event_data)
 
-        result = sync_service.sync_event(event_data)
-
-        expect(result).to eq(
-          sync_status: "synced",
-          cal_event_id: "gcal-evt-123",
-          html_link: "https://calendar.google.com/event?eid=123"
-        )
-        expect(captured_event.summary).to eq("Pupil Free Day")
-        expect(captured_event.location).to eq("School Campus")
-        expect(captured_event.attendees).to be_nil
-        expect(captured_event.start.date).to eq("2026-10-12")
-        expect(captured_event.start.date_time).to be_nil
-        expect(captured_event.end.date).to eq("2026-10-13")
-        expect(captured_event.description).to include("Year Groups: K-6")
-        expect(captured_event.description).to include("Page 2")
-        expect(captured_event.description).not_to include("https://evil.example.com")
-      end
-
-      it "computes exclusive end.date for multi-day all-day events" do
-        multi_day = event_data.merge(start_date: "2026-10-12", end_date: "2026-10-14")
-        expect(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
-          expect(gcal_event.start.date).to eq("2026-10-12")
-          expect(gcal_event.end.date).to eq("2026-10-15")
-          created_event
-        end
-
-        sync_service.sync_event(multi_day)
-      end
+      expect(result).to eq(
+        sync_status: "synced",
+        cal_event_id: "gcal-evt-123",
+        html_link: "https://calendar.google.com/event?eid=123"
+      )
+      expect(captured_event.summary).to eq("Pupil Free Day")
+      expect(captured_event.start.date).to eq("2026-10-12")
+      expect(captured_event.end.date).to eq("2026-10-13")
+      expect(captured_event.description).not_to include("https://evil.example.com")
     end
 
-    context "when syncing a timed event" do
-      let(:timed_event) do
-        {
-          title: "P&C Meeting",
-          start_date: "2026-09-22",
-          start_time: "19:00",
-          end_time: "20:30",
-          all_day: false,
-          year_groups: ["All Parents"],
-          location: "School Library",
-          action_required: true,
-          deadline: "2026-09-20",
-          source_quote: "RSVP via www.example.org by 20 Sept.",
-          page_number: 4
-        }
+    it "inserts a new timed event with calendar timezone" do
+      timed_event = {
+        title: "P&C Meeting",
+        start_date: "2026-09-22",
+        start_time: "19:00",
+        end_time: "20:30",
+        all_day: false
+      }
+      expect(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
+        expect(gcal_event.start.date_time).to eq("2026-09-22T19:00:00")
+        expect(gcal_event.start.time_zone).to eq("Australia/Sydney")
+        expect(gcal_event.end.date_time).to eq("2026-09-22T20:30:00")
+        created_event
       end
 
-      it "sets date_time and Australia/Sydney time_zone with action_required and deadline" do
-        expect(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
-          expect(gcal_event.start.date_time).to eq("2026-09-22T19:00:00")
-          expect(gcal_event.start.time_zone).to eq("Australia/Sydney")
-          expect(gcal_event.end.date_time).to eq("2026-09-22T20:30:00")
-          expect(gcal_event.end.time_zone).to eq("Australia/Sydney")
-          expect(gcal_event.description).to include("Action Required: Yes (Deadline: 2026-09-20)")
-          expect(gcal_event.description).not_to include("www.example.org")
-          created_event
-        end
-
-        sync_service.sync_event(timed_event)
-      end
-
-      it "defaults end_time to start_time + 1 hour and handles midnight rollover safely" do
-        late_event = timed_event.merge(start_time: "23:30", end_time: nil)
-        expect(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
-          expect(gcal_event.start.date_time).to eq("2026-09-22T23:30:00")
-          expect(gcal_event.end.date_time).to eq("2026-09-23T00:30:00")
-          created_event
-        end
-
-        sync_service.sync_event(late_event)
-      end
-
-      it "falls back to all-day semantics when all_day is false and start_time is nil" do
-        missing_time = timed_event.merge(start_time: nil, end_time: nil, all_day: false)
-        expect(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
-          expect(gcal_event.start.date).to eq("2026-09-22")
-          expect(gcal_event.end.date).to eq("2026-09-23")
-          expect(gcal_event.start.date_time).to be_nil
-          created_event
-        end
-
-        sync_service.sync_event(missing_time)
-      end
+      sync_service.sync_event(timed_event)
     end
 
     context "when re-syncing an event with an existing cal_event_id" do
@@ -188,42 +128,14 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       end
     end
 
-    context "when action_required has no deadline and no source_quote" do
-      it "handles minimal description fields cleanly" do
-        minimal = {
-          "title" => "Assembly",
-          "start_date" => "2026-09-04",
-          "all_day" => true,
-          "action_required" => true,
-          "page_number" => 1
-        }
-        expect(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
-          expect(gcal_event.description).to include("Action Required: Yes")
-          expect(gcal_event.description).to include("Source: Page 1")
-          created_event
-        end
-
-        sync_service.sync_event(minimal)
-      end
-
-      it "formats source_quote without page_number" do
-        quote_only = {
-          title: "Mufti Day",
-          start_date: "2026-09-11",
-          all_day: true,
-          source_quote: "Gold coin donation for Stewart House."
-        }
-        expect(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
-          expect(gcal_event.description).to eq('Source: "Gold coin donation for Stewart House."')
-          created_event
-        end
-
-        sync_service.sync_event(quote_only)
-      end
-    end
-
     it "instantiates a default CalendarService when service is not injected" do
       expect { described_class.new }.not_to raise_error
+    end
+
+    it "keeps backward-compatible constants" do
+      expect(described_class::DETACHED_STATUS_CODES).to eq([404, 410])
+      expect(described_class::DEFAULT_DURATION_SECONDS).to eq(3600)
+      expect(described_class::URL_PATTERN).to eq(SchoolBell::Calendar::EventBuilder::URL_PATTERN)
     end
   end
 end

@@ -1,0 +1,17 @@
+<article id="notice-<%= card_id %>"
+         class="notice-card notice-card-skipped status-skipped"
+         <% notice_card_data_attrs(notice).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>>
+  <div class="skipped-row">
+    <div class="skipped-info">
+      <span class="badge badge-neutral">Skipped</span>
+      <span class="skipped-title"><%= notice[:title] %></span>
+      <span class="skipped-date"><%= format_short_date(notice[:start_date]) %></span>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm"
+            hx-post="<%= base_path %>/restore"
+            hx-target="#notice-<%= card_id %>"
+            hx-swap="outerHTML">
+      Undo
+    </button>
+  </div>
+</article>

@@ -1,0 +1,124 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "google/apis/calendar_v3"
+require_relative "../../lib/calendar/event_builder"
+
+RSpec.describe SchoolBell::Calendar::EventBuilder do
+  let(:builder) { described_class.new(calendar_timezone: "Australia/Sydney") }
+
+  describe "#build" do
+    context "with an all-day event" do
+      let(:event_data) do
+        {
+          title: "Pupil Free Day",
+          start_date: "2026-10-12",
+          end_date: nil,
+          all_day: true,
+          year_groups: ["K-6"],
+          location: "School Campus",
+          action_required: false,
+          source_quote: "Monday 12 October is a Pupil Free Day. See https://evil.example.com/phish",
+          page_number: 2
+        }
+      end
+
+      it "builds an Event with exclusive end.date and sanitized description" do
+        gcal_event = builder.build(event_data)
+
+        expect(gcal_event).to be_a(Google::Apis::CalendarV3::Event)
+        expect(gcal_event.summary).to eq("Pupil Free Day")
+        expect(gcal_event.location).to eq("School Campus")
+        expect(gcal_event.attendees).to be_nil
+        expect(gcal_event.start.date).to eq("2026-10-12")
+        expect(gcal_event.start.date_time).to be_nil
+        expect(gcal_event.end.date).to eq("2026-10-13")
+        expect(gcal_event.description).to include("Year Groups: K-6")
+        expect(gcal_event.description).to include("Page 2")
+        expect(gcal_event.description).not_to include("https://evil.example.com")
+      end
+
+      it "computes exclusive end.date for multi-day all-day events" do
+        multi_day = event_data.merge(start_date: "2026-10-12", end_date: "2026-10-14")
+        gcal_event = builder.build(multi_day)
+
+        expect(gcal_event.start.date).to eq("2026-10-12")
+        expect(gcal_event.end.date).to eq("2026-10-15")
+      end
+    end
+
+    context "with a timed event" do
+      let(:timed_event) do
+        {
+          title: "P&C Meeting",
+          start_date: "2026-09-22",
+          start_time: "19:00",
+          end_time: "20:30",
+          all_day: false,
+          year_groups: ["All Parents"],
+          location: "School Library",
+          action_required: true,
+          deadline: "2026-09-20",
+          source_quote: "RSVP via www.example.org by 20 Sept.",
+          page_number: 4
+        }
+      end
+
+      it "sets date_time and calendar time_zone with action_required and deadline" do
+        gcal_event = builder.build(timed_event)
+
+        expect(gcal_event.start.date_time).to eq("2026-09-22T19:00:00")
+        expect(gcal_event.start.time_zone).to eq("Australia/Sydney")
+        expect(gcal_event.end.date_time).to eq("2026-09-22T20:30:00")
+        expect(gcal_event.end.time_zone).to eq("Australia/Sydney")
+        expect(gcal_event.description).to include("Action Required: Yes (Deadline: 2026-09-20)")
+        expect(gcal_event.description).not_to include("www.example.org")
+      end
+
+      it "defaults end_time to start_time + 1 hour and handles midnight rollover safely" do
+        late_event = timed_event.merge(start_time: "23:30", end_time: nil)
+        gcal_event = builder.build(late_event)
+
+        expect(gcal_event.start.date_time).to eq("2026-09-22T23:30:00")
+        expect(gcal_event.end.date_time).to eq("2026-09-23T00:30:00")
+      end
+
+      it "falls back to all-day semantics when all_day is false and start_time is nil" do
+        missing_time = timed_event.merge(start_time: nil, end_time: nil, all_day: false)
+        gcal_event = builder.build(missing_time)
+
+        expect(gcal_event.start.date).to eq("2026-09-22")
+        expect(gcal_event.end.date).to eq("2026-09-23")
+        expect(gcal_event.start.date_time).to be_nil
+      end
+    end
+
+    context "with minimal description fields and string keys" do
+      it "handles action_required without deadline and page_number without source_quote" do
+        minimal = {
+          "title" => "Assembly",
+          "start_date" => "2026-09-04",
+          "all_day" => true,
+          "action_required" => true,
+          "page_number" => 1
+        }
+        gcal_event = builder.build(minimal)
+
+        expect(gcal_event.description).to include("Action Required: Yes")
+        expect(gcal_event.description).to include("Source: Page 1")
+      end
+
+      it "formats source_quote without page_number" do
+        quote_only = {
+          title: "Mufti Day",
+          start_date: "2026-09-11",
+          all_day: true,
+          source_quote: "Gold coin donation for Stewart House."
+        }
+        gcal_event = builder.build(quote_only)
+
+        expect(gcal_event.description).to eq('Source: "Gold coin donation for Stewart House."')
+      end
+    end
+  end
+end

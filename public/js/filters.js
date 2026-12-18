@@ -1,6 +1,6 @@
 "use strict";
 
-(function () {
+(function (global) {
   var STORAGE_KEY = "schoolbell:yearGroups";
   var DEFAULT_YEARS = ["Year 1", "Year 5"];
   var statusFilter = "all";
@@ -27,16 +27,9 @@
     }
   }
 
-  document.addEventListener("htmx:configRequest", function (event) {
-    var meta = document.querySelector('meta[name="csrf-token"]');
-    if (meta && meta.content) {
-      event.detail.headers["X-CSRF-Token"] = meta.content;
-    }
-  });
-
   function loadSavedYears() {
     try {
-      var raw = window.localStorage.getItem(STORAGE_KEY);
+      var raw = global.localStorage.getItem(STORAGE_KEY);
       if (raw === null) return DEFAULT_YEARS.slice();
       var parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed : DEFAULT_YEARS.slice();
@@ -47,7 +40,7 @@
 
   function saveYears(years) {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(years));
+      global.localStorage.setItem(STORAGE_KEY, JSON.stringify(years));
     } catch (_err) {
       // Ignore storage errors in restricted environments
     }
@@ -82,6 +75,11 @@
         btns[i].getAttribute("data-status-filter") === statusFilter ? "true" : "false"
       );
     }
+  }
+
+  function toggleSortDir() {
+    sortDir = sortDir === "asc" ? "desc" : "asc";
+    return sortDir;
   }
 
   function clearYearFilters() {
@@ -184,57 +182,13 @@
     applyFilters();
   }
 
-  document.addEventListener("click", function (event) {
-    var sortBtn = event.target.closest("[data-sort-toggle]");
-    if (sortBtn) {
-      sortDir = sortDir === "asc" ? "desc" : "asc";
-      sortBtn.setAttribute("data-sort-dir", sortDir);
-      sortBtn.textContent = sortDir === "asc" ? "Date: Soonest \u2191" : "Date: Latest \u2193";
-      applyFilters();
-      return;
-    }
-
-    var editBtn = event.target.closest("[data-edit-toggle]");
-    if (editBtn) {
-      var card = editBtn.closest(".notice-card");
-      var drawer = card && card.querySelector("[data-edit-drawer]");
-      if (drawer) {
-        var opening = drawer.hidden;
-        drawer.hidden = !opening;
-        editBtn.setAttribute("aria-expanded", opening ? "true" : "false");
-      }
-      return;
-    }
-
-    var statusBtn = event.target.closest("[data-status-filter]");
-    if (statusBtn) {
-      setStatusFilter(statusBtn.getAttribute("data-status-filter"));
-      applyFilters();
-      return;
-    }
-
-    var yearChip = event.target.closest("[data-year-chip]");
-    if (yearChip) {
-      var pressed = yearChip.getAttribute("aria-pressed") === "true";
-      yearChip.setAttribute("aria-pressed", pressed ? "false" : "true");
-      saveYears(getSelectedYears());
-      applyFilters();
-      return;
-    }
-
-    if (event.target.closest("[data-year-reset]")) {
-      clearYearFilters();
-      applyFilters();
-      return;
-    }
-
-    if (event.target.closest("[data-clear-all-filters]")) {
-      setStatusFilter("all");
-      clearYearFilters();
-      applyFilters();
-    }
-  });
-
-  document.addEventListener("DOMContentLoaded", initFilters);
-  document.addEventListener("htmx:afterSwap", applyFilters);
-})();
+  global.SchoolBellFilters = {
+    applyFilters: applyFilters,
+    clearYearFilters: clearYearFilters,
+    getSelectedYears: getSelectedYears,
+    initFilters: initFilters,
+    saveYears: saveYears,
+    setStatusFilter: setStatusFilter,
+    toggleSortDir: toggleSortDir,
+  };
+})(window);

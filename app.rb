@@ -1,9 +1,13 @@
 # frozen_string_literal: true
 
 require "roda"
+require_relative "lib/container"
 require_relative "lib/app_helpers"
 require_relative "lib/view_helpers"
-require_relative "lib/route_handlers"
+require_relative "lib/routes/demo_handlers"
+require_relative "lib/routes/auth_handlers"
+require_relative "lib/routes/admin_events_handlers"
+require_relative "lib/routes/admin_newsletters_handlers"
 
 module SchoolBell
   class App < Roda
@@ -11,61 +15,29 @@ module SchoolBell
     include ViewHelpers
     include DemoHandlers
     include AuthHandlers
-    include AdminHandlers
+    include AdminEventsHandlers
+    include AdminNewslettersHandlers
+
+    DepsInjector = Container::DepsInjector
 
     def self.default_config
       @default_config ||= Config.new
     end
 
     def self.default_deps
-      @default_deps ||= build_default_deps(default_config)
+      @default_deps ||= Container.build_default_deps(default_config)
     end
 
     def self.build_default_deps(cfg)
-      firestore = Google::Cloud::Firestore.new(project_id: cfg.firestore_project_id)
-      repo = Store::FirestoreRepo.new(client: firestore, prefix: cfg.firestore_prefix)
-      cipher = Auth::TokenCipher.new(key: cfg.token_encryption_key, key_version: 1)
-      oauth = build_oauth(cfg, cipher, repo)
-      quota = Ingestion::QuotaBreaker.new(firestore: firestore, max_daily_calls: cfg.max_daily_gemini_calls,
-                                          prefix: cfg.firestore_prefix)
-      gemini = Extraction::GeminiClient.new(api_key: cfg.gemini_api_key, model: cfg.gemini_model, quota_breaker: quota)
-
-      {
-        config: cfg, logger: Security::LogRedactor.new, repo: repo, token_cipher: cipher, oauth: oauth,
-        url_fetcher: Ingestion::UrlFetcher.new, html_extractor: Ingestion::HtmlExtractor.new,
-        gemini_client: gemini, sanitizer: Extraction::Sanitizer.new,
-        sync_service_factory: build_sync_factory(cfg)
-      }
+      Container.build_default_deps(cfg)
     end
 
     def self.build_oauth(cfg, cipher, repo)
-      gate = Auth::AllowlistGate.new(cfg.allowed_emails)
-      Auth::GoogleOAuth.new(
-        client_id: cfg.google_client_id, client_secret: cfg.google_client_secret,
-        redirect_uri: cfg.oauth_redirect_uri, allowlist_gate: gate, token_cipher: cipher, repo: repo
-      )
+      Container.build_oauth(cfg, cipher, repo)
     end
 
     def self.build_sync_factory(cfg)
-      lambda do |access_token|
-        service = Google::Apis::CalendarV3::CalendarService.new
-        service.authorization = access_token
-        Calendar::SyncService.new(
-          calendar_id: cfg.default_calendar_id, calendar_timezone: cfg.calendar_timezone, service: service
-        )
-      end
-    end
-
-    class DepsInjector
-      def initialize(app, deps)
-        @app = app
-        @deps = deps
-      end
-
-      def call(env)
-        env["schoolbell.deps"] = @deps
-        @app.call(env)
-      end
+      Container.build_sync_factory(cfg)
     end
 
     def self.rack_app(deps_override = nil)

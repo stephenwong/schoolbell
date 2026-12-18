@@ -4,6 +4,10 @@
 
 Accepted
 
+## Date
+
+2026-12-18
+
 ## Context
 
 Australian school newsletters are commonly published as web-based HTML eNewsletters (such as Schoolzine) with inconsistent layouts: multi-column tables, callout boxes, inline notices ("Year 3 excursion next Tuesday", "P&C Mufti Day — gold coin donation"), and embedded event flyer images mixed alongside ads and photo galleries. Traditional scraping + regex pipelines break whenever a school changes its template, and headless browsers or native OCR binaries (`chromium`, `tesseract`) bloat the container image.

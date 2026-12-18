@@ -13,11 +13,19 @@ module FakeDepsHelper
     logger = SchoolBell::Security::LogRedactor.new(io: StringIO.new)
     mocks = build_service_mocks
 
+    html_extractor = SchoolBell::Ingestion::HtmlExtractor.new
+    sanitizer = SchoolBell::Extraction::Sanitizer.new
+    pipeline = SchoolBell::Ingestion::Pipeline.new(
+      html_extractor: html_extractor, url_fetcher: mocks[:url_fetcher],
+      gemini_client: mocks[:gemini_client], sanitizer: sanitizer,
+      repo: repo, model_name: cfg.gemini_model
+    )
+
     deps = {
       config: cfg, logger: logger, repo: repo, token_cipher: cipher,
       oauth: mocks[:oauth], url_fetcher: mocks[:url_fetcher],
-      html_extractor: SchoolBell::Ingestion::HtmlExtractor.new,
-      gemini_client: mocks[:gemini_client], sanitizer: SchoolBell::Extraction::Sanitizer.new,
+      html_extractor: html_extractor, gemini_client: mocks[:gemini_client],
+      sanitizer: sanitizer, ingestion_pipeline: pipeline,
       sync_service_factory: ->(_token) { mocks[:sync_service] }
     }
     [deps, mocks.merge(store: mem_store)]

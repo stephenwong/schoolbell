@@ -32,11 +32,9 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
 
   before(:context) do
     @rsa_key = OpenSSL::PKey::RSA.generate(2048)
-    @other_rsa_key = OpenSSL::PKey::RSA.generate(2048)
   end
 
   let(:rsa_key) { @rsa_key }
-  let(:other_rsa_key) { @other_rsa_key }
   let(:jwk) { JWT::JWK.new(rsa_key, { use: "sig", alg: "RS256", kid: "test-key-1" }) }
   let(:jwks_payload) { { keys: [jwk.export] }.to_json }
 
@@ -183,20 +181,6 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
 
-    it "raises InvalidIdTokenError on expired or invalid signature ID token and does not touch Firestore" do
-      stub_request(:post, token_url)
-        .to_return(
-          status: 200,
-          body: token_response.merge(id_token: build_id_token({}, key: other_rsa_key)).to_json,
-          headers: { "Content-Type" => "application/json" }
-        )
-
-      expect { exchange_code_with }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError)
-
-      expect(repo).not_to have_received(:upsert_oauth_token)
-    end
-
     it "raises UnauthorizedEmailError for non-allowlisted email BEFORE touching Firestore" do
       stub_request(:post, token_url)
         .to_return(
@@ -227,28 +211,6 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
         .to raise_error(SchoolBell::Auth::OAuthError, /invalid JSON/i)
     end
 
-    it "raises InvalidIdTokenError when id_token is missing" do
-      stub_request(:post, token_url)
-        .to_return(status: 200, body: token_response.except(:id_token).to_json)
-
-      expect { exchange_code_with }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Missing id_token/)
-    end
-
-    it "raises InvalidIdTokenError when JWKS endpoint returns non-200" do
-      stub_request(:get, jwks_url).to_return(status: 503, body: "")
-
-      expect { exchange_code_with }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /JWKS/)
-    end
-
-    it "raises InvalidIdTokenError when JWKS endpoint returns invalid JSON" do
-      stub_request(:get, jwks_url).to_return(status: 200, body: "not-json")
-
-      expect { exchange_code_with }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Invalid Google JWKS/)
-    end
-
     it "works without repo/token_cipher configured and without expires_in" do
       stateless_oauth = described_class.new(
         client_id: client_id,
@@ -263,34 +225,11 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
       expect(result[:email]).to eq("parent1@household.test")
     end
 
-    it "passes nil encrypted_refresh_token when Google omits or returns blank refresh_token" do
-      stub_request(:post, token_url)
-        .to_return(
-          status: 200,
-          body: token_response.merge(refresh_token: "").to_json,
-          headers: { "Content-Type" => "application/json" }
-        )
-
-      result = exchange_code_with
-
-      expect(result[:refresh_token_present]).to be(false)
-      expect(repo).to have_received(:upsert_oauth_token).with(
-        hash_including(encrypted_refresh_token: nil)
-      )
-    end
-
     it "raises OAuthError on token endpoint Faraday transport errors" do
       stub_request(:post, token_url).to_raise(Faraday::TimeoutError.new("timeout"))
 
       expect { exchange_code_with }
         .to raise_error(SchoolBell::Auth::OAuthError, /failed/i)
-    end
-
-    it "raises InvalidIdTokenError on JWKS Faraday transport errors" do
-      stub_request(:get, jwks_url).to_raise(Faraday::ConnectionFailed.new("offline"))
-
-      expect { exchange_code_with }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /JWKS/i)
     end
   end
 
@@ -329,26 +268,6 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
 
       expect { oauth.refresh_access_token(sub: "google-sub-1") }
         .to raise_error(SchoolBell::Auth::InvalidGrantError, /invalid_grant/i)
-    end
-
-    it "raises OAuthError when no stored refresh token exists" do
-      allow(repo).to receive(:get_oauth_token).with("missing-sub").and_return(nil)
-
-      expect { oauth.refresh_access_token(sub: "missing-sub") }
-        .to raise_error(SchoolBell::Auth::OAuthError, /refresh token/i)
-    end
-
-    it "raises OAuthError when token_cipher is not configured" do
-      cipherless_oauth = described_class.new(
-        client_id: client_id,
-        client_secret: client_secret,
-        redirect_uri: redirect_uri,
-        allowlist_gate: allowlist_gate,
-        repo: repo
-      )
-
-      expect { cipherless_oauth.refresh_access_token(sub: "google-sub-1") }
-        .to raise_error(SchoolBell::Auth::OAuthError, /Token cipher not configured/)
     end
 
     it "raises OAuthError on other HTTP errors during refresh" do

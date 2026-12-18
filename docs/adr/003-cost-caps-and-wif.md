@@ -4,6 +4,10 @@
 
 Accepted
 
+## Date
+
+2026-12-18
+
 ## Context
 
 SchoolBell is a personal/household cloud service backed by pay-as-you-go GCP APIs (Gemini, Cloud Run, Firestore). Unbounded uploads or a compromised/looping client could trigger unexpected Gemini spend, while long-lived GCP service account JSON keys stored in GitHub Secrets create credential-rotation and exfiltration risks.

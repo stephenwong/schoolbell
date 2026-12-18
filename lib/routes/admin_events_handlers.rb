@@ -1,0 +1,73 @@
+# frozen_string_literal: true
+
+module SchoolBell
+  module AdminEventsHandlers
+    private
+
+    def handle_admin_routes(req)
+      @demo_mode = false
+      req.get("events") { @notices = sort_notices_by_date(deps[:repo].list_notices) and view("admin/queue") }
+      req.on "notices" do
+        req.post("skip_remaining") { handle_skip_remaining(req) }
+        req.on(String) { |fingerprint| handle_admin_notice_action(req, fingerprint) }
+      end
+      req.on("newsletters") { handle_admin_sources(req) }
+      req.get "settings" do
+        @token_record = deps[:repo].get_oauth_token(current_sub)
+        @calendar_id = deps[:config].default_calendar_id
+        @timezone = deps[:config].calendar_timezone
+        view("admin/settings")
+      end
+    end
+
+    def handle_admin_notice_action(req, fingerprint)
+      notice = deps[:repo].get_notice(fingerprint)
+      req.halt 404, "Notice not found" unless notice
+
+      req.post("edit") do
+        respond_notice(req, deps[:repo].update_notice_fields(fingerprint, sanitize_notice_params(req.params)))
+      end
+      req.post("approve") { respond_notice(req, sync_notice_to_calendar(notice, recreate: false)) }
+      req.post("recreate") { respond_notice(req, sync_notice_to_calendar(notice, recreate: true)) }
+      req.post("skip") { respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: "skipped")) }
+      req.post("restore") { respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: "pending")) }
+    end
+
+    def handle_skip_remaining(req)
+      notices = sort_notices_by_date(deps[:repo].list_notices).map do |notice|
+        if notice[:status] == "pending"
+          deps[:repo].update_notice_sync(notice[:fingerprint], status: "skipped")
+        else
+          notice
+        end
+      end
+      return render("_notice_list", locals: { notices: notices, demo_mode: false }) if htmx_request?
+
+      req.redirect "/events"
+    end
+
+    def sync_notice_to_calendar(notice, recreate: false)
+      sync_service = build_sync_service_for(current_sub)
+      result = sync_service.sync_event(recreate ? notice.merge(cal_event_id: nil) : notice)
+
+      if result[:sync_status] == "detached"
+        deps[:repo].update_notice_sync(notice[:fingerprint], sync_status: "detached")
+      else
+        deps[:repo].update_notice_sync(
+          notice[:fingerprint], status: "approved",
+                                cal_event_id: result[:cal_event_id], sync_status: result[:sync_status]
+        )
+      end
+    rescue Auth::InvalidGrantError, Auth::InsufficientScopeError
+      response.status = 401
+      notice.merge(sync_error: "Google Calendar authorization expired. Please reconnect.")
+    end
+
+    def respond_notice(req, notice)
+      return render("_notice_card", locals: { notice: notice, demo_mode: false }) if htmx_request?
+      return req.redirect "/auth/login?reconsent=1" if notice[:sync_error]
+
+      req.redirect "/events"
+    end
+  end
+end

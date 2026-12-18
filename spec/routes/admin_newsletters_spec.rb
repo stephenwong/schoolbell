@@ -1,0 +1,115 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require_relative "../support/fake_deps"
+
+RSpec.describe "SchoolBell /newsletters" do
+  include_context "rack app with fake deps"
+
+  let(:sample_html) { File.read(File.expand_path("../fixtures/schoolzine_sample.html", __dir__)) }
+
+  context "when authenticated" do
+    before do
+      sign_in_via_callback(mocks[:oauth])
+      allow(mocks[:url_fetcher]).to receive(:fetch_image).and_return(mime_type: "image/webp", data: "img".b)
+    end
+
+    it "fetches an HTML eNewsletter, caches by cleaned-text SHA-256 on repeat fetch, and populates /events" do
+      expect(mocks[:url_fetcher]).to receive(:fetch).twice
+                                                    .with("https://school.example.edu.au/enews?nid=1")
+                                                    .and_return(sample_html)
+      expect(mocks[:gemini_client]).to receive(:extract).once.and_return(
+        "newsletter_title" => "Term 4 Week 9",
+        "events" => [
+          {
+            "title" => "Book Week Parade",
+            "start_date" => "2026-08-21",
+            "all_day" => false,
+            "start_time" => "09:15",
+            "year_groups" => ["K-6"],
+            "action_required" => false,
+            "confidence" => 0.92,
+            "source_quote" => "Book Week Parade 9:15am",
+            "section_name" => "Important Dates"
+          }
+        ]
+      )
+
+      csrf = csrf_token_for("/events")
+      post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/enews?nid=1" }, csrf: csrf)
+
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/events")
+
+      get "/events"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("Book Week Parade")
+      expect(last_response.body).to include("From newsletter")
+
+      # Second fetch of same HTML hits cleaned-text SHA-256 cache (Gemini not called again)
+      post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/enews?nid=1" }, csrf: csrf)
+      expect(last_response.status).to eq(302)
+    end
+
+    it "rejects non-HTML content and SSRF URL fetch cleanly with 422" do
+      csrf = csrf_token_for("/events")
+
+      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.example.edu.au/bad")
+                                                    .and_return("not valid html")
+      post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/bad" }, csrf: csrf)
+      expect(last_response.status).to eq(422)
+
+      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://169.254.169.254/latest")
+                                                    .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
+      post_with_csrf("/newsletters/fetch", { "url" => "https://169.254.169.254/latest" }, csrf: csrf)
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("Blocked IP")
+    end
+
+    it "persists failed extraction and allows manual Retry Extraction on /newsletters" do
+      csrf = csrf_token_for("/events")
+      expect(mocks[:url_fetcher]).to receive(:fetch).twice
+                                                    .with("https://school.example.edu.au/enews?nid=2")
+                                                    .and_return(sample_html)
+      expect(mocks[:gemini_client]).to receive(:extract)
+        .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+
+      post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/enews?nid=2" }, csrf: csrf)
+      expect(last_response.status).to eq(422)
+
+      get "/newsletters"
+      expect(last_response.body).to include("Couldn&#39;t read")
+      expect(last_response.body).to include("Try Again")
+
+      sha256 = SchoolBell::Ingestion::HtmlExtractor.new.extract!(sample_html)[:sha256]
+      expect(mocks[:gemini_client]).to receive(:extract).and_return(
+        "newsletter_title" => "Recovered",
+        "events" => []
+      )
+      post_with_csrf("/newsletters/#{sha256}/retry", csrf: csrf)
+      expect(last_response.status).to eq(302)
+    end
+
+    it "returns 404 when retrying an unknown newsletter" do
+      csrf = csrf_token_for("/events")
+      post_with_csrf("/newsletters/missing-sha/retry", csrf: csrf)
+      expect(last_response.status).to eq(404)
+    end
+
+    it "returns 422 when retrying a failed newsletter without a source_url" do
+      csrf = csrf_token_for("/events")
+      deps[:repo].save_newsletter("no-url-failed", { status: "failed", error_reason: "timeout" })
+      post_with_csrf("/newsletters/no-url-failed/retry", csrf: csrf)
+      expect(last_response.status).to eq(422)
+    end
+
+    it "returns 422 when retrying a failed newsletter hits UrlFetchError" do
+      csrf = csrf_token_for("/events")
+      deps[:repo].save_newsletter("url-failed", { source_url: "https://school.test/bad", status: "failed" })
+      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.test/bad")
+                                                    .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked")
+      post_with_csrf("/newsletters/url-failed/retry", csrf: csrf)
+      expect(last_response.status).to eq(422)
+    end
+  end
+end

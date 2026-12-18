@@ -4,9 +4,9 @@ require "base64"
 require "digest"
 require "faraday"
 require "json"
-require "rack/utils"
 require "securerandom"
 require "uri"
+require_relative "../security/token_compare"
 require_relative "id_token_verifier"
 require_relative "oauth_token_store"
 
@@ -124,7 +124,7 @@ module SchoolBell
       private
 
       def verify_state!(state, expected_state)
-        return if secure_token_match?(state, expected_state)
+        return if Security::TokenCompare.secure_match?(state, expected_state)
 
         raise StateMismatchError, "OAuth state mismatch"
       end
@@ -153,12 +153,6 @@ module SchoolBell
         raise OAuthError, "OAuth token request failed: #{e.class}"
       rescue JSON::ParserError
         raise OAuthError, "OAuth token endpoint returned invalid JSON"
-      end
-
-      def secure_token_match?(actual, expected)
-        a = actual.to_s
-        b = expected.to_s
-        !a.empty? && !b.empty? && Rack::Utils.secure_compare(a, b)
       end
     end
   end

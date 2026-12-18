@@ -100,4 +100,37 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(sorted.map { |n| n[:title] }).to eq(["Craft", "Mass", "Step-Up", "Assembly", "TBD Event"])
     end
   end
+
+  describe "#notice_card_data_attrs" do
+    it "returns shared data attributes for active and skipped notice cards" do
+      notice = {
+        status: "pending",
+        start_date: "2026-09-18",
+        start_time: "09:00",
+        year_groups: ["Year 3", "Year 4"],
+        action_required: "Sign permission note",
+        needs_review: true
+      }
+
+      expect(helper.notice_card_data_attrs(notice)).to eq(
+        "data-status" => "pending",
+        "data-start-date" => "2026-09-18",
+        "data-start-time" => "09:00",
+        "data-year-groups" => "Year 3|Year 4",
+        "data-action-required" => "true",
+        "data-needs-review" => "true"
+      )
+    end
+
+    it "normalizes missing optional fields" do
+      expect(helper.notice_card_data_attrs(status: "skipped", start_date: nil, start_time: nil)).to eq(
+        "data-status" => "skipped",
+        "data-start-date" => "",
+        "data-start-time" => "",
+        "data-year-groups" => "all",
+        "data-action-required" => "false",
+        "data-needs-review" => "false"
+      )
+    end
+  end
 end

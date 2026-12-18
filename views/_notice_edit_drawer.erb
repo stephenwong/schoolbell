@@ -1,0 +1,55 @@
+<div class="edit-drawer" data-edit-drawer hidden>
+  <div class="edit-drawer-content">
+    <form hx-post="<%= base_path %>/edit" hx-target="#notice-<%= card_id %>" hx-swap="outerHTML" class="form-grid">
+      <div class="form-field form-field-wide">
+        <label>Event name</label>
+        <input type="text" name="title" value="<%= notice[:title] %>" required>
+      </div>
+      <div class="form-field">
+        <label>Date</label>
+        <input type="date" name="start_date" value="<%= notice[:start_date] %>" required>
+      </div>
+      <div class="form-field">
+        <label>End date (optional)</label>
+        <input type="date" name="end_date" value="<%= notice[:end_date] %>">
+      </div>
+      <div class="form-field">
+        <label>Start time</label>
+        <input type="time" name="start_time" value="<%= notice[:start_time] %>">
+      </div>
+      <div class="form-field">
+        <label>End time</label>
+        <input type="time" name="end_time" value="<%= notice[:end_time] %>">
+      </div>
+      <div class="form-field">
+        <label>Location</label>
+        <input type="text" name="location" value="<%= notice[:location] %>" placeholder="e.g. School Hall">
+      </div>
+      <div class="form-field">
+        <label>Year groups</label>
+        <input type="text" name="year_groups" value="<%= Array(notice[:year_groups]).join(", ") %>" placeholder="e.g. Year 3, Year 4 or K-6">
+      </div>
+      <div class="form-field">
+        <label>Reply / permission due</label>
+        <input type="date" name="deadline" value="<%= notice[:deadline] %>">
+      </div>
+      <div class="form-field checkbox-group">
+        <label class="checkbox-label"><input type="checkbox" name="all_day" value="1" <%= "checked" if notice[:all_day] %>> All day</label>
+        <label class="checkbox-label"><input type="checkbox" name="action_required" value="1" <%= "checked" if notice[:action_required] %>> Action needed</label>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary btn-sm">Save changes</button>
+      </div>
+    </form>
+
+    <% if notice[:source_quote] %>
+      <p class="source-quote">
+        <% if notice[:section_name] && !notice[:section_name].empty? %>
+          <strong>From newsletter · <%= notice[:section_name] %>:</strong> "<%= notice[:source_quote] %>"
+        <% else %>
+          <strong>From newsletter:</strong> "<%= notice[:source_quote] %>"
+        <% end %>
+      </p>
+    <% end %>
+  </div>
+</div>

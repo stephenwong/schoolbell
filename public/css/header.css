@@ -1,0 +1,123 @@
+/* Risograph Banner Header */
+header.app-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+  padding: 1.15rem 1.35rem;
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(90deg, rgba(248, 245, 239, 0.96) 0%, rgba(248, 245, 239, 0.88) 48%, rgba(248, 245, 239, 0.25) 100%),
+    url("/images/riso-banner.jpg");
+  background-size: cover;
+  background-position: right center;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-riso);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 50px;
+  height: 50px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1.5px solid var(--border);
+  box-shadow: var(--shadow-riso-sm);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.brand-bell-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.app-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+
+.app-subtitle {
+  margin: 0.2rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.nav-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.42rem 0.85rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text);
+  background: rgba(255, 253, 249, 0.92);
+  text-decoration: none;
+  border: 1.5px solid var(--border);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+}
+
+.nav-link:hover {
+  background: var(--marigold-soft);
+  box-shadow: var(--shadow-riso-sm);
+  transform: translate(-1px, -1px);
+}
+
+.nav-link[aria-current="page"] {
+  background: var(--primary);
+  color: #ffffff;
+  box-shadow: var(--shadow-riso-sm);
+}
+
+/* Page intro & Banners */
+.page-intro {
+  margin-bottom: 1rem;
+}
+
+.page-intro h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+
+.page-intro p {
+  margin: 0.25rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+}
+
+.demo-banner {
+  background: var(--marigold-soft);
+  border: 1.5px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.95rem;
+  margin-bottom: 1rem;
+  font-size: 0.88rem;
+  box-shadow: var(--shadow-riso-sm);
+}

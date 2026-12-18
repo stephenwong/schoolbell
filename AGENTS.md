@@ -4,15 +4,20 @@ Instructions and conventions for coding agents working in **SchoolBell**.
 
 ## Architecture Overview
 
-- **Runtime**: Ruby 4.0.10, Roda (`app.rb`), Puma, Erubi, vendored HTMX (`public/htmx.min.js`). No Node/webpack build step and no headless browser or native HTML parser binaries.
+- **Runtime**: Ruby 4.0.10, Roda (`app.rb`), Puma, Erubi, vendored HTMX (`public/htmx.min.js`), modular CSS (`public/css/*`), and plain JS (`public/js/*`). No Node/webpack build step and no headless browser or native HTML parser binaries.
+- **Composition & Routing**:
+  - `SchoolBell::Container` (`lib/container.rb`) — boot requires, dependency wiring, and `DepsInjector` middleware.
+  - `lib/routes/` — `demo_handlers.rb`, `auth_handlers.rb`, `admin_events_handlers.rb`, `admin_newsletters_handlers.rb`.
+  - `SchoolBell::Security::TokenCompare` (`lib/security/token_compare.rb`) — shared constant-time token comparison.
 - **Ingestion & Extraction**:
-  1. `SchoolBell::Ingestion::UrlFetcher` (`lib/ingestion/url_fetcher.rb`) — pinned-IP SSRF-safe HTTPS fetch for HTML eNewsletters (`fetch`, `<= 5 MiB`) and same-origin candidate flyer images (`fetch_image`, `<= 2 MiB`).
-  2. `SchoolBell::Ingestion::HtmlExtractor` (`lib/ingestion/html_extractor.rb`) — pure-Ruby HTML validation, noise stripping, text extraction, heuristic flyer image filtering (up to 6 same-origin images), and SHA-256 hashing over cleaned text.
-  3. `SchoolBell::Ingestion::QuotaBreaker` (`lib/ingestion/quota_breaker.rb`) — atomic daily Gemini call cap in Firestore (fails closed).
-  4. `SchoolBell::Extraction::GeminiClient` (`lib/extraction/gemini_client.rb`) — single-call multimodal (text + flyer images) structured JSON extraction via Gemini API (`Schema::RESPONSE_SCHEMA`).
-  5. `SchoolBell::Extraction::Sanitizer` (`lib/extraction/sanitizer.rb`) — treats AI output as untrusted; strips HTML/unallowlisted URLs, validates dates/times, bounds string lengths, flags `confidence < 0.7` as `needs_review`.
-  6. `SchoolBell::Calendar::Deduper` & `SyncService` — idempotent Google Calendar sync.
-  7. `SchoolBell::Store::FirestoreRepo` (`lib/store/firestore_repo.rb`) — prefix-isolated Firestore persistence.
+  1. `SchoolBell::Ingestion::Pipeline` (`lib/ingestion/pipeline.rb`) — orchestrates HTML extraction, caching, flyer image fetching, Gemini extraction, sanitization, and persistence.
+  2. `SchoolBell::Ingestion::UrlFetcher` (`lib/ingestion/url_fetcher.rb`) — pinned-IP SSRF-safe HTTPS fetch for HTML eNewsletters (`fetch`, `<= 5 MiB`) and same-origin candidate flyer images (`fetch_image`, `<= 2 MiB`).
+  3. `SchoolBell::Ingestion::HtmlExtractor` (`lib/ingestion/html_extractor.rb`) — pure-Ruby HTML validation, noise stripping, text extraction, heuristic flyer image filtering (up to 6 same-origin images), and SHA-256 hashing over cleaned text.
+  4. `SchoolBell::Ingestion::QuotaBreaker` (`lib/ingestion/quota_breaker.rb`) — atomic daily Gemini call cap in Firestore (fails closed).
+  5. `SchoolBell::Extraction::GeminiClient` (`lib/extraction/gemini_client.rb`) — single-call multimodal (text + flyer images) structured JSON extraction via Gemini API (`Schema::RESPONSE_SCHEMA`).
+  6. `SchoolBell::Extraction::Sanitizer` (`lib/extraction/sanitizer.rb`) — treats AI output as untrusted; strips HTML/unallowlisted URLs, validates dates/times, bounds string lengths, flags `confidence < 0.7` as `needs_review`.
+  7. `SchoolBell::Calendar::Deduper`, `EventBuilder`, & `SyncService` (`lib/calendar/`) — idempotent Google Calendar sync.
+  8. `SchoolBell::Store::FirestoreRepo` (`lib/store/firestore_repo.rb`) — prefix-isolated Firestore persistence.
 
 ## Development Workflow (Strict TDD)
 
@@ -27,6 +32,19 @@ Follow Red → Green → Refactor for all feature and bug-fix work:
    bundle exec brakeman --force --no-pager
    ```
 5. **Keep Documentation Up to Date**: Update `README.md`, `AGENTS.md`, and relevant ADRs in `docs/adr/` whenever architecture, ingestion/extraction behavior, routes, security invariants, or workflows change.
+
+## ADR Policy (Mandatory)
+
+- **Index & template**: `docs/adr/README.md` (canonical index and rules) and `docs/adr/000-template.md`.
+- **When required**: Add a new sequentially numbered ADR (or supersede an existing one) whenever a change:
+  - Adds, replaces, or removes a framework, runtime, build step, datastore, or external API/service.
+  - Changes an authentication, authorization, encryption, CSP, SSRF, or secret-management invariant.
+  - Alters the ingestion/extraction pipeline, AI model/schema contract, or quota/cost-cap policy.
+  - Introduces a major structural reorganization (new composition layer, module split, or repo layout convention).
+  - Changes deployment topology, CI/CD authentication (e.g., WIF), or scaling/budget constraints.
+- **Immutability**: Never silently rewrite an accepted ADR. Supersede it with a new ADR and update the old ADR's `## Status` to `Superseded by ADR-NNN`.
+- **Enforcement**: `spec/docs/adr_spec.rb` fails `bundle exec rspec` if numbering, required headings, status/date formats, or `docs/adr/README.md` indexing drift.
+- **Summary requirement**: Whenever architectural files change, state the ADR impact in your final summary (which ADR was added/superseded, or why none was required).
 
 ## Security Invariants (Never Weaken)
 

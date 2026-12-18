@@ -3,14 +3,13 @@
 require "date"
 
 module SchoolBell
-  module ViewHelpers
+  module ViewHelpers # rubocop:disable Metrics/ModuleLength
     WHOLE_SCHOOL_LABELS = ["k-6", "k–6", "all", "whole school", "all years"].freeze
     PRIMARY_YEAR_GROUPS = ["Kindergarten", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6"].freeze
     KINDERGARTEN_ALIASES = %w[k kindy kindergarten].freeze
     STATUS_LABELS = { "pending" => "To review", "approved" => "Added", "skipped" => "Skipped" }.freeze
-    SYNC_STATUS_LABELS = {
-      "synced" => "In Calendar", "demo_synced" => "Added (demo)", "detached" => "Removed from Calendar"
-    }.freeze
+    SYNC_STATUS_LABELS = { "synced" => "In Calendar", "demo_synced" => "Added (demo)",
+                           "detached" => "Removed from Calendar" }.freeze
     NEWSLETTER_STATUS_LABELS = { "ok" => "Ready", "failed" => "Couldn't read" }.freeze
 
     EVENT_ICON_RULES = [
@@ -117,6 +116,13 @@ module SchoolBell
       ![nil, false].include?(notice[:action_required]) && !notice[:action_required].to_s.strip.empty?
     end
 
+    def notice_card_data_attrs(notice)
+      { "data-status" => notice[:status].to_s, "data-start-date" => notice[:start_date].to_s,
+        "data-start-time" => notice[:start_time].to_s, "data-year-groups" => notice_year_group_attr(notice),
+        "data-action-required" => notice_action_required?(notice).to_s,
+        "data-needs-review" => (notice[:needs_review] == true).to_s }
+    end
+
     def sort_notices_by_date(notices)
       Array(notices).sort_by do |n|
         d = n[:start_date].to_s.strip
@@ -131,5 +137,5 @@ module SchoolBell
     rescue Date::Error
       nil
     end
-  end
+  end # rubocop:enable Metrics/ModuleLength
 end

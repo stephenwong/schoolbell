@@ -1,0 +1,84 @@
+# frozen_string_literal: true
+
+require_relative "../calendar/deduper"
+require_relative "../extraction/gemini_client"
+require_relative "../extraction/sanitizer"
+require_relative "html_extractor"
+require_relative "quota_breaker"
+require_relative "url_fetcher"
+
+module SchoolBell
+  module Ingestion
+    class Pipeline
+      MAX_ERROR_REASON_LENGTH = 200
+
+      # rubocop:disable-next Metrics/ParameterLists
+      def initialize(html_extractor:, url_fetcher:, gemini_client:, sanitizer:, repo:, model_name:)
+        @html_extractor = html_extractor
+        @url_fetcher = url_fetcher
+        @gemini_client = gemini_client
+        @sanitizer = sanitizer
+        @repo = repo
+        @model_name = model_name
+      end
+
+      def ingest(html_bytes, source_url: nil, force_retry: false)
+        meta = @html_extractor.extract!(html_bytes, source_url: source_url)
+        sha256 = meta[:sha256]
+        existing = @repo.get_newsletter(sha256)
+        if existing && existing[:status] == "ok" && !force_retry
+          return { cached: true, newsletter: existing, notices: @repo.list_notices(newsletter_sha256: sha256) }
+        end
+
+        extract_and_persist(meta, source_url: source_url)
+      end
+
+      private
+
+      def extract_and_persist(meta, source_url: nil)
+        images = fetch_candidate_images(meta[:image_urls])
+        raw = @gemini_client.extract(meta[:text], images: images)
+        sanitized = @sanitizer.sanitize(raw)
+        persist_extracted(meta, sanitized, source_url)
+      rescue QuotaError, Extraction::ExtractionError, Extraction::SanitizationError => e
+        mark_newsletter_failed(meta, source_url, e)
+        raise
+      end
+
+      def fetch_candidate_images(image_urls)
+        Array(image_urls).filter_map do |img_url|
+          @url_fetcher.fetch_image(img_url)
+        rescue UrlFetchError
+          nil
+        end
+      end
+
+      def persist_extracted(meta, sanitized, source_url)
+        sha256 = meta[:sha256]
+        notices = sanitized["events"].map do |ev|
+          fp = Calendar::Deduper.fingerprint(ev)
+          @repo.upsert_notice(fp, ev.merge(newsletter_sha256: sha256, status: "pending", sync_status: "unsynced"))
+        end
+        newsletter = save_newsletter_record(
+          meta, source_url, status: "ok", newsletter_title: sanitized["newsletter_title"], error_reason: nil
+        )
+        { cached: false, newsletter: newsletter, notices: notices }
+      end
+
+      def mark_newsletter_failed(meta, source_url, err)
+        save_newsletter_record(
+          meta, source_url, status: "failed", error_reason: err.message.slice(0, MAX_ERROR_REASON_LENGTH)
+        )
+      end
+
+      def save_newsletter_record(meta, source_url, status:, **extra)
+        @repo.save_newsletter(
+          meta[:sha256],
+          source_url: source_url, char_count: meta[:char_count], byte_size: meta[:byte_size],
+          model_used: @model_name, status: status, parsed_at: Time.now.utc,
+          **extra
+        )
+      end
+    end
+  end
+end

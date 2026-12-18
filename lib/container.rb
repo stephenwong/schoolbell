@@ -1,0 +1,80 @@
+# frozen_string_literal: true
+
+require "json"
+require "securerandom"
+require "google/apis/calendar_v3"
+require_relative "config"
+require_relative "security/headers"
+require_relative "security/log_redactor"
+require_relative "security/rate_limiter"
+require_relative "security/token_compare"
+require_relative "auth/token_cipher"
+require_relative "auth/allowlist_gate"
+require_relative "auth/google_oauth"
+require_relative "store/firestore_repo"
+require_relative "ingestion/url_fetcher"
+require_relative "ingestion/html_extractor"
+require_relative "ingestion/quota_breaker"
+require_relative "ingestion/pipeline"
+require_relative "extraction/gemini_client"
+require_relative "extraction/sanitizer"
+require_relative "calendar/deduper"
+require_relative "calendar/sync_service"
+
+module SchoolBell
+  module Container
+    class DepsInjector
+      def initialize(app, deps)
+        @app = app
+        @deps = deps
+      end
+
+      def call(env)
+        env["schoolbell.deps"] = @deps
+        @app.call(env)
+      end
+    end
+
+    def self.build_default_deps(cfg)
+      firestore = Google::Cloud::Firestore.new(project_id: cfg.firestore_project_id)
+      repo = Store::FirestoreRepo.new(client: firestore, prefix: cfg.firestore_prefix)
+      cipher = Auth::TokenCipher.new(key: cfg.token_encryption_key, key_version: 1)
+      oauth = build_oauth(cfg, cipher, repo)
+      quota = Ingestion::QuotaBreaker.new(firestore: firestore, max_daily_calls: cfg.max_daily_gemini_calls,
+                                          prefix: cfg.firestore_prefix)
+      gemini = Extraction::GeminiClient.new(api_key: cfg.gemini_api_key, model: cfg.gemini_model, quota_breaker: quota)
+      url_fetcher = Ingestion::UrlFetcher.new
+      html_extractor = Ingestion::HtmlExtractor.new
+      sanitizer = Extraction::Sanitizer.new
+      pipeline = Ingestion::Pipeline.new(
+        html_extractor: html_extractor, url_fetcher: url_fetcher, gemini_client: gemini,
+        sanitizer: sanitizer, repo: repo, model_name: cfg.gemini_model
+      )
+
+      {
+        config: cfg, logger: Security::LogRedactor.new, repo: repo, token_cipher: cipher, oauth: oauth,
+        url_fetcher: url_fetcher, html_extractor: html_extractor, gemini_client: gemini,
+        sanitizer: sanitizer, ingestion_pipeline: pipeline,
+        sync_service_factory: build_sync_factory(cfg)
+      }
+    end
+
+    def self.build_oauth(cfg, cipher, repo)
+      gate = Auth::AllowlistGate.new(cfg.allowed_emails)
+      Auth::GoogleOAuth.new(
+        client_id: cfg.google_client_id, client_secret: cfg.google_client_secret,
+        redirect_uri: cfg.oauth_redirect_uri, allowlist_gate: gate, token_cipher: cipher, repo: repo
+      )
+    end
+
+    def self.build_sync_factory(cfg)
+      lambda do |access_token|
+        service = Google::Apis::CalendarV3::CalendarService.new
+        service.authorization = access_token
+        Calendar::SyncService.new(
+          calendar_id: cfg.default_calendar_id, calendar_timezone: cfg.calendar_timezone, service: service
+        )
+      end
+    end
+  end
+end

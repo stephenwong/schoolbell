@@ -1,29 +1,12 @@
 # frozen_string_literal: true
 
 require "json"
-require "securerandom"
-require "google/apis/calendar_v3"
-require_relative "config"
-require_relative "security/headers"
-require_relative "security/log_redactor"
-require_relative "security/rate_limiter"
-require_relative "auth/token_cipher"
-require_relative "auth/allowlist_gate"
-require_relative "auth/google_oauth"
-require_relative "store/firestore_repo"
-require_relative "ingestion/url_fetcher"
-require_relative "ingestion/html_extractor"
-require_relative "ingestion/quota_breaker"
-require_relative "extraction/gemini_client"
 require_relative "extraction/sanitizer"
-require_relative "calendar/deduper"
-require_relative "calendar/sync_service"
 
 module SchoolBell
   module AppHelpers
     SAMPLE_JSON_PATH = File.expand_path("../public/sample_extracted.json", __dir__)
     TRUTHY_VALUES = %w[1 true].freeze
-    MAX_ERROR_REASON_LENGTH = 200
 
     def low_confidence?(confidence)
       confidence.to_f < Extraction::Sanitizer::REVIEW_THRESHOLD
@@ -41,62 +24,6 @@ module SchoolBell
           source_quote: ev["source_quote"], section_name: ev["section_name"], status: "pending"
         }
       end
-    end
-
-    def ingest_newsletter_html(html_bytes, source_url: nil, force_retry: false)
-      meta = deps[:html_extractor].extract!(html_bytes, source_url: source_url)
-      sha256 = meta[:sha256]
-      existing = deps[:repo].get_newsletter(sha256)
-      if existing && existing[:status] == "ok" && !force_retry
-        return { cached: true, newsletter: existing, notices: deps[:repo].list_notices(newsletter_sha256: sha256) }
-      end
-
-      extract_and_persist(meta, source_url: source_url)
-    end
-
-    def extract_and_persist(meta, source_url: nil)
-      images = fetch_candidate_images(meta[:image_urls])
-      raw = deps[:gemini_client].extract(meta[:text], images: images)
-      sanitized = deps[:sanitizer].sanitize(raw)
-      persist_extracted(meta, sanitized, source_url)
-    rescue Ingestion::QuotaError, Extraction::ExtractionError, Extraction::SanitizationError => e
-      mark_newsletter_failed(meta, source_url, e)
-      raise
-    end
-
-    def fetch_candidate_images(image_urls)
-      Array(image_urls).filter_map do |img_url|
-        deps[:url_fetcher].fetch_image(img_url)
-      rescue Ingestion::UrlFetchError
-        nil
-      end
-    end
-
-    def persist_extracted(meta, sanitized, source_url)
-      sha256 = meta[:sha256]
-      notices = sanitized["events"].map do |ev|
-        fp = Calendar::Deduper.fingerprint(ev)
-        deps[:repo].upsert_notice(fp, ev.merge(newsletter_sha256: sha256, status: "pending", sync_status: "unsynced"))
-      end
-      newsletter = save_newsletter_record(
-        meta, source_url, status: "ok", newsletter_title: sanitized["newsletter_title"], error_reason: nil
-      )
-      { cached: false, newsletter: newsletter, notices: notices }
-    end
-
-    def mark_newsletter_failed(meta, source_url, err)
-      save_newsletter_record(
-        meta, source_url, status: "failed", error_reason: err.message.slice(0, MAX_ERROR_REASON_LENGTH)
-      )
-    end
-
-    def save_newsletter_record(meta, source_url, status:, **extra)
-      deps[:repo].save_newsletter(
-        meta[:sha256],
-        source_url: source_url, char_count: meta[:char_count], byte_size: meta[:byte_size],
-        model_used: deps[:config].gemini_model, status: status, parsed_at: Time.now.utc,
-        **extra
-      )
     end
 
     def build_sync_service_for(sub)

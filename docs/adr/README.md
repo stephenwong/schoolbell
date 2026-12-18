@@ -1,0 +1,31 @@
+# Architecture Decision Records (ADRs)
+
+This directory records the significant architectural, security, and operational decisions for **SchoolBell**.
+
+## Index
+
+| ADR | Title | Status | Date |
+| :--- | :--- | :--- | :--- |
+| [001-roda-over-sinatra.md](001-roda-over-sinatra.md) | Roda over Sinatra and Rails | Accepted | 2026-12-18 |
+| [002-gemini-structured-json.md](002-gemini-structured-json.md) | Gemini Structured JSON Extraction over OCR + Regex | Accepted | 2026-12-18 |
+| [003-cost-caps-and-wif.md](003-cost-caps-and-wif.md) | Daily Cost Caps (Quota Breaker) and Keyless WIF CI/CD | Accepted | 2026-12-18 |
+| [004-modular-composition-and-zero-build-assets.md](004-modular-composition-and-zero-build-assets.md) | Modular Composition Root and Zero-Build Assets | Accepted | 2026-12-19 |
+
+Start new records from [000-template.md](000-template.md).
+
+## When an ADR is Required
+
+Create a new ADR (or supersede an existing one) whenever a change:
+
+- Adds, replaces, or removes a framework, runtime, build step, datastore, or external API/service.
+- Changes an authentication, authorization, encryption, CSP, SSRF, or secret-management invariant.
+- Alters the ingestion/extraction pipeline, AI model/schema contract, or quota/cost-cap policy.
+- Introduces a major structural reorganization (new composition layer, module split, or repository layout convention).
+- Changes deployment topology, CI/CD authentication (e.g., WIF), or scaling/budget constraints.
+
+## Lifecycle Rules
+
+- Valid statuses: `Proposed`, `Accepted`, `Deprecated`, `Superseded by ADR-NNN`.
+- **Never silently rewrite an accepted decision.** If a decision changes, create a new sequentially numbered ADR and update the old ADR's `## Status` line to `Superseded by ADR-NNN`.
+- Every ADR must be numbered sequentially (`001`, `002`, ...) with no gaps and indexed in the table above.
+- Integrity (numbering, required sections, valid status/date, and index sync) is enforced automatically by `spec/docs/adr_spec.rb` during `bundle exec rspec`.
