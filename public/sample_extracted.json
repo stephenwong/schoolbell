@@ -1,0 +1,65 @@
+{
+  "newsletter_title": "Wattle Grove Public School — Term 3 Week 8 Newsletter",
+  "events": [
+    {
+      "title": "Zone Athletics Carnival",
+      "start_date": "2026-09-18",
+      "end_date": "2026-09-18",
+      "start_time": "08:30",
+      "end_time": "15:00",
+      "all_day": false,
+      "year_groups": ["Year 3", "Year 4", "Year 5", "Year 6"],
+      "location": "Regional Athletics Centre",
+      "action_required": false,
+      "deadline": null,
+      "confidence": 0.95,
+      "source_quote": "Zone Athletics Carnival is on Friday 18 September from 8:30am to 3:00pm at Regional Athletics Centre for Years 3-6 qualifiers.",
+      "page_number": 1
+    },
+    {
+      "title": "Stage 2 Zoo Excursion",
+      "start_date": "2026-09-24",
+      "end_date": "2026-09-24",
+      "start_time": "09:00",
+      "end_time": "14:45",
+      "all_day": false,
+      "year_groups": ["Year 3", "Year 4"],
+      "location": "Taronga Zoo",
+      "action_required": true,
+      "deadline": "2026-09-16",
+      "confidence": 0.92,
+      "source_quote": "Stage 2 Zoo Excursion departs 9:00am Thursday 24 September. Please return signed permission notes by Wednesday 16 September.",
+      "page_number": 1
+    },
+    {
+      "title": "Term 4 School Development Day (Pupil Free)",
+      "start_date": "2026-10-12",
+      "end_date": "2026-10-12",
+      "start_time": null,
+      "end_time": null,
+      "all_day": true,
+      "year_groups": ["K-6"],
+      "location": "School Campus",
+      "action_required": false,
+      "deadline": null,
+      "confidence": 0.97,
+      "source_quote": "Monday 12 October is a School Development Day (Pupil Free Day). Students return Tuesday 13 October.",
+      "page_number": 1
+    },
+    {
+      "title": "Possible Book Fair Afternoon",
+      "start_date": "2026-09-25",
+      "end_date": "2026-09-25",
+      "start_time": "14:00",
+      "end_time": null,
+      "all_day": false,
+      "year_groups": ["K-6"],
+      "location": "School Hall",
+      "action_required": false,
+      "deadline": null,
+      "confidence": 0.58,
+      "source_quote": "The Library Book Fair may also open Friday afternoon 25 September from 2:00pm pending hall availability.",
+      "page_number": 1
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+# frozen_string_literal: true
+
+require "base64"
+require "faraday"
+require "json"
+require_relative "schema"
+
+module SchoolBell
+  module Extraction
+    class ExtractionError < StandardError; end
+
+    class GeminiClient
+      BASE_URL = "https://generativelanguage.googleapis.com"
+      MAX_RETRIES = 1
+      OPEN_TIMEOUT = 10
+      READ_TIMEOUT = 60
+
+      EXTRACTION_PROMPT = <<~PROMPT.strip
+        Extract the newsletter title and all upcoming school calendar events from this PDF.
+        Return structured JSON matching the provided schema. Include exact dates (YYYY-MM-DD),
+        times (HH:MM 24-hour), year groups, locations, required parent actions, deadlines,
+        confidence (0.0-1.0), a short verbatim source_quote, and 1-based page_number.
+      PROMPT
+
+      def initialize(api_key:, model:, quota_breaker:, connection: nil)
+        @api_key = api_key
+        @model = model
+        @quota_breaker = quota_breaker
+        @connection = connection || build_connection
+      end
+
+      def extract(pdf_bytes)
+        payload = build_payload(pdf_bytes)
+        attempt = 0
+
+        loop do
+          @quota_breaker.consume!
+          response = post_generate_content(payload)
+          return handle_response(response)
+        rescue RetryableError => e
+          attempt += 1
+          raise ExtractionError, e.message if attempt > MAX_RETRIES
+        end
+      end
+
+      private
+
+      class RetryableError < StandardError; end
+      private_constant :RetryableError
+
+      def build_connection
+        Faraday.new(url: BASE_URL) do |f|
+          f.options.open_timeout = OPEN_TIMEOUT
+          f.options.timeout = READ_TIMEOUT
+        end
+      end
+
+      def post_generate_content(payload)
+        @connection.post("/v1beta/models/#{@model}:generateContent") do |req|
+          req.headers["Content-Type"] = "application/json"
+          req.headers["x-goog-api-key"] = @api_key
+          req.body = JSON.generate(payload)
+        end
+      rescue Faraday::TimeoutError, Net::OpenTimeout, Net::ReadTimeout, Timeout::Error
+        raise RetryableError, "Gemini API request timed out"
+      rescue Faraday::Error => e
+        raise RetryableError, "Gemini API request timed out" if e.cause.is_a?(Timeout::Error)
+
+        raise ExtractionError, "Gemini API transport error: #{e.class}"
+      end
+
+      def handle_response(response)
+        status = response.status
+        return parse_gemini_response(response.body) if status == 200
+        raise RetryableError, "Gemini API transient error (HTTP #{status})" if status == 429 || status >= 500
+
+        raise ExtractionError, "Gemini API client error (HTTP #{status})"
+      end
+
+      def parse_gemini_response(raw_body)
+        outer = JSON.parse(raw_body.to_s)
+        text = outer.dig("candidates", 0, "content", "parts", 0, "text")
+        raise ExtractionError, "Invalid Gemini response structure" if text.nil? || text.empty?
+
+        JSON.parse(text)
+      rescue JSON::ParserError
+        raise ExtractionError, "Invalid JSON in Gemini response"
+      end
+
+      def build_payload(pdf_bytes)
+        {
+          contents: [
+            {
+              parts: [
+                {
+                  inline_data: {
+                    mime_type: "application/pdf",
+                    data: Base64.strict_encode64(pdf_bytes)
+                  }
+                },
+                { text: EXTRACTION_PROMPT }
+              ]
+            }
+          ],
+          generationConfig: {
+            responseMimeType: "application/json",
+            responseSchema: Schema::RESPONSE_SCHEMA,
+            temperature: 0.1
+          }
+        }
+      end
+    end
+  end
+end

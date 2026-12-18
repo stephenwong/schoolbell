@@ -1,0 +1,178 @@
+# frozen_string_literal: true
+
+require "base64"
+require "json"
+require "spec_helper"
+require_relative "../../lib/ingestion/quota_breaker"
+require_relative "../../lib/extraction/gemini_client"
+
+RSpec.describe SchoolBell::Extraction::GeminiClient do
+  let(:api_key) { "test-secret-api-key" }
+  let(:model) { "gemini-3.5-flash-lite" }
+  let(:endpoint) { "https://generativelanguage.googleapis.com/v1beta/models/#{model}:generateContent" }
+  let(:quota_breaker) { instance_double(SchoolBell::Ingestion::QuotaBreaker) }
+  let(:client) { described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker) }
+  let(:pdf_bytes) { "%PDF-1.4\n<< /Type /Page >>\n%%EOF" }
+  let(:extracted_payload) do
+    {
+      "newsletter_title" => "Term 4 Week 3",
+      "events" => [
+        {
+          "title" => "Swimming Carnival",
+          "start_date" => "2026-11-10",
+          "end_date" => nil,
+          "start_time" => "09:00",
+          "end_time" => "14:00",
+          "all_day" => false,
+          "year_groups" => ["Year 3", "Year 4"],
+          "location" => "Aquatic Centre",
+          "action_required" => nil,
+          "deadline" => nil,
+          "confidence" => 0.95,
+          "source_quote" => "Swimming Carnival 9am-2pm",
+          "page_number" => 1
+        }
+      ]
+    }
+  end
+  let(:gemini_success_body) do
+    {
+      "candidates" => [
+        {
+          "content" => {
+            "parts" => [
+              { "text" => JSON.generate(extracted_payload) }
+            ]
+          }
+        }
+      ]
+    }.to_json
+  end
+
+  before do
+    WebMock.disable_net_connect!
+    allow(quota_breaker).to receive(:consume!).and_return(1)
+  end
+
+  describe "#extract" do
+    it "sends POST with x-goog-api-key header, base64 inline_data, and responseSchema (never ?key=)" do
+      stub = stub_request(:post, endpoint)
+             .with(
+               headers: {
+                 "Content-Type" => "application/json",
+                 "x-goog-api-key" => api_key
+               }
+             ) do |req|
+               body = JSON.parse(req.body)
+               part = body.dig("contents", 0, "parts", 0, "inline_data")
+               gen_cfg = body["generationConfig"]
+               req.uri.query.nil? &&
+                 part["mime_type"] == "application/pdf" &&
+                 part["data"] == Base64.strict_encode64(pdf_bytes) &&
+                 gen_cfg["responseMimeType"] == "application/json" &&
+                 gen_cfg["responseSchema"] == SchoolBell::Extraction::Schema::RESPONSE_SCHEMA
+             end
+             .to_return(status: 200, body: gemini_success_body, headers: { "Content-Type" => "application/json" })
+
+      expect(quota_breaker).to receive(:consume!).once
+      result = client.extract(pdf_bytes)
+
+      expect(stub).to have_been_requested.once
+      expect(result).to eq(extracted_payload)
+    end
+
+    it "calls quota_breaker.consume! before each attempt and retries once on 429" do
+      stub = stub_request(:post, endpoint)
+             .to_return(status: 429, body: '{"error":"rate limit"}')
+             .then
+             .to_return(status: 200, body: gemini_success_body)
+
+      expect(quota_breaker).to receive(:consume!).twice
+      result = client.extract(pdf_bytes)
+
+      expect(stub).to have_been_requested.twice
+      expect(result).to eq(extracted_payload)
+    end
+
+    it "retries once on 5xx and raises ExtractionError if second attempt also fails" do
+      stub = stub_request(:post, endpoint)
+             .to_return(status: 503, body: "sensitive internal stack trace PII")
+             .then
+             .to_return(status: 500, body: "another sensitive body")
+
+      expect(quota_breaker).to receive(:consume!).twice
+
+      expect { client.extract(pdf_bytes) }.to raise_error(SchoolBell::Extraction::ExtractionError) do |err|
+        expect(err.message).to include("500")
+        expect(err.message).not_to include("sensitive")
+      end
+      expect(stub).to have_been_requested.twice
+    end
+
+    it "retries once on timeout and succeeds on second attempt" do
+      stub = stub_request(:post, endpoint)
+             .to_timeout
+             .then
+             .to_return(status: 200, body: gemini_success_body)
+
+      expect(quota_breaker).to receive(:consume!).twice
+      result = client.extract(pdf_bytes)
+
+      expect(stub).to have_been_requested.twice
+      expect(result).to eq(extracted_payload)
+    end
+
+    it "raises ExtractionError when both attempts time out" do
+      stub = stub_request(:post, endpoint).to_timeout
+
+      expect(quota_breaker).to receive(:consume!).twice
+      expect { client.extract(pdf_bytes) }
+        .to raise_error(SchoolBell::Extraction::ExtractionError, /timed out/i)
+      expect(stub).to have_been_requested.twice
+    end
+
+    it "never retries non-429 4xx errors and does not leak raw response body" do
+      stub = stub_request(:post, endpoint)
+             .to_return(status: 400, body: "API key test-secret-api-key invalid for user@school.edu")
+
+      expect(quota_breaker).to receive(:consume!).once
+      expect { client.extract(pdf_bytes) }.to raise_error(SchoolBell::Extraction::ExtractionError) do |err|
+        expect(err.message).to include("400")
+        expect(err.message).not_to include("user@school.edu")
+        expect(err.message).not_to include(api_key)
+      end
+      expect(stub).to have_been_requested.once
+    end
+
+    it "raises sanitized ExtractionError on malformed JSON response" do
+      stub_request(:post, endpoint).to_return(status: 200, body: "not-json-pii-secret")
+
+      expect { client.extract(pdf_bytes) }.to raise_error(SchoolBell::Extraction::ExtractionError) do |err|
+        expect(err.message).not_to include("not-json-pii-secret")
+      end
+    end
+
+    it "raises sanitized ExtractionError when candidates text is missing" do
+      stub_request(:post, endpoint).to_return(status: 200, body: { "candidates" => [] }.to_json)
+
+      expect { client.extract(pdf_bytes) }
+        .to raise_error(SchoolBell::Extraction::ExtractionError, /response/i)
+    end
+
+    it "raises sanitized ExtractionError on non-timeout transport failure" do
+      stub_request(:post, endpoint).to_raise(Faraday::ConnectionFailed.new("connection refused"))
+
+      expect { client.extract(pdf_bytes) }
+        .to raise_error(SchoolBell::Extraction::ExtractionError, /transport error/i)
+    end
+
+    it "propagates QuotaExceededError without making an HTTP call" do
+      allow(quota_breaker).to receive(:consume!)
+        .and_raise(SchoolBell::Ingestion::QuotaExceededError, "Daily Gemini quota exceeded")
+
+      expect { client.extract(pdf_bytes) }
+        .to raise_error(SchoolBell::Ingestion::QuotaExceededError)
+      expect(WebMock).not_to have_requested(:post, endpoint)
+    end
+  end
+end

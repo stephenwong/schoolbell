@@ -1,0 +1,139 @@
+# frozen_string_literal: true
+
+require "date"
+require "uri"
+
+module SchoolBell
+  module Extraction
+    class SanitizationError < StandardError; end
+
+    class Sanitizer
+      DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
+      TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
+      URL_REGEX = /(?:https?|ftp|javascript|data):\S+/i
+      HTML_TAG_REGEX = /<[^>]*>/
+      REVIEW_THRESHOLD = 0.7
+
+      MAX_TITLE_LENGTH = 200
+      MAX_LOCATION_LENGTH = 200
+      MAX_ACTION_LENGTH = 500
+      MAX_QUOTE_LENGTH = 500
+      MAX_YEAR_GROUP_LENGTH = 50
+      MAX_YEAR_GROUPS = 20
+
+      def initialize(allowed_url_hosts: [])
+        @allowed_url_hosts = allowed_url_hosts.map { |h| h.to_s.downcase }.freeze
+      end
+
+      def sanitize(raw_payload)
+        raise SanitizationError, "Extraction payload must be a Hash" unless raw_payload.is_a?(Hash)
+
+        title = sanitize_text(raw_payload["newsletter_title"], max_len: MAX_TITLE_LENGTH)
+        title = "Untitled Newsletter" if title.empty?
+
+        events = Array(raw_payload["events"]).filter_map { |ev| sanitize_event(ev) }
+
+        {
+          "newsletter_title" => title,
+          "events" => events
+        }
+      end
+
+      private
+
+      def sanitize_event(raw)
+        return nil unless raw.is_a?(Hash)
+
+        title = sanitize_text(raw["title"], max_len: MAX_TITLE_LENGTH)
+        start_date = valid_date(raw["start_date"])
+        return nil if title.empty? || start_date.nil?
+
+        confidence = clamp_confidence(raw["confidence"])
+
+        build_sanitized_event(raw, title, start_date, confidence)
+      end
+
+      def build_sanitized_event(raw, title, start_date, confidence)
+        {
+          "title" => title,
+          "start_date" => start_date,
+          "end_date" => valid_date(raw["end_date"]),
+          "start_time" => valid_time(raw["start_time"]),
+          "end_time" => valid_time(raw["end_time"]),
+          "all_day" => raw["all_day"] == true,
+          "year_groups" => sanitize_year_groups(raw["year_groups"]),
+          "location" => optional_text(raw["location"], max_len: MAX_LOCATION_LENGTH),
+          "action_required" => optional_text(raw["action_required"], max_len: MAX_ACTION_LENGTH),
+          "deadline" => valid_date(raw["deadline"]),
+          "confidence" => confidence,
+          "needs_review" => confidence < REVIEW_THRESHOLD,
+          "source_quote" => sanitize_text(raw["source_quote"], max_len: MAX_QUOTE_LENGTH),
+          "page_number" => valid_page_number(raw["page_number"])
+        }
+      end
+
+      def sanitize_year_groups(raw_groups)
+        Array(raw_groups)
+          .first(MAX_YEAR_GROUPS)
+          .map { |yg| sanitize_text(yg, max_len: MAX_YEAR_GROUP_LENGTH) }
+          .reject(&:empty?)
+      end
+
+      def optional_text(value, max_len:)
+        cleaned = sanitize_text(value, max_len: max_len)
+        cleaned.empty? ? nil : cleaned
+      end
+
+      def sanitize_text(value, max_len:)
+        text = value.to_s.gsub(HTML_TAG_REGEX, "")
+        text = strip_unallowlisted_urls(text)
+        text.gsub(/\s+/, " ").strip.slice(0, max_len)
+      end
+
+      def strip_unallowlisted_urls(text)
+        text.gsub(URL_REGEX) do |match|
+          allowlisted_url?(match) ? match : ""
+        end
+      end
+
+      def allowlisted_url?(url_str)
+        return false if @allowed_url_hosts.empty?
+
+        uri = URI.parse(url_str)
+        uri.is_a?(URI::HTTPS) && @allowed_url_hosts.include?(uri.host&.downcase)
+      rescue URI::InvalidURIError
+        false
+      end
+
+      def valid_date(value)
+        str = value.to_s.strip
+        return nil unless DATE_REGEX.match?(str)
+
+        Date.iso8601(str).iso8601
+      rescue Date::Error
+        nil
+      end
+
+      def valid_time(value)
+        str = value.to_s.strip
+        TIME_REGEX.match?(str) ? str : nil
+      end
+
+      def clamp_confidence(value)
+        num = Float(value)
+        return 0.0 unless num.finite?
+
+        num.clamp(0.0, 1.0)
+      rescue ArgumentError, TypeError
+        0.0
+      end
+
+      def valid_page_number(value)
+        num = Integer(value.to_s, 10)
+        num >= 1 ? num : nil
+      rescue ArgumentError
+        nil
+      end
+    end
+  end
+end

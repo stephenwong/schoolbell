@@ -1,0 +1,31 @@
+services:
+  firestore:
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
+    command: >
+      gcloud beta emulators firestore start
+      --host-port=0.0.0.0:8085
+    ports:
+      - "8085:8085"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8085/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env.example
+    environment:
+      RACK_ENV: development
+      PORT: "8080"
+      FIRESTORE_EMULATOR_HOST: firestore:8085
+      FIRESTORE_PROJECT_ID: schoolbell-local
+      FIRESTORE_PREFIX: local_
+    depends_on:
+      firestore:
+        condition: service_healthy

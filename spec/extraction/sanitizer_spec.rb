@@ -1,0 +1,163 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require_relative "../../lib/extraction/sanitizer"
+
+RSpec.describe SchoolBell::Extraction::Sanitizer do
+  let(:sanitizer) { described_class.new }
+
+  let(:valid_event) do
+    {
+      "title" => "Book Week Parade",
+      "start_date" => "2026-08-20",
+      "end_date" => "2026-08-20",
+      "start_time" => "09:15",
+      "end_time" => "10:30",
+      "all_day" => false,
+      "year_groups" => ["Kindergarten", "Year 1"],
+      "location" => "School Hall",
+      "action_required" => "Bring costume",
+      "deadline" => "2026-08-18",
+      "confidence" => 0.85,
+      "source_quote" => "Book Week Parade starts 9:15am in the Hall.",
+      "page_number" => 2
+    }
+  end
+
+  describe "#sanitize" do
+    it "sanitizes a valid extraction payload" do
+      result = sanitizer.sanitize("newsletter_title" => "Term 3 Week 5", "events" => [valid_event])
+
+      expect(result["newsletter_title"]).to eq("Term 3 Week 5")
+      expect(result["events"].size).to eq(1)
+      event = result["events"].first
+      expect(event["title"]).to eq("Book Week Parade")
+      expect(event["needs_review"]).to be(false)
+      expect(event["page_number"]).to eq(2)
+    end
+
+    it "strips HTML tags and unallowlisted URLs from text fields" do
+      dirty = valid_event.merge(
+        "title" => "<script>alert(1)</script><b>Sports</b> Day https://evil.test/phish",
+        "location" => "Oval <img src=x onerror=alert(1)> http://bad.example/a",
+        "source_quote" => "Click javascript:alert(1) or https://tracker.test/x for info"
+      )
+      result = sanitizer.sanitize("newsletter_title" => "<h1>News</h1>", "events" => [dirty])
+
+      expect(result["newsletter_title"]).to eq("News")
+      event = result["events"].first
+      expect(event["title"]).to eq("alert(1)Sports Day")
+      expect(event["location"]).to eq("Oval")
+      expect(event["source_quote"]).not_to include("javascript:")
+      expect(event["source_quote"]).not_to include("https://tracker.test")
+    end
+
+    it "preserves allowlisted URLs when configured" do
+      custom_sanitizer = described_class.new(allowed_url_hosts: ["school.edu.au"])
+      ev = valid_event.merge("action_required" => "Pay at https://school.edu.au/pay not https://evil.test/pay")
+
+      result = custom_sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+      action = result["events"].first["action_required"]
+      expect(action).to include("https://school.edu.au/pay")
+      expect(action).not_to include("https://evil.test")
+    end
+
+    it "enforces YYYY-MM-DD and HH:MM regexes and drops invalid dates/times" do
+      ev = valid_event.merge(
+        "end_date" => "2026-13-45",
+        "start_time" => "25:99",
+        "end_time" => "9:00",
+        "deadline" => "next friday"
+      )
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+      event = result["events"].first
+
+      expect(event["end_date"]).to be_nil
+      expect(event["start_time"]).to be_nil
+      expect(event["end_time"]).to be_nil
+      expect(event["deadline"]).to be_nil
+    end
+
+    it "drops events with invalid or missing start_date or blank title" do
+      bad_date = valid_event.merge("start_date" => "20/08/2026")
+      blank_title = valid_event.merge("title" => "   ")
+      non_hash = "not-a-hash"
+
+      result = sanitizer.sanitize("newsletter_title" => "", "events" => [bad_date, blank_title, non_hash])
+      expect(result["newsletter_title"]).to eq("Untitled Newsletter")
+      expect(result["events"]).to be_empty
+    end
+
+    it "bounds string lengths" do
+      ev = valid_event.merge(
+        "title" => "A" * 500,
+        "source_quote" => "Q" * 1000
+      )
+      result = sanitizer.sanitize("newsletter_title" => "T" * 500, "events" => [ev])
+
+      expect(result["newsletter_title"].length).to eq(200)
+      expect(result["events"].first["title"].length).to eq(200)
+      expect(result["events"].first["source_quote"].length).to eq(500)
+    end
+
+    it "clamps confidence to 0.0..1.0 and sets needs_review when < 0.7" do
+      low = valid_event.merge("confidence" => 0.69)
+      negative = valid_event.merge("confidence" => -0.5)
+      above_one = valid_event.merge("confidence" => 1.8)
+      invalid = valid_event.merge("confidence" => "high")
+
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [low, negative, above_one, invalid])
+      events = result["events"]
+
+      expect(events[0]["confidence"]).to eq(0.69)
+      expect(events[0]["needs_review"]).to be(true)
+
+      expect(events[1]["confidence"]).to eq(0.0)
+      expect(events[1]["needs_review"]).to be(true)
+
+      expect(events[2]["confidence"]).to eq(1.0)
+      expect(events[2]["needs_review"]).to be(false)
+
+      expect(events[3]["confidence"]).to eq(0.0)
+      expect(events[3]["needs_review"]).to be(true)
+    end
+
+    it "validates page_number as a positive integer" do
+      valid_str = valid_event.merge("page_number" => "3")
+      zero_page = valid_event.merge("page_number" => 0)
+      bad_page = valid_event.merge("page_number" => "two")
+
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [valid_str, zero_page, bad_page])
+      expect(result["events"][0]["page_number"]).to eq(3)
+      expect(result["events"][1]["page_number"]).to be_nil
+      expect(result["events"][2]["page_number"]).to be_nil
+    end
+
+    it "strips malformed or hostless URLs even when allowlist is configured" do
+      custom_sanitizer = described_class.new(allowed_url_hosts: ["school.edu.au"])
+      ev = valid_event.merge(
+        "action_required" => "See https://[bad-url and https:///nohost",
+        "location" => "   "
+      )
+
+      result = custom_sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+      event = result["events"].first
+      expect(event["action_required"]).to eq("See and")
+      expect(event["location"]).to be_nil
+    end
+
+    it "handles non-finite confidence values safely" do
+      nan_ev = valid_event.merge("confidence" => Float::NAN)
+      inf_ev = valid_event.merge("confidence" => Float::INFINITY)
+
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [nan_ev, inf_ev])
+      expect(result["events"][0]["confidence"]).to eq(0.0)
+      expect(result["events"][1]["confidence"]).to eq(0.0)
+    end
+
+    it "raises SanitizationError when top-level payload is not a Hash" do
+      expect { sanitizer.sanitize(["invalid"]) }
+        .to raise_error(SchoolBell::Extraction::SanitizationError)
+    end
+  end
+end
