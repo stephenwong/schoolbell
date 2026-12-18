@@ -22,12 +22,12 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
   before do
     allow(firestore).to receive(:doc).with("test_usage_counters/2026-12-18").and_return(doc_ref)
     allow(firestore).to receive(:transaction).and_yield(tx)
+    allow(tx).to receive(:get).with(doc_ref).and_return(snapshot)
   end
 
   describe "#consume!" do
     it "initializes counter at 1 when document does not exist and sets 90-day expires_at TTL" do
       allow(snapshot).to receive(:exists?).and_return(false)
-      allow(tx).to receive(:get).with(doc_ref).and_return(snapshot)
 
       expected_ttl = fixed_now + (90 * 86_400)
       expect(tx).to receive(:set).with(
@@ -46,7 +46,6 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
     it "increments counter when below max_daily_calls" do
       allow(snapshot).to receive(:exists?).and_return(true)
       allow(snapshot).to receive(:[]).with(:gemini_calls).and_return(19)
-      allow(tx).to receive(:get).with(doc_ref).and_return(snapshot)
 
       expect(tx).to receive(:set).with(
         doc_ref,
@@ -60,7 +59,6 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
     it "handles existing document with nil gemini_calls" do
       allow(snapshot).to receive(:exists?).and_return(true)
       allow(snapshot).to receive(:[]).with(:gemini_calls).and_return(nil)
-      allow(tx).to receive(:get).with(doc_ref).and_return(snapshot)
 
       expect(tx).to receive(:set).with(
         doc_ref,
@@ -74,7 +72,6 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
     it "raises QuotaExceededError when gemini_calls >= max_daily_calls" do
       allow(snapshot).to receive(:exists?).and_return(true)
       allow(snapshot).to receive(:[]).with(:gemini_calls).and_return(20)
-      allow(tx).to receive(:get).with(doc_ref).and_return(snapshot)
       expect(tx).not_to receive(:set)
 
       expect { breaker.consume! }

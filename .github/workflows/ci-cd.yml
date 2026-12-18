@@ -70,13 +70,31 @@ jobs:
       - name: Build and push container image
         run: |
           IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/app:${IMAGE_TAG}"
+          echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
           docker build -t "${IMAGE}" .
           docker push "${IMAGE}"
 
       - name: Deploy Cloud Run (production)
         run: |
-          IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/app:${IMAGE_TAG}"
+          ENV_VARS=(
+            "RACK_ENV=production"
+            "FIRESTORE_PROJECT_ID=${PROJECT_ID}"
+            "FIRESTORE_PREFIX=prod_"
+            "GEMINI_MODEL=gemini-3.5-flash-lite"
+            "CALENDAR_TIMEZONE=Australia/Sydney"
+            "MAX_DAILY_GEMINI_CALLS=50"
+            "OAUTH_REDIRECT_URI=${{ vars.PROD_OAUTH_REDIRECT_URI }}"
+          )
+          SECRETS=(
+            "GEMINI_API_KEY=GEMINI_API_KEY:latest"
+            "ALLOWED_EMAILS=ALLOWED_EMAILS:latest"
+            "TOKEN_ENCRYPTION_KEY=TOKEN_ENCRYPTION_KEY:latest"
+            "SESSION_SECRET=SESSION_SECRET:latest"
+            "GOOGLE_CLIENT_ID=GOOGLE_CLIENT_ID:latest"
+            "GOOGLE_CLIENT_SECRET=GOOGLE_CLIENT_SECRET:latest"
+            "DEFAULT_CALENDAR_ID=DEFAULT_CALENDAR_ID:latest"
+          )
           gcloud run deploy schoolbell-prod \
             --image="${IMAGE}" \
             --region="${REGION}" \
@@ -87,5 +105,5 @@ jobs:
             --max-instances=2 \
             --cpu-throttling \
             --memory=512Mi \
-            --set-env-vars="RACK_ENV=production,FIRESTORE_PROJECT_ID=${PROJECT_ID},FIRESTORE_PREFIX=prod_,GEMINI_MODEL=gemini-3.5-flash-lite,CALENDAR_TIMEZONE=Australia/Sydney,MAX_DAILY_GEMINI_CALLS=50,OAUTH_REDIRECT_URI=${{ vars.PROD_OAUTH_REDIRECT_URI }}" \
-            --set-secrets="GEMINI_API_KEY=GEMINI_API_KEY:latest,ALLOWED_EMAILS=ALLOWED_EMAILS:latest,TOKEN_ENCRYPTION_KEY=TOKEN_ENCRYPTION_KEY:latest,SESSION_SECRET=SESSION_SECRET:latest,GOOGLE_CLIENT_ID=GOOGLE_CLIENT_ID:latest,GOOGLE_CLIENT_SECRET=GOOGLE_CLIENT_SECRET:latest,DEFAULT_CALENDAR_ID=DEFAULT_CALENDAR_ID:latest"
+            --set-env-vars="$(IFS=,; printf '%s' "${ENV_VARS[*]}")" \
+            --set-secrets="$(IFS=,; printf '%s' "${SECRETS[*]}")"

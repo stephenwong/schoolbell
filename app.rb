@@ -56,30 +56,27 @@ module SchoolBell
       end
     end
 
+    class DepsInjector
+      def initialize(app, deps)
+        @app = app
+        @deps = deps
+      end
+
+      def call(env)
+        env["schoolbell.deps"] = @deps
+        @app.call(env)
+      end
+    end
+
     def self.rack_app(deps_override = nil)
       Security::RateLimiter.configure!
       default_deps unless deps_override
       app_instance = self
-      injector = deps_injector
       Rack::Builder.new do
         use Security::Headers
         use Rack::Attack
-        use(injector, deps_override) if deps_override
+        use(DepsInjector, deps_override) if deps_override
         run app_instance.freeze.app
-      end
-    end
-
-    def self.deps_injector
-      Class.new do
-        def initialize(app, deps)
-          @app = app
-          @deps = deps
-        end
-
-        def call(env)
-          env["schoolbell.deps"] = @deps
-          @app.call(env)
-        end
       end
     end
 

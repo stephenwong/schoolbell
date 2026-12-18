@@ -15,7 +15,7 @@ module SchoolBell
           entry = @data[key]
           return nil unless entry
 
-          if entry[:expires_at] && Time.now.to_f > entry[:expires_at]
+          if expired?(entry, Time.now.to_f)
             @data.delete(key)
             return nil
           end
@@ -27,8 +27,7 @@ module SchoolBell
         @mutex.synchronize do
           now = Time.now.to_f
           prune_expired(now)
-          expires_at = expires_in ? now + expires_in : nil
-          @data[key] = { value: value, expires_at: expires_at }
+          @data[key] = build_entry(value, now, expires_in)
           true
         end
       end
@@ -39,8 +38,7 @@ module SchoolBell
           prune_expired(now)
           entry = @data[key]
           if entry.nil?
-            expires_at = expires_in ? now + expires_in : nil
-            @data[key] = { value: amount, expires_at: expires_at }
+            @data[key] = build_entry(amount, now, expires_in)
             return amount
           end
           entry[:value] += amount
@@ -58,19 +56,22 @@ module SchoolBell
       private
 
       def prune_expired(now)
-        @data.delete_if { |_, entry| entry[:expires_at] && now > entry[:expires_at] }
+        @data.delete_if { |_, entry| expired?(entry, now) }
+      end
+
+      def expired?(entry, now)
+        entry[:expires_at] && now > entry[:expires_at]
+      end
+
+      def build_entry(value, now, expires_in)
+        { value: value, expires_at: expires_in ? now + expires_in : nil }
       end
     end
 
     module RateLimiter
       def self.client_ip(req)
-        forwarded = req.env["HTTP_X_FORWARDED_FOR"]
-        if forwarded && !forwarded.strip.empty?
-          last_ip = forwarded.split(",").map(&:strip).reject(&:empty?).last
-          return last_ip if last_ip
-        end
-
-        req.ip
+        last_ip = req.env["HTTP_X_FORWARDED_FOR"].to_s.split(",").map(&:strip).reject(&:empty?).last
+        last_ip || req.ip
       end
 
       def self.configure!(store: MemoryStore.new)

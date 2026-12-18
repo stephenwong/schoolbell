@@ -7,28 +7,42 @@ RSpec.describe SchoolBell::Security::RateLimiter do
   describe SchoolBell::Security::MemoryStore do
     let(:store) { described_class.new }
 
-    it "reads, writes, increments, expires, and deletes keys" do
+    it "returns nil for missing keys" do
       expect(store.read("missing")).to be_nil
+    end
 
+    it "writes and reads keys with and without expiration" do
       store.write("k", "v", expires_in: 60)
-      expect(store.read("k")).to eq("v")
-
       store.write("perm", "forever")
-      expect(store.read("perm")).to eq("forever")
 
+      expect(store.read("k")).to eq("v")
+      expect(store.read("perm")).to eq("forever")
+    end
+
+    it "increments counters with and without expiration" do
       expect(store.increment("cnt", 1, expires_in: 60)).to eq(1)
       expect(store.increment("cnt", 2, expires_in: 60)).to eq(3)
       expect(store.increment("no_ttl", 1)).to eq(1)
       expect(store.increment("no_ttl", 1)).to eq(2)
+    end
 
+    it "expires stale entries on read and resets them on subsequent increment" do
       store.write("exp", "old", expires_in: -1)
+
       expect(store.read("exp")).to be_nil
       expect(store.increment("exp", 1, expires_in: 60)).to eq(1)
+    end
+
+    it "deletes individual keys and clears all keys" do
+      store.write("k", "v", expires_in: 60)
+      store.write("other", "v2", expires_in: 60)
 
       store.delete("k")
       expect(store.read("k")).to be_nil
+      expect(store.read("other")).to eq("v2")
+
       store.clear
-      expect(store.read("cnt")).to be_nil
+      expect(store.read("other")).to be_nil
     end
 
     it "prunes expired keys on subsequent writes and increments so memory does not leak" do
@@ -63,25 +77,40 @@ RSpec.describe SchoolBell::Security::RateLimiter do
     let(:inner_app) { ->(_env) { [200, { "content-type" => "text/plain" }, ["ok"]] } }
     let(:app) { Rack::Attack.new(inner_app) }
 
+    around do |example|
+      previous_store = Rack::Attack.cache.store
+      example.run
+    ensure
+      Rack::Attack.cache.store.clear if Rack::Attack.cache.store.respond_to?(:clear)
+      Rack::Attack.throttles.clear
+      Rack::Attack.cache.store = previous_store
+    end
+
     before do
       described_class.configure!
     end
 
-    it "throttles /auth requests after 20 hits and /admin/sources POSTs after 30 hits" do
+    it "throttles /auth requests after 20 hits" do
       20.times do
         get "/auth/login", {}, { "REMOTE_ADDR" => "203.0.113.5" }
         expect(last_response.status).to eq(200)
       end
+
       get "/auth/login", {}, { "REMOTE_ADDR" => "203.0.113.5" }
       expect(last_response.status).to eq(429)
+    end
 
+    it "throttles /admin/sources POST requests after 30 hits" do
       30.times do
         post "/admin/sources/fetch", {}, { "REMOTE_ADDR" => "203.0.113.6" }
         expect(last_response.status).to eq(200)
       end
+
       post "/admin/sources/fetch", {}, { "REMOTE_ADDR" => "203.0.113.6" }
       expect(last_response.status).to eq(429)
+    end
 
+    it "does not throttle /admin/sources GET requests" do
       get "/admin/sources", {}, { "REMOTE_ADDR" => "203.0.113.6" }
       expect(last_response.status).to eq(200)
     end

@@ -31,7 +31,8 @@ module SchoolBell
       def extract!(raw_html, source_url: nil)
         data = normalize_and_check_bounds(raw_html)
         validate_html!(data)
-        text = extract_clean_text(data)
+        stripped = strip_comments_and_noise(data)
+        text = extract_clean_text(stripped)
         raise HtmlExtractionError, "HTML newsletter contains no readable text" if text.empty?
 
         {
@@ -39,7 +40,7 @@ module SchoolBell
           byte_size: data.bytesize,
           char_count: text.length,
           text: text,
-          image_urls: extract_candidate_images(data, source_url)
+          image_urls: extract_candidate_images(stripped, source_url)
         }
       end
 
@@ -58,12 +59,14 @@ module SchoolBell
         raise HtmlExtractionError, "Content does not appear to be valid HTML" unless HTML_MARKER_REGEX.match?(html)
       end
 
-      def extract_clean_text(html)
-        cleaned = html.gsub(COMMENT_REGEX, " ")
-                      .gsub(NOISE_BLOCK_REGEX, "\n")
-                      .gsub(CELL_SEPARATOR_REGEX, " | ")
-                      .gsub(BLOCK_BOUNDARY_REGEX, "\n")
-                      .gsub(TAG_REGEX, " ")
+      def strip_comments_and_noise(html)
+        html.gsub(COMMENT_REGEX, " ").gsub(NOISE_BLOCK_REGEX, "\n")
+      end
+
+      def extract_clean_text(stripped_html)
+        cleaned = stripped_html.gsub(CELL_SEPARATOR_REGEX, " | ")
+                               .gsub(BLOCK_BOUNDARY_REGEX, "\n")
+                               .gsub(TAG_REGEX, " ")
         decoded = CGI.unescapeHTML(cleaned)
         normalize_whitespace(decoded).slice(0, MAX_TEXT_CHARS)
       end
@@ -76,13 +79,11 @@ module SchoolBell
             .join("\n")
       end
 
-      def extract_candidate_images(html, source_url)
+      def extract_candidate_images(stripped_html, source_url)
         base_uri = parse_base_uri(source_url)
         return [] unless base_uri
 
-        scrubbed = html.gsub(COMMENT_REGEX, "")
-                       .gsub(NOISE_BLOCK_REGEX, "")
-                       .gsub(EXCLUDED_IMAGE_CONTAINER_REGEX, "")
+        scrubbed = stripped_html.gsub(EXCLUDED_IMAGE_CONTAINER_REGEX, "")
         urls = scrubbed.scan(IMG_TAG_REGEX).filter_map { |tag| candidate_image_url(tag, base_uri) }
         urls.uniq.first(MAX_IMAGES)
       end

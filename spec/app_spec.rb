@@ -4,13 +4,7 @@ require "spec_helper"
 require_relative "support/fake_deps"
 
 RSpec.describe SchoolBell::App do
-  include Rack::Test::Methods
-  include FakeDepsHelper
-
-  let(:built) { build_test_deps }
-  let(:deps) { built[0] }
-  let(:mocks) { built[1] }
-  let(:app) { described_class.rack_app(deps) }
+  include_context "rack app with fake deps"
 
   describe "GET /healthz" do
     it "returns 200 JSON without touching Firestore or Gemini" do
@@ -36,6 +30,16 @@ RSpec.describe SchoolBell::App do
   end
 
   describe "Auth flow (/auth/login, /auth/callback, /auth/logout, /auth/disconnect)" do
+    def attempt_oauth_callback_raising(error_class, message, state: "s1")
+      allow(mocks[:oauth]).to receive(:authorization_url).and_return(
+        url: "https://accounts.google.com/o/oauth2/v2/auth", state: "s1", nonce: "n1", code_verifier: "cv1"
+      )
+      allow(mocks[:oauth]).to receive(:exchange_code).and_raise(error_class, message)
+
+      get "/auth/login"
+      get "/auth/callback", code: "c1", state: state
+    end
+
     it "redirects to Google OAuth and exchanges code on callback" do
       sign_in_via_callback(mocks[:oauth], sub: "sub-123", refresh_token_present: true)
 
@@ -63,34 +67,18 @@ RSpec.describe SchoolBell::App do
     end
 
     it "returns 403 and clears session when allowlist rejects login" do
-      allow(mocks[:oauth]).to receive(:authorization_url).and_return(
-        url: "https://accounts.google.com/o/oauth2/v2/auth", state: "s1", nonce: "n1", code_verifier: "cv1"
-      )
-      allow(mocks[:oauth]).to receive(:exchange_code)
-        .and_raise(SchoolBell::Auth::UnauthorizedEmailError, "not allowed")
+      attempt_oauth_callback_raising(SchoolBell::Auth::UnauthorizedEmailError, "not allowed")
 
-      get "/auth/login"
-      get "/auth/callback", code: "c1", state: "s1"
       expect(last_response.status).to eq(403)
       expect(last_response.body).to include("Forbidden")
     end
 
     it "redirects to reconsent on InsufficientScopeError and returns 403 on generic OAuthError" do
-      allow(mocks[:oauth]).to receive(:authorization_url).and_return(
-        url: "https://accounts.google.com/o/oauth2/v2/auth", state: "s1", nonce: "n1", code_verifier: "cv1"
-      )
-      allow(mocks[:oauth]).to receive(:exchange_code)
-        .and_raise(SchoolBell::Auth::InsufficientScopeError, "missing calendar")
-
-      get "/auth/login"
-      get "/auth/callback", code: "c1", state: "s1"
+      attempt_oauth_callback_raising(SchoolBell::Auth::InsufficientScopeError, "missing calendar")
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/auth/login?reconsent=1")
 
-      allow(mocks[:oauth]).to receive(:exchange_code)
-        .and_raise(SchoolBell::Auth::StateMismatchError, "bad state")
-      get "/auth/login"
-      get "/auth/callback", code: "c1", state: "bad"
+      attempt_oauth_callback_raising(SchoolBell::Auth::StateMismatchError, "bad state", state: "bad")
       expect(last_response.status).to eq(403)
     end
 
@@ -101,39 +89,41 @@ RSpec.describe SchoolBell::App do
       )
 
       sign_in_via_callback(mocks[:oauth])
-      get "/settings"
-      csrf = extract_csrf_token(last_response.body)
+      csrf = csrf_token_for("/settings")
 
-      post "/auth/logout", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
+      post_with_csrf("/auth/logout", csrf: csrf)
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/demo")
       expect(deps[:repo].get_oauth_token("sub-parent-1")).not_to be_nil
 
       sign_in_via_callback(mocks[:oauth])
-      get "/settings"
-      csrf = extract_csrf_token(last_response.body)
+      csrf = csrf_token_for("/settings")
       expect(mocks[:oauth]).to receive(:revoke).with("rt-secret").and_return(true)
 
-      post "/auth/disconnect", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
+      post_with_csrf("/auth/disconnect", csrf: csrf)
       expect(last_response.status).to eq(302)
       expect(deps[:repo].get_oauth_token("sub-parent-1")).to be_nil
     end
 
-    it "handles DecryptionError cleanly during disconnect and builds default deps" do
+    it "handles DecryptionError cleanly during disconnect" do
       deps[:repo].upsert_oauth_token(
         sub: "sub-parent-1", email: "parent1@household.test",
         encrypted_refresh_token: { ciphertext: "bad", iv: "bad", auth_tag: "bad", key_version: 1 }
       )
       sign_in_via_callback(mocks[:oauth])
-      get "/settings"
-      csrf = extract_csrf_token(last_response.body)
+      csrf = csrf_token_for("/settings")
 
-      post "/auth/disconnect", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
+      post_with_csrf("/auth/disconnect", csrf: csrf)
       expect(last_response.status).to eq(302)
       expect(deps[:repo].get_oauth_token("sub-parent-1")).to be_nil
+    end
+  end
 
+  describe ".build_default_deps" do
+    it "wires default production dependencies including GeminiClient and SyncService factory" do
       allow(Google::Cloud::Firestore).to receive(:new).and_return(double("firestore"))
       built_deps = described_class.build_default_deps(deps[:config])
+
       expect(built_deps[:gemini_client]).to be_a(SchoolBell::Extraction::GeminiClient)
       cal_sync = built_deps[:sync_service_factory].call("ya29.tok")
       expect(cal_sync).to be_a(SchoolBell::Calendar::SyncService)

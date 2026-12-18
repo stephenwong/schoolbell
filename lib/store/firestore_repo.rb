@@ -9,10 +9,13 @@ module SchoolBell
     class FirestoreRepo
       TTL_DAYS = 90
       SECONDS_PER_DAY = 86_400
-      MUTABLE_NOTICE_FIELDS = %w[
+      MUTABLE_NOTICE_FIELDS = %i[
         title start_date end_date start_time end_time all_day
         year_groups location action_required deadline
       ].freeze
+      UPSERTABLE_NOTICE_FIELDS = (MUTABLE_NOTICE_FIELDS + %i[
+        status cal_event_id newsletter_sha256 sync_status confidence source_quote section_name needs_review
+      ]).freeze
 
       attr_reader :prefix
 
@@ -28,10 +31,7 @@ module SchoolBell
 
       # Newsletters: {prefix}newsletters/{sha256}
       def get_newsletter(sha256)
-        snap = col("newsletters").doc(sha256.to_s).get
-        return nil unless snap.exists?
-
-        normalize_newsletter(snap.document_id, snap.data)
+        fetch_record("newsletters", sha256) { |id, data| normalize_newsletter(id, data) }
       end
 
       def list_newsletters
@@ -53,10 +53,7 @@ module SchoolBell
 
       # Notices: {prefix}notices/{fingerprint}
       def get_notice(fingerprint)
-        snap = col("notices").doc(fingerprint.to_s).get
-        return nil unless snap.exists?
-
-        normalize_notice(snap.document_id, snap.data)
+        fetch_record("notices", fingerprint) { |id, data| normalize_notice(id, data) }
       end
 
       def list_notices(newsletter_sha256: nil)
@@ -74,37 +71,17 @@ module SchoolBell
       end
 
       def update_notice_fields(fingerprint, params)
-        doc_ref = col("notices").doc(fingerprint.to_s)
-        snap = doc_ref.get
-        raise NotFoundError, "Notice #{fingerprint} not found" unless snap.exists?
-
-        filtered = filter_mutable_notice_fields(params)
-        filtered[:updated_at] = Time.now.utc
-        doc_ref.update(filtered)
-
-        merged = symbolize_keys(snap.data).merge(filtered)
-        normalize_notice(snap.document_id, merged)
+        update_existing_notice(fingerprint, filter_mutable_notice_fields(params))
       end
 
       def update_notice_sync(fingerprint, status: nil, cal_event_id: nil, sync_status: nil)
-        doc_ref = col("notices").doc(fingerprint.to_s)
-        snap = doc_ref.get
-        raise NotFoundError, "Notice #{fingerprint} not found" unless snap.exists?
-
         updates = { status: status, cal_event_id: cal_event_id, sync_status: sync_status }.compact
-        updates[:updated_at] = Time.now.utc
-
-        doc_ref.update(updates)
-        merged = symbolize_keys(snap.data).merge(updates)
-        normalize_notice(snap.document_id, merged)
+        update_existing_notice(fingerprint, updates)
       end
 
       # OAuth tokens: {prefix}oauth_tokens/{sub} (NO calendar_id field)
       def get_oauth_token(sub)
-        snap = col("oauth_tokens").doc(sub.to_s).get
-        return nil unless snap.exists?
-
-        normalize_oauth_token(snap.document_id, snap.data)
+        fetch_record("oauth_tokens", sub) { |id, data| normalize_oauth_token(id, data) }
       end
 
       def upsert_oauth_token(sub:, email:, encrypted_refresh_token: nil, **attrs)
@@ -133,10 +110,7 @@ module SchoolBell
 
       # Usage counters: {prefix}usage_counters/{YYYY-MM-DD}
       def get_usage_counter(date_key)
-        snap = col("usage_counters").doc(date_key.to_s).get
-        return nil unless snap.exists?
-
-        normalize_usage_counter(snap.document_id, snap.data)
+        fetch_record("usage_counters", date_key) { |id, data| normalize_usage_counter(id, data) }
       end
 
       def touch_usage_counter(date_key, gemini_calls:, now: Time.now.utc)
@@ -157,15 +131,32 @@ module SchoolBell
         @client.col(collection_name(base))
       end
 
+      def fetch_record(collection_base, id)
+        snap = col(collection_base).doc(id.to_s).get
+        return nil unless snap.exists?
+
+        yield(snap.document_id, snap.data)
+      end
+
+      def update_existing_notice(fingerprint, updates)
+        doc_ref = col("notices").doc(fingerprint.to_s)
+        snap = doc_ref.get
+        raise NotFoundError, "Notice #{fingerprint} not found" unless snap.exists?
+
+        payload = updates.merge(updated_at: Time.now.utc)
+        doc_ref.update(payload)
+
+        normalize_notice(snap.document_id, symbolize_keys(snap.data).merge(payload))
+      end
+
       def transactional_upsert(doc_ref, payload, now)
-        merged = nil
         @client.transaction do |tx|
           existing = tx.get(doc_ref)
-          payload[:created_at] = existing.exists? ? existing.data[:created_at] : now
-          tx.set(doc_ref, payload, merge: true)
-          merged = (existing.exists? ? existing.data : {}).merge(payload)
+          existing_data = existing.exists? ? symbolize_keys(existing.data) : {}
+          write_payload = payload.merge(created_at: existing_data.fetch(:created_at, now))
+          tx.set(doc_ref, write_payload, merge: true)
+          existing_data.merge(write_payload)
         end
-        merged
       end
 
       def symbolize_keys(hash)
@@ -173,21 +164,11 @@ module SchoolBell
       end
 
       def filter_mutable_notice_fields(params)
-        stringified = params.transform_keys(&:to_s)
-        MUTABLE_NOTICE_FIELDS.each_with_object({}) do |field, acc|
-          acc[field.to_sym] = stringified[field] if stringified.key?(field)
-        end
+        symbolize_keys(params).slice(*MUTABLE_NOTICE_FIELDS)
       end
 
       def extract_notice_payload(fingerprint, data)
-        allowed_keys = MUTABLE_NOTICE_FIELDS.map(&:to_sym) + %i[
-          status cal_event_id newsletter_sha256 sync_status confidence source_quote section_name needs_review
-        ]
-        payload = { fingerprint: fingerprint }
-        allowed_keys.each do |key|
-          payload[key] = data[key] if data.key?(key)
-        end
-        payload
+        { fingerprint: fingerprint }.merge(data.slice(*UPSERTABLE_NOTICE_FIELDS))
       end
 
       def normalize_newsletter(id, raw)

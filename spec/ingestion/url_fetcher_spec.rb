@@ -13,6 +13,29 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     allow(resolver).to receive(:getaddresses).and_return([Resolv::IPv4.create(public_ip)])
   end
 
+  def stub_streaming_http(content_type:, chunks:, headers: {}, host: nil)
+    http_double = instance_double(Net::HTTP)
+    new_stub = allow(Net::HTTP).to receive(:new)
+    new_stub = new_stub.with(host, 443) if host
+    new_stub.and_return(http_double)
+
+    %i[use_ssl= open_timeout= read_timeout= ipaddr=].each { |m| allow(http_double).to receive(m) }
+    allow(http_double).to receive(:use_ssl=).with(true) if host
+
+    response = build_streaming_response(content_type: content_type, chunks: chunks, headers: headers)
+    allow(http_double).to receive(:start).and_yield(http_double)
+    allow(http_double).to receive(:request).and_yield(response)
+    http_double
+  end
+
+  def build_streaming_response(content_type:, chunks:, headers:)
+    response = Net::HTTPOK.new("1.1", "200", "OK")
+    response["Content-Type"] = content_type
+    headers.each { |k, v| response[k] = v }
+    allow(response).to receive(:read_body) { |&blk| chunks.each(&blk) }
+    response
+  end
+
   describe "URL scheme and port validation" do
     it "rejects non-HTTPS schemes" do
       expect { fetcher.fetch("http://example.com/newsletter.pdf") }
@@ -114,18 +137,12 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
     it "pins ipaddr= on Net::HTTP" do
       html_body = "<html><body>Newsletter</body></html>"
-      http_double = instance_double(Net::HTTP)
-      allow(Net::HTTP).to receive(:new).with("school.example.edu.au", 443).and_return(http_double)
-      allow(http_double).to receive(:use_ssl=).with(true)
-      allow(http_double).to receive(:open_timeout=)
-      allow(http_double).to receive(:read_timeout=)
+      http_double = stub_streaming_http(
+        content_type: "text/html; charset=UTF-8",
+        chunks: [html_body],
+        host: "school.example.edu.au"
+      )
       expect(http_double).to receive(:ipaddr=).with(public_ip)
-
-      response = Net::HTTPOK.new("1.1", "200", "OK")
-      response["Content-Type"] = "text/html; charset=UTF-8"
-      allow(response).to receive(:read_body).and_yield(html_body)
-      allow(http_double).to receive(:start).and_yield(http_double)
-      allow(http_double).to receive(:request).and_yield(response)
 
       expect(fetcher.fetch("https://school.example.edu.au/enews?nid=1")).to eq(html_body)
     end
@@ -187,21 +204,11 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   describe "streaming size limit and HTTP errors" do
     it "aborts streaming when body exceeds 5 MiB even if Content-Length lies" do
       chunk = "A" * (1024 * 1024)
-      http_double = instance_double(Net::HTTP)
-      allow(Net::HTTP).to receive(:new).and_return(http_double)
-      allow(http_double).to receive(:use_ssl=)
-      allow(http_double).to receive(:open_timeout=)
-      allow(http_double).to receive(:read_timeout=)
-      allow(http_double).to receive(:ipaddr=)
-
-      response = Net::HTTPOK.new("1.1", "200", "OK")
-      response["Content-Type"] = "text/html"
-      response["Content-Length"] = "100"
-      allow(response).to receive(:read_body) do |&blk|
-        6.times { blk.call(chunk) }
-      end
-      allow(http_double).to receive(:start).and_yield(http_double)
-      allow(http_double).to receive(:request).and_yield(response)
+      stub_streaming_http(
+        content_type: "text/html",
+        chunks: Array.new(6, chunk),
+        headers: { "Content-Length" => "100" }
+      )
 
       expect { fetcher.fetch("https://school.example.edu.au/huge") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /size|limit|5/i)
@@ -241,22 +248,21 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /image/i)
     end
 
+    it "normalizes uppercase image Content-Type to lowercase" do
+      img_bytes = "\x89PNG\r\n\x1a\nfake-png".b
+      stub_request(:get, "https://school.example.edu.au/_rimage/media/2/flyer.png")
+        .to_return(status: 200, body: img_bytes, headers: { "Content-Type" => "IMAGE/PNG" })
+
+      result = fetcher.fetch_image("https://school.example.edu.au/_rimage/media/2/flyer.png")
+      expect(result).to eq(mime_type: "image/png", data: img_bytes)
+    end
+
     it "aborts streaming when image exceeds 2 MiB" do
       chunk = "A" * (1024 * 1024)
-      http_double = instance_double(Net::HTTP)
-      allow(Net::HTTP).to receive(:new).and_return(http_double)
-      allow(http_double).to receive(:use_ssl=)
-      allow(http_double).to receive(:open_timeout=)
-      allow(http_double).to receive(:read_timeout=)
-      allow(http_double).to receive(:ipaddr=)
-
-      response = Net::HTTPOK.new("1.1", "200", "OK")
-      response["Content-Type"] = "image/jpeg"
-      allow(response).to receive(:read_body) do |&blk|
-        3.times { blk.call(chunk) }
-      end
-      allow(http_double).to receive(:start).and_yield(http_double)
-      allow(http_double).to receive(:request).and_yield(response)
+      stub_streaming_http(
+        content_type: "image/jpeg",
+        chunks: Array.new(3, chunk)
+      )
 
       expect { fetcher.fetch_image("https://school.example.edu.au/huge.jpg") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /limit/i)

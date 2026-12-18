@@ -1,118 +1,12 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require_relative "../support/fake_firestore"
 require_relative "../../lib/store/firestore_repo"
 
 RSpec.describe SchoolBell::Store::FirestoreRepo do
   let(:store) { {} }
-
-  let(:fake_doc_class) do
-    Class.new do
-      def initialize(store, col_name, doc_id)
-        @store = store
-        @col_name = col_name
-        @doc_id = doc_id
-      end
-
-      def get
-        data = @store.dig(@col_name, @doc_id)
-        Struct.new(:data, :document_id) do
-          def exists?
-            !data.nil?
-          end
-        end.new(data&.dup, @doc_id)
-      end
-
-      def set(attrs, merge: false)
-        @store[@col_name] ||= {}
-        normalized = attrs.transform_keys(&:to_sym)
-        existing = @store[@col_name][@doc_id]
-        @store[@col_name][@doc_id] = merge && existing ? existing.merge(normalized) : normalized
-      end
-
-      def update(attrs)
-        raise "Document not found" unless @store.dig(@col_name, @doc_id)
-
-        @store[@col_name][@doc_id] = @store[@col_name][@doc_id].merge(attrs.transform_keys(&:to_sym))
-      end
-
-      def delete
-        @store[@col_name]&.delete(@doc_id)
-      end
-    end
-  end
-
-  let(:fake_col_class) do
-    Class.new do
-      def initialize(store, col_name, doc_klass, filters = [])
-        @store = store
-        @col_name = col_name
-        @doc_klass = doc_klass
-        @filters = filters
-      end
-
-      def doc(doc_id)
-        @doc_klass.new(@store, @col_name, doc_id)
-      end
-
-      def where(field, _operator, value)
-        self.class.new(@store, @col_name, @doc_klass, @filters + [[field.to_sym, value]])
-      end
-
-      def get
-        docs = (@store[@col_name] || {}).select do |_id, data|
-          @filters.all? { |field, val| data[field] == val }
-        end
-
-        docs.map do |id, data|
-          Struct.new(:data, :document_id) do
-            def exists?
-              true
-            end
-          end.new(data.dup, id)
-        end
-      end
-    end
-  end
-
-  let(:fake_client) do
-    col_klass = fake_col_class
-    doc_klass = fake_doc_class
-    mem = store
-    tx_klass = Class.new do
-      def initialize(mem_store, col_klass_ref, doc_klass_ref)
-        @mem = mem_store
-        @col_klass = col_klass_ref
-        @doc_klass = doc_klass_ref
-      end
-
-      def get(doc_ref)
-        doc_ref.get
-      end
-
-      def set(doc_ref, attrs, merge: false)
-        doc_ref.set(attrs, merge: merge)
-      end
-    end
-
-    Class.new do
-      define_method(:initialize) do
-        @mem = mem
-        @col_klass = col_klass
-        @doc_klass = doc_klass
-        @tx_klass = tx_klass
-      end
-
-      def col(name)
-        @col_klass.new(@mem, name, @doc_klass)
-      end
-
-      def transaction
-        yield @tx_klass.new(@mem, @col_klass, @doc_klass)
-      end
-    end.new
-  end
-
+  let(:fake_client) { FakeFirestore::Client.new(store) }
   let(:repo) { described_class.new(client: fake_client, prefix: "staging_") }
 
   describe "collection prefixing" do

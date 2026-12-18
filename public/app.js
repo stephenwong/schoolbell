@@ -73,6 +73,61 @@
     return false;
   }
 
+  function setStatusFilter(nextStatus) {
+    statusFilter = nextStatus || "all";
+    var btns = document.querySelectorAll("[data-status-filter]");
+    for (var i = 0; i < btns.length; i += 1) {
+      btns[i].setAttribute(
+        "aria-pressed",
+        btns[i].getAttribute("data-status-filter") === statusFilter ? "true" : "false"
+      );
+    }
+  }
+
+  function clearYearFilters() {
+    var chips = document.querySelectorAll("[data-year-chip]");
+    for (var i = 0; i < chips.length; i += 1) {
+      chips[i].setAttribute("aria-pressed", "false");
+    }
+    saveYears([]);
+  }
+
+  function updateToolbarSummary(summary) {
+    var pendingEl = document.querySelector('[data-count="pending"]');
+    var allEl = document.querySelector('[data-count="all"]');
+    if (pendingEl) pendingEl.textContent = String(summary.pendingCount);
+    if (allEl) allEl.textContent = String(summary.totalCount);
+
+    var actionEl = document.querySelector("[data-meta-action]");
+    if (actionEl) {
+      actionEl.textContent = summary.actionCount + " action needed";
+      actionEl.hidden = summary.actionCount === 0;
+    }
+
+    var reviewEl = document.querySelector("[data-meta-review]");
+    if (reviewEl) {
+      reviewEl.textContent = summary.reviewCount + " to double-check";
+      reviewEl.hidden = summary.reviewCount === 0;
+    }
+
+    var skipRemainingBtn = document.querySelector("[data-skip-remaining]");
+    if (skipRemainingBtn) skipRemainingBtn.hidden = summary.pendingCount === 0;
+
+    var resetBtn = document.querySelector("[data-year-reset]");
+    if (resetBtn) resetBtn.hidden = summary.selectedYearsCount === 0;
+
+    var hintEl = document.querySelector("[data-year-hint]");
+    if (hintEl) {
+      if (summary.selectedYearsCount > 0 && summary.hiddenByYear > 0) {
+        hintEl.textContent =
+          "Hiding " + summary.hiddenByYear + " other-year " + (summary.hiddenByYear === 1 ? "event" : "events");
+        hintEl.hidden = false;
+      } else {
+        hintEl.hidden = true;
+      }
+    }
+  }
+
   function applyFilters() {
     var list = document.getElementById("notice-list");
     if (!list) return;
@@ -104,38 +159,14 @@
       if (visible) visibleCount += 1;
     }
 
-    var pendingEl = document.querySelector('[data-count="pending"]');
-    var allEl = document.querySelector('[data-count="all"]');
-    if (pendingEl) pendingEl.textContent = String(pendingCount);
-    if (allEl) allEl.textContent = String(cards.length);
-
-    var actionEl = document.querySelector("[data-meta-action]");
-    if (actionEl) {
-      actionEl.textContent = actionCount + " action needed";
-      actionEl.hidden = actionCount === 0;
-    }
-
-    var reviewEl = document.querySelector("[data-meta-review]");
-    if (reviewEl) {
-      reviewEl.textContent = reviewCount + " to double-check";
-      reviewEl.hidden = reviewCount === 0;
-    }
-
-    var skipRemainingBtn = document.querySelector("[data-skip-remaining]");
-    if (skipRemainingBtn) skipRemainingBtn.hidden = pendingCount === 0;
-
-    var resetBtn = document.querySelector("[data-year-reset]");
-    if (resetBtn) resetBtn.hidden = selectedYears.length === 0;
-
-    var hintEl = document.querySelector("[data-year-hint]");
-    if (hintEl) {
-      if (selectedYears.length > 0 && hiddenByYear > 0) {
-        hintEl.textContent = "Hiding " + hiddenByYear + " other-year " + (hiddenByYear === 1 ? "event" : "events");
-        hintEl.hidden = false;
-      } else {
-        hintEl.hidden = true;
-      }
-    }
+    updateToolbarSummary({
+      totalCount: cards.length,
+      pendingCount: pendingCount,
+      actionCount: actionCount,
+      reviewCount: reviewCount,
+      selectedYearsCount: selectedYears.length,
+      hiddenByYear: hiddenByYear,
+    });
 
     var emptyState = list.querySelector("[data-empty-filter]");
     if (emptyState) emptyState.hidden = visibleCount > 0 || cards.length === 0;
@@ -177,14 +208,7 @@
 
     var statusBtn = event.target.closest("[data-status-filter]");
     if (statusBtn) {
-      statusFilter = statusBtn.getAttribute("data-status-filter") || "all";
-      var allStatusBtns = document.querySelectorAll("[data-status-filter]");
-      for (var i = 0; i < allStatusBtns.length; i += 1) {
-        allStatusBtns[i].setAttribute(
-          "aria-pressed",
-          allStatusBtns[i] === statusBtn ? "true" : "false"
-        );
-      }
+      setStatusFilter(statusBtn.getAttribute("data-status-filter"));
       applyFilters();
       return;
     }
@@ -199,29 +223,14 @@
     }
 
     if (event.target.closest("[data-year-reset]")) {
-      var chips = document.querySelectorAll("[data-year-chip]");
-      for (var j = 0; j < chips.length; j += 1) {
-        chips[j].setAttribute("aria-pressed", "false");
-      }
-      saveYears([]);
+      clearYearFilters();
       applyFilters();
       return;
     }
 
     if (event.target.closest("[data-clear-all-filters]")) {
-      statusFilter = "all";
-      var btns = document.querySelectorAll("[data-status-filter]");
-      for (var k = 0; k < btns.length; k += 1) {
-        btns[k].setAttribute(
-          "aria-pressed",
-          btns[k].getAttribute("data-status-filter") === "all" ? "true" : "false"
-        );
-      }
-      var allChips = document.querySelectorAll("[data-year-chip]");
-      for (var m = 0; m < allChips.length; m += 1) {
-        allChips[m].setAttribute("aria-pressed", "false");
-      }
-      saveYears([]);
+      setStatusFilter("all");
+      clearYearFilters();
       applyFilters();
     }
   });

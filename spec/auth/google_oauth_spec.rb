@@ -26,7 +26,17 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     )
   end
 
-  let(:rsa_key) { OpenSSL::PKey::RSA.generate(2048) }
+  let(:token_url) { "https://oauth2.googleapis.com/token" }
+  let(:jwks_url) { "https://www.googleapis.com/oauth2/v3/certs" }
+  let(:revoke_url) { "https://oauth2.googleapis.com/revoke" }
+
+  before(:context) do
+    @rsa_key = OpenSSL::PKey::RSA.generate(2048)
+    @other_rsa_key = OpenSSL::PKey::RSA.generate(2048)
+  end
+
+  let(:rsa_key) { @rsa_key }
+  let(:other_rsa_key) { @other_rsa_key }
   let(:jwk) { JWT::JWK.new(rsa_key, { use: "sig", alg: "RS256", kid: "test-key-1" }) }
   let(:jwks_payload) { { keys: [jwk.export] }.to_json }
 
@@ -50,8 +60,19 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     JWT.encode(claims, key, "RS256", { kid: kid })
   end
 
+  def exchange_code_with(client: oauth, **overrides)
+    client.exchange_code(
+      code: "auth-code-1",
+      state: valid_state,
+      expected_state: valid_state,
+      expected_nonce: valid_nonce,
+      code_verifier: code_verifier,
+      **overrides
+    )
+  end
+
   before do
-    stub_request(:get, "https://www.googleapis.com/oauth2/v3/certs")
+    stub_request(:get, jwks_url)
       .to_return(status: 200, body: jwks_payload, headers: { "Content-Type" => "application/json" })
   end
 
@@ -103,18 +124,12 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     end
 
     before do
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+      stub_request(:post, token_url)
         .to_return(status: 200, body: token_response.to_json, headers: { "Content-Type" => "application/json" })
     end
 
     it "exchanges code, verifies ID token & allowlist, encrypts refresh token, and persists to repo" do
-      result = oauth.exchange_code(
-        code: "auth-code-1",
-        state: valid_state,
-        expected_state: valid_state,
-        expected_nonce: valid_nonce,
-        code_verifier: code_verifier
-      )
+      result = exchange_code_with
 
       expect(result[:sub]).to eq("google-sub-1")
       expect(result[:email]).to eq("parent1@household.test")
@@ -133,171 +148,105 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     end
 
     it "rejects state mismatch before calling token endpoint" do
-      expect do
-        oauth.exchange_code(
-          code: "auth-code-1",
-          state: "wrong-state",
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::StateMismatchError)
+      expect { exchange_code_with(state: "wrong-state") }
+        .to raise_error(SchoolBell::Auth::StateMismatchError)
 
-      expect(WebMock).not_to have_requested(:post, "https://oauth2.googleapis.com/token")
+      expect(WebMock).not_to have_requested(:post, token_url)
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
 
     it "raises InsufficientScopeError when calendar.events scope is missing" do
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+      stub_request(:post, token_url)
         .to_return(
           status: 200,
           body: token_response.merge(scope: "openid email profile").to_json,
           headers: { "Content-Type" => "application/json" }
         )
 
-      expect do
-        oauth.exchange_code(
-          code: "auth-code-1",
-          state: valid_state,
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::InsufficientScopeError, /calendar\.events/)
+      expect { exchange_code_with }
+        .to raise_error(SchoolBell::Auth::InsufficientScopeError, /calendar\.events/)
 
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
 
     it "raises InvalidIdTokenError on nonce mismatch and does not touch Firestore" do
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+      stub_request(:post, token_url)
         .to_return(
           status: 200,
           body: token_response.merge(id_token: build_id_token({ nonce: "other-nonce" })).to_json,
           headers: { "Content-Type" => "application/json" }
         )
 
-      expect do
-        oauth.exchange_code(
-          code: "auth-code-1",
-          state: valid_state,
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::InvalidIdTokenError, /nonce/i)
+      expect { exchange_code_with }
+        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /nonce/i)
 
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
 
     it "raises InvalidIdTokenError on expired or invalid signature ID token and does not touch Firestore" do
-      other_key = OpenSSL::PKey::RSA.generate(2048)
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+      stub_request(:post, token_url)
         .to_return(
           status: 200,
-          body: token_response.merge(id_token: build_id_token({}, key: other_key)).to_json,
+          body: token_response.merge(id_token: build_id_token({}, key: other_rsa_key)).to_json,
           headers: { "Content-Type" => "application/json" }
         )
 
-      expect do
-        oauth.exchange_code(
-          code: "auth-code-1",
-          state: valid_state,
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::InvalidIdTokenError)
+      expect { exchange_code_with }
+        .to raise_error(SchoolBell::Auth::InvalidIdTokenError)
 
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
 
     it "raises UnauthorizedEmailError for non-allowlisted email BEFORE touching Firestore" do
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+      stub_request(:post, token_url)
         .to_return(
           status: 200,
           body: token_response.merge(id_token: build_id_token({ email: "intruder@other.test" })).to_json,
           headers: { "Content-Type" => "application/json" }
         )
 
-      expect do
-        oauth.exchange_code(
-          code: "auth-code-1",
-          state: valid_state,
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::UnauthorizedEmailError)
+      expect { exchange_code_with }
+        .to raise_error(SchoolBell::Auth::UnauthorizedEmailError)
 
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
 
-    it "raises OAuthError when token endpoint returns non-200 or invalid JSON" do
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+    it "raises OAuthError when token endpoint returns non-200" do
+      stub_request(:post, token_url)
         .to_return(status: 400, body: { error: "invalid_request" }.to_json)
 
-      expect do
-        oauth.exchange_code(
-          code: "bad-code",
-          state: valid_state,
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::OAuthError)
-
-      stub_request(:post, "https://oauth2.googleapis.com/token")
-        .to_return(status: 502, body: "not-json")
-
-      expect do
-        oauth.exchange_code(
-          code: "bad-code",
-          state: valid_state,
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::OAuthError, /invalid JSON/i)
+      expect { exchange_code_with(code: "bad-code") }
+        .to raise_error(SchoolBell::Auth::OAuthError)
     end
 
-    it "raises InvalidIdTokenError when id_token is missing or JWKS fails" do
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+    it "raises OAuthError when token endpoint returns invalid JSON" do
+      stub_request(:post, token_url)
+        .to_return(status: 502, body: "not-json")
+
+      expect { exchange_code_with(code: "bad-code") }
+        .to raise_error(SchoolBell::Auth::OAuthError, /invalid JSON/i)
+    end
+
+    it "raises InvalidIdTokenError when id_token is missing" do
+      stub_request(:post, token_url)
         .to_return(status: 200, body: token_response.except(:id_token).to_json)
 
-      expect do
-        oauth.exchange_code(
-          code: "auth-code-1",
-          state: valid_state,
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Missing id_token/)
+      expect { exchange_code_with }
+        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Missing id_token/)
+    end
 
-      stub_request(:post, "https://oauth2.googleapis.com/token")
-        .to_return(status: 200, body: token_response.to_json)
-      stub_request(:get, "https://www.googleapis.com/oauth2/v3/certs").to_return(status: 503, body: "")
+    it "raises InvalidIdTokenError when JWKS endpoint returns non-200" do
+      stub_request(:get, jwks_url).to_return(status: 503, body: "")
 
-      expect do
-        oauth.exchange_code(
-          code: "auth-code-1",
-          state: valid_state,
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::InvalidIdTokenError, /JWKS/)
+      expect { exchange_code_with }
+        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /JWKS/)
+    end
 
-      stub_request(:get, "https://www.googleapis.com/oauth2/v3/certs").to_return(status: 200, body: "not-json")
-      expect do
-        oauth.exchange_code(
-          code: "auth-code-1",
-          state: valid_state,
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Invalid Google JWKS/)
+    it "raises InvalidIdTokenError when JWKS endpoint returns invalid JSON" do
+      stub_request(:get, jwks_url).to_return(status: 200, body: "not-json")
+
+      expect { exchange_code_with }
+        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Invalid Google JWKS/)
     end
 
     it "works without repo/token_cipher configured and without expires_in" do
@@ -307,34 +256,22 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
         redirect_uri: redirect_uri,
         allowlist_gate: allowlist_gate
       )
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+      stub_request(:post, token_url)
         .to_return(status: 200, body: token_response.except(:expires_in).to_json)
 
-      result = stateless_oauth.exchange_code(
-        code: "auth-code-1",
-        state: valid_state,
-        expected_state: valid_state,
-        expected_nonce: valid_nonce,
-        code_verifier: code_verifier
-      )
+      result = exchange_code_with(client: stateless_oauth)
       expect(result[:email]).to eq("parent1@household.test")
     end
 
     it "passes nil encrypted_refresh_token when Google omits or returns blank refresh_token" do
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+      stub_request(:post, token_url)
         .to_return(
           status: 200,
           body: token_response.merge(refresh_token: "").to_json,
           headers: { "Content-Type" => "application/json" }
         )
 
-      result = oauth.exchange_code(
-        code: "auth-code-1",
-        state: valid_state,
-        expected_state: valid_state,
-        expected_nonce: valid_nonce,
-        code_verifier: code_verifier
-      )
+      result = exchange_code_with
 
       expect(result[:refresh_token_present]).to be(false)
       expect(repo).to have_received(:upsert_oauth_token).with(
@@ -342,30 +279,18 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
       )
     end
 
-    it "raises OAuthError / InvalidIdTokenError on Faraday transport errors" do
-      stub_request(:post, "https://oauth2.googleapis.com/token").to_raise(Faraday::TimeoutError.new("timeout"))
-      expect do
-        oauth.exchange_code(
-          code: "auth-code-1",
-          state: valid_state,
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::OAuthError, /failed/i)
+    it "raises OAuthError on token endpoint Faraday transport errors" do
+      stub_request(:post, token_url).to_raise(Faraday::TimeoutError.new("timeout"))
 
-      stub_request(:post, "https://oauth2.googleapis.com/token")
-        .to_return(status: 200, body: token_response.to_json)
-      stub_request(:get, "https://www.googleapis.com/oauth2/v3/certs").to_raise(Faraday::ConnectionFailed.new("offline"))
-      expect do
-        oauth.exchange_code(
-          code: "auth-code-1",
-          state: valid_state,
-          expected_state: valid_state,
-          expected_nonce: valid_nonce,
-          code_verifier: code_verifier
-        )
-      end.to raise_error(SchoolBell::Auth::InvalidIdTokenError, /JWKS/i)
+      expect { exchange_code_with }
+        .to raise_error(SchoolBell::Auth::OAuthError, /failed/i)
+    end
+
+    it "raises InvalidIdTokenError on JWKS Faraday transport errors" do
+      stub_request(:get, jwks_url).to_raise(Faraday::ConnectionFailed.new("offline"))
+
+      expect { exchange_code_with }
+        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /JWKS/i)
     end
   end
 
@@ -381,7 +306,7 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     end
 
     it "decrypts stored refresh_token, refreshes access_token, and updates repo" do
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+      stub_request(:post, token_url)
         .with(body: hash_including(grant_type: "refresh_token", refresh_token: "1//stored-refresh"))
         .to_return(
           status: 200,
@@ -399,7 +324,7 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     end
 
     it "raises InvalidGrantError when Google returns invalid_grant" do
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+      stub_request(:post, token_url)
         .to_return(status: 400, body: { error: "invalid_grant", error_description: "Token has been revoked" }.to_json)
 
       expect { oauth.refresh_access_token(sub: "google-sub-1") }
@@ -413,8 +338,21 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
         .to raise_error(SchoolBell::Auth::OAuthError, /refresh token/i)
     end
 
+    it "raises OAuthError when token_cipher is not configured" do
+      cipherless_oauth = described_class.new(
+        client_id: client_id,
+        client_secret: client_secret,
+        redirect_uri: redirect_uri,
+        allowlist_gate: allowlist_gate,
+        repo: repo
+      )
+
+      expect { cipherless_oauth.refresh_access_token(sub: "google-sub-1") }
+        .to raise_error(SchoolBell::Auth::OAuthError, /Token cipher not configured/)
+    end
+
     it "raises OAuthError on other HTTP errors during refresh" do
-      stub_request(:post, "https://oauth2.googleapis.com/token")
+      stub_request(:post, token_url)
         .to_return(status: 500, body: { error: "server_error" }.to_json)
 
       expect { oauth.refresh_access_token(sub: "google-sub-1") }
@@ -424,7 +362,7 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
 
   describe "#revoke" do
     it "posts to Google revoke endpoint with form Content-Type and returns true on 200" do
-      stub_request(:post, "https://oauth2.googleapis.com/revoke")
+      stub_request(:post, revoke_url)
         .with(
           body: { token: "1//token-to-revoke" },
           headers: { "Content-Type" => "application/x-www-form-urlencoded" }
@@ -434,11 +372,15 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
       expect(oauth.revoke("1//token-to-revoke")).to be(true)
     end
 
-    it "returns false on HTTP failure or network error (best-effort)" do
-      stub_request(:post, "https://oauth2.googleapis.com/revoke").to_return(status: 400, body: "")
-      expect(oauth.revoke("bad-token")).to be(false)
+    it "returns false on HTTP failure (best-effort)" do
+      stub_request(:post, revoke_url).to_return(status: 400, body: "")
 
-      stub_request(:post, "https://oauth2.googleapis.com/revoke").to_raise(Faraday::ConnectionFailed.new("offline"))
+      expect(oauth.revoke("bad-token")).to be(false)
+    end
+
+    it "returns false on network error (best-effort)" do
+      stub_request(:post, revoke_url).to_raise(Faraday::ConnectionFailed.new("offline"))
+
       expect(oauth.revoke("bad-token")).to be(false)
     end
 

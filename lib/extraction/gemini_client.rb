@@ -14,6 +14,7 @@ module SchoolBell
       MAX_RETRIES = 1
       OPEN_TIMEOUT = 10
       READ_TIMEOUT = 60
+      TEMPERATURE = 0.1
 
       EXTRACTION_PROMPT = <<~PROMPT.strip
         Extract the newsletter title and all upcoming school calendar events from the HTML eNewsletter text
@@ -113,7 +114,7 @@ module SchoolBell
           generationConfig: {
             responseMimeType: "application/json",
             responseSchema: Schema::RESPONSE_SCHEMA,
-            temperature: 0.1
+            temperature: TEMPERATURE
           }
         }
       end

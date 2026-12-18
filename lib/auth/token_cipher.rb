@@ -31,8 +31,7 @@ module SchoolBell
         cipher.iv = iv
         cipher.auth_data = aad_for(sub)
 
-        data = plaintext.to_s
-        ciphertext = (data.empty? ? +"" : cipher.update(data)) + cipher.final
+        ciphertext = apply_cipher(cipher, plaintext.to_s)
         auth_tag = cipher.auth_tag(AUTH_TAG_BYTES)
 
         {
@@ -58,12 +57,16 @@ module SchoolBell
         cipher.auth_tag = auth_tag
         cipher.auth_data = aad_for(sub)
 
-        (ciphertext.empty? ? +"" : cipher.update(ciphertext)) + cipher.final
+        apply_cipher(cipher, ciphertext)
       rescue OpenSSL::Cipher::CipherError => e
         raise DecryptionError, "Token decryption failed: #{e.message}"
       end
 
       private
+
+      def apply_cipher(cipher, bytes)
+        (bytes.empty? ? +"" : cipher.update(bytes)) + cipher.final
+      end
 
       def validate_key!(key)
         return if key.is_a?(String) && key.bytesize == KEY_BYTES

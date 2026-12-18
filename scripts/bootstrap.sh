@@ -53,31 +53,37 @@ if ! gcloud firestore databases describe --database="(default)" >/dev/null 2>&1;
     --type=firestore-native
 fi
 
-echo "==> Ensuring service accounts"
-if ! gcloud iam service-accounts describe "${RUNTIME_SA}" >/dev/null 2>&1; then
-  gcloud iam service-accounts create "${RUNTIME_SA_NAME}" \
-    --display-name="SchoolBell Cloud Run Runtime"
-fi
+ensure_service_account() {
+  local name="$1"
+  local email="$2"
+  local display_name="$3"
 
-if ! gcloud iam service-accounts describe "${DEPLOY_SA}" >/dev/null 2>&1; then
-  gcloud iam service-accounts create "${DEPLOY_SA_NAME}" \
-    --display-name="SchoolBell GitHub Actions Deployer"
-fi
+  if ! gcloud iam service-accounts describe "${email}" >/dev/null 2>&1; then
+    gcloud iam service-accounts create "${name}" \
+      --display-name="${display_name}"
+  fi
+}
+
+bind_project_roles() {
+  local sa_email="$1"
+  shift
+  local role
+
+  for role in "$@"; do
+    gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
+      --member="serviceAccount:${sa_email}" \
+      --role="${role}" \
+      --condition=None >/dev/null
+  done
+}
+
+echo "==> Ensuring service accounts"
+ensure_service_account "${RUNTIME_SA_NAME}" "${RUNTIME_SA}" "SchoolBell Cloud Run Runtime"
+ensure_service_account "${DEPLOY_SA_NAME}" "${DEPLOY_SA}" "SchoolBell GitHub Actions Deployer"
 
 echo "==> Binding least-privilege IAM roles"
-for role in roles/datastore.user roles/secretmanager.secretAccessor; do
-  gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
-    --member="serviceAccount:${RUNTIME_SA}" \
-    --role="${role}" \
-    --condition=None >/dev/null
-done
-
-for role in roles/run.admin roles/artifactregistry.writer; do
-  gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
-    --member="serviceAccount:${DEPLOY_SA}" \
-    --role="${role}" \
-    --condition=None >/dev/null
-done
+bind_project_roles "${RUNTIME_SA}" roles/datastore.user roles/secretmanager.secretAccessor
+bind_project_roles "${DEPLOY_SA}" roles/run.admin roles/artifactregistry.writer
 
 gcloud iam service-accounts add-iam-policy-binding "${RUNTIME_SA}" \
   --member="serviceAccount:${DEPLOY_SA}" \

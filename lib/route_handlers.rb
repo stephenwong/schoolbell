@@ -2,6 +2,12 @@
 
 module SchoolBell
   module DemoHandlers
+    DEMO_STATUS_UPDATES = {
+      "approve" => { status: "approved", sync_status: "demo_synced" }.freeze,
+      "skip" => { status: "skipped" }.freeze,
+      "restore" => { status: "pending" }.freeze
+    }.freeze
+
     private
 
     def handle_demo_routes(req)
@@ -23,21 +29,18 @@ module SchoolBell
     end
 
     def handle_demo_notice_post(req, notice)
-      req.post "approve" do
-        render("_notice_card", locals: { notice: notice.merge(status: "approved", sync_status: "demo_synced"),
-                                         demo_mode: true })
-      end
-      req.post "skip" do
-        render("_notice_card", locals: { notice: notice.merge(status: "skipped"), demo_mode: true })
-      end
-      req.post "restore" do
-        render("_notice_card", locals: { notice: notice.merge(status: "pending"), demo_mode: true })
+      DEMO_STATUS_UPDATES.each do |action, updates|
+        req.post(action) { render_demo_notice(notice.merge(updates)) }
       end
       req.post "edit" do
         updated = notice.merge(sanitize_notice_params(req.params).transform_keys(&:to_sym))
-        updated[:needs_review] = updated[:confidence].to_f < 0.7
-        render("_notice_card", locals: { notice: updated, demo_mode: true })
+        updated[:needs_review] = low_confidence?(updated[:confidence])
+        render_demo_notice(updated)
       end
+    end
+
+    def render_demo_notice(notice)
+      render("_notice_card", locals: { notice: notice, demo_mode: true })
     end
   end
 
@@ -73,20 +76,22 @@ module SchoolBell
       result = exchange_oauth_code(req)
       deps[:logger].info(event: "auth_login", message: "Authorized login", user_sub: result[:sub], authorized: true)
       stored = deps[:repo].get_oauth_token(result[:sub])
-      if !result[:refresh_token_present] && stored&.dig(:encrypted_refresh_token).nil?
-        clear_session
-        req.redirect "/auth/login?reconsent=1"
-      end
+      return redirect_to_reconsent(req) if !result[:refresh_token_present] && stored&.dig(:encrypted_refresh_token).nil?
+
       clear_session
       session["sub"] = result[:sub]
       req.redirect "/events"
     rescue Auth::UnauthorizedEmailError
       reject_auth(req, "auth_rejected", "Allowlist rejected login", "Forbidden: account is not allowlisted")
     rescue Auth::InsufficientScopeError
-      clear_session
-      req.redirect "/auth/login?reconsent=1"
+      redirect_to_reconsent(req)
     rescue Auth::OAuthError => e
       reject_auth(req, "auth_failed", e.message, "Authentication failed")
+    end
+
+    def redirect_to_reconsent(req)
+      clear_session
+      req.redirect "/auth/login?reconsent=1"
     end
 
     def exchange_oauth_code(req)
@@ -119,6 +124,11 @@ module SchoolBell
   end
 
   module AdminHandlers
+    INGESTION_ERRORS = [
+      Ingestion::UrlFetchError, Ingestion::HtmlExtractionError, Ingestion::QuotaError,
+      Extraction::ExtractionError, Extraction::SanitizationError
+    ].freeze
+
     private
 
     def handle_admin_routes(req)
@@ -194,12 +204,7 @@ module SchoolBell
     end
 
     def handle_fetch_post(req)
-      url = req.params["url"].to_s.strip
-      ingest_newsletter_html(deps[:url_fetcher].fetch(url), source_url: url)
-      req.redirect "/events"
-    rescue Ingestion::UrlFetchError, Ingestion::HtmlExtractionError, Ingestion::QuotaError,
-           Extraction::ExtractionError, Extraction::SanitizationError => e
-      render_sources_error(e.message)
+      fetch_and_ingest(req, req.params["url"].to_s.strip)
     end
 
     def handle_newsletter_retry(req, sha256)
@@ -209,11 +214,14 @@ module SchoolBell
         return render_sources_error("Cannot retry newsletter without a source URL.")
       end
 
-      html_bytes = deps[:url_fetcher].fetch(newsletter[:source_url])
-      ingest_newsletter_html(html_bytes, source_url: newsletter[:source_url], force_retry: true)
+      fetch_and_ingest(req, newsletter[:source_url], force_retry: true)
+    end
+
+    def fetch_and_ingest(req, url, force_retry: false)
+      html_bytes = deps[:url_fetcher].fetch(url)
+      ingest_newsletter_html(html_bytes, source_url: url, force_retry: force_retry)
       req.redirect "/events"
-    rescue Ingestion::UrlFetchError, Ingestion::HtmlExtractionError, Ingestion::QuotaError,
-           Extraction::ExtractionError, Extraction::SanitizationError => e
+    rescue *INGESTION_ERRORS => e
       render_sources_error(e.message)
     end
 

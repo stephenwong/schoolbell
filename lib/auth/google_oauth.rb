@@ -25,15 +25,18 @@ module SchoolBell
       REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
       JWKS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs"
       VALID_ISSUERS = ["https://accounts.google.com", "accounts.google.com"].freeze
+      DEFAULT_HTTP_TIMEOUT = 10
 
-      def initialize(client_id:, client_secret:, redirect_uri:, allowlist_gate:, **options)
+      # rubocop:disable-next Metrics/ParameterLists
+      def initialize(client_id:, client_secret:, redirect_uri:, allowlist_gate:,
+                     token_cipher: nil, repo: nil, http_client: nil)
         @client_id = client_id
         @client_secret = client_secret
         @redirect_uri = redirect_uri
         @allowlist_gate = allowlist_gate
-        @token_cipher = options[:token_cipher]
-        @repo = options[:repo]
-        @http = options[:http_client] || Faraday.new { |f| f.options.timeout = 10 }
+        @token_cipher = token_cipher
+        @repo = repo
+        @http = http_client || Faraday.new { |f| f.options.timeout = DEFAULT_HTTP_TIMEOUT }
       end
 
       def authorization_url(reconsent: false)
@@ -92,18 +95,12 @@ module SchoolBell
         record = @repo&.get_oauth_token(sub)
         encrypted = record&.dig(:encrypted_refresh_token)
         raise OAuthError, "No stored refresh token for user" unless encrypted
+        raise OAuthError, "Token cipher not configured" unless @token_cipher
 
         refresh_token = @token_cipher.decrypt(encrypted, sub: sub)
         token_data = request_tokens(grant_type: "refresh_token", refresh_token: refresh_token)
 
-        @repo&.upsert_oauth_token(
-          sub: sub,
-          email: record[:email],
-          encrypted_refresh_token: nil,
-          access_token: token_data["access_token"],
-          expires_at: compute_expires_at(token_data["expires_in"]),
-          scope: token_data["scope"]
-        )
+        store_token_record(sub: sub, email: record[:email], token_data: token_data)
 
         {
           access_token: token_data["access_token"],
@@ -121,16 +118,14 @@ module SchoolBell
           { "Content-Type" => "application/x-www-form-urlencoded" }
         )
         response.status == 200
-      rescue Faraday::Error, StandardError
+      rescue StandardError
         false
       end
 
       private
 
       def verify_state!(state, expected_state)
-        a = state.to_s
-        b = expected_state.to_s
-        return if !a.empty? && !b.empty? && Rack::Utils.secure_compare(a, b)
+        return if secure_token_match?(state, expected_state)
 
         raise StateMismatchError, "OAuth state mismatch"
       end
@@ -188,11 +183,15 @@ module SchoolBell
       end
 
       def verify_nonce!(actual_nonce, expected_nonce)
-        a = actual_nonce.to_s
-        b = expected_nonce.to_s
-        return if !a.empty? && !b.empty? && Rack::Utils.secure_compare(a, b)
+        return if secure_token_match?(actual_nonce, expected_nonce)
 
         raise InvalidIdTokenError, "ID token nonce mismatch"
+      end
+
+      def secure_token_match?(actual, expected)
+        a = actual.to_s
+        b = expected.to_s
+        !a.empty? && !b.empty? && Rack::Utils.secure_compare(a, b)
       end
 
       def fetch_jwks
@@ -212,10 +211,19 @@ module SchoolBell
         raw_refresh = token_data["refresh_token"]
         encrypted_refresh = raw_refresh.to_s.empty? ? nil : @token_cipher.encrypt(raw_refresh, sub: sub)
 
+        store_token_record(
+          sub: sub,
+          email: email,
+          token_data: token_data,
+          encrypted_refresh_token: encrypted_refresh
+        )
+      end
+
+      def store_token_record(sub:, email:, token_data:, encrypted_refresh_token: nil)
         @repo.upsert_oauth_token(
           sub: sub,
           email: email,
-          encrypted_refresh_token: encrypted_refresh,
+          encrypted_refresh_token: encrypted_refresh_token,
           access_token: token_data["access_token"],
           expires_at: compute_expires_at(token_data["expires_in"]),
           scope: token_data["scope"]

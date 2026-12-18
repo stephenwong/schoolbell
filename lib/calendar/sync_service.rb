@@ -7,6 +7,7 @@ module SchoolBell
   module Calendar
     class SyncService
       DETACHED_STATUS_CODES = [404, 410].freeze
+      DEFAULT_DURATION_SECONDS = 3600
       URL_PATTERN = %r{(?:https?://|www\.)\S+}i
 
       def initialize(calendar_id: ENV.fetch("DEFAULT_CALENDAR_ID", "primary"),
@@ -102,14 +103,19 @@ module SchoolBell
 
       def compute_default_end_datetime(start_date_str, start_time_str)
         date = Date.parse(start_date_str)
-        hour, minute = start_time_str.split(":").map(&:to_i)
-        wall_time = Time.utc(date.year, date.month, date.day, hour, minute, 0) + 3600
+        hour, minute = parse_hour_minute(start_time_str)
+        wall_time = Time.utc(date.year, date.month, date.day, hour, minute, 0) + DEFAULT_DURATION_SECONDS
         wall_time.strftime("%Y-%m-%dT%H:%M:00")
       end
 
       def normalize_time(time_str)
+        hour, minute = parse_hour_minute(time_str)
+        format("%<h>02d:%<m>02d:00", h: hour, m: minute)
+      end
+
+      def parse_hour_minute(time_str)
         parts = time_str.split(":")
-        format("%<h>02d:%<m>02d:00", h: parts[0].to_i, m: parts[1].to_i)
+        [parts[0].to_i, parts[1].to_i]
       end
 
       def build_description(data)

@@ -23,6 +23,11 @@ module SchoolBell
   module AppHelpers
     SAMPLE_JSON_PATH = File.expand_path("../public/sample_extracted.json", __dir__)
     TRUTHY_VALUES = %w[1 true].freeze
+    MAX_ERROR_REASON_LENGTH = 200
+
+    def low_confidence?(confidence)
+      confidence.to_f < Extraction::Sanitizer::REVIEW_THRESHOLD
+    end
 
     def load_demo_events
       raw = JSON.parse(File.read(SAMPLE_JSON_PATH))
@@ -32,7 +37,7 @@ module SchoolBell
           start_time: ev["start_time"], end_time: ev["end_time"], all_day: ev["all_day"] == true,
           year_groups: Array(ev["year_groups"]), location: ev["location"],
           action_required: ev["action_required"] == true, deadline: ev["deadline"],
-          confidence: ev["confidence"].to_f, needs_review: ev["confidence"].to_f < 0.7,
+          confidence: ev["confidence"].to_f, needs_review: low_confidence?(ev["confidence"]),
           source_quote: ev["source_quote"], section_name: ev["section_name"], status: "pending"
         }
       end
@@ -73,21 +78,24 @@ module SchoolBell
         fp = Calendar::Deduper.fingerprint(ev)
         deps[:repo].upsert_notice(fp, ev.merge(newsletter_sha256: sha256, status: "pending", sync_status: "unsynced"))
       end
-      newsletter = deps[:repo].save_newsletter(
-        sha256,
-        source_url: source_url, newsletter_title: sanitized["newsletter_title"],
-        char_count: meta[:char_count], byte_size: meta[:byte_size],
-        model_used: deps[:config].gemini_model, status: "ok", error_reason: nil, parsed_at: Time.now.utc
+      newsletter = save_newsletter_record(
+        meta, source_url, status: "ok", newsletter_title: sanitized["newsletter_title"], error_reason: nil
       )
       { cached: false, newsletter: newsletter, notices: notices }
     end
 
     def mark_newsletter_failed(meta, source_url, err)
+      save_newsletter_record(
+        meta, source_url, status: "failed", error_reason: err.message.slice(0, MAX_ERROR_REASON_LENGTH)
+      )
+    end
+
+    def save_newsletter_record(meta, source_url, status:, **extra)
       deps[:repo].save_newsletter(
         meta[:sha256],
         source_url: source_url, char_count: meta[:char_count], byte_size: meta[:byte_size],
-        model_used: deps[:config].gemini_model, status: "failed",
-        error_reason: err.message.slice(0, 200), parsed_at: Time.now.utc
+        model_used: deps[:config].gemini_model, status: status, parsed_at: Time.now.utc,
+        **extra
       )
     end
 

@@ -1,74 +1,8 @@
 # frozen_string_literal: true
 
 require "stringio"
+require_relative "fake_firestore"
 require_relative "../../app"
-
-module FakeFirestore
-  class Doc
-    def initialize(store, col_name, doc_id)
-      @store = store
-      @col_name = col_name
-      @doc_id = doc_id
-    end
-
-    def get
-      data = @store.dig(@col_name, @doc_id)
-      Struct.new(:data, :document_id) do
-        def exists? = !data.nil?
-      end.new(data&.dup, @doc_id)
-    end
-
-    def set(attrs, merge: false)
-      @store[@col_name] ||= {}
-      normalized = attrs.transform_keys(&:to_sym)
-      existing = @store[@col_name][@doc_id]
-      @store[@col_name][@doc_id] = merge && existing ? existing.merge(normalized) : normalized
-    end
-
-    def update(attrs)
-      raise "Not found" unless @store.dig(@col_name, @doc_id)
-
-      @store[@col_name][@doc_id] = @store[@col_name][@doc_id].merge(attrs.transform_keys(&:to_sym))
-    end
-
-    def delete
-      @store[@col_name]&.delete(@doc_id)
-    end
-  end
-
-  class Col
-    def initialize(store, name)
-      @store = store
-      @name = name
-    end
-
-    def doc(id) = Doc.new(@store, @name, id)
-
-    def where(field, _operator, value)
-      docs = (@store[@name] || {}).select { |_k, v| v[field.to_sym] == value }
-      Struct.new(:docs) do
-        def get = docs.map { |id, data| Struct.new(:data, :document_id) { def exists? = true }.new(data, id) }
-      end.new(docs)
-    end
-
-    def get
-      (@store[@name] || {}).map do |id, data|
-        Struct.new(:data, :document_id) { def exists? = true }.new(data, id)
-      end
-    end
-  end
-
-  class Tx
-    def get(doc_ref) = doc_ref.get
-    def set(doc_ref, payload, merge: false) = doc_ref.set(payload, merge: merge)
-  end
-
-  class Client
-    def initialize(mem) = @mem = mem
-    def col(name) = Col.new(@mem, name)
-    def transaction = yield Tx.new
-  end
-end
 
 module FakeDepsHelper
   def build_test_deps
@@ -103,6 +37,17 @@ module FakeDepsHelper
     match ? match[1] : nil
   end
 
+  def csrf_token_for(path)
+    get path
+    extract_csrf_token(last_response.body)
+  end
+
+  def post_with_csrf(path, params = {}, csrf:, htmx: false)
+    headers = { "HTTP_X_CSRF_TOKEN" => csrf }
+    headers["HTTP_HX_REQUEST"] = "true" if htmx
+    post path, params, headers
+  end
+
   def sign_in_via_callback(oauth, sub: "sub-parent-1", refresh_token_present: true)
     allow(oauth).to receive(:authorization_url).and_return(
       url: "https://accounts.google.com/o/oauth2/v2/auth?state=s1",
@@ -117,4 +62,14 @@ module FakeDepsHelper
     get "/auth/login"
     get "/auth/callback", code: "auth-code", state: "s1"
   end
+end
+
+RSpec.shared_context "rack app with fake deps" do
+  include Rack::Test::Methods
+  include FakeDepsHelper
+
+  let(:built) { build_test_deps }
+  let(:deps) { built[0] }
+  let(:mocks) { built[1] }
+  let(:app) { SchoolBell::App.rack_app(deps) }
 end
