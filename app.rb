@@ -56,6 +56,7 @@ module SchoolBell
 
     def self.rack_app(deps_override = nil)
       Security::RateLimiter.configure!
+      default_deps unless deps_override
       app_instance = self
       injector = deps_injector
       Rack::Builder.new do
