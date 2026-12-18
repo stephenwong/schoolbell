@@ -1,0 +1,16 @@
+<section class="card">
+  <h2>Review Queue</h2>
+  <p>Review extracted events, edit details, and approve to sync to your shared Google Calendar.</p>
+</section>
+
+<% if @notices.empty? %>
+  <section class="card">
+    <p>No notices in the queue yet. <a href="/admin/sources">Upload or fetch a newsletter</a>.</p>
+  </section>
+<% else %>
+  <section class="notice-list">
+    <% @notices.each do |notice| %>
+      <%== render("_notice_card", locals: { notice: notice, demo_mode: false }) %>
+    <% end %>
+  </section>
+<% end %>

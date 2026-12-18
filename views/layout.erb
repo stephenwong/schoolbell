@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="<%= csrf_token %>">
+  <title>SchoolBell</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/htmx.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="container">
+    <header class="app-header">
+      <div>
+        <h1 class="app-title">SchoolBell</h1>
+        <p class="app-subtitle">School Newsletter to Google Calendar</p>
+      </div>
+      <nav class="nav-links">
+        <% if @demo_mode %>
+          <a class="btn btn-secondary" href="/sample_newsletter.pdf" target="_blank" rel="noopener">Sample PDF</a>
+          <a class="btn btn-primary" href="/auth/login">Sign in with Google</a>
+        <% else %>
+          <a class="btn btn-secondary" href="/admin/queue">Queue</a>
+          <a class="btn btn-secondary" href="/admin/sources">Sources</a>
+          <a class="btn btn-secondary" href="/admin/settings">Settings</a>
+        <% end %>
+      </nav>
+    </header>
+
+    <% if @error %>
+      <div class="alert alert-danger" role="alert"><%= @error %></div>
+    <% end %>
+
+    <%== yield %>
+  </div>
+</body>
+</html>

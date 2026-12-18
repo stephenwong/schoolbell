@@ -158,6 +158,20 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
     it "returns nil when newsletter does not exist" do
       expect(repo.get_newsletter("missing")).to be_nil
     end
+
+    it "lists newsletters with status, error_reason, model_used, and parsed_at" do
+      now = Time.now.utc
+      repo.save_newsletter("sha1", { newsletter_title: "Week 1", status: "ok", model_used: "gemini-3.5-flash-lite",
+                                     parsed_at: now })
+      repo.save_newsletter("sha2", { source_url: "https://school.test/n.pdf", status: "failed",
+                                     error_reason: "Quota exceeded" })
+
+      list = repo.list_newsletters
+      expect(list.size).to eq(2)
+      failed = list.find { |n| n[:sha256] == "sha2" }
+      expect(failed[:status]).to eq("failed")
+      expect(failed[:error_reason]).to eq("Quota exceeded")
+    end
   end
 
   describe "notices and mass-assignment protection" do

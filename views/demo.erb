@@ -1,0 +1,13 @@
+<section class="card demo-banner">
+  <strong>Demo Mode — no changes saved.</strong>
+  <p>
+    Previewing cached extraction from <code>public/sample_extracted.json</code> ($0 AI spend, zero Firestore or OAuth).
+    Edit, Approve, or Skip events below using stateless HTMX.
+  </p>
+</section>
+
+<section class="notice-list">
+  <% @notices.each do |notice| %>
+    <%== render("_notice_card", locals: { notice: notice, demo_mode: true }) %>
+  <% end %>
+</section>

@@ -1,0 +1,86 @@
+<% card_id = demo_mode ? notice[:id] : notice[:fingerprint] %>
+<% base_path = demo_mode ? "/demo/notices/#{card_id}" : "/admin/notices/#{card_id}" %>
+<article id="notice-<%= card_id %>" class="card notice-card status-<%= notice[:status] %>">
+  <div class="notice-header">
+    <h3><%= notice[:title] %></h3>
+    <div class="badges">
+      <span class="badge"><%= notice[:status] %></span>
+      <% if notice[:sync_status] && notice[:sync_status] != "unsynced" %>
+        <span class="badge badge-sync"><%= notice[:sync_status] %></span>
+      <% end %>
+      <% if notice[:needs_review] %>
+        <span class="badge badge-warn">Low Confidence (<%= format("%.2f", notice[:confidence].to_f) %>)</span>
+      <% end %>
+      <% if notice[:action_required] %>
+        <span class="badge badge-action">Action Required</span>
+      <% end %>
+    </div>
+  </div>
+
+  <% if notice[:sync_error] %>
+    <div class="alert alert-danger"><%= notice[:sync_error] %> <a href="/auth/login?reconsent=1">Reconnect Google Calendar</a></div>
+  <% end %>
+
+  <% if notice[:sync_status] == "detached" %>
+    <div class="alert alert-warn">
+      Calendar event was deleted externally.
+      <button type="button" class="btn btn-primary" hx-post="<%= base_path %>/recreate" hx-target="#notice-<%= card_id %>" hx-swap="outerHTML">
+        Recreate Calendar Event
+      </button>
+    </div>
+  <% end %>
+
+  <form hx-post="<%= base_path %>/edit" hx-target="#notice-<%= card_id %>" hx-swap="outerHTML" class="form-grid">
+    <div class="form-field">
+      <label>Title</label>
+      <input type="text" name="title" value="<%= notice[:title] %>" required>
+    </div>
+    <div class="form-field">
+      <label>Start Date</label>
+      <input type="text" name="start_date" value="<%= notice[:start_date] %>" required>
+    </div>
+    <div class="form-field">
+      <label>End Date</label>
+      <input type="text" name="end_date" value="<%= notice[:end_date] %>">
+    </div>
+    <div class="form-field">
+      <label>Start Time</label>
+      <input type="text" name="start_time" value="<%= notice[:start_time] %>">
+    </div>
+    <div class="form-field">
+      <label>End Time</label>
+      <input type="text" name="end_time" value="<%= notice[:end_time] %>">
+    </div>
+    <div class="form-field">
+      <label>Location</label>
+      <input type="text" name="location" value="<%= notice[:location] %>">
+    </div>
+    <div class="form-field">
+      <label>Year Groups (comma-separated)</label>
+      <input type="text" name="year_groups" value="<%= Array(notice[:year_groups]).join(", ") %>">
+    </div>
+    <div class="form-field">
+      <label>Deadline</label>
+      <input type="text" name="deadline" value="<%= notice[:deadline] %>">
+    </div>
+    <div class="form-field">
+      <label><input type="checkbox" name="all_day" value="1" <%= "checked" if notice[:all_day] %>> All Day</label>
+      <label><input type="checkbox" name="action_required" value="1" <%= "checked" if notice[:action_required] %>> Action Required</label>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-secondary">Save Edits</button>
+      <button type="button" class="btn btn-primary" hx-post="<%= base_path %>/approve" hx-target="#notice-<%= card_id %>" hx-swap="outerHTML">
+        Approve &amp; Sync
+      </button>
+      <button type="button" class="btn btn-secondary" hx-post="<%= base_path %>/skip" hx-target="#notice-<%= card_id %>" hx-swap="outerHTML">
+        Skip
+      </button>
+    </div>
+  </form>
+
+  <% if notice[:source_quote] %>
+    <p class="source-quote">
+      <strong>Source (p.<%= notice[:page_number] %>):</strong> "<%= notice[:source_quote] %>"
+    </p>
+  <% end %>
+</article>

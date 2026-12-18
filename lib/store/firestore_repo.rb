@@ -34,6 +34,10 @@ module SchoolBell
         normalize_newsletter(snap.document_id, snap.data)
       end
 
+      def list_newsletters
+        col("newsletters").get.map { |snap| normalize_newsletter(snap.document_id, snap.data) }
+      end
+
       def save_newsletter(sha256, attrs)
         data = symbolize_keys(attrs)
         now = Time.now.utc
@@ -43,6 +47,10 @@ module SchoolBell
           newsletter_title: data[:newsletter_title],
           page_count: data[:page_count],
           byte_size: data[:byte_size],
+          model_used: data[:model_used],
+          status: data[:status],
+          error_reason: data[:error_reason],
+          parsed_at: data[:parsed_at],
           updated_at: now
         }.compact
 
@@ -50,7 +58,7 @@ module SchoolBell
         existing = doc_ref.get
         payload[:created_at] = existing.exists? ? existing.data[:created_at] : now
         doc_ref.set(payload, merge: true)
-        normalize_newsletter(sha256.to_s, payload)
+        normalize_newsletter(sha256.to_s, (existing.exists? ? existing.data : {}).merge(payload))
       end
 
       # Notices: {prefix}notices/{fingerprint}
@@ -193,6 +201,10 @@ module SchoolBell
           newsletter_title: data[:newsletter_title],
           page_count: data[:page_count],
           byte_size: data[:byte_size],
+          model_used: data[:model_used],
+          status: data[:status] || "ok",
+          error_reason: data[:error_reason],
+          parsed_at: data[:parsed_at],
           created_at: data[:created_at],
           updated_at: data[:updated_at]
         }

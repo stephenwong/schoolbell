@@ -1,0 +1,23 @@
+<section class="card">
+  <h2>Household Settings</h2>
+  <dl>
+    <dt>Google Calendar Connection</dt>
+    <dd><%= @token_record ? "Connected" : "Not connected" %></dd>
+    <dt>Target Shared Calendar ID</dt>
+    <dd><code><%= @calendar_id %></code></dd>
+    <dt>Calendar Timezone</dt>
+    <dd><code><%= @timezone %></code></dd>
+  </dl>
+
+  <div class="form-actions">
+    <form method="post" action="/auth/logout">
+      <%== csrf_tag("/auth/logout") %>
+      <button type="submit" class="btn btn-secondary">Logout (Keep Calendar Connected)</button>
+    </form>
+
+    <form method="post" action="/auth/disconnect">
+      <%== csrf_tag("/auth/disconnect") %>
+      <button type="submit" class="btn btn-secondary">Disconnect &amp; Revoke Google OAuth</button>
+    </form>
+  </div>
+</section>
