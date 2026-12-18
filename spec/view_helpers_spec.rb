@@ -87,7 +87,7 @@ RSpec.describe SchoolBell::ViewHelpers do
   end
 
   describe "#sort_notices_by_date" do
-    it "sorts notices chronologically by start_date, start_time, and title, placing missing dates last" do
+    it "sorts notices latest-first by start_date, then start_time and title, placing missing dates last" do
       notices = [
         { title: "Step-Up", start_date: "2026-12-14", start_time: nil },
         { title: "Mass", start_date: "2026-12-10", start_time: "09:30" },
@@ -97,7 +97,7 @@ RSpec.describe SchoolBell::ViewHelpers do
       ]
 
       sorted = helper.sort_notices_by_date(notices)
-      expect(sorted.map { |n| n[:title] }).to eq(["Craft", "Mass", "Step-Up", "Assembly", "TBD Event"])
+      expect(sorted.map { |n| n[:title] }).to eq(["Step-Up", "Assembly", "Mass", "Craft", "TBD Event"])
     end
   end
 
@@ -118,7 +118,10 @@ RSpec.describe SchoolBell::ViewHelpers do
         "data-start-time" => "09:00",
         "data-year-groups" => "Year 3|Year 4",
         "data-action-required" => "true",
-        "data-needs-review" => "true"
+        "data-needs-review" => "true",
+        "data-week-key" => "2026-09-14",
+        "data-week-label" => "Term 3 · Week 9",
+        "data-week-range" => "14–20 Sep"
       )
     end
 
@@ -129,7 +132,10 @@ RSpec.describe SchoolBell::ViewHelpers do
         "data-start-time" => "",
         "data-year-groups" => "all",
         "data-action-required" => "false",
-        "data-needs-review" => "false"
+        "data-needs-review" => "false",
+        "data-week-key" => "tbd",
+        "data-week-label" => "Date TBC",
+        "data-week-range" => ""
       )
     end
   end

@@ -4,14 +4,17 @@
   var STORAGE_KEY = "schoolbell:yearGroups";
   var DEFAULT_YEARS = ["Year 1", "Year 5"];
   var statusFilter = "all";
-  var sortDir = "asc";
+  var sortDir = "desc";
 
   function sortCards(list) {
     var cards = Array.prototype.slice.call(list.querySelectorAll(".notice-card"));
     if (cards.length < 2) return;
     cards.sort(function (a, b) {
-      var da = a.getAttribute("data-start-date") || "9999-99-99";
-      var db = b.getAttribute("data-start-date") || "9999-99-99";
+      var da = a.getAttribute("data-start-date") || "";
+      var db = b.getAttribute("data-start-date") || "";
+      if (!da && !db) return 0;
+      if (!da) return 1;
+      if (!db) return -1;
       var ta = a.getAttribute("data-start-time") || "";
       var tb = b.getAttribute("data-start-time") || "";
       var cmp = da.localeCompare(db) || ta.localeCompare(tb);
@@ -168,6 +171,131 @@
 
     var emptyState = list.querySelector("[data-empty-filter]");
     if (emptyState) emptyState.hidden = visibleCount > 0 || cards.length === 0;
+    syncWeekDividers(list);
+    syncTodayMarker(list);
+  }
+
+  function formatTodayInfo() {
+    var now = new Date();
+    var yyyy = now.getFullYear();
+    var mm = String(now.getMonth() + 1).padStart(2, "0");
+    var dd = String(now.getDate()).padStart(2, "0");
+    var iso = yyyy + "-" + mm + "-" + dd;
+    var days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    var mondayOffset = (now.getDay() + 6) % 7;
+    var monday = new Date(yyyy, now.getMonth(), now.getDate() - mondayOffset);
+    var weekKey =
+      monday.getFullYear() +
+      "-" +
+      String(monday.getMonth() + 1).padStart(2, "0") +
+      "-" +
+      String(monday.getDate()).padStart(2, "0");
+    return {
+      iso: iso,
+      weekKey: weekKey,
+      label: "Today \u00b7 " + days[now.getDay()] + " " + now.getDate() + " " + months[now.getMonth()],
+    };
+  }
+
+  function syncTodayMarker(list) {
+    var existing = list.querySelectorAll(".today-marker");
+    for (var i = 0; i < existing.length; i += 1) {
+      existing[i].parentNode.removeChild(existing[i]);
+    }
+
+    var today = formatTodayInfo();
+    var dividers = list.querySelectorAll(".week-divider");
+    for (var d = 0; d < dividers.length; d += 1) {
+      if (dividers[d].getAttribute("data-week-divider") === today.weekKey) {
+        dividers[d].classList.add("is-current-week");
+      } else {
+        dividers[d].classList.remove("is-current-week");
+      }
+    }
+
+    var cards = list.querySelectorAll(".notice-card");
+    var datedCards = [];
+    for (var j = 0; j < cards.length; j += 1) {
+      var c = cards[j];
+      if (!c.hidden && c.getAttribute("data-start-date")) {
+        datedCards.push(c);
+      }
+    }
+    if (datedCards.length === 0) return;
+
+    var insertBeforeEl = null;
+    for (var k = 0; k < datedCards.length; k += 1) {
+      var cardDate = datedCards[k].getAttribute("data-start-date");
+      if (sortDir === "desc" ? cardDate < today.iso : cardDate >= today.iso) {
+        insertBeforeEl = datedCards[k];
+        break;
+      }
+    }
+
+    if (insertBeforeEl && insertBeforeEl.previousElementSibling) {
+      if (insertBeforeEl.previousElementSibling.classList.contains("week-divider")) {
+        insertBeforeEl = insertBeforeEl.previousElementSibling;
+      }
+    }
+
+    var marker = document.createElement("div");
+    marker.className = "today-marker";
+    marker.setAttribute("role", "separator");
+    marker.setAttribute("aria-label", today.label);
+
+    var pill = document.createElement("span");
+    pill.className = "today-marker-pill";
+    pill.textContent = today.label;
+    marker.appendChild(pill);
+
+    if (insertBeforeEl) {
+      list.insertBefore(marker, insertBeforeEl);
+    } else {
+      var lastDated = datedCards[datedCards.length - 1];
+      list.insertBefore(marker, lastDated.nextSibling);
+    }
+  }
+
+  function syncWeekDividers(list) {
+    var existing = list.querySelectorAll(".week-divider");
+    for (var i = 0; i < existing.length; i += 1) {
+      existing[i].parentNode.removeChild(existing[i]);
+    }
+
+    var cards = list.querySelectorAll(".notice-card");
+    var lastWeekKey = null;
+    for (var j = 0; j < cards.length; j += 1) {
+      var card = cards[j];
+      if (card.hidden) continue;
+
+      var weekKey = card.getAttribute("data-week-key") || "tbd";
+      if (weekKey === lastWeekKey) continue;
+      lastWeekKey = weekKey;
+
+      var label = card.getAttribute("data-week-label") || "Date TBC";
+      var range = card.getAttribute("data-week-range") || "";
+
+      var divider = document.createElement("div");
+      divider.className = "week-divider";
+      divider.setAttribute("role", "separator");
+      divider.setAttribute("aria-label", label);
+      divider.setAttribute("data-week-divider", weekKey);
+
+      var labelEl = document.createElement("span");
+      labelEl.className = "week-divider-label";
+      labelEl.textContent = label;
+      divider.appendChild(labelEl);
+
+      if (range) {
+        var rangeEl = document.createElement("span");
+        rangeEl.className = "week-divider-range";
+        rangeEl.textContent = range;
+        divider.appendChild(rangeEl);
+      }
+
+      list.insertBefore(divider, card);
+    }
   }
 
   function initFilters() {

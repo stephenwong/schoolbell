@@ -1,5 +1,16 @@
 <section id="notice-list" class="notice-list" aria-label="School events">
+  <% last_week_key = nil %>
   <% notices.each do |notice| %>
+    <% week = week_group_for(notice[:start_date]) %>
+    <% if week[:key] != last_week_key %>
+      <% last_week_key = week[:key] %>
+      <div class="week-divider" role="separator" aria-label="<%= week[:label] %>" data-week-divider="<%= week[:key] %>">
+        <span class="week-divider-label"><%= week[:label] %></span>
+        <% unless week[:date_range].empty? %>
+          <span class="week-divider-range"><%= week[:date_range] %></span>
+        <% end %>
+      </div>
+    <% end %>
     <%== render("_notice_card", locals: { notice: notice, demo_mode: demo_mode }) %>
   <% end %>
   <div class="empty-filter-state card" data-empty-filter hidden>

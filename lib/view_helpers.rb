@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "term_calendar"
 
 module SchoolBell
   module ViewHelpers # rubocop:disable Metrics/ModuleLength
@@ -116,17 +117,28 @@ module SchoolBell
       ![nil, false].include?(notice[:action_required]) && !notice[:action_required].to_s.strip.empty?
     end
 
+    def week_group_for(iso_date)
+      TermCalendar.week_group_for(iso_date)
+    end
+
     def notice_card_data_attrs(notice)
+      week = week_group_for(notice[:start_date])
       { "data-status" => notice[:status].to_s, "data-start-date" => notice[:start_date].to_s,
         "data-start-time" => notice[:start_time].to_s, "data-year-groups" => notice_year_group_attr(notice),
         "data-action-required" => notice_action_required?(notice).to_s,
-        "data-needs-review" => (notice[:needs_review] == true).to_s }
+        "data-needs-review" => (notice[:needs_review] == true).to_s,
+        "data-week-key" => week[:key], "data-week-label" => week[:label],
+        "data-week-range" => week[:date_range] }
     end
 
     def sort_notices_by_date(notices)
       Array(notices).sort_by do |n|
         d = n[:start_date].to_s.strip
-        [d.empty? ? "9999-99-99" : d, n[:start_time].to_s.strip, n[:title].to_s.downcase]
+        if d.empty?
+          [1, "", n[:start_time].to_s.strip, n[:title].to_s.downcase]
+        else
+          [0, d.bytes.map(&:-@), n[:start_time].to_s.strip, n[:title].to_s.downcase]
+        end
       end
     end
 
