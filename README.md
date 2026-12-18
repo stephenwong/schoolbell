@@ -7,6 +7,10 @@
 
 Turn Australian school web eNewsletters (like Schoolzine) into reviewed Google Calendar events—without manual copy-pasting.
 
+<p align="center">
+  <img src="docs/screenshots/demo.jpg" alt="SchoolBell event review queue screenshot" width="600">
+</p>
+
 ---
 
 ## How It Works

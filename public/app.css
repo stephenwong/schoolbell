@@ -842,7 +842,8 @@ textarea:focus-visible {
 .source-quote {
   margin: 0.75rem 0 0;
   padding: 0.55rem 0.75rem;
-  background: var(--surface-muted);
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
   border-left: 3px solid var(--primary);
   border-radius: 6px;
   font-size: 0.82rem;
@@ -1039,8 +1040,15 @@ textarea:focus-visible {
 }
 
 .edit-drawer {
-  border-top: 1px solid var(--border-soft);
+  margin-top: 0.85rem;
+  padding: 0.85rem 1rem 1rem;
   background: var(--surface-muted);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+
+.edit-drawer-content {
+  padding-top: 0;
 }
 
 .sort-btn {
