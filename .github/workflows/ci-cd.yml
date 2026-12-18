@@ -41,8 +41,8 @@ jobs:
       - name: RSpec
         run: bundle exec rspec
 
-  deploy-staging:
-    name: Deploy to Staging
+  deploy-prod:
+    name: Deploy to Production
     needs: ci
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -73,46 +73,6 @@ jobs:
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
           docker build -t "${IMAGE}" .
           docker push "${IMAGE}"
-
-      - name: Deploy Cloud Run (staging)
-        run: |
-          IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/app:${IMAGE_TAG}"
-          gcloud run deploy schoolbell-staging \
-            --image="${IMAGE}" \
-            --region="${REGION}" \
-            --platform=managed \
-            --service-account="${{ vars.GCP_RUNTIME_SA }}" \
-            --allow-unauthenticated \
-            --min-instances=0 \
-            --max-instances=2 \
-            --cpu-throttling \
-            --memory=512Mi \
-            --set-env-vars="RACK_ENV=production,FIRESTORE_PROJECT_ID=${PROJECT_ID},FIRESTORE_PREFIX=staging_,GEMINI_MODEL=gemini-3.5-flash-lite,CALENDAR_TIMEZONE=Australia/Sydney,MAX_DAILY_GEMINI_CALLS=20,OAUTH_REDIRECT_URI=${{ vars.STAGING_OAUTH_REDIRECT_URI }}" \
-            --set-secrets="GEMINI_API_KEY=GEMINI_API_KEY:latest,ALLOWED_EMAILS=ALLOWED_EMAILS:latest,TOKEN_ENCRYPTION_KEY=TOKEN_ENCRYPTION_KEY:latest,SESSION_SECRET=SESSION_SECRET:latest,GOOGLE_CLIENT_ID=GOOGLE_CLIENT_ID:latest,GOOGLE_CLIENT_SECRET=GOOGLE_CLIENT_SECRET:latest,DEFAULT_CALENDAR_ID=DEFAULT_CALENDAR_ID:latest"
-
-  promote-prod:
-    name: Promote to Production
-    needs: deploy-staging
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    environment: production
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-      REGION: ${{ vars.GCP_REGION }}
-      AR_REPO: schoolbell
-      IMAGE_TAG: ${{ github.sha }}
-    steps:
-      - name: Authenticate to Google Cloud (WIF)
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-        with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SA }}
-
-      - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
       - name: Deploy Cloud Run (production)
         run: |

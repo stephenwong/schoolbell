@@ -34,7 +34,7 @@ flowchart LR
 | **Web App** | Ruby 4.0.10, Roda, Puma, Erubi | Fast cold starts on Cloud Run, minimal memory |
 | **Frontend** | Vendored HTMX + plain CSS | Zero Node/webpack build step |
 | **Extraction** | Pure-Ruby HTML extractor + Gemini API | No headless browser or OCR binaries |
-| **Database** | Google Cloud Firestore | Prefix-isolated (`local_`, `staging_`, `prod_`) |
+| **Database** | Google Cloud Firestore | Prefix-isolated (`local_`, `prod_`) |
 | **Hosting** | Google Cloud Run | Scales to zero (`min-instances=0`) |
 
 ---
@@ -82,8 +82,7 @@ Then populate the created secrets in Secret Manager (`GEMINI_API_KEY`, `ALLOWED_
 | Stage | What It Does |
 |---|---|
 | **1. `ci`** | Runs `gitleaks`, `rubocop`, `brakeman`, `bundler-audit`, and `rspec` |
-| **2. `deploy-staging`** | Builds & pushes container image, deploys `schoolbell-staging` |
-| **3. `promote-prod`** | After manual approval, promotes the exact same image to `schoolbell-prod` |
+| **2. `deploy-prod`** | Automatically builds & pushes container image and deploys `schoolbell-prod` when `ci` passes on `main` |
 
 ### Instant Rollback
 ```bash
