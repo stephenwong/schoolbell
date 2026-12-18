@@ -19,7 +19,7 @@ module SchoolBell
       [/book|library|report|reading|literacy|numeracy|curriculum|stem|science/i, "/images/icons/book.svg"],
       [/pupil\s+free|development\s+day|holiday|vacation|oosh|last\s+day|first\s+day/i, "/images/icons/holiday.svg"],
       [/canteen|lunch|bbq|sausage|pizza|bakery|breakfast|food|coffee/i, "/images/icons/canteen.svg"],
-      [/assembly|award|graduation|concert|carol|mass|liturgy|nativity|parade|christmas|easter|presentation|celebrat/i,
+      [/assembly|award|graduation|concert|carol|mass|liturgy|nativity|parade|christmas|easter|presentation/i,
        "/images/icons/celebration.svg"],
       [/p&c|p&f|parent|meeting|wellbeing|community|mufti|fundrais|volunteer|harmony|uniform|mercy/i,
        "/images/icons/community.svg"]
@@ -40,12 +40,11 @@ module SchoolBell
     def format_time_range(notice)
       return "All day" if notice[:all_day]
 
-      start_label = format_clock_time(notice[:start_time])
-      end_label = format_clock_time(notice[:end_time])
-      return "#{start_label} – #{end_label}" if start_label && end_label
-      return start_label if start_label
+      s = format_clock_time(notice[:start_time])
+      e = format_clock_time(notice[:end_time])
+      return "#{s} – #{e}" if s && e
 
-      "Time TBC"
+      s || "Time TBC"
     end
 
     def format_clock_time(hhmm)
@@ -55,11 +54,8 @@ module SchoolBell
       return hhmm.to_s if parts.size < 2
 
       hour = parts[0].to_i
-      minute = parts[1].to_i
-      suffix = hour >= 12 ? "PM" : "AM"
-      display_hour = hour % 12
-      display_hour = 12 if display_hour.zero?
-      format("%<h>d:%<m>02d %<s>s", h: display_hour, m: minute, s: suffix)
+      display_hour = (hour % 12).zero? ? 12 : hour % 12
+      format("%<h>d:%<m>02d %<s>s", h: display_hour, m: parts[1].to_i, s: hour >= 12 ? "PM" : "AM")
     end
 
     def friendly_status(status)
@@ -75,12 +71,9 @@ module SchoolBell
     end
 
     def collect_year_groups(notices)
-      extras = Array(notices)
-               .flat_map { |n| Array(n[:year_groups]) }
-               .map { |g| normalize_year_group(g) }
-               .reject { |g| g.empty? || whole_school_label?(g) || PRIMARY_YEAR_GROUPS.include?(g) }
-               .uniq
-               .sort
+      extras = Array(notices).flat_map { |n| Array(n[:year_groups]) }.map { |g| normalize_year_group(g) }
+                             .reject { |g| g.empty? || whole_school_label?(g) || PRIMARY_YEAR_GROUPS.include?(g) }
+                             .uniq.sort
       PRIMARY_YEAR_GROUPS + extras
     end
 
@@ -113,18 +106,27 @@ module SchoolBell
     end
 
     def date_tile_tone(notice)
-      return "coral" if notice[:action_required]
+      return "coral" if notice_action_required?(notice)
       return "marigold" if notice[:needs_review]
       return "teal" if notice[:status] == "approved"
 
       %w[teal marigold coral][notice[:title].to_s.bytes.sum % 3]
     end
 
+    def notice_action_required?(notice)
+      ![nil, false].include?(notice[:action_required]) && !notice[:action_required].to_s.strip.empty?
+    end
+
+    def sort_notices_by_date(notices)
+      Array(notices).sort_by do |n|
+        d = n[:start_date].to_s.strip
+        [d.empty? ? "9999-99-99" : d, n[:start_time].to_s.strip, n[:title].to_s.downcase]
+      end
+    end
+
     private
 
     def parse_iso_date(iso_date)
-      return nil if iso_date.to_s.strip.empty?
-
       Date.iso8601(iso_date.to_s.strip)
     rescue Date::Error
       nil

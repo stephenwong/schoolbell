@@ -1,6 +1,6 @@
 <% year_groups = collect_year_groups(notices) %>
 <% pending_count = notices.count { |n| n[:status] == "pending" } %>
-<% action_count = notices.count { |n| n[:action_required] && n[:status] != "skipped" } %>
+<% action_count = notices.count { |n| notice_action_required?(n) && n[:status] != "skipped" } %>
 <% review_count = notices.count { |n| n[:needs_review] && n[:status] != "skipped" } %>
 <% skip_remaining_path = demo_mode ? "/demo/notices/skip_remaining" : "/notices/skip_remaining" %>
 
@@ -16,6 +16,9 @@
     </div>
 
     <div class="toolbar-meta">
+      <button type="button" class="btn btn-ghost btn-sm sort-btn" data-sort-toggle data-sort-dir="asc" aria-label="Toggle date sort order">
+        Date: Soonest &uarr;
+      </button>
       <span class="meta-chip meta-chip-action" data-meta-action<%= " hidden" if action_count == 0 %>><%= action_count %> action needed</span>
       <span class="meta-chip meta-chip-warn" data-meta-review<%= " hidden" if review_count == 0 %>><%= review_count %> to double-check</span>
       <button type="button" class="btn btn-ghost btn-sm" data-skip-remaining<%= " hidden" if pending_count == 0 %>

@@ -85,4 +85,19 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(%w[teal marigold coral]).to include(helper.date_tile_tone(title: "Assembly"))
     end
   end
+
+  describe "#sort_notices_by_date" do
+    it "sorts notices chronologically by start_date, start_time, and title, placing missing dates last" do
+      notices = [
+        { title: "Step-Up", start_date: "2026-12-14", start_time: nil },
+        { title: "Mass", start_date: "2026-12-10", start_time: "09:30" },
+        { title: "TBD Event", start_date: nil, start_time: nil },
+        { title: "Assembly", start_date: "2026-12-14", start_time: "09:00" },
+        { title: "Craft", start_date: "2026-12-09", start_time: nil }
+      ]
+
+      sorted = helper.sort_notices_by_date(notices)
+      expect(sorted.map { |n| n[:title] }).to eq(["Craft", "Mass", "Step-Up", "Assembly", "TBD Event"])
+    end
+  end
 end

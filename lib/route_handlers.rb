@@ -6,12 +6,12 @@ module SchoolBell
 
     def handle_demo_routes(req)
       @demo_mode = true
-      req.is { req.get { @notices = load_demo_events and view("demo") } }
+      req.is { req.get { @notices = sort_notices_by_date(load_demo_events) and view("demo") } }
 
       req.on "notices" do
         check_csrf!
         req.post "skip_remaining" do
-          skipped = load_demo_events.map { |ev| ev.merge(status: "skipped") }
+          skipped = sort_notices_by_date(load_demo_events).map { |ev| ev.merge(status: "skipped") }
           render("_notice_list", locals: { notices: skipped, demo_mode: true })
         end
         req.on String do |id|
@@ -123,7 +123,7 @@ module SchoolBell
 
     def handle_admin_routes(req)
       @demo_mode = false
-      req.get("events") { @notices = deps[:repo].list_notices and view("admin/queue") }
+      req.get("events") { @notices = sort_notices_by_date(deps[:repo].list_notices) and view("admin/queue") }
       req.on "notices" do
         req.post("skip_remaining") { handle_skip_remaining(req) }
         req.on(String) { |fingerprint| handle_admin_notice_action(req, fingerprint) }
@@ -151,7 +151,7 @@ module SchoolBell
     end
 
     def handle_skip_remaining(req)
-      notices = deps[:repo].list_notices.map do |notice|
+      notices = sort_notices_by_date(deps[:repo].list_notices).map do |notice|
         if notice[:status] == "pending"
           deps[:repo].update_notice_sync(notice[:fingerprint], status: "skipped")
         else

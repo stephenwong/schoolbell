@@ -4,6 +4,28 @@
   var STORAGE_KEY = "schoolbell:yearGroups";
   var DEFAULT_YEARS = ["Year 1", "Year 5"];
   var statusFilter = "all";
+  var sortDir = "asc";
+
+  function sortCards(list) {
+    var cards = Array.prototype.slice.call(list.querySelectorAll(".notice-card"));
+    if (cards.length < 2) return;
+    cards.sort(function (a, b) {
+      var da = a.getAttribute("data-start-date") || "9999-99-99";
+      var db = b.getAttribute("data-start-date") || "9999-99-99";
+      var ta = a.getAttribute("data-start-time") || "";
+      var tb = b.getAttribute("data-start-time") || "";
+      var cmp = da.localeCompare(db) || ta.localeCompare(tb);
+      return sortDir === "desc" ? -cmp : cmp;
+    });
+    var emptyState = list.querySelector("[data-empty-filter]");
+    for (var i = 0; i < cards.length; i += 1) {
+      if (emptyState) {
+        list.insertBefore(cards[i], emptyState);
+      } else {
+        list.appendChild(cards[i]);
+      }
+    }
+  }
 
   document.addEventListener("htmx:configRequest", function (event) {
     var meta = document.querySelector('meta[name="csrf-token"]');
@@ -55,6 +77,7 @@
     var list = document.getElementById("notice-list");
     if (!list) return;
 
+    sortCards(list);
     var cards = list.querySelectorAll(".notice-card");
     var selectedYears = getSelectedYears();
     var visibleCount = 0;
@@ -131,6 +154,27 @@
   }
 
   document.addEventListener("click", function (event) {
+    var sortBtn = event.target.closest("[data-sort-toggle]");
+    if (sortBtn) {
+      sortDir = sortDir === "asc" ? "desc" : "asc";
+      sortBtn.setAttribute("data-sort-dir", sortDir);
+      sortBtn.textContent = sortDir === "asc" ? "Date: Soonest \u2191" : "Date: Latest \u2193";
+      applyFilters();
+      return;
+    }
+
+    var editBtn = event.target.closest("[data-edit-toggle]");
+    if (editBtn) {
+      var card = editBtn.closest(".notice-card");
+      var drawer = card && card.querySelector("[data-edit-drawer]");
+      if (drawer) {
+        var opening = drawer.hidden;
+        drawer.hidden = !opening;
+        editBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+      }
+      return;
+    }
+
     var statusBtn = event.target.closest("[data-status-filter]");
     if (statusBtn) {
       statusFilter = statusBtn.getAttribute("data-status-filter") || "all";

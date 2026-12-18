@@ -4,12 +4,16 @@
 <% sync_label = friendly_sync_status(notice[:sync_status]) %>
 <% year_attr = notice_year_group_attr(notice) %>
 
+<% action_needed = notice_action_required?(notice) %>
+
 <% if notice[:status] == "skipped" %>
   <article id="notice-<%= card_id %>"
            class="notice-card notice-card-skipped status-skipped"
            data-status="skipped"
+           data-start-date="<%= notice[:start_date] %>"
+           data-start-time="<%= notice[:start_time] %>"
            data-year-groups="<%= year_attr %>"
-           data-action-required="<%= !notice[:action_required].to_s.empty? %>"
+           data-action-required="<%= action_needed %>"
            data-needs-review="<%= notice[:needs_review] == true %>">
     <div class="skipped-row">
       <div class="skipped-info">
@@ -29,8 +33,10 @@
   <article id="notice-<%= card_id %>"
            class="notice-card status-<%= notice[:status] %><%= " needs-review" if notice[:needs_review] %>"
            data-status="<%= notice[:status] %>"
+           data-start-date="<%= notice[:start_date] %>"
+           data-start-time="<%= notice[:start_time] %>"
            data-year-groups="<%= year_attr %>"
-           data-action-required="<%= !notice[:action_required].to_s.empty? %>"
+           data-action-required="<%= action_needed %>"
            data-needs-review="<%= notice[:needs_review] == true %>">
     <div class="notice-row">
       <div class="date-tile date-tile-<%= date_tile_tone(notice) %>" aria-hidden="true">
@@ -52,7 +58,7 @@
             <% elsif notice[:status] != "pending" %>
               <span class="badge"><%= friendly_status(notice[:status]) %></span>
             <% end %>
-            <% if notice[:action_required] %>
+            <% if action_needed %>
               <span class="badge badge-action">Action needed</span>
             <% end %>
             <% if notice[:needs_review] %>
@@ -62,20 +68,43 @@
         </div>
 
         <div class="notice-meta">
-          <span class="meta-item"><%= format_time_range(notice) %></span>
+          <span class="meta-item meta-time"><%= format_time_range(notice) %></span>
           <% if notice[:end_date] && notice[:end_date] != notice[:start_date] %>
             <span class="meta-item">Until <%= format_short_date(notice[:end_date]) %></span>
           <% end %>
           <% if notice[:location] && !notice[:location].empty? %>
-            <span class="meta-item"><%= notice[:location] %></span>
+            <span class="meta-item meta-location"><%= notice[:location] %></span>
           <% end %>
-          <% unless Array(notice[:year_groups]).empty? %>
-            <span class="meta-item meta-years"><%= Array(notice[:year_groups]).join(", ") %></span>
-          <% end %>
-          <% if notice[:deadline] && !notice[:deadline].empty? %>
-            <span class="meta-item meta-deadline">Due <%= format_short_date(notice[:deadline]) %></span>
+          <% if notice[:section_name] && !notice[:section_name].to_s.strip.empty? %>
+            <span class="section-tag"><%= notice[:section_name] %></span>
           <% end %>
         </div>
+
+        <% unless Array(notice[:year_groups]).empty? %>
+          <div class="year-tags">
+            <% Array(notice[:year_groups]).each do |yg| %>
+              <span class="year-tag"><%= yg %></span>
+            <% end %>
+          </div>
+        <% end %>
+
+        <% if action_needed && notice[:action_required].is_a?(String) %>
+          <div class="action-callout">
+            <span class="action-callout-label">Action:</span>
+            <span><%= notice[:action_required] %></span>
+            <% if notice[:deadline] && !notice[:deadline].empty? %>
+              <span class="action-callout-due">Due <%= format_short_date(notice[:deadline]) %></span>
+            <% end %>
+          </div>
+        <% elsif notice[:deadline] && !notice[:deadline].empty? %>
+          <div class="action-callout">
+            <span class="action-callout-due">Due <%= format_short_date(notice[:deadline]) %></span>
+          </div>
+        <% end %>
+
+        <% if notice[:source_quote] && !notice[:source_quote].to_s.strip.empty? %>
+          <p class="quote-excerpt">&ldquo;<%= notice[:source_quote] %>&rdquo;</p>
+        <% end %>
       </div>
 
       <div class="notice-quick-actions">
@@ -94,6 +123,9 @@
             Add to Calendar
           </button>
         <% end %>
+        <button type="button" class="btn btn-ghost btn-sm" data-edit-toggle aria-expanded="false">
+          Edit
+        </button>
         <button type="button" class="btn btn-ghost btn-sm"
                 hx-post="<%= base_path %>/skip"
                 hx-target="#notice-<%= card_id %>"
@@ -122,8 +154,7 @@
       </div>
     <% end %>
 
-    <details class="edit-drawer">
-      <summary class="edit-toggle">Edit details</summary>
+    <div class="edit-drawer" data-edit-drawer hidden>
       <div class="edit-drawer-content">
         <form hx-post="<%= base_path %>/edit" hx-target="#notice-<%= card_id %>" hx-swap="outerHTML" class="form-grid">
           <div class="form-field form-field-wide">
@@ -177,6 +208,6 @@
           </p>
         <% end %>
       </div>
-    </details>
+    </div>
   </article>
 <% end %>

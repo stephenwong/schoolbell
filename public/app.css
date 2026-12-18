@@ -31,6 +31,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -43,7 +47,7 @@ body {
 }
 
 .container {
-  max-width: 900px;
+  max-width: 780px;
   margin: 0 auto;
   padding: 1.25rem 1rem 3rem;
 }
@@ -958,4 +962,87 @@ textarea:focus-visible {
   .settings-list {
     grid-template-columns: 1fr;
   }
+}
+
+/* Richer, tighter event card details */
+.notice-row {
+  padding: 0.85rem 1rem;
+  align-items: flex-start;
+}
+
+.year-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+}
+
+.year-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--surface-muted);
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+}
+
+.section-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--teal-ink);
+  background: var(--teal-soft);
+  border-radius: 4px;
+}
+
+.action-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+  margin-top: 0.5rem;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--coral-ink);
+  background: var(--coral-soft);
+  border-left: 3px solid var(--coral);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.action-callout-label {
+  font-weight: 700;
+}
+
+.action-callout-due {
+  font-weight: 700;
+  margin-left: auto;
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+.quote-excerpt {
+  margin: 0.45rem 0 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  font-style: italic;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.edit-drawer {
+  border-top: 1px solid var(--border-soft);
+  background: var(--surface-muted);
+}
+
+.sort-btn {
+  font-variant-numeric: tabular-nums;
 }
