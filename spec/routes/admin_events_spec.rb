@@ -131,5 +131,17 @@ RSpec.describe "SchoolBell /events and /notices" do
       post_with_csrf("/notices/does-not-exist/skip", csrf: csrf)
       expect(last_response.status).to eq(404)
     end
+
+    it "renders the 5 status toolbar pills with Upcoming active by default" do
+      seed_notice("fp-upcoming", status: "pending", start_date: "2099-06-10")
+      get "/events"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('data-status-filter="upcoming" aria-pressed="true"')
+      expect(last_response.body).to include('data-status-filter="pending" aria-pressed="false"')
+      expect(last_response.body).to include('data-status-filter="approved" aria-pressed="false"')
+      expect(last_response.body).to include('data-status-filter="skipped" aria-pressed="false"')
+      expect(last_response.body).to include('data-status-filter="past" aria-pressed="false"')
+      expect(last_response.body).to include("Show upcoming events")
+    end
   end
 end

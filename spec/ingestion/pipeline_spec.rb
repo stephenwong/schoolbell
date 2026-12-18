@@ -95,4 +95,34 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(retried[:cached]).to be(false)
     expect(retried[:newsletter][:newsletter_title]).to eq("Second")
   end
+
+  it "preserves existing notice status, sync_status, and cal_event_id on force_retry re-ingest" do
+    event_payload = {
+      "newsletter_title" => "Term 4 Week 9",
+      "events" => [
+        {
+          "title" => "Book Week Parade",
+          "start_date" => "2026-08-21",
+          "all_day" => false,
+          "start_time" => "09:15",
+          "year_groups" => ["K-6"],
+          "action_required" => false,
+          "confidence" => 0.92,
+          "source_quote" => "Book Week Parade 9:15am",
+          "section_name" => "Important Dates"
+        }
+      ]
+    }
+    allow(gemini_client).to receive(:extract).and_return(event_payload)
+
+    first = pipeline.ingest(sample_html, source_url: source_url)
+    fp = first[:notices].first[:fingerprint]
+    repo.update_notice_sync(fp, status: "approved", cal_event_id: "gcal-keep", sync_status: "synced")
+
+    retried = pipeline.ingest(sample_html, source_url: source_url, force_retry: true)
+    notice = retried[:notices].first
+    expect(notice[:status]).to eq("approved")
+    expect(notice[:sync_status]).to eq("synced")
+    expect(notice[:cal_event_id]).to eq("gcal-keep")
+  end
 end

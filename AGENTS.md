@@ -7,7 +7,7 @@ Instructions and conventions for coding agents working in **SchoolBell**.
 - **Runtime**: Ruby 4.0.10, Roda (`app.rb`), Puma, Erubi, vendored HTMX (`public/htmx.min.js`), modular CSS (`public/css/*`), and plain JS (`public/js/*`). No Node/webpack build step and no headless browser or native HTML parser binaries.
 - **Composition & Routing**:
   - `SchoolBell::Container` (`lib/container.rb`) — boot requires, dependency wiring, and `DepsInjector` middleware.
-  - `lib/routes/` — `demo_handlers.rb`, `auth_handlers.rb`, `admin_events_handlers.rb`, `admin_newsletters_handlers.rb`.
+  - `lib/routes/` — `demo_handlers.rb`, `auth_handlers.rb`, `admin_events_handlers.rb` (5-tab Events lifecycle views: Upcoming default, To review, Added, Skipped, Past; inline Undo on skip), `admin_newsletters_handlers.rb`.
   - `SchoolBell::Security::TokenCompare` (`lib/security/token_compare.rb`) — shared constant-time token comparison.
 - **Ingestion & Extraction**:
   1. `SchoolBell::Ingestion::Pipeline` (`lib/ingestion/pipeline.rb`) — orchestrates HTML extraction, caching, flyer image fetching, Gemini extraction, sanitization, and persistence.
@@ -17,7 +17,7 @@ Instructions and conventions for coding agents working in **SchoolBell**.
   5. `SchoolBell::Extraction::GeminiClient` (`lib/extraction/gemini_client.rb`) — single-call multimodal (text + flyer images) structured JSON extraction via Gemini API (`Schema::RESPONSE_SCHEMA`).
   6. `SchoolBell::Extraction::Sanitizer` (`lib/extraction/sanitizer.rb`) — treats AI output as untrusted; strips HTML/unallowlisted URLs, validates dates/times, bounds string lengths, flags `confidence < 0.7` as `needs_review`.
   7. `SchoolBell::Calendar::Deduper`, `EventBuilder`, & `SyncService` (`lib/calendar/`) — idempotent Google Calendar sync.
-  8. `SchoolBell::Store::FirestoreRepo` (`lib/store/firestore_repo.rb`) — prefix-isolated Firestore persistence.
+  8. `SchoolBell::Store::FirestoreRepo` (`lib/store/firestore_repo.rb`) — prefix-isolated Firestore persistence. `{prefix}notices` documents carry a 180-day `expires_at` TTL field (30-day minimum floor), and newsletter re-ingest preserves existing event statuses. Enable the TTL policy once per environment with: `gcloud firestore fields ttls update expires_at --collection-group=<FIRESTORE_PREFIX>notices --enable-ttl`.
 
 ## Development Workflow (Strict TDD)
 

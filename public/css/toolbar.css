@@ -21,6 +21,7 @@
 
 .status-pills {
   display: inline-flex;
+  flex-wrap: wrap;
   background: var(--surface-muted);
   padding: 0.2rem;
   border-radius: var(--radius-sm);

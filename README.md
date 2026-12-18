@@ -27,8 +27,9 @@ flowchart LR
 
 - **Paste a newsletter link**: SchoolBell safely fetches the web page and up to 6 flyer images (ignoring ads, galleries, and banners).
 - **AI extraction**: Gemini pulls out dates, times, year groups, locations, and parent action deadlines into structured JSON.
-- **Fast review queue**: Edit, approve, or skip extracted events in a lightweight HTMX UI. Low-confidence items are flagged for review.
+- **Fast review queue**: 5-tab Events lifecycle views (**Upcoming** default, **To review**, **Added**, **Skipped**, **Past**) in a lightweight HTMX UI. Edit, approve, or skip extracted events (with inline **Undo** on skip). Low-confidence items are flagged for review.
 - **One-click sync**: Approved events sync idempotently to your shared family Google Calendar.
+- **Retention & re-ingest safety**: Notices carry a 180-day `expires_at` TTL timestamp (with a 30-day minimum floor), and re-ingesting a newsletter preserves existing event statuses (e.g., approved/skipped).
 
 ---
 
@@ -81,6 +82,11 @@ Run the bootstrap script once to enable APIs, create Artifact Registry, Firestor
 PROJECT_ID=my-gcp-project GITHUB_REPO=owner/schoolbell ./scripts/bootstrap.sh
 ```
 Then populate the created secrets in Secret Manager (`GEMINI_API_KEY`, `ALLOWED_EMAILS`, `TOKEN_ENCRYPTION_KEY`, `SESSION_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DEFAULT_CALENDAR_ID`).
+
+Enable the Firestore TTL policy once so expired `{prefix}notices` documents (180-day `expires_at` TTL, 30-day minimum floor) are automatically deleted:
+```bash
+gcloud firestore fields ttls update expires_at --collection-group=<FIRESTORE_PREFIX>notices --enable-ttl
+```
 
 ### CI/CD Pipeline ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml))
 

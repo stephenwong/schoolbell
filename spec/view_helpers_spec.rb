@@ -115,6 +115,7 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(helper.notice_card_data_attrs(notice)).to eq(
         "data-status" => "pending",
         "data-start-date" => "2026-09-18",
+        "data-end-date" => "",
         "data-start-time" => "09:00",
         "data-year-groups" => "Year 3|Year 4",
         "data-action-required" => "true",
@@ -125,10 +126,16 @@ RSpec.describe SchoolBell::ViewHelpers do
       )
     end
 
+    it "includes data-end-date when provided" do
+      expect(helper.notice_card_data_attrs(status: "pending", start_date: "2026-09-18", end_date: "2026-09-20"))
+        .to include("data-start-date" => "2026-09-18", "data-end-date" => "2026-09-20")
+    end
+
     it "normalizes missing optional fields" do
       expect(helper.notice_card_data_attrs(status: "skipped", start_date: nil, start_time: nil)).to eq(
         "data-status" => "skipped",
         "data-start-date" => "",
+        "data-end-date" => "",
         "data-start-time" => "",
         "data-year-groups" => "all",
         "data-action-required" => "false",
@@ -136,6 +143,47 @@ RSpec.describe SchoolBell::ViewHelpers do
         "data-week-key" => "tbd",
         "data-week-label" => "Date TBC",
         "data-week-range" => ""
+      )
+    end
+  end
+
+  describe "#notice_past?" do
+    let(:today) { Date.new(2026, 9, 15) }
+
+    it "returns false when both end_date and start_date are blank" do
+      expect(helper.notice_past?({ start_date: nil, end_date: nil }, today: today)).to be(false)
+      expect(helper.notice_past?({ start_date: "", end_date: "  " }, today: today)).to be(false)
+    end
+
+    it "compares end_date (falling back to start_date) against today" do
+      expect(helper.notice_past?({ start_date: "2026-09-14" }, today: today)).to be(true)
+      expect(helper.notice_past?({ start_date: "2026-09-15" }, today: today)).to be(false)
+      expect(helper.notice_past?({ start_date: "2026-09-16" }, today: today)).to be(false)
+      expect(helper.notice_past?({ start_date: "2026-09-10", end_date: "2026-09-15" }, today: today)).to be(false)
+      expect(helper.notice_past?({ start_date: "2026-09-10", end_date: "2026-09-14" }, today: today)).to be(true)
+    end
+  end
+
+  describe "#notice_tab_counts" do
+    let(:today) { Date.new(2026, 9, 15) }
+
+    it "buckets upcoming notices by status and counts all past notices together" do
+      notices = [
+        { status: "pending", start_date: "2026-09-20" },
+        { status: "approved", start_date: "2026-09-15" },
+        { status: "skipped", start_date: "2026-09-22" },
+        { status: "pending", start_date: nil },
+        { status: "pending", start_date: "2026-09-10" },
+        { status: "skipped", start_date: "2026-09-01" },
+        { status: "approved", start_date: "2026-09-05", end_date: "2026-09-16" }
+      ]
+
+      expect(helper.notice_tab_counts(notices, today: today)).to eq(
+        upcoming: 4,
+        pending: 2,
+        approved: 2,
+        skipped: 1,
+        past: 2
       )
     end
   end

@@ -57,7 +57,7 @@ module SchoolBell
         sha256 = meta[:sha256]
         notices = sanitized["events"].map do |ev|
           fp = Calendar::Deduper.fingerprint(ev)
-          @repo.upsert_notice(fp, ev.merge(newsletter_sha256: sha256, status: "pending", sync_status: "unsynced"))
+          @repo.upsert_notice(fp, ev.merge(newsletter_sha256: sha256))
         end
         newsletter = save_newsletter_record(
           meta, source_url, status: "ok", newsletter_title: sanitized["newsletter_title"], error_reason: nil

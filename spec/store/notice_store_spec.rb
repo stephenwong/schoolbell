@@ -100,4 +100,80 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     expect(fake_client).to receive(:transaction).once.and_call_original
     notices.upsert("fp-tx", title: "Assembly", start_date: "2026-05-01")
   end
+
+  it "exposes NOTICE_TTL_DAYS on FirestoreRepo" do
+    expect(SchoolBell::Store::FirestoreRepo::NOTICE_TTL_DAYS).to eq(180)
+  end
+
+  describe "expires_at calculation" do
+    let(:now) { Time.utc(2026, 5, 1, 12, 0, 0) }
+
+    before do
+      allow(Time).to receive(:now).and_return(now)
+    end
+
+    it "anchors expires_at to end_date (or start_date) UTC midnight + 180 days for future dates" do
+      from_start = notices.upsert("fp-start", title: "Future Start", start_date: "2026-08-17")
+      expect(from_start[:expires_at]).to eq(Time.utc(2026, 8, 17) + (180 * 86_400))
+
+      from_end = notices.upsert("fp-end", title: "Future End", start_date: "2026-08-17", end_date: "2026-08-20")
+      expect(from_end[:expires_at]).to eq(Time.utc(2026, 8, 20) + (180 * 86_400))
+    end
+
+    it "floors expires_at at now + 30 days for past dates" do
+      past = notices.upsert("fp-past", title: "Old Event", start_date: "2020-01-10")
+      expect(past[:expires_at]).to eq(now + (30 * 86_400))
+    end
+
+    it "sets expires_at to now + 180 days for undated (TBD) notices" do
+      undated = notices.upsert("fp-tbd", title: "TBD Event", start_date: nil, end_date: nil)
+      expect(undated[:expires_at]).to eq(now + (180 * 86_400))
+    end
+
+    it "falls back to now + 180 days for invalid date strings" do
+      invalid = notices.upsert("fp-invalid-date", title: "Bad Date", start_date: "not-a-date")
+      expect(invalid[:expires_at]).to eq(now + (180 * 86_400))
+    end
+
+    it "recalculates expires_at on update_fields when dates change" do
+      notices.upsert("fp-edit-date", title: "Movable", start_date: "2026-06-01")
+      updated = notices.update_fields("fp-edit-date", start_date: "2026-09-10")
+      expect(updated[:expires_at]).to eq(Time.utc(2026, 9, 10) + (180 * 86_400))
+
+      updated_end = notices.update_fields("fp-edit-date", end_date: "2026-09-15")
+      expect(updated_end[:expires_at]).to eq(Time.utc(2026, 9, 15) + (180 * 86_400))
+    end
+  end
+
+  it "preserves status, sync_status, and cal_event_id when upserting an existing notice" do
+    notices.update_sync("fp-immutable-1", status: "approved", cal_event_id: "gcal-999", sync_status: "synced")
+
+    reupserted = notices.upsert("fp-immutable-1", {
+                                  title: "Book Week Re-ingested",
+                                  status: "pending",
+                                  sync_status: "unsynced",
+                                  cal_event_id: nil
+                                })
+
+    expect(reupserted[:title]).to eq("Book Week Re-ingested")
+    expect(reupserted[:status]).to eq("approved")
+    expect(reupserted[:sync_status]).to eq("synced")
+    expect(reupserted[:cal_event_id]).to eq("gcal-999")
+  end
+
+  it "defaults status and sync_status for brand-new notices" do
+    created = notices.upsert("fp-new-default", title: "Fresh Notice")
+    expect(created[:status]).to eq("pending")
+    expect(created[:sync_status]).to eq("unsynced")
+    expect(created[:cal_event_id]).to be_nil
+  end
+
+  it "handles re-upsert of a legacy notice missing status, sync_status, and cal_event_id keys" do
+    store["staging_notices"]["fp-legacy"] = { title: "Legacy Notice" }
+    updated = notices.upsert("fp-legacy", title: "Legacy Updated", status: "pending", sync_status: "unsynced")
+    expect(updated[:title]).to eq("Legacy Updated")
+    expect(updated[:status]).to eq("pending")
+    expect(updated[:sync_status]).to eq("unsynced")
+    expect(updated[:cal_event_id]).to be_nil
+  end
 end

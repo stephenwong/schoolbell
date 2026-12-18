@@ -1,17 +1,27 @@
 <% year_groups = collect_year_groups(notices) %>
-<% pending_count = notices.count { |n| n[:status] == "pending" } %>
-<% action_count = notices.count { |n| notice_action_required?(n) && n[:status] != "skipped" } %>
-<% review_count = notices.count { |n| n[:needs_review] && n[:status] != "skipped" } %>
+<% counts = notice_tab_counts(notices) %>
+<% upcoming_active = notices.reject { |n| notice_past?(n) || n[:status] == "skipped" } %>
+<% action_count = upcoming_active.count { |n| notice_action_required?(n) } %>
+<% review_count = upcoming_active.count { |n| n[:needs_review] } %>
 <% skip_remaining_path = demo_mode ? "/demo/notices/skip_remaining" : "/notices/skip_remaining" %>
 
 <section class="toolbar" aria-label="Event filters and actions">
   <div class="toolbar-top">
     <div class="status-pills" role="group" aria-label="Show events by status">
-      <button type="button" class="pill-btn" data-status-filter="pending" aria-pressed="false">
-        To review <span class="pill-count" data-count="pending"><%= pending_count %></span>
+      <button type="button" class="pill-btn" data-status-filter="upcoming" aria-pressed="true">
+        Upcoming <span class="pill-count" data-count="upcoming"><%= counts[:upcoming] %></span>
       </button>
-      <button type="button" class="pill-btn" data-status-filter="all" aria-pressed="true">
-        All <span class="pill-count" data-count="all"><%= notices.size %></span>
+      <button type="button" class="pill-btn" data-status-filter="pending" aria-pressed="false">
+        To review <span class="pill-count" data-count="pending"><%= counts[:pending] %></span>
+      </button>
+      <button type="button" class="pill-btn" data-status-filter="approved" aria-pressed="false">
+        Added <span class="pill-count" data-count="approved"><%= counts[:approved] %></span>
+      </button>
+      <button type="button" class="pill-btn" data-status-filter="skipped" aria-pressed="false">
+        Skipped <span class="pill-count" data-count="skipped"><%= counts[:skipped] %></span>
+      </button>
+      <button type="button" class="pill-btn" data-status-filter="past" aria-pressed="false">
+        Past <span class="pill-count" data-count="past"><%= counts[:past] %></span>
       </button>
     </div>
 
@@ -21,7 +31,7 @@
       </button>
       <span class="meta-chip meta-chip-action" data-meta-action<%= " hidden" if action_count == 0 %>><%= action_count %> action needed</span>
       <span class="meta-chip meta-chip-warn" data-meta-review<%= " hidden" if review_count == 0 %>><%= review_count %> to double-check</span>
-      <button type="button" class="btn btn-ghost btn-sm" data-skip-remaining<%= " hidden" if pending_count == 0 %>
+      <button type="button" class="btn btn-ghost btn-sm" data-skip-remaining<%= " hidden" if counts[:pending] == 0 %>
               hx-post="<%= skip_remaining_path %>"
               hx-target="#notice-list"
               hx-swap="outerHTML">

@@ -3,7 +3,7 @@
 (function (global) {
   var STORAGE_KEY = "schoolbell:yearGroups";
   var DEFAULT_YEARS = ["Year 1", "Year 5"];
-  var statusFilter = "all";
+  var statusFilter = "upcoming";
   var sortDir = "desc";
 
   function sortCards(list) {
@@ -70,7 +70,7 @@
   }
 
   function setStatusFilter(nextStatus) {
-    statusFilter = nextStatus || "all";
+    statusFilter = nextStatus || "upcoming";
     var btns = document.querySelectorAll("[data-status-filter]");
     for (var i = 0; i < btns.length; i += 1) {
       btns[i].setAttribute(
@@ -94,10 +94,12 @@
   }
 
   function updateToolbarSummary(summary) {
-    var pendingEl = document.querySelector('[data-count="pending"]');
-    var allEl = document.querySelector('[data-count="all"]');
-    if (pendingEl) pendingEl.textContent = String(summary.pendingCount);
-    if (allEl) allEl.textContent = String(summary.totalCount);
+    var countKeys = ["upcoming", "pending", "approved", "skipped", "past"];
+    for (var i = 0; i < countKeys.length; i += 1) {
+      var key = countKeys[i];
+      var el = document.querySelector('[data-count="' + key + '"]');
+      if (el) el.textContent = String(summary[key + "Count"]);
+    }
 
     var actionEl = document.querySelector("[data-meta-action]");
     if (actionEl) {
@@ -136,22 +138,50 @@
     sortCards(list);
     var cards = list.querySelectorAll(".notice-card");
     var selectedYears = getSelectedYears();
+    var todayIso = formatTodayInfo().iso;
     var visibleCount = 0;
     var hiddenByYear = 0;
+    var upcomingCount = 0;
     var pendingCount = 0;
+    var approvedCount = 0;
+    var skippedCount = 0;
+    var pastCount = 0;
     var actionCount = 0;
     var reviewCount = 0;
 
     for (var i = 0; i < cards.length; i += 1) {
       var card = cards[i];
       var status = card.getAttribute("data-status") || "pending";
-      if (status === "pending") pendingCount += 1;
-      if (status !== "skipped") {
-        if (card.getAttribute("data-action-required") === "true") actionCount += 1;
-        if (card.getAttribute("data-needs-review") === "true") reviewCount += 1;
+      var sessionSkipped = card.getAttribute("data-session-skipped") === "true";
+      var effectiveEndDate = card.getAttribute("data-end-date") || card.getAttribute("data-start-date") || "";
+      var isPast = effectiveEndDate !== "" && effectiveEndDate < todayIso;
+
+      if (isPast) {
+        pastCount += 1;
+      } else {
+        if (status !== "skipped") {
+          upcomingCount += 1;
+          if (card.getAttribute("data-action-required") === "true") actionCount += 1;
+          if (card.getAttribute("data-needs-review") === "true") reviewCount += 1;
+        }
+        if (status === "pending") pendingCount += 1;
+        else if (status === "approved") approvedCount += 1;
+        else if (status === "skipped") skippedCount += 1;
       }
 
-      var matchesStatus = statusFilter === "all" || status === "pending";
+      var matchesStatus = false;
+      if (statusFilter === "upcoming") {
+        matchesStatus = !isPast && (status !== "skipped" || sessionSkipped);
+      } else if (statusFilter === "pending") {
+        matchesStatus = !isPast && (status === "pending" || sessionSkipped);
+      } else if (statusFilter === "approved") {
+        matchesStatus = !isPast && status === "approved";
+      } else if (statusFilter === "skipped") {
+        matchesStatus = !isPast && status === "skipped";
+      } else if (statusFilter === "past") {
+        matchesStatus = isPast;
+      }
+
       var matchesYear = cardMatchesYears(card, selectedYears);
       if (matchesStatus && !matchesYear) hiddenByYear += 1;
 
@@ -161,8 +191,11 @@
     }
 
     updateToolbarSummary({
-      totalCount: cards.length,
+      upcomingCount: upcomingCount,
       pendingCount: pendingCount,
+      approvedCount: approvedCount,
+      skippedCount: skippedCount,
+      pastCount: pastCount,
       actionCount: actionCount,
       reviewCount: reviewCount,
       selectedYearsCount: selectedYears.length,

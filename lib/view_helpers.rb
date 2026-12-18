@@ -121,9 +121,36 @@ module SchoolBell
       TermCalendar.week_group_for(iso_date)
     end
 
+    def notice_past?(notice, today: Date.today)
+      end_str = notice[:end_date].to_s.strip
+      start_str = notice[:start_date].to_s.strip
+      effective = end_str.empty? ? start_str : end_str
+      return false if effective.empty?
+
+      date = parse_iso_date(effective)
+      return false unless date
+
+      date < today
+    end
+
+    def notice_tab_counts(notices, today: Date.today)
+      counts = { upcoming: 0, pending: 0, approved: 0, skipped: 0, past: 0 }
+      Array(notices).each do |n|
+        if notice_past?(n, today: today)
+          counts[:past] += 1
+        else
+          status = n[:status].to_s
+          counts[:upcoming] += 1 unless status == "skipped"
+          counts[status.to_sym] += 1 if counts.key?(status.to_sym)
+        end
+      end
+      counts
+    end
+
     def notice_card_data_attrs(notice)
       week = week_group_for(notice[:start_date])
       { "data-status" => notice[:status].to_s, "data-start-date" => notice[:start_date].to_s,
+        "data-end-date" => notice[:end_date].to_s,
         "data-start-time" => notice[:start_time].to_s, "data-year-groups" => notice_year_group_attr(notice),
         "data-action-required" => notice_action_required?(notice).to_s,
         "data-needs-review" => (notice[:needs_review] == true).to_s,

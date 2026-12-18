@@ -19,6 +19,12 @@ RSpec.describe "SchoolBell /demo" do
     expect(last_response.body).to include("Kindergarten")
     expect(last_response.body).to include("Year 1")
     expect(last_response.body).to include("Year 6")
+    expect(last_response.body).to include('data-status-filter="upcoming" aria-pressed="true"')
+    expect(last_response.body).to include('data-status-filter="pending" aria-pressed="false"')
+    expect(last_response.body).to include('data-status-filter="approved" aria-pressed="false"')
+    expect(last_response.body).to include('data-status-filter="skipped" aria-pressed="false"')
+    expect(last_response.body).to include('data-status-filter="past" aria-pressed="false"')
+    expect(last_response.body).to include("Show upcoming events")
     expect(last_response.body).not_to include("sample_newsletter.pdf")
     expect(last_response.body).not_to include("stateless HTMX")
   end
