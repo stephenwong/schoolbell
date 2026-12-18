@@ -41,4 +41,17 @@ RSpec.describe SchoolBell::Security::LogRedactor do
     expect(described_class.hash_sub(nil)).to be_nil
     expect(described_class.hash_sub("")).to be_nil
   end
+
+  it "redacts emails and Bearer tokens inside non-String objects like Exceptions" do
+    logger.error(
+      event: "sync_failed",
+      message: "failed",
+      detail: StandardError.new("Bearer secret123 for parent@school.test"),
+      count: 3
+    )
+
+    parsed = JSON.parse(io.string)
+    expect(parsed["detail"]).to eq("Bearer [REDACTED_TOKEN] for [REDACTED_EMAIL]")
+    expect(parsed["count"]).to eq(3)
+  end
 end

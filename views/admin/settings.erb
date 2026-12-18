@@ -1,23 +1,28 @@
 <section class="card">
-  <h2>Household Settings</h2>
-  <dl>
-    <dt>Google Calendar Connection</dt>
-    <dd><%= @token_record ? "Connected" : "Not connected" %></dd>
-    <dt>Target Shared Calendar ID</dt>
+  <h2>Family Settings</h2>
+  <dl class="settings-list">
+    <dt>Google Calendar</dt>
+    <dd>
+      <span class="badge <%= @token_record ? "badge-sync" : "badge-warn" %>">
+        <%= @token_record ? "Connected" : "Not connected" %>
+      </span>
+    </dd>
+    <dt>Family Calendar</dt>
     <dd><code><%= @calendar_id %></code></dd>
-    <dt>Calendar Timezone</dt>
+    <dt>Time Zone</dt>
     <dd><code><%= @timezone %></code></dd>
   </dl>
 
   <div class="form-actions">
     <form method="post" action="/auth/logout">
       <%== csrf_tag("/auth/logout") %>
-      <button type="submit" class="btn btn-secondary">Logout (Keep Calendar Connected)</button>
+      <button type="submit" class="btn btn-secondary">Sign Out</button>
     </form>
 
     <form method="post" action="/auth/disconnect">
       <%== csrf_tag("/auth/disconnect") %>
-      <button type="submit" class="btn btn-secondary">Disconnect &amp; Revoke Google OAuth</button>
+      <button type="submit" class="btn btn-ghost-danger">Disconnect Google Calendar</button>
     </form>
   </div>
+  <p class="settings-note">Signing out keeps your calendar connected for next time. Disconnecting removes SchoolBell's access to your Google Calendar.</p>
 </section>

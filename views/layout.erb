@@ -13,17 +13,22 @@
 <body>
   <div class="container">
     <header class="app-header">
-      <div>
-        <h1 class="app-title">SchoolBell</h1>
-        <p class="app-subtitle">School Newsletter to Google Calendar</p>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <img src="/images/riso-bell.jpg" alt="" width="46" height="46" class="brand-bell-img">
+        </span>
+        <div>
+          <h1 class="app-title">SchoolBell</h1>
+          <p class="app-subtitle">Turn school newsletters into family calendar events</p>
+        </div>
       </div>
-      <nav class="nav-links">
+      <nav class="nav-links" aria-label="Primary">
         <% if @demo_mode %>
           <a class="btn btn-primary" href="/auth/login">Sign in with Google</a>
         <% else %>
-          <a class="btn btn-secondary" href="/admin/queue">Queue</a>
-          <a class="btn btn-secondary" href="/admin/sources">Sources</a>
-          <a class="btn btn-secondary" href="/admin/settings">Settings</a>
+          <a class="nav-link" href="/events" <%== nav_current_attr("/events") %>>Events</a>
+          <a class="nav-link" href="/newsletters" <%== nav_current_attr("/newsletters") %>>Newsletters</a>
+          <a class="nav-link" href="/settings" <%== nav_current_attr("/settings") %>>Settings</a>
         <% end %>
       </nav>
     </header>
@@ -32,7 +37,9 @@
       <div class="alert alert-danger" role="alert"><%= @error %></div>
     <% end %>
 
-    <%== yield %>
+    <main>
+      <%== yield %>
+    </main>
   </div>
 </body>
 </html>

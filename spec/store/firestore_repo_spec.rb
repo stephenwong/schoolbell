@@ -172,6 +172,20 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
       expect(failed[:status]).to eq("failed")
       expect(failed[:error_reason]).to eq("Quota exceeded")
     end
+
+    it "clears error_reason when explicitly saved with error_reason: nil on retry" do
+      repo.save_newsletter("sha-retry", status: "failed", error_reason: "Quota exceeded")
+      retried = repo.save_newsletter("sha-retry", status: "ok", error_reason: nil)
+
+      expect(retried[:error_reason]).to be_nil
+      expect(repo.get_newsletter("sha-retry")[:error_reason]).to be_nil
+    end
+
+    it "wraps save_newsletter and upsert_notice in a Firestore transaction" do
+      expect(fake_client).to receive(:transaction).twice.and_call_original
+      repo.save_newsletter("sha-tx", status: "ok")
+      repo.upsert_notice("fp-tx", title: "Assembly", start_date: "2026-05-01")
+    end
   end
 
   describe "notices and mass-assignment protection" do

@@ -1,0 +1,88 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require_relative "../lib/view_helpers"
+
+RSpec.describe SchoolBell::ViewHelpers do
+  subject(:helper) do
+    Class.new do
+      include SchoolBell::ViewHelpers
+
+      attr_accessor :request
+    end.new
+  end
+
+  describe "#format_date_parts and #format_short_date" do
+    it "formats valid ISO dates and falls back cleanly on blank or invalid dates" do
+      expect(helper.format_date_parts("2026-09-18")).to eq(month: "SEP", day: "18", weekday: "Fri")
+      expect(helper.format_date_parts(nil)).to eq(month: "TBD", day: "—", weekday: "")
+      expect(helper.format_date_parts("not-a-date")).to eq(month: "TBD", day: "—", weekday: "")
+
+      expect(helper.format_short_date("2026-09-16")).to eq("16 Sep")
+      expect(helper.format_short_date("bad")).to eq("bad")
+    end
+  end
+
+  describe "#format_time_range and #format_clock_time" do
+    it "formats all-day, range, single time, midnight, and missing times" do
+      expect(helper.format_time_range(all_day: true)).to eq("All day")
+      expect(helper.format_time_range(all_day: false, start_time: "08:30", end_time: "15:00"))
+        .to eq("8:30 AM – 3:00 PM")
+      expect(helper.format_time_range(all_day: false, start_time: "00:15")).to eq("12:15 AM")
+      expect(helper.format_time_range(all_day: false, start_time: "12:00")).to eq("12:00 PM")
+      expect(helper.format_time_range(all_day: false)).to eq("Time TBC")
+      expect(helper.format_clock_time("noon")).to eq("noon")
+    end
+  end
+
+  describe "#friendly_status, #friendly_sync_status, #friendly_newsletter_status" do
+    it "maps known statuses and falls back gracefully" do
+      expect(helper.friendly_status("pending")).to eq("To review")
+      expect(helper.friendly_status("custom")).to eq("Custom")
+      expect(helper.friendly_sync_status("synced")).to eq("In Calendar")
+      expect(helper.friendly_sync_status("unsynced")).to be_nil
+      expect(helper.friendly_newsletter_status("ok")).to eq("Ready")
+      expect(helper.friendly_newsletter_status("failed")).to eq("Couldn't read")
+    end
+  end
+
+  describe "#collect_year_groups and #notice_year_group_attr" do
+    it "always includes Kindergarten and Year 1 to Year 6 plus any extra specific year groups" do
+      notices = [
+        { year_groups: ["Year 4", "Year 3", "K-6", "Year 7"] },
+        { year_groups: [] },
+        { year_groups: ["Year 3"] }
+      ]
+      expect(helper.collect_year_groups(notices)).to eq(
+        ["Kindergarten", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6", "Year 7"]
+      )
+      expect(helper.notice_year_group_attr(year_groups: [])).to eq("all")
+      expect(helper.notice_year_group_attr(year_groups: ["K-6"])).to eq("all")
+      expect(helper.notice_year_group_attr(year_groups: ["Year 3", "Year 4"])).to eq("Year 3|Year 4")
+    end
+  end
+
+  describe "#event_icon_for" do
+    it "picks matching Risograph icons for school event categories and falls back cleanly" do
+      expect(helper.event_icon_for(title: "Zone Athletics Carnival", section_name: "Sport"))
+        .to eq("/images/icons/sport.svg")
+      expect(helper.event_icon_for(title: "Stage 2 Zoo Excursion")).to eq("/images/icons/excursion.svg")
+      expect(helper.event_icon_for(title: "Book Fair Afternoon")).to eq("/images/icons/book.svg")
+      expect(helper.event_icon_for(title: "Pupil Free Day")).to eq("/images/icons/holiday.svg")
+      expect(helper.event_icon_for(title: "Canteen Pizza Day")).to eq("/images/icons/canteen.svg")
+      expect(helper.event_icon_for(title: "Christmas Carols & Awards")).to eq("/images/icons/celebration.svg")
+      expect(helper.event_icon_for(title: "P&C Meeting", section_name: "Community"))
+        .to eq("/images/icons/community.svg")
+      expect(helper.event_icon_for(title: "General Reminder")).to eq("/images/icons/general.svg")
+    end
+  end
+
+  describe "#date_tile_tone" do
+    it "assigns coral for action_required, marigold for needs_review, teal for approved, and cycles otherwise" do
+      expect(helper.date_tile_tone(title: "Excursion", action_required: true)).to eq("coral")
+      expect(helper.date_tile_tone(title: "Book Fair", needs_review: true)).to eq("marigold")
+      expect(helper.date_tile_tone(title: "Carnival", status: "approved")).to eq("teal")
+      expect(%w[teal marigold coral]).to include(helper.date_tile_tone(title: "Assembly"))
+    end
+  end
+end

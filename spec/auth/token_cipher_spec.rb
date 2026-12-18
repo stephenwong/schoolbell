@@ -119,5 +119,28 @@ RSpec.describe SchoolBell::Auth::TokenCipher do
       expect { cipher.encrypt(plaintext, sub: " ") }.to raise_error(ArgumentError, /sub/)
       expect { cipher.decrypt({}, sub: nil) }.to raise_error(ArgumentError, /sub/)
     end
+
+    it "raises DecryptionError when auth_tag is truncated" do
+      encrypted = cipher.encrypt(plaintext, sub: sub)
+      truncated = Base64.strict_decode64(encrypted[:auth_tag]).byteslice(0, 4)
+      tampered = encrypted.merge(auth_tag: Base64.strict_encode64(truncated))
+
+      expect { cipher.decrypt(tampered, sub: sub) }
+        .to raise_error(SchoolBell::Auth::DecryptionError, /auth_tag/i)
+    end
+
+    it "raises DecryptionError on invalid IV length or empty ciphertext instead of ArgumentError" do
+      encrypted = cipher.encrypt(plaintext, sub: sub)
+
+      expect { cipher.decrypt(encrypted.merge(iv: Base64.strict_encode64("short")), sub: sub) }
+        .to raise_error(SchoolBell::Auth::DecryptionError, /iv/i)
+      expect { cipher.decrypt(encrypted.merge(ciphertext: ""), sub: sub) }
+        .to raise_error(SchoolBell::Auth::DecryptionError)
+    end
+
+    it "round-trips empty plaintext without raising ArgumentError" do
+      encrypted = cipher.encrypt("", sub: sub)
+      expect(cipher.decrypt(encrypted, sub: sub)).to eq("")
+    end
   end
 end

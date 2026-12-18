@@ -51,8 +51,7 @@ module SchoolBell
         bytes = raw_html.b
         raise HtmlExtractionError, "HTML exceeds #{MAX_BYTES} byte limit" if bytes.bytesize > MAX_BYTES
 
-        bytes.force_encoding(Encoding::UTF_8)
-             .encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "")
+        bytes.force_encoding(Encoding::UTF_8).scrub("")
       end
 
       def validate_html!(html)

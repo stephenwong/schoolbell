@@ -25,7 +25,9 @@ module SchoolBell
 
       def write(key, value, expires_in: nil)
         @mutex.synchronize do
-          expires_at = expires_in ? Time.now.to_f + expires_in : nil
+          now = Time.now.to_f
+          prune_expired(now)
+          expires_at = expires_in ? now + expires_in : nil
           @data[key] = { value: value, expires_at: expires_at }
           true
         end
@@ -33,9 +35,11 @@ module SchoolBell
 
       def increment(key, amount = 1, expires_in: nil)
         @mutex.synchronize do
+          now = Time.now.to_f
+          prune_expired(now)
           entry = @data[key]
-          if entry.nil? || (entry[:expires_at] && Time.now.to_f > entry[:expires_at])
-            expires_at = expires_in ? Time.now.to_f + expires_in : nil
+          if entry.nil?
+            expires_at = expires_in ? now + expires_in : nil
             @data[key] = { value: amount, expires_at: expires_at }
             return amount
           end
@@ -49,6 +53,12 @@ module SchoolBell
 
       def clear
         @mutex.synchronize { @data.clear }
+      end
+
+      private
+
+      def prune_expired(now)
+        @data.delete_if { |_, entry| entry[:expires_at] && now > entry[:expires_at] }
       end
     end
 

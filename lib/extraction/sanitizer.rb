@@ -10,7 +10,7 @@ module SchoolBell
     class Sanitizer
       DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
       TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
-      URL_REGEX = /(?:https?|ftp|javascript|data):\S+/i
+      URL_REGEX = /(?:https?|ftp):\S+|(?:javascript|data):\s*\S+/i
       HTML_TAG_REGEX = /<[^>]*>/
       REVIEW_THRESHOLD = 0.7
 
@@ -55,10 +55,13 @@ module SchoolBell
       end
 
       def build_sanitized_event(raw, title, start_date, confidence)
+        end_date = valid_date(raw["end_date"])
+        end_date = nil if end_date && end_date < start_date
+
         {
           "title" => title,
           "start_date" => start_date,
-          "end_date" => valid_date(raw["end_date"]),
+          "end_date" => end_date,
           "start_time" => valid_time(raw["start_time"]),
           "end_time" => valid_time(raw["end_time"]),
           "all_day" => raw["all_day"] == true,

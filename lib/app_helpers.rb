@@ -69,16 +69,16 @@ module SchoolBell
 
     def persist_extracted(meta, sanitized, source_url)
       sha256 = meta[:sha256]
+      notices = sanitized["events"].map do |ev|
+        fp = Calendar::Deduper.fingerprint(ev)
+        deps[:repo].upsert_notice(fp, ev.merge(newsletter_sha256: sha256, status: "pending", sync_status: "unsynced"))
+      end
       newsletter = deps[:repo].save_newsletter(
         sha256,
         source_url: source_url, newsletter_title: sanitized["newsletter_title"],
         char_count: meta[:char_count], byte_size: meta[:byte_size],
         model_used: deps[:config].gemini_model, status: "ok", error_reason: nil, parsed_at: Time.now.utc
       )
-      notices = sanitized["events"].map do |ev|
-        fp = Calendar::Deduper.fingerprint(ev)
-        deps[:repo].upsert_notice(fp, ev.merge(newsletter_sha256: sha256, status: "pending", sync_status: "unsynced"))
-      end
       { cached: false, newsletter: newsletter, notices: notices }
     end
 

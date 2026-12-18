@@ -99,5 +99,12 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
       expect(result[:image_urls]).not_to include(match(/icon\.png/))
       expect(result[:image_urls]).not_to include(match(/ads\.thirdparty\.test/))
     end
+
+    it "scrubs invalid UTF-8 bytes from binary HTML payloads instead of raising ArgumentError" do
+      raw_html = "<html><body><p>Parent\x92s Night &amp; Caf\xE9</p></body></html>".b
+      result = extractor.extract!(raw_html)
+
+      expect(result[:text]).to eq("Parents Night & Caf")
+    end
   end
 end

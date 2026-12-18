@@ -8,11 +8,17 @@ module SchoolBell
       @demo_mode = true
       req.is { req.get { @notices = load_demo_events and view("demo") } }
 
-      req.on "notices", String do |id|
+      req.on "notices" do
         check_csrf!
-        notice = load_demo_events.find { |ev| ev[:id] == id }
-        req.halt 404, "Demo notice not found" unless notice
-        handle_demo_notice_post(req, notice)
+        req.post "skip_remaining" do
+          skipped = load_demo_events.map { |ev| ev.merge(status: "skipped") }
+          render("_notice_list", locals: { notices: skipped, demo_mode: true })
+        end
+        req.on String do |id|
+          notice = load_demo_events.find { |ev| ev[:id] == id }
+          req.halt 404, "Demo notice not found" unless notice
+          handle_demo_notice_post(req, notice)
+        end
       end
     end
 
@@ -23,6 +29,9 @@ module SchoolBell
       end
       req.post "skip" do
         render("_notice_card", locals: { notice: notice.merge(status: "skipped"), demo_mode: true })
+      end
+      req.post "restore" do
+        render("_notice_card", locals: { notice: notice.merge(status: "pending"), demo_mode: true })
       end
       req.post "edit" do
         updated = notice.merge(sanitize_notice_params(req.params).transform_keys(&:to_sym))
@@ -70,7 +79,7 @@ module SchoolBell
       end
       clear_session
       session["sub"] = result[:sub]
-      req.redirect "/admin/queue"
+      req.redirect "/events"
     rescue Auth::UnauthorizedEmailError
       reject_auth(req, "auth_rejected", "Allowlist rejected login", "Forbidden: account is not allowlisted")
     rescue Auth::InsufficientScopeError
@@ -114,10 +123,12 @@ module SchoolBell
 
     def handle_admin_routes(req)
       @demo_mode = false
-      req.get("queue") { @notices = deps[:repo].list_notices and view("admin/queue") }
-      req.on("notices", String) { |fingerprint| handle_admin_notice_action(req, fingerprint) }
-      req.on("sources") { handle_admin_sources(req) }
-      req.post("newsletters", String, "retry") { |sha256| handle_newsletter_retry(req, sha256) }
+      req.get("events") { @notices = deps[:repo].list_notices and view("admin/queue") }
+      req.on "notices" do
+        req.post("skip_remaining") { handle_skip_remaining(req) }
+        req.on(String) { |fingerprint| handle_admin_notice_action(req, fingerprint) }
+      end
+      req.on("newsletters") { handle_admin_sources(req) }
       req.get "settings" do
         @token_record = deps[:repo].get_oauth_token(current_sub)
         @calendar_id = deps[:config].default_calendar_id
@@ -136,6 +147,20 @@ module SchoolBell
       req.post("approve") { respond_notice(req, sync_notice_to_calendar(notice, recreate: false)) }
       req.post("recreate") { respond_notice(req, sync_notice_to_calendar(notice, recreate: true)) }
       req.post("skip") { respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: "skipped")) }
+      req.post("restore") { respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: "pending")) }
+    end
+
+    def handle_skip_remaining(req)
+      notices = deps[:repo].list_notices.map do |notice|
+        if notice[:status] == "pending"
+          deps[:repo].update_notice_sync(notice[:fingerprint], status: "skipped")
+        else
+          notice
+        end
+      end
+      return render("_notice_list", locals: { notices: notices, demo_mode: false }) if htmx_request?
+
+      req.redirect "/events"
     end
 
     def sync_notice_to_calendar(notice, recreate: false)
@@ -157,19 +182,21 @@ module SchoolBell
 
     def respond_notice(req, notice)
       return render("_notice_card", locals: { notice: notice, demo_mode: false }) if htmx_request?
+      return req.redirect "/auth/login?reconsent=1" if notice[:sync_error]
 
-      req.redirect "/admin/queue"
+      req.redirect "/events"
     end
 
     def handle_admin_sources(req)
-      req.get { render_sources_view }
+      req.is { req.get { render_sources_view } }
       req.post("fetch") { handle_fetch_post(req) }
+      req.post(String, "retry") { |sha256| handle_newsletter_retry(req, sha256) }
     end
 
     def handle_fetch_post(req)
       url = req.params["url"].to_s.strip
       ingest_newsletter_html(deps[:url_fetcher].fetch(url), source_url: url)
-      req.redirect "/admin/queue"
+      req.redirect "/events"
     rescue Ingestion::UrlFetchError, Ingestion::HtmlExtractionError, Ingestion::QuotaError,
            Extraction::ExtractionError, Extraction::SanitizationError => e
       render_sources_error(e.message)
@@ -184,7 +211,7 @@ module SchoolBell
 
       html_bytes = deps[:url_fetcher].fetch(newsletter[:source_url])
       ingest_newsletter_html(html_bytes, source_url: newsletter[:source_url], force_retry: true)
-      req.redirect "/admin/queue"
+      req.redirect "/events"
     rescue Ingestion::UrlFetchError, Ingestion::HtmlExtractionError, Ingestion::QuotaError,
            Extraction::ExtractionError, Extraction::SanitizationError => e
       render_sources_error(e.message)

@@ -1,5 +1,6 @@
 # SchoolBell
 
+[![CI/CD](https://github.com/stephenwong/schoolbell/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/stephenwong/schoolbell/actions/workflows/ci-cd.yml)
 ![Ruby](https://img.shields.io/badge/Ruby-4.0.10-CC342D?logo=ruby&logoColor=white)
 ![Google Cloud Run](https://img.shields.io/badge/Google%20Cloud%20Run-Deploy-4285F4?logo=googlecloud&logoColor=white)
 ![Gemini API](https://img.shields.io/badge/Gemini%20API-Structured%20JSON-8E75B2?logo=googlegemini&logoColor=white)

@@ -177,6 +177,15 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
         .to raise_error(SchoolBell::Extraction::ExtractionError, /response/i)
     end
 
+    it "raises sanitized ExtractionError when HTTP 200 JSON has unexpected root or node types" do
+      ["null", "[]", '{"candidates":"bad"}', '{"candidates":[{"content":{"parts":[{"text":123}]}}]}'].each do |body|
+        stub_request(:post, endpoint).to_return(status: 200, body: body)
+
+        expect { client.extract(newsletter_text) }
+          .to raise_error(SchoolBell::Extraction::ExtractionError, /response/i)
+      end
+    end
+
     it "raises sanitized ExtractionError on non-timeout transport failure" do
       stub_request(:post, endpoint).to_raise(Faraday::ConnectionFailed.new("connection refused"))
 

@@ -70,8 +70,10 @@ module SchoolBell
           value.map { |item| sanitize_value(key, item) }
         when String
           redact_string(value)
-        else
+        when Numeric, TrueClass, FalseClass, NilClass
           value
+        else
+          redact_string(value.to_s)
         end
       end
 

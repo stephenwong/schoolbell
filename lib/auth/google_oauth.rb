@@ -115,7 +115,11 @@ module SchoolBell
       def revoke(token)
         return false if token.nil? || token.to_s.strip.empty?
 
-        response = @http.post(REVOKE_ENDPOINT, URI.encode_www_form(token: token))
+        response = @http.post(
+          REVOKE_ENDPOINT,
+          URI.encode_www_form(token: token),
+          { "Content-Type" => "application/x-www-form-urlencoded" }
+        )
         response.status == 200
       rescue Faraday::Error, StandardError
         false
@@ -151,6 +155,8 @@ module SchoolBell
         raise InvalidGrantError, "OAuth invalid_grant error" if parsed["error"] == "invalid_grant"
 
         raise OAuthError, "OAuth token request failed (#{response.status})"
+      rescue Faraday::Error => e
+        raise OAuthError, "OAuth token request failed: #{e.class}"
       rescue JSON::ParserError
         raise OAuthError, "OAuth token endpoint returned invalid JSON"
       end
@@ -194,6 +200,8 @@ module SchoolBell
         raise InvalidIdTokenError, "Failed to fetch Google JWKS" unless response.status == 200
 
         JSON.parse(response.body)
+      rescue Faraday::Error => e
+        raise InvalidIdTokenError, "Failed to fetch Google JWKS: #{e.class}"
       rescue JSON::ParserError
         raise InvalidIdTokenError, "Invalid Google JWKS JSON"
       end
@@ -202,7 +210,7 @@ module SchoolBell
         return unless @repo && @token_cipher
 
         raw_refresh = token_data["refresh_token"]
-        encrypted_refresh = raw_refresh ? @token_cipher.encrypt(raw_refresh, sub: sub) : nil
+        encrypted_refresh = raw_refresh.to_s.empty? ? nil : @token_cipher.encrypt(raw_refresh, sub: sub)
 
         @repo.upsert_oauth_token(
           sub: sub,

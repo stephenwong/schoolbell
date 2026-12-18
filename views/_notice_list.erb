@@ -1,0 +1,10 @@
+<section id="notice-list" class="notice-list" aria-label="School events">
+  <% notices.each do |notice| %>
+    <%== render("_notice_card", locals: { notice: notice, demo_mode: demo_mode }) %>
+  <% end %>
+  <div class="empty-filter-state card" data-empty-filter hidden>
+    <img src="/images/riso-empty.jpg" alt="" width="160" height="120" class="empty-illustration">
+    <p>No events match your current filters.</p>
+    <button type="button" class="btn btn-secondary btn-sm" data-clear-all-filters>Show all events</button>
+  </div>
+</section>

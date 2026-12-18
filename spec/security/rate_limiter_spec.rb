@@ -30,6 +30,14 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       store.clear
       expect(store.read("cnt")).to be_nil
     end
+
+    it "prunes expired keys on subsequent writes and increments so memory does not leak" do
+      store.increment("stale-bucket", 1, expires_in: -1)
+      store.write("stale-write", "x", expires_in: -1)
+      store.increment("fresh-bucket", 1, expires_in: 60)
+
+      expect(store.instance_variable_get(:@data).keys).to eq(["fresh-bucket"])
+    end
   end
 
   describe ".client_ip" do

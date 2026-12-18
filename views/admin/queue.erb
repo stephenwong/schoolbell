@@ -1,16 +1,14 @@
-<section class="card">
-  <h2>Review Queue</h2>
-  <p>Review extracted events, edit details, and approve to sync to your shared Google Calendar.</p>
+<section class="page-intro">
+  <h2>Upcoming Events</h2>
+  <p>Check the events found in your school newsletters, make any quick edits, and add them to your family calendar.</p>
 </section>
 
 <% if @notices.empty? %>
-  <section class="card">
-    <p>No notices in the queue yet. <a href="/admin/sources">Upload or fetch a newsletter</a>.</p>
+  <section class="card empty-state">
+    <img src="/images/riso-empty.jpg" alt="" width="160" height="120" class="empty-illustration">
+    <p>No events to review yet. <a href="/newsletters">Add a school newsletter link</a> to get started.</p>
   </section>
 <% else %>
-  <section class="notice-list">
-    <% @notices.each do |notice| %>
-      <%== render("_notice_card", locals: { notice: notice, demo_mode: false }) %>
-    <% end %>
-  </section>
+  <%== render("_event_toolbar", locals: { notices: @notices, demo_mode: false }) %>
+  <%== render("_notice_list", locals: { notices: @notices, demo_mode: false }) %>
 <% end %>

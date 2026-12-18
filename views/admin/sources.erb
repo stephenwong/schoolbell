@@ -1,47 +1,48 @@
 <section class="card">
-  <h2>Ingest HTML eNewsletter</h2>
-  <form method="post" action="/admin/sources/fetch" class="form-grid">
-    <%== csrf_tag("/admin/sources/fetch") %>
+  <h2>Add a Newsletter</h2>
+  <p class="card-subtitle">Paste the web link to your school's online newsletter and we'll pull out the dates for you.</p>
+  <form method="post" action="/newsletters/fetch" class="form-grid">
+    <%== csrf_tag("/newsletters/fetch") %>
     <div class="form-field form-field-wide">
-      <label for="newsletter-url">HTTPS eNewsletter URL (e.g. Schoolzine)</label>
+      <label for="newsletter-url">Newsletter web link (e.g. Schoolzine)</label>
       <input id="newsletter-url" type="url" name="url" placeholder="https://school.example.edu.au/enews?nid=1" required>
     </div>
     <div class="form-actions">
-      <button type="submit" class="btn btn-primary">Fetch &amp; Extract</button>
+      <button type="submit" class="btn btn-primary">Find Events</button>
     </div>
   </form>
 </section>
 
 <section class="card">
-  <h3>Past Newsletters</h3>
+  <h3>Recent Newsletters</h3>
   <% if @newsletters.empty? %>
-    <p>No newsletters ingested yet.</p>
+    <p class="muted-text">No newsletters added yet.</p>
   <% else %>
     <table class="table">
       <thead>
         <tr>
-          <th>Title / SHA-256</th>
+          <th>Newsletter</th>
           <th>Status</th>
-          <th>Text Size</th>
           <th>Action</th>
         </tr>
       </thead>
       <tbody>
         <% @newsletters.each do |nl| %>
           <tr>
-            <td><%= nl[:newsletter_title] || nl[:sha256][0, 12] %></td>
+            <td><%= nl[:newsletter_title] || "Newsletter (#{nl[:sha256][0, 8]})" %></td>
             <td>
-              <%= nl[:status] %>
+              <span class="badge <%= nl[:status] == "failed" ? "badge-danger" : "badge-sync" %>">
+                <%= friendly_newsletter_status(nl[:status]) %>
+              </span>
               <% if nl[:error_reason] %>
-                <small>(<%= nl[:error_reason] %>)</small>
+                <small class="error-note"><%= nl[:error_reason] %></small>
               <% end %>
             </td>
-            <td><%= nl[:char_count] ? "#{nl[:char_count]} chars" : "—" %></td>
             <td>
               <% if nl[:status] == "failed" && nl[:source_url] %>
-                <form method="post" action="/admin/newsletters/<%= nl[:sha256] %>/retry">
-                  <%== csrf_tag("/admin/newsletters/#{nl[:sha256]}/retry") %>
-                  <button type="submit" class="btn btn-secondary">Retry Extraction</button>
+                <form method="post" action="/newsletters/<%= nl[:sha256] %>/retry">
+                  <%== csrf_tag("/newsletters/#{nl[:sha256]}/retry") %>
+                  <button type="submit" class="btn btn-secondary btn-sm">Try Again</button>
                 </form>
               <% end %>
             </td>

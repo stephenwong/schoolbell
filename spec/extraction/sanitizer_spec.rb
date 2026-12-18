@@ -159,5 +159,20 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect { sanitizer.sanitize(["invalid"]) }
         .to raise_error(SchoolBell::Extraction::SanitizationError)
     end
+
+    it "clears inverted end_date when end_date is earlier than start_date" do
+      ev = valid_event.merge("start_date" => "2026-05-10", "end_date" => "2026-05-08")
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+
+      expect(result["events"].first["end_date"]).to be_nil
+    end
+
+    it "strips javascript: and data: schemes even when whitespace follows the colon" do
+      ev = valid_event.merge("action_required" => "Click javascript: alert(1) or data: text/html,foo")
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+
+      expect(result["events"].first["action_required"]).not_to include("javascript:")
+      expect(result["events"].first["action_required"]).not_to include("data:")
+    end
   end
 end

@@ -82,10 +82,14 @@ module SchoolBell
 
       def parse_gemini_response(raw_body)
         outer = JSON.parse(raw_body.to_s)
+        raise ExtractionError, "Invalid Gemini response structure" unless outer.is_a?(Hash)
+
         text = outer.dig("candidates", 0, "content", "parts", 0, "text")
-        raise ExtractionError, "Invalid Gemini response structure" if text.nil? || text.empty?
+        raise ExtractionError, "Invalid Gemini response structure" unless text.is_a?(String) && !text.empty?
 
         JSON.parse(text)
+      rescue TypeError, NoMethodError
+        raise ExtractionError, "Invalid Gemini response structure"
       rescue JSON::ParserError
         raise ExtractionError, "Invalid JSON in Gemini response"
       end

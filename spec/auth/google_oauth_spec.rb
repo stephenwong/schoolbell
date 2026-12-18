@@ -320,11 +320,11 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
       expect(result[:email]).to eq("parent1@household.test")
     end
 
-    it "passes nil encrypted_refresh_token when Google omits refresh_token" do
+    it "passes nil encrypted_refresh_token when Google omits or returns blank refresh_token" do
       stub_request(:post, "https://oauth2.googleapis.com/token")
         .to_return(
           status: 200,
-          body: token_response.except(:refresh_token).to_json,
+          body: token_response.merge(refresh_token: "").to_json,
           headers: { "Content-Type" => "application/json" }
         )
 
@@ -340,6 +340,32 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
       expect(repo).to have_received(:upsert_oauth_token).with(
         hash_including(encrypted_refresh_token: nil)
       )
+    end
+
+    it "raises OAuthError / InvalidIdTokenError on Faraday transport errors" do
+      stub_request(:post, "https://oauth2.googleapis.com/token").to_raise(Faraday::TimeoutError.new("timeout"))
+      expect do
+        oauth.exchange_code(
+          code: "auth-code-1",
+          state: valid_state,
+          expected_state: valid_state,
+          expected_nonce: valid_nonce,
+          code_verifier: code_verifier
+        )
+      end.to raise_error(SchoolBell::Auth::OAuthError, /failed/i)
+
+      stub_request(:post, "https://oauth2.googleapis.com/token")
+        .to_return(status: 200, body: token_response.to_json)
+      stub_request(:get, "https://www.googleapis.com/oauth2/v3/certs").to_raise(Faraday::ConnectionFailed.new("offline"))
+      expect do
+        oauth.exchange_code(
+          code: "auth-code-1",
+          state: valid_state,
+          expected_state: valid_state,
+          expected_nonce: valid_nonce,
+          code_verifier: code_verifier
+        )
+      end.to raise_error(SchoolBell::Auth::InvalidIdTokenError, /JWKS/i)
     end
   end
 
@@ -397,9 +423,12 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
   end
 
   describe "#revoke" do
-    it "posts to Google revoke endpoint and returns true on 200" do
+    it "posts to Google revoke endpoint with form Content-Type and returns true on 200" do
       stub_request(:post, "https://oauth2.googleapis.com/revoke")
-        .with(body: { token: "1//token-to-revoke" })
+        .with(
+          body: { token: "1//token-to-revoke" },
+          headers: { "Content-Type" => "application/x-www-form-urlencoded" }
+        )
         .to_return(status: 200, body: "")
 
       expect(oauth.revoke("1//token-to-revoke")).to be(true)

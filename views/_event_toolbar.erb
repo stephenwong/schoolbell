@@ -1,0 +1,44 @@
+<% year_groups = collect_year_groups(notices) %>
+<% pending_count = notices.count { |n| n[:status] == "pending" } %>
+<% action_count = notices.count { |n| n[:action_required] && n[:status] != "skipped" } %>
+<% review_count = notices.count { |n| n[:needs_review] && n[:status] != "skipped" } %>
+<% skip_remaining_path = demo_mode ? "/demo/notices/skip_remaining" : "/notices/skip_remaining" %>
+
+<section class="toolbar" aria-label="Event filters and actions">
+  <div class="toolbar-top">
+    <div class="status-pills" role="group" aria-label="Show events by status">
+      <button type="button" class="pill-btn" data-status-filter="pending" aria-pressed="false">
+        To review <span class="pill-count" data-count="pending"><%= pending_count %></span>
+      </button>
+      <button type="button" class="pill-btn" data-status-filter="all" aria-pressed="true">
+        All <span class="pill-count" data-count="all"><%= notices.size %></span>
+      </button>
+    </div>
+
+    <div class="toolbar-meta">
+      <span class="meta-chip meta-chip-action" data-meta-action<%= " hidden" if action_count == 0 %>><%= action_count %> action needed</span>
+      <span class="meta-chip meta-chip-warn" data-meta-review<%= " hidden" if review_count == 0 %>><%= review_count %> to double-check</span>
+      <button type="button" class="btn btn-ghost btn-sm" data-skip-remaining<%= " hidden" if pending_count == 0 %>
+              hx-post="<%= skip_remaining_path %>"
+              hx-target="#notice-list"
+              hx-swap="outerHTML">
+        Skip remaining
+      </button>
+    </div>
+  </div>
+
+  <% unless year_groups.empty? %>
+    <div class="year-filter-row" role="group" aria-label="Filter by my kids' year groups">
+      <span class="year-filter-label">My kids' years:</span>
+      <div class="year-chips">
+        <% year_groups.each do |group| %>
+          <button type="button" class="year-chip" data-year-chip="<%= group %>" aria-pressed="false">
+            <%= group %>
+          </button>
+        <% end %>
+        <button type="button" class="year-reset" data-year-reset hidden>Show all years</button>
+      </div>
+      <span class="year-filter-hint" data-year-hint hidden></span>
+    </div>
+  <% end %>
+</section>

@@ -31,7 +31,8 @@ module SchoolBell
         cipher.iv = iv
         cipher.auth_data = aad_for(sub)
 
-        ciphertext = cipher.update(plaintext.to_s) + cipher.final
+        data = plaintext.to_s
+        ciphertext = (data.empty? ? +"" : cipher.update(data)) + cipher.final
         auth_tag = cipher.auth_tag(AUTH_TAG_BYTES)
 
         {
@@ -46,15 +47,18 @@ module SchoolBell
         validate_sub!(sub)
         normalized = normalize_payload(payload)
         key = resolve_key(normalized.fetch("key_version"))
+        iv = decode_exact_length(normalized, "iv", IV_BYTES)
+        auth_tag = decode_exact_length(normalized, "auth_tag", AUTH_TAG_BYTES)
+        ciphertext = decode_field(normalized.fetch("ciphertext"))
 
         cipher = OpenSSL::Cipher.new(CIPHER_ALGORITHM)
         cipher.decrypt
         cipher.key = key
-        cipher.iv = decode_field(normalized.fetch("iv"))
-        cipher.auth_tag = decode_field(normalized.fetch("auth_tag"))
+        cipher.iv = iv
+        cipher.auth_tag = auth_tag
         cipher.auth_data = aad_for(sub)
 
-        cipher.update(decode_field(normalized.fetch("ciphertext"))) + cipher.final
+        (ciphertext.empty? ? +"" : cipher.update(ciphertext)) + cipher.final
       rescue OpenSSL::Cipher::CipherError => e
         raise DecryptionError, "Token decryption failed: #{e.message}"
       end
@@ -94,6 +98,13 @@ module SchoolBell
         end
       rescue ArgumentError, TypeError
         raise DecryptionError, "Invalid key_version"
+      end
+
+      def decode_exact_length(normalized, field, expected_bytes)
+        bytes = decode_field(normalized.fetch(field))
+        raise DecryptionError, "Invalid #{field} length" unless bytes.bytesize == expected_bytes
+
+        bytes
       end
 
       def decode_field(encoded)

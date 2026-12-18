@@ -2,11 +2,13 @@
 
 require "roda"
 require_relative "lib/app_helpers"
+require_relative "lib/view_helpers"
 require_relative "lib/route_handlers"
 
 module SchoolBell
   class App < Roda
     include AppHelpers
+    include ViewHelpers
     include DemoHandlers
     include AuthHandlers
     include AdminHandlers
@@ -108,15 +110,18 @@ module SchoolBell
 
     route do |r|
       r.public
-      r.root { r.redirect(current_sub ? "/admin/queue" : "/demo") }
+      r.root { r.redirect(current_sub ? "/events" : "/demo") }
       r.get("healthz") { { "status" => "ok" } }
       r.on("demo") { handle_demo_routes(r) }
       r.on("auth") { handle_auth_routes(r) }
       r.on "admin" do
-        r.redirect "/auth/login" unless current_sub
-        check_csrf!
-        handle_admin_routes(r)
+        r.get("queue") { r.redirect "/events" }
+        r.get("sources") { r.redirect "/newsletters" }
+        r.get("settings") { r.redirect "/settings" }
       end
+      r.redirect "/auth/login" unless current_sub
+      check_csrf!
+      handle_admin_routes(r)
     end
   end
 end

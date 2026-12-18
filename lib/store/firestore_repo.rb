@@ -42,23 +42,13 @@ module SchoolBell
         data = symbolize_keys(attrs)
         now = Time.now.utc
         payload = {
-          sha256: sha256.to_s,
-          source_url: data[:source_url],
-          newsletter_title: data[:newsletter_title],
-          char_count: data[:char_count],
-          byte_size: data[:byte_size],
-          model_used: data[:model_used],
-          status: data[:status],
-          error_reason: data[:error_reason],
-          parsed_at: data[:parsed_at],
-          updated_at: now
+          sha256: sha256.to_s, source_url: data[:source_url], newsletter_title: data[:newsletter_title],
+          char_count: data[:char_count], byte_size: data[:byte_size], model_used: data[:model_used],
+          status: data[:status], error_reason: data[:error_reason], parsed_at: data[:parsed_at], updated_at: now
         }.compact
+        payload[:error_reason] = data[:error_reason] if data.key?(:error_reason)
 
-        doc_ref = col("newsletters").doc(sha256.to_s)
-        existing = doc_ref.get
-        payload[:created_at] = existing.exists? ? existing.data[:created_at] : now
-        doc_ref.set(payload, merge: true)
-        normalize_newsletter(sha256.to_s, (existing.exists? ? existing.data : {}).merge(payload))
+        normalize_newsletter(sha256.to_s, transactional_upsert(col("newsletters").doc(sha256.to_s), payload, now))
       end
 
       # Notices: {prefix}notices/{fingerprint}
@@ -80,11 +70,7 @@ module SchoolBell
         now = Time.now.utc
         payload = extract_notice_payload(fingerprint.to_s, data).merge(updated_at: now)
         doc_ref = col("notices").doc(fingerprint.to_s)
-        existing = doc_ref.get
-        payload[:created_at] = existing.exists? ? existing.data[:created_at] : now
-
-        doc_ref.set(payload, merge: true)
-        normalize_notice(fingerprint.to_s, (existing.exists? ? existing.data : {}).merge(payload))
+        normalize_notice(fingerprint.to_s, transactional_upsert(doc_ref, payload, now))
       end
 
       def update_notice_fields(fingerprint, params)
@@ -169,6 +155,17 @@ module SchoolBell
 
       def col(base)
         @client.col(collection_name(base))
+      end
+
+      def transactional_upsert(doc_ref, payload, now)
+        merged = nil
+        @client.transaction do |tx|
+          existing = tx.get(doc_ref)
+          payload[:created_at] = existing.exists? ? existing.data[:created_at] : now
+          tx.set(doc_ref, payload, merge: true)
+          merged = (existing.exists? ? existing.data : {}).merge(payload)
+        end
+        merged
       end
 
       def symbolize_keys(hash)

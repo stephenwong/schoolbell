@@ -23,7 +23,7 @@ RSpec.describe SchoolBell::App do
   end
 
   describe "GET /" do
-    it "redirects unauthenticated visitors to /demo and signed-in users to /admin/queue" do
+    it "redirects unauthenticated visitors to /demo and signed-in users to /events" do
       get "/"
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/demo")
@@ -31,7 +31,7 @@ RSpec.describe SchoolBell::App do
       sign_in_via_callback(mocks[:oauth])
       get "/"
       expect(last_response.status).to eq(302)
-      expect(last_response.headers["location"]).to end_with("/admin/queue")
+      expect(last_response.headers["location"]).to end_with("/events")
     end
   end
 
@@ -40,7 +40,7 @@ RSpec.describe SchoolBell::App do
       sign_in_via_callback(mocks[:oauth], sub: "sub-123", refresh_token_present: true)
 
       expect(last_response.status).to eq(302)
-      expect(last_response.headers["location"]).to end_with("/admin/queue")
+      expect(last_response.headers["location"]).to end_with("/events")
       expect(last_response.headers["set-cookie"]).not_to include("ya29.test")
     end
 
@@ -101,7 +101,7 @@ RSpec.describe SchoolBell::App do
       )
 
       sign_in_via_callback(mocks[:oauth])
-      get "/admin/settings"
+      get "/settings"
       csrf = extract_csrf_token(last_response.body)
 
       post "/auth/logout", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
@@ -110,7 +110,7 @@ RSpec.describe SchoolBell::App do
       expect(deps[:repo].get_oauth_token("sub-parent-1")).not_to be_nil
 
       sign_in_via_callback(mocks[:oauth])
-      get "/admin/settings"
+      get "/settings"
       csrf = extract_csrf_token(last_response.body)
       expect(mocks[:oauth]).to receive(:revoke).with("rt-secret").and_return(true)
 
@@ -125,7 +125,7 @@ RSpec.describe SchoolBell::App do
         encrypted_refresh_token: { ciphertext: "bad", iv: "bad", auth_tag: "bad", key_version: 1 }
       )
       sign_in_via_callback(mocks[:oauth])
-      get "/admin/settings"
+      get "/settings"
       csrf = extract_csrf_token(last_response.body)
 
       post "/auth/disconnect", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
