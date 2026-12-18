@@ -29,6 +29,19 @@ RSpec.describe "SchoolBell /demo" do
     expect(last_response.body).not_to include("stateless HTMX")
   end
 
+  it "includes multiple events well into the future and exactly one event in the past" do
+    raw = JSON.parse(File.read(SchoolBell::AppHelpers::SAMPLE_JSON_PATH))
+    dates = raw.fetch("events").map { |ev| Date.parse(ev.fetch("start_date")) }
+    today = Date.today
+
+    past_dates = dates.select { |date| date < today }
+    future_dates = dates.select { |date| date > today + 365 }
+
+    expect(past_dates.size).to eq(1)
+    expect(future_dates.size).to eq(dates.size - 1)
+    expect(future_dates.size).to be >= 3
+  end
+
   it "handles stateless HTMX edit, approve, skip, restore, and skip_remaining actions with CSRF protection" do
     csrf = csrf_token_for("/demo")
 
