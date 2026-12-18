@@ -54,7 +54,7 @@ module SchoolBell
 
     plugin :sessions,
            secret: default_config.session_secret,
-           key: "schoolbell.session",
+           key: "__session",
            cookie_options: { httponly: true, same_site: :lax, secure: default_config.production? }
     plugin :route_csrf,
            check_header: true,

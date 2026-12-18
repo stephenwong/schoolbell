@@ -45,6 +45,7 @@ RSpec.describe SchoolBell::App do
 
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/events")
+      expect(last_response.headers["set-cookie"]).to start_with("__session=")
       expect(last_response.headers["set-cookie"]).not_to include("ya29.test")
     end
 
