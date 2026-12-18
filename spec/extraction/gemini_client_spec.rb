@@ -12,7 +12,7 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
   let(:endpoint) { "https://generativelanguage.googleapis.com/v1beta/models/#{model}:generateContent" }
   let(:quota_breaker) { instance_double(SchoolBell::Ingestion::QuotaBreaker) }
   let(:client) { described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker) }
-  let(:pdf_bytes) { "%PDF-1.4\n<< /Type /Page >>\n%%EOF" }
+  let(:newsletter_text) { "Term 4 Week 3\nSport\nSwimming Carnival 9am-2pm on 10 Nov" }
   let(:extracted_payload) do
     {
       "newsletter_title" => "Term 4 Week 3",
@@ -30,7 +30,7 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
           "deadline" => nil,
           "confidence" => 0.95,
           "source_quote" => "Swimming Carnival 9am-2pm",
-          "page_number" => 1
+          "section_name" => "Sport"
         }
       ]
     }
@@ -55,7 +55,7 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
   end
 
   describe "#extract" do
-    it "sends POST with x-goog-api-key header, base64 inline_data, and responseSchema (never ?key=)" do
+    it "sends POST with x-goog-api-key header, newsletter text part, and responseSchema (never ?key=)" do
       stub = stub_request(:post, endpoint)
              .with(
                headers: {
@@ -64,19 +64,37 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
                }
              ) do |req|
                body = JSON.parse(req.body)
-               part = body.dig("contents", 0, "parts", 0, "inline_data")
+               parts = body.dig("contents", 0, "parts")
                gen_cfg = body["generationConfig"]
                req.uri.query.nil? &&
-                 part["mime_type"] == "application/pdf" &&
-                 part["data"] == Base64.strict_encode64(pdf_bytes) &&
+                 parts.none? { |p| p.key?("inline_data") } &&
+                 parts.any? { |p| p["text"].to_s.include?(newsletter_text) } &&
                  gen_cfg["responseMimeType"] == "application/json" &&
                  gen_cfg["responseSchema"] == SchoolBell::Extraction::Schema::RESPONSE_SCHEMA
              end
              .to_return(status: 200, body: gemini_success_body, headers: { "Content-Type" => "application/json" })
 
       expect(quota_breaker).to receive(:consume!).once
-      result = client.extract(pdf_bytes)
+      result = client.extract(newsletter_text)
 
+      expect(stub).to have_been_requested.once
+      expect(result).to eq(extracted_payload)
+    end
+
+    it "attaches candidate flyer images as base64 inline_data parts when provided" do
+      img_bytes = "fake-webp-flyer".b
+      stub = stub_request(:post, endpoint)
+             .with do |req|
+               body = JSON.parse(req.body)
+               parts = body.dig("contents", 0, "parts")
+               img_part = parts.find { |p| p.key?("inline_data") }
+               img_part &&
+                 img_part.dig("inline_data", "mime_type") == "image/webp" &&
+                 img_part.dig("inline_data", "data") == Base64.strict_encode64(img_bytes)
+             end
+             .to_return(status: 200, body: gemini_success_body, headers: { "Content-Type" => "application/json" })
+
+      result = client.extract(newsletter_text, images: [{ mime_type: "image/webp", data: img_bytes }])
       expect(stub).to have_been_requested.once
       expect(result).to eq(extracted_payload)
     end
@@ -88,7 +106,7 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
              .to_return(status: 200, body: gemini_success_body)
 
       expect(quota_breaker).to receive(:consume!).twice
-      result = client.extract(pdf_bytes)
+      result = client.extract(newsletter_text)
 
       expect(stub).to have_been_requested.twice
       expect(result).to eq(extracted_payload)
@@ -102,7 +120,7 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
 
       expect(quota_breaker).to receive(:consume!).twice
 
-      expect { client.extract(pdf_bytes) }.to raise_error(SchoolBell::Extraction::ExtractionError) do |err|
+      expect { client.extract(newsletter_text) }.to raise_error(SchoolBell::Extraction::ExtractionError) do |err|
         expect(err.message).to include("500")
         expect(err.message).not_to include("sensitive")
       end
@@ -116,7 +134,7 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
              .to_return(status: 200, body: gemini_success_body)
 
       expect(quota_breaker).to receive(:consume!).twice
-      result = client.extract(pdf_bytes)
+      result = client.extract(newsletter_text)
 
       expect(stub).to have_been_requested.twice
       expect(result).to eq(extracted_payload)
@@ -126,7 +144,7 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
       stub = stub_request(:post, endpoint).to_timeout
 
       expect(quota_breaker).to receive(:consume!).twice
-      expect { client.extract(pdf_bytes) }
+      expect { client.extract(newsletter_text) }
         .to raise_error(SchoolBell::Extraction::ExtractionError, /timed out/i)
       expect(stub).to have_been_requested.twice
     end
@@ -136,7 +154,7 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
              .to_return(status: 400, body: "API key test-secret-api-key invalid for user@school.edu")
 
       expect(quota_breaker).to receive(:consume!).once
-      expect { client.extract(pdf_bytes) }.to raise_error(SchoolBell::Extraction::ExtractionError) do |err|
+      expect { client.extract(newsletter_text) }.to raise_error(SchoolBell::Extraction::ExtractionError) do |err|
         expect(err.message).to include("400")
         expect(err.message).not_to include("user@school.edu")
         expect(err.message).not_to include(api_key)
@@ -147,7 +165,7 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
     it "raises sanitized ExtractionError on malformed JSON response" do
       stub_request(:post, endpoint).to_return(status: 200, body: "not-json-pii-secret")
 
-      expect { client.extract(pdf_bytes) }.to raise_error(SchoolBell::Extraction::ExtractionError) do |err|
+      expect { client.extract(newsletter_text) }.to raise_error(SchoolBell::Extraction::ExtractionError) do |err|
         expect(err.message).not_to include("not-json-pii-secret")
       end
     end
@@ -155,14 +173,14 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
     it "raises sanitized ExtractionError when candidates text is missing" do
       stub_request(:post, endpoint).to_return(status: 200, body: { "candidates" => [] }.to_json)
 
-      expect { client.extract(pdf_bytes) }
+      expect { client.extract(newsletter_text) }
         .to raise_error(SchoolBell::Extraction::ExtractionError, /response/i)
     end
 
     it "raises sanitized ExtractionError on non-timeout transport failure" do
       stub_request(:post, endpoint).to_raise(Faraday::ConnectionFailed.new("connection refused"))
 
-      expect { client.extract(pdf_bytes) }
+      expect { client.extract(newsletter_text) }
         .to raise_error(SchoolBell::Extraction::ExtractionError, /transport error/i)
     end
 
@@ -170,7 +188,7 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
       allow(quota_breaker).to receive(:consume!)
         .and_raise(SchoolBell::Ingestion::QuotaExceededError, "Daily Gemini quota exceeded")
 
-      expect { client.extract(pdf_bytes) }
+      expect { client.extract(newsletter_text) }
         .to raise_error(SchoolBell::Ingestion::QuotaExceededError)
       expect(WebMock).not_to have_requested(:post, endpoint)
     end

@@ -18,6 +18,8 @@ RSpec.describe "SchoolBell /demo" do
     expect(last_response.body).to include("Demo Mode")
     expect(last_response.body).to include("Zone Athletics Carnival")
     expect(last_response.body).to include("Low Confidence")
+    expect(last_response.body).to include("Source (Sport):")
+    expect(last_response.body).not_to include("sample_newsletter.pdf")
   end
 
   it "handles stateless HTMX edit, approve, and skip actions with CSRF protection" do

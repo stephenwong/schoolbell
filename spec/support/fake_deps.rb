@@ -82,7 +82,7 @@ module FakeDepsHelper
     deps = {
       config: cfg, logger: logger, repo: repo, token_cipher: cipher,
       oauth: mocks[:oauth], url_fetcher: mocks[:url_fetcher],
-      pdf_validator: SchoolBell::Ingestion::PdfValidator.new,
+      html_extractor: SchoolBell::Ingestion::HtmlExtractor.new,
       gemini_client: mocks[:gemini_client], sanitizer: SchoolBell::Extraction::Sanitizer.new,
       sync_service_factory: ->(_token) { mocks[:sync_service] }
     }

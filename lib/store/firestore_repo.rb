@@ -45,7 +45,7 @@ module SchoolBell
           sha256: sha256.to_s,
           source_url: data[:source_url],
           newsletter_title: data[:newsletter_title],
-          page_count: data[:page_count],
+          char_count: data[:char_count],
           byte_size: data[:byte_size],
           model_used: data[:model_used],
           status: data[:status],
@@ -184,7 +184,7 @@ module SchoolBell
 
       def extract_notice_payload(fingerprint, data)
         allowed_keys = MUTABLE_NOTICE_FIELDS.map(&:to_sym) + %i[
-          status cal_event_id newsletter_sha256 sync_status confidence source_quote page_number needs_review
+          status cal_event_id newsletter_sha256 sync_status confidence source_quote section_name needs_review
         ]
         payload = { fingerprint: fingerprint }
         allowed_keys.each do |key|
@@ -199,7 +199,7 @@ module SchoolBell
           sha256: id,
           source_url: data[:source_url],
           newsletter_title: data[:newsletter_title],
-          page_count: data[:page_count],
+          char_count: data[:char_count],
           byte_size: data[:byte_size],
           model_used: data[:model_used],
           status: data[:status] || "ok",
@@ -219,7 +219,7 @@ module SchoolBell
           location: data[:location], action_required: data.fetch(:action_required, false) == true,
           deadline: data[:deadline], status: data[:status] || "pending", cal_event_id: data[:cal_event_id],
           newsletter_sha256: data[:newsletter_sha256], sync_status: data[:sync_status] || "unsynced",
-          confidence: data[:confidence], source_quote: data[:source_quote], page_number: data[:page_number],
+          confidence: data[:confidence], source_quote: data[:source_quote], section_name: data[:section_name],
           needs_review: data[:needs_review], created_at: data[:created_at], updated_at: data[:updated_at]
         }
       end

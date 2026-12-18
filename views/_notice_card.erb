@@ -1,6 +1,6 @@
 <% card_id = demo_mode ? notice[:id] : notice[:fingerprint] %>
 <% base_path = demo_mode ? "/demo/notices/#{card_id}" : "/admin/notices/#{card_id}" %>
-<article id="notice-<%= card_id %>" class="card notice-card status-<%= notice[:status] %>">
+<article id="notice-<%= card_id %>" class="card notice-card status-<%= notice[:status] %><%= " needs-review" if notice[:needs_review] %>">
   <div class="notice-header">
     <h3><%= notice[:title] %></h3>
     <div class="badges">
@@ -31,7 +31,7 @@
   <% end %>
 
   <form hx-post="<%= base_path %>/edit" hx-target="#notice-<%= card_id %>" hx-swap="outerHTML" class="form-grid">
-    <div class="form-field">
+    <div class="form-field form-field-wide">
       <label>Title</label>
       <input type="text" name="title" value="<%= notice[:title] %>" required>
     </div>
@@ -63,9 +63,9 @@
       <label>Deadline</label>
       <input type="text" name="deadline" value="<%= notice[:deadline] %>">
     </div>
-    <div class="form-field">
-      <label><input type="checkbox" name="all_day" value="1" <%= "checked" if notice[:all_day] %>> All Day</label>
-      <label><input type="checkbox" name="action_required" value="1" <%= "checked" if notice[:action_required] %>> Action Required</label>
+    <div class="form-field checkbox-group">
+      <label class="checkbox-label"><input type="checkbox" name="all_day" value="1" <%= "checked" if notice[:all_day] %>> All Day</label>
+      <label class="checkbox-label"><input type="checkbox" name="action_required" value="1" <%= "checked" if notice[:action_required] %>> Action Required</label>
     </div>
     <div class="form-actions">
       <button type="submit" class="btn btn-secondary">Save Edits</button>
@@ -80,7 +80,11 @@
 
   <% if notice[:source_quote] %>
     <p class="source-quote">
-      <strong>Source (p.<%= notice[:page_number] %>):</strong> "<%= notice[:source_quote] %>"
+      <% if notice[:section_name] && !notice[:section_name].empty? %>
+        <strong>Source (<%= notice[:section_name] %>):</strong> "<%= notice[:source_quote] %>"
+      <% else %>
+        <strong>Source:</strong> "<%= notice[:source_quote] %>"
+      <% end %>
     </p>
   <% end %>
 </article>

@@ -12,7 +12,7 @@ RSpec.describe SchoolBell::Extraction::Schema do
       %w[
         title start_date end_date start_time end_time all_day
         year_groups location action_required deadline confidence
-        source_quote page_number
+        source_quote section_name
       ]
     end
 
@@ -37,13 +37,15 @@ RSpec.describe SchoolBell::Extraction::Schema do
 
       expect(props["all_day"]["type"]).to eq("BOOLEAN")
       expect(props["confidence"]["type"]).to eq("NUMBER")
-      expect(props["page_number"]["type"]).to eq("INTEGER")
+      expect(props["section_name"]["type"]).to eq("STRING")
+      expect(props["section_name"]["nullable"]).to be(true)
       expect(props["year_groups"]).to include("type" => "ARRAY", "items" => { "type" => "STRING" })
     end
 
     it "marks required core fields on each event" do
       required = schema.dig("properties", "events", "items", "required")
-      expect(required).to include("title", "start_date", "all_day", "confidence", "source_quote", "page_number")
+      expect(required).to include("title", "start_date", "all_day", "confidence", "source_quote")
+      expect(required).not_to include("page_number")
     end
   end
 end

@@ -117,7 +117,7 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
 
   describe "collection prefixing" do
     it "uses FIRESTORE_PREFIX for all collections" do
-      repo.save_newsletter("abc123", { newsletter_title: "Term 2 Week 1", page_count: 2 })
+      repo.save_newsletter("abc123", { newsletter_title: "Term 2 Week 1", char_count: 1200 })
       repo.upsert_notice("fp1", { title: "Cross Country", start_date: "2026-05-01" })
       repo.upsert_oauth_token(
         sub: "sub-1",
@@ -137,13 +137,13 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
 
   describe "newsletters" do
     it "saves and reads a newsletter with expand-and-contract tolerance" do
-      repo.save_newsletter("sha256hex", { newsletter_title: "Week 3", page_count: 4, extra_legacy: "ignored" })
+      repo.save_newsletter("sha256hex", { newsletter_title: "Week 3", char_count: 4200, extra_legacy: "ignored" })
       store["staging_newsletters"]["sha256hex"][:future_field] = "v8"
 
       record = repo.get_newsletter("sha256hex")
       expect(record[:sha256]).to eq("sha256hex")
       expect(record[:newsletter_title]).to eq("Week 3")
-      expect(record[:page_count]).to eq(4)
+      expect(record[:char_count]).to eq(4200)
       expect(record).not_to have_key(:future_field)
     end
 

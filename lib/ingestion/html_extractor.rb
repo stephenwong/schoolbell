@@ -1,0 +1,128 @@
+# frozen_string_literal: true
+
+require "cgi"
+require "digest"
+require "uri"
+
+module SchoolBell
+  module Ingestion
+    class HtmlExtractionError < StandardError; end
+
+    class HtmlExtractor
+      MAX_BYTES = 5 * 1024 * 1024
+      MAX_TEXT_CHARS = 120_000
+      MAX_IMAGES = 6
+      MIN_IMAGE_DIMENSION = 250
+
+      HTML_MARKER_REGEX = /<(?:!doctype\s+html|html|head|body|main|article|section|div|p)\b/i
+      NOISE_BLOCK_REGEX = %r{<(script|style|noscript|svg|iframe|head)\b[^>]*>.*?</\1>}im
+      COMMENT_REGEX = /<!--.*?-->/m
+      BLOCK_TAGS = %w[p div li tr h1 h2 h3 h4 h5 h6 section article header footer table thead tbody].freeze
+      BLOCK_BOUNDARY_REGEX = %r{(?:<br\s*/?>|</(?:#{BLOCK_TAGS.join("|")})>)}i
+      CELL_SEPARATOR_REGEX = %r{</(?:td|th)>}i
+      TAG_REGEX = /<[^>]*>/
+      EXCLUDED_IMAGE_CONTAINER_REGEX = %r{
+        <(header|footer|nav)\b[^>]*>.*?</\1> |
+        <div\b[^>]*class=["'][^"']*(?:ug-gallery|unitegallery|swiper|sponsor|advert)[^"']*["'][^>]*>.*?</div>
+      }imx
+      IMG_TAG_REGEX = /<img\b[^>]*>/i
+      ATTR_REGEX = /\b(src|width|height)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i
+
+      def extract!(raw_html, source_url: nil)
+        data = normalize_and_check_bounds(raw_html)
+        validate_html!(data)
+        text = extract_clean_text(data)
+        raise HtmlExtractionError, "HTML newsletter contains no readable text" if text.empty?
+
+        {
+          sha256: Digest::SHA256.hexdigest(text),
+          byte_size: data.bytesize,
+          char_count: text.length,
+          text: text,
+          image_urls: extract_candidate_images(data, source_url)
+        }
+      end
+
+      private
+
+      def normalize_and_check_bounds(raw_html)
+        raise HtmlExtractionError, "HTML content cannot be empty" if raw_html.nil? || raw_html.empty?
+
+        bytes = raw_html.b
+        raise HtmlExtractionError, "HTML exceeds #{MAX_BYTES} byte limit" if bytes.bytesize > MAX_BYTES
+
+        bytes.force_encoding(Encoding::UTF_8)
+             .encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "")
+      end
+
+      def validate_html!(html)
+        raise HtmlExtractionError, "Content does not appear to be valid HTML" unless HTML_MARKER_REGEX.match?(html)
+      end
+
+      def extract_clean_text(html)
+        cleaned = html.gsub(COMMENT_REGEX, " ")
+                      .gsub(NOISE_BLOCK_REGEX, "\n")
+                      .gsub(CELL_SEPARATOR_REGEX, " | ")
+                      .gsub(BLOCK_BOUNDARY_REGEX, "\n")
+                      .gsub(TAG_REGEX, " ")
+        decoded = CGI.unescapeHTML(cleaned)
+        normalize_whitespace(decoded).slice(0, MAX_TEXT_CHARS)
+      end
+
+      def normalize_whitespace(text)
+        text.gsub(/\r\n?/, "\n")
+            .split("\n")
+            .map { |line| line.gsub(/[ \t\u00A0]+/, " ").strip }
+            .reject(&:empty?)
+            .join("\n")
+      end
+
+      def extract_candidate_images(html, source_url)
+        base_uri = parse_base_uri(source_url)
+        return [] unless base_uri
+
+        scrubbed = html.gsub(COMMENT_REGEX, "")
+                       .gsub(NOISE_BLOCK_REGEX, "")
+                       .gsub(EXCLUDED_IMAGE_CONTAINER_REGEX, "")
+        urls = scrubbed.scan(IMG_TAG_REGEX).filter_map { |tag| candidate_image_url(tag, base_uri) }
+        urls.uniq.first(MAX_IMAGES)
+      end
+
+      def parse_base_uri(source_url)
+        return nil if source_url.nil? || source_url.to_s.strip.empty?
+
+        uri = URI.parse(source_url.to_s.strip)
+        uri.is_a?(URI::HTTPS) && uri.host ? uri : nil
+      rescue URI::InvalidURIError
+        nil
+      end
+
+      def candidate_image_url(tag, base_uri)
+        attrs = parse_img_attrs(tag)
+        return nil if small_icon?(attrs) || attrs["src"].to_s.empty?
+
+        resolved = URI.join(base_uri.to_s, CGI.unescapeHTML(attrs["src"]))
+        return nil unless resolved.is_a?(URI::HTTPS) && resolved.host&.downcase == base_uri.host.downcase
+
+        resolved.to_s
+      rescue URI::InvalidURIError
+        nil
+      end
+
+      def parse_img_attrs(tag)
+        tag.scan(ATTR_REGEX).each_with_object({}) do |(key, dq, sq, bare), acc|
+          acc[key.downcase] = dq || sq || bare
+        end
+      end
+
+      def small_icon?(attrs)
+        %w[width height].any? do |dim|
+          val = attrs[dim]
+          next false unless val && /\A\d+\z/.match?(val)
+
+          Integer(val, 10) < MIN_IMAGE_DIMENSION
+        end
+      end
+    end
+  end
+end

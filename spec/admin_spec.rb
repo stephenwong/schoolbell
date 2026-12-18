@@ -12,7 +12,7 @@ RSpec.describe "SchoolBell /admin" do
   let(:deps) { built[0] }
   let(:mocks) { built[1] }
   let(:app) { SchoolBell::App.rack_app(deps) }
-  let(:sample_pdf) { File.binread(File.expand_path("../public/sample_newsletter.pdf", __dir__)) }
+  let(:sample_html) { File.read(File.expand_path("fixtures/schoolzine_sample.html", __dir__)) }
 
   it "redirects unauthenticated visitors from /admin/queue to /auth/login" do
     get "/admin/queue"
@@ -23,6 +23,7 @@ RSpec.describe "SchoolBell /admin" do
   context "when authenticated" do
     before do
       sign_in_via_callback(mocks[:oauth])
+      allow(mocks[:url_fetcher]).to receive(:fetch_image).and_return(mime_type: "image/webp", data: "img".b)
     end
 
     def csrf_token_for_session
@@ -30,9 +31,12 @@ RSpec.describe "SchoolBell /admin" do
       extract_csrf_token(last_response.body)
     end
 
-    it "uploads a PDF, caches by SHA-256 on repeat upload, and populates /admin/queue" do
+    it "fetches an HTML eNewsletter, caches by cleaned-text SHA-256 on repeat fetch, and populates /admin/queue" do
+      expect(mocks[:url_fetcher]).to receive(:fetch).twice
+                                                    .with("https://school.example.edu.au/enews?nid=1")
+                                                    .and_return(sample_html)
       expect(mocks[:gemini_client]).to receive(:extract).once.and_return(
-        "newsletter_title" => "Term 3 Week 1",
+        "newsletter_title" => "Term 4 Week 9",
         "events" => [
           {
             "title" => "Book Week Parade",
@@ -43,20 +47,15 @@ RSpec.describe "SchoolBell /admin" do
             "action_required" => false,
             "confidence" => 0.92,
             "source_quote" => "Book Week Parade 9:15am",
-            "page_number" => 1
+            "section_name" => "Important Dates"
           }
         ]
       )
 
       csrf = csrf_token_for_session
-      Tempfile.create(["nl", ".pdf"]) do |tf|
-        tf.binmode
-        tf.write(sample_pdf)
-        tf.rewind
-        post "/admin/sources/upload",
-             { "pdf" => Rack::Test::UploadedFile.new(tf.path, "application/pdf") },
-             { "HTTP_X_CSRF_TOKEN" => csrf }
-      end
+      post "/admin/sources/fetch",
+           { "url" => "https://school.example.edu.au/enews?nid=1" },
+           { "HTTP_X_CSRF_TOKEN" => csrf }
 
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/admin/queue")
@@ -64,29 +63,21 @@ RSpec.describe "SchoolBell /admin" do
       get "/admin/queue"
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include("Book Week Parade")
+      expect(last_response.body).to include("Source (Important Dates):")
 
-      # Second upload of same PDF hits SHA-256 cache (Gemini not called again)
-      Tempfile.create(["nl2", ".pdf"]) do |tf|
-        tf.binmode
-        tf.write(sample_pdf)
-        tf.rewind
-        post "/admin/sources/upload",
-             { "pdf" => Rack::Test::UploadedFile.new(tf.path, "application/pdf") },
-             { "HTTP_X_CSRF_TOKEN" => csrf }
-      end
+      # Second fetch of same HTML hits cleaned-text SHA-256 cache (Gemini not called again)
+      post "/admin/sources/fetch",
+           { "url" => "https://school.example.edu.au/enews?nid=1" },
+           { "HTTP_X_CSRF_TOKEN" => csrf }
       expect(last_response.status).to eq(302)
     end
 
-    it "rejects invalid PDF upload and SSRF URL fetch cleanly with 422" do
+    it "rejects non-HTML content and SSRF URL fetch cleanly with 422" do
       csrf = csrf_token_for_session
 
-      Tempfile.create(["bad", ".pdf"]) do |tf|
-        tf.write("not a pdf")
-        tf.rewind
-        post "/admin/sources/upload",
-             { "pdf" => Rack::Test::UploadedFile.new(tf.path, "application/pdf") },
-             { "HTTP_X_CSRF_TOKEN" => csrf }
-      end
+      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.example.edu.au/bad")
+                                                    .and_return("not valid html")
+      post "/admin/sources/fetch", { "url" => "https://school.example.edu.au/bad" }, { "HTTP_X_CSRF_TOKEN" => csrf }
       expect(last_response.status).to eq(422)
 
       expect(mocks[:url_fetcher]).to receive(:fetch).with("https://169.254.169.254/latest")
@@ -98,18 +89,20 @@ RSpec.describe "SchoolBell /admin" do
 
     it "persists failed extraction and allows manual Retry Extraction on /admin/sources" do
       csrf = csrf_token_for_session
-      expect(mocks[:url_fetcher]).to receive(:fetch).twice.with("https://school.test/n.pdf").and_return(sample_pdf)
+      expect(mocks[:url_fetcher]).to receive(:fetch).twice
+                                                    .with("https://school.example.edu.au/enews?nid=2")
+                                                    .and_return(sample_html)
       expect(mocks[:gemini_client]).to receive(:extract)
         .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
 
-      post "/admin/sources/fetch", { "url" => "https://school.test/n.pdf" }, { "HTTP_X_CSRF_TOKEN" => csrf }
+      post "/admin/sources/fetch", { "url" => "https://school.example.edu.au/enews?nid=2" }, { "HTTP_X_CSRF_TOKEN" => csrf }
       expect(last_response.status).to eq(422)
 
       get "/admin/sources"
       expect(last_response.body).to include("failed")
       expect(last_response.body).to include("Retry Extraction")
 
-      sha256 = Digest::SHA256.hexdigest(sample_pdf)
+      sha256 = SchoolBell::Ingestion::HtmlExtractor.new.extract!(sample_html)[:sha256]
       expect(mocks[:gemini_client]).to receive(:extract).and_return(
         "newsletter_title" => "Recovered",
         "events" => []
@@ -177,35 +170,21 @@ RSpec.describe "SchoolBell /admin" do
       expect(last_response.status).to eq(403)
     end
 
-    it "handles 404s, missing upload, oversized upload, non-HTMX redirects, and retry edge cases" do
+    it "handles 404s, non-HTMX redirects, and retry edge cases" do
       csrf = csrf_token_for_session
 
       post "/admin/notices/does-not-exist/skip", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
       expect(last_response.status).to eq(404)
 
-      post "/admin/sources/upload", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
-      expect(last_response.status).to eq(400)
-
-      Tempfile.create(["huge", ".pdf"]) do |tf|
-        tf.binmode
-        tf.write("%PDF-1.4\n#{"A" * ((10 * 1024 * 1024) + 10)}")
-        tf.rewind
-        post "/admin/sources/upload",
-             { "pdf" => Rack::Test::UploadedFile.new(tf.path, "application/pdf") },
-             { "HTTP_X_CSRF_TOKEN" => csrf }
-      end
-      expect(last_response.status).to eq(422)
-      expect(last_response.body).to include("10 MiB")
-
       post "/admin/newsletters/missing-sha/retry", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
       expect(last_response.status).to eq(404)
 
-      deps[:repo].save_newsletter("upload-failed", { status: "failed", error_reason: "timeout" })
-      post "/admin/newsletters/upload-failed/retry", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
+      deps[:repo].save_newsletter("no-url-failed", { status: "failed", error_reason: "timeout" })
+      post "/admin/newsletters/no-url-failed/retry", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
       expect(last_response.status).to eq(422)
 
-      deps[:repo].save_newsletter("url-failed", { source_url: "https://school.test/bad.pdf", status: "failed" })
-      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.test/bad.pdf")
+      deps[:repo].save_newsletter("url-failed", { source_url: "https://school.test/bad", status: "failed" })
+      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.test/bad")
                                                     .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked")
       post "/admin/newsletters/url-failed/retry", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
       expect(last_response.status).to eq(422)

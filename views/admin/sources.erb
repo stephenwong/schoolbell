@@ -1,24 +1,15 @@
 <section class="card">
-  <h2>Ingest Newsletter PDF</h2>
-  <div class="form-grid">
-    <form method="post" action="/admin/sources/upload" enctype="multipart/form-data">
-      <%== csrf_tag("/admin/sources/upload") %>
-      <div class="form-field">
-        <label for="pdf-upload">Upload PDF (max 10 MiB, 50 pages)</label>
-        <input id="pdf-upload" type="file" name="pdf" accept="application/pdf" required>
-      </div>
-      <button type="submit" class="btn btn-primary">Upload &amp; Extract</button>
-    </form>
-
-    <form method="post" action="/admin/sources/fetch">
-      <%== csrf_tag("/admin/sources/fetch") %>
-      <div class="form-field">
-        <label for="pdf-url">Fetch HTTPS PDF URL</label>
-        <input id="pdf-url" type="url" name="url" placeholder="https://school.example.edu.au/newsletter.pdf" required>
-      </div>
+  <h2>Ingest HTML eNewsletter</h2>
+  <form method="post" action="/admin/sources/fetch" class="form-grid">
+    <%== csrf_tag("/admin/sources/fetch") %>
+    <div class="form-field form-field-wide">
+      <label for="newsletter-url">HTTPS eNewsletter URL (e.g. Schoolzine)</label>
+      <input id="newsletter-url" type="url" name="url" placeholder="https://school.example.edu.au/enews?nid=1" required>
+    </div>
+    <div class="form-actions">
       <button type="submit" class="btn btn-primary">Fetch &amp; Extract</button>
-    </form>
-  </div>
+    </div>
+  </form>
 </section>
 
 <section class="card">
@@ -31,7 +22,7 @@
         <tr>
           <th>Title / SHA-256</th>
           <th>Status</th>
-          <th>Pages</th>
+          <th>Text Size</th>
           <th>Action</th>
         </tr>
       </thead>
@@ -45,7 +36,7 @@
                 <small>(<%= nl[:error_reason] %>)</small>
               <% end %>
             </td>
-            <td><%= nl[:page_count] %></td>
+            <td><%= nl[:char_count] ? "#{nl[:char_count]} chars" : "—" %></td>
             <td>
               <% if nl[:status] == "failed" && nl[:source_url] %>
                 <form method="post" action="/admin/newsletters/<%= nl[:sha256] %>/retry">

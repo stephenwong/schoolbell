@@ -18,6 +18,7 @@ module SchoolBell
       MAX_LOCATION_LENGTH = 200
       MAX_ACTION_LENGTH = 500
       MAX_QUOTE_LENGTH = 500
+      MAX_SECTION_LENGTH = 100
       MAX_YEAR_GROUP_LENGTH = 50
       MAX_YEAR_GROUPS = 20
 
@@ -68,7 +69,7 @@ module SchoolBell
           "confidence" => confidence,
           "needs_review" => confidence < REVIEW_THRESHOLD,
           "source_quote" => sanitize_text(raw["source_quote"], max_len: MAX_QUOTE_LENGTH),
-          "page_number" => valid_page_number(raw["page_number"])
+          "section_name" => optional_text(raw["section_name"], max_len: MAX_SECTION_LENGTH)
         }
       end
 
@@ -126,13 +127,6 @@ module SchoolBell
         num.clamp(0.0, 1.0)
       rescue ArgumentError, TypeError
         0.0
-      end
-
-      def valid_page_number(value)
-        num = Integer(value.to_s, 10)
-        num >= 1 ? num : nil
-      rescue ArgumentError
-        nil
       end
     end
   end

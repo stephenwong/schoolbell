@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="<%= csrf_token %>">
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false}'>
   <title>SchoolBell</title>
   <link rel="stylesheet" href="/app.css">
   <script src="/htmx.min.js" defer></script>
@@ -18,7 +19,6 @@
       </div>
       <nav class="nav-links">
         <% if @demo_mode %>
-          <a class="btn btn-secondary" href="/sample_newsletter.pdf" target="_blank" rel="noopener">Sample PDF</a>
           <a class="btn btn-primary" href="/auth/login">Sign in with Google</a>
         <% else %>
           <a class="btn btn-secondary" href="/admin/queue">Queue</a>

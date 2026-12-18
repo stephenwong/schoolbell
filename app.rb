@@ -30,7 +30,7 @@ module SchoolBell
 
       {
         config: cfg, logger: Security::LogRedactor.new, repo: repo, token_cipher: cipher, oauth: oauth,
-        url_fetcher: Ingestion::UrlFetcher.new, pdf_validator: Ingestion::PdfValidator.new,
+        url_fetcher: Ingestion::UrlFetcher.new, html_extractor: Ingestion::HtmlExtractor.new,
         gemini_client: gemini, sanitizer: Extraction::Sanitizer.new,
         sync_service_factory: build_sync_factory(cfg)
       }

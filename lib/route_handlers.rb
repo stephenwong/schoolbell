@@ -163,26 +163,14 @@ module SchoolBell
 
     def handle_admin_sources(req)
       req.get { render_sources_view }
-      req.post("upload") { handle_upload_post(req) }
       req.post("fetch") { handle_fetch_post(req) }
-    end
-
-    def handle_upload_post(req)
-      file_param = req.params["pdf"]
-      pdf_bytes = read_bounded_upload(file_param.is_a?(Hash) ? file_param[:tempfile] : nil)
-      req.halt 400, "No PDF uploaded" unless pdf_bytes
-      ingest_pdf_bytes(pdf_bytes)
-      req.redirect "/admin/queue"
-    rescue Ingestion::PdfValidationError, Ingestion::QuotaError,
-           Extraction::ExtractionError, Extraction::SanitizationError => e
-      render_sources_error(e.message)
     end
 
     def handle_fetch_post(req)
       url = req.params["url"].to_s.strip
-      ingest_pdf_bytes(deps[:url_fetcher].fetch(url), source_url: url)
+      ingest_newsletter_html(deps[:url_fetcher].fetch(url), source_url: url)
       req.redirect "/admin/queue"
-    rescue Ingestion::UrlFetchError, Ingestion::PdfValidationError, Ingestion::QuotaError,
+    rescue Ingestion::UrlFetchError, Ingestion::HtmlExtractionError, Ingestion::QuotaError,
            Extraction::ExtractionError, Extraction::SanitizationError => e
       render_sources_error(e.message)
     end
@@ -191,13 +179,13 @@ module SchoolBell
       newsletter = deps[:repo].get_newsletter(sha256)
       req.halt 404, "Newsletter not found" unless newsletter
       if newsletter[:source_url].to_s.empty?
-        return render_sources_error("Cannot retry upload without source URL; please re-upload the PDF.")
+        return render_sources_error("Cannot retry newsletter without a source URL.")
       end
 
-      pdf_bytes = deps[:url_fetcher].fetch(newsletter[:source_url])
-      ingest_pdf_bytes(pdf_bytes, source_url: newsletter[:source_url], force_retry: true)
+      html_bytes = deps[:url_fetcher].fetch(newsletter[:source_url])
+      ingest_newsletter_html(html_bytes, source_url: newsletter[:source_url], force_retry: true)
       req.redirect "/admin/queue"
-    rescue Ingestion::UrlFetchError, Ingestion::PdfValidationError, Ingestion::QuotaError,
+    rescue Ingestion::UrlFetchError, Ingestion::HtmlExtractionError, Ingestion::QuotaError,
            Extraction::ExtractionError, Extraction::SanitizationError => e
       render_sources_error(e.message)
     end

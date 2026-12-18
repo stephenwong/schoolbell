@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-SchoolBell is a lightweight, single-household web application that ingests school newsletter PDFs, runs Gemini structured extraction, presents a review queue via HTMX, and syncs approved notices to a shared Google Calendar. It runs on Google Cloud Run with `min-instances=0` (scale-to-zero) and a 512 MiB memory budget.
+SchoolBell is a lightweight, single-household web application that ingests school HTML eNewsletters, runs Gemini structured extraction, presents a review queue via HTMX, and syncs approved notices to a shared Google Calendar. It runs on Google Cloud Run with `min-instances=0` (scale-to-zero) and a 512 MiB memory budget.
 
 We evaluated three Ruby web frameworks:
 1. **Ruby on Rails**: Full-stack MVC framework with ActiveRecord, ActionCable, and asset pipeline.

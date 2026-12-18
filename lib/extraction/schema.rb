@@ -19,7 +19,7 @@ module SchoolBell
         "deadline" => { "type" => "STRING", "nullable" => true }.freeze,
         "confidence" => { "type" => "NUMBER" }.freeze,
         "source_quote" => { "type" => "STRING" }.freeze,
-        "page_number" => { "type" => "INTEGER" }.freeze
+        "section_name" => { "type" => "STRING", "nullable" => true }.freeze
       }.freeze
 
       EVENT_REQUIRED = %w[
@@ -29,7 +29,6 @@ module SchoolBell
         year_groups
         confidence
         source_quote
-        page_number
       ].freeze
 
       RESPONSE_SCHEMA = {

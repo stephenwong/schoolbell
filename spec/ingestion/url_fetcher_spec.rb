@@ -91,21 +91,29 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   end
 
   describe "fetching and IP pinning" do
-    it "fetches a valid PDF over HTTPS using a single DNS lookup and pinned IP" do
-      pdf_body = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF"
-      stub_request(:get, "https://school.example.edu.au/newsletter.pdf")
-        .with(headers: { "Host" => "school.example.edu.au" })
-        .to_return(status: 200, body: pdf_body, headers: { "Content-Type" => "application/pdf" })
+    it "fetches a valid HTML newsletter over HTTPS using a single DNS lookup and pinned IP" do
+      html_body = "<!DOCTYPE html><html><body><h1>Term 4 Newsletter</h1></body></html>"
+      stub_request(:get, "https://school.example.edu.au/enews?nid=1")
+        .with(headers: { "Host" => "school.example.edu.au", "Accept" => "text/html,application/xhtml+xml" })
+        .to_return(status: 200, body: html_body, headers: { "Content-Type" => "text/html; charset=UTF-8" })
 
       expect(resolver).to receive(:getaddresses).with("school.example.edu.au").once
                                                 .and_return([Resolv::IPv4.create(public_ip)])
 
-      result = fetcher.fetch("https://school.example.edu.au/newsletter.pdf")
-      expect(result).to eq(pdf_body)
+      result = fetcher.fetch("https://school.example.edu.au/enews?nid=1")
+      expect(result).to eq(html_body)
+    end
+
+    it "rejects non-HTML Content-Type responses" do
+      stub_request(:get, "https://school.example.edu.au/newsletter.pdf")
+        .to_return(status: 200, body: "%PDF-1.4\n%%EOF", headers: { "Content-Type" => "application/pdf" })
+
+      expect { fetcher.fetch("https://school.example.edu.au/newsletter.pdf") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /HTML/i)
     end
 
     it "pins ipaddr= on Net::HTTP" do
-      pdf_body = "%PDF-1.4\n%%EOF"
+      html_body = "<html><body>Newsletter</body></html>"
       http_double = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).with("school.example.edu.au", 443).and_return(http_double)
       allow(http_double).to receive(:use_ssl=).with(true)
@@ -114,26 +122,27 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       expect(http_double).to receive(:ipaddr=).with(public_ip)
 
       response = Net::HTTPOK.new("1.1", "200", "OK")
-      allow(response).to receive(:read_body).and_yield(pdf_body)
+      response["Content-Type"] = "text/html; charset=UTF-8"
+      allow(response).to receive(:read_body).and_yield(html_body)
       allow(http_double).to receive(:start).and_yield(http_double)
       allow(http_double).to receive(:request).and_yield(response)
 
-      expect(fetcher.fetch("https://school.example.edu.au/newsletter.pdf")).to eq(pdf_body)
+      expect(fetcher.fetch("https://school.example.edu.au/enews?nid=1")).to eq(html_body)
     end
   end
 
   describe "redirects" do
     it "follows up to 3 redirects and re-validates each hop" do
-      stub_request(:get, "https://a.example/1.pdf")
-        .to_return(status: 302, headers: { "Location" => "https://b.example/2.pdf" })
-      stub_request(:get, "https://b.example/2.pdf")
-        .to_return(status: 301, headers: { "Location" => "/3.pdf" })
-      stub_request(:get, "https://b.example/3.pdf")
-        .to_return(status: 307, headers: { "Location" => "https://c.example/final.pdf" })
-      stub_request(:get, "https://c.example/final.pdf")
-        .to_return(status: 200, body: "%PDF-1.4\n%%EOF")
+      stub_request(:get, "https://a.example/1")
+        .to_return(status: 302, headers: { "Location" => "https://b.example/2" })
+      stub_request(:get, "https://b.example/2")
+        .to_return(status: 301, headers: { "Location" => "/3" })
+      stub_request(:get, "https://b.example/3")
+        .to_return(status: 307, headers: { "Location" => "https://c.example/enews" })
+      stub_request(:get, "https://c.example/enews")
+        .to_return(status: 200, body: "<html><body>Hi</body></html>", headers: { "Content-Type" => "text/html" })
 
-      expect(fetcher.fetch("https://a.example/1.pdf")).to eq("%PDF-1.4\n%%EOF")
+      expect(fetcher.fetch("https://a.example/1")).to eq("<html><body>Hi</body></html>")
     end
 
     it "raises when exceeding 3 redirect hops" do
@@ -176,7 +185,7 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   end
 
   describe "streaming size limit and HTTP errors" do
-    it "aborts streaming when body exceeds 10 MiB even if Content-Length lies" do
+    it "aborts streaming when body exceeds 5 MiB even if Content-Length lies" do
       chunk = "A" * (1024 * 1024)
       http_double = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http_double)
@@ -186,15 +195,16 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       allow(http_double).to receive(:ipaddr=)
 
       response = Net::HTTPOK.new("1.1", "200", "OK")
+      response["Content-Type"] = "text/html"
       response["Content-Length"] = "100"
       allow(response).to receive(:read_body) do |&blk|
-        11.times { blk.call(chunk) }
+        6.times { blk.call(chunk) }
       end
       allow(http_double).to receive(:start).and_yield(http_double)
       allow(http_double).to receive(:request).and_yield(response)
 
-      expect { fetcher.fetch("https://school.example.edu.au/huge.pdf") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /size|limit|10/i)
+      expect { fetcher.fetch("https://school.example.edu.au/huge") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /size|limit|5/i)
     end
 
     it "raises on non-2xx HTTP status" do
@@ -210,6 +220,46 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
       expect { fetcher.fetch("https://school.example.edu.au/timeout.pdf") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError)
+    end
+  end
+
+  describe "#fetch_image" do
+    it "fetches a valid image over HTTPS with SSRF pinning and returns mime_type and data" do
+      img_bytes = "\x89PNG\r\n\x1a\nfake-png".b
+      stub_request(:get, "https://school.example.edu.au/_rimage/media/2/flyer.webp")
+        .to_return(status: 200, body: img_bytes, headers: { "Content-Type" => "image/webp" })
+
+      result = fetcher.fetch_image("https://school.example.edu.au/_rimage/media/2/flyer.webp")
+      expect(result).to eq(mime_type: "image/webp", data: img_bytes)
+    end
+
+    it "rejects non-image Content-Type responses" do
+      stub_request(:get, "https://school.example.edu.au/not-an-image")
+        .to_return(status: 200, body: "<html></html>", headers: { "Content-Type" => "text/html" })
+
+      expect { fetcher.fetch_image("https://school.example.edu.au/not-an-image") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /image/i)
+    end
+
+    it "aborts streaming when image exceeds 2 MiB" do
+      chunk = "A" * (1024 * 1024)
+      http_double = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http_double)
+      allow(http_double).to receive(:use_ssl=)
+      allow(http_double).to receive(:open_timeout=)
+      allow(http_double).to receive(:read_timeout=)
+      allow(http_double).to receive(:ipaddr=)
+
+      response = Net::HTTPOK.new("1.1", "200", "OK")
+      response["Content-Type"] = "image/jpeg"
+      allow(response).to receive(:read_body) do |&blk|
+        3.times { blk.call(chunk) }
+      end
+      allow(http_double).to receive(:start).and_yield(http_double)
+      allow(http_double).to receive(:request).and_yield(response)
+
+      expect { fetcher.fetch_image("https://school.example.edu.au/huge.jpg") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /limit/i)
     end
   end
 end

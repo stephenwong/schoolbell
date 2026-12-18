@@ -1,5 +1,5 @@
 {
-  "newsletter_title": "Wattle Grove Public School — Term 3 Week 8 Newsletter",
+  "newsletter_title": "Wattle Grove Primary School — Term 4 Week 9 eNewsletter",
   "events": [
     {
       "title": "Zone Athletics Carnival",
@@ -14,7 +14,7 @@
       "deadline": null,
       "confidence": 0.95,
       "source_quote": "Zone Athletics Carnival is on Friday 18 September from 8:30am to 3:00pm at Regional Athletics Centre for Years 3-6 qualifiers.",
-      "page_number": 1
+      "section_name": "Sport"
     },
     {
       "title": "Stage 2 Zoo Excursion",
@@ -29,7 +29,7 @@
       "deadline": "2026-09-16",
       "confidence": 0.92,
       "source_quote": "Stage 2 Zoo Excursion departs 9:00am Thursday 24 September. Please return signed permission notes by Wednesday 16 September.",
-      "page_number": 1
+      "section_name": "Important Dates"
     },
     {
       "title": "Term 4 School Development Day (Pupil Free)",
@@ -44,7 +44,7 @@
       "deadline": null,
       "confidence": 0.97,
       "source_quote": "Monday 12 October is a School Development Day (Pupil Free Day). Students return Tuesday 13 October.",
-      "page_number": 1
+      "section_name": "Principal's Message"
     },
     {
       "title": "Possible Book Fair Afternoon",
@@ -59,7 +59,7 @@
       "deadline": null,
       "confidence": 0.58,
       "source_quote": "The Library Book Fair may also open Friday afternoon 25 September from 2:00pm pending hall availability.",
-      "page_number": 1
+      "section_name": "Important Dates"
     }
   ]
 }

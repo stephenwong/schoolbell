@@ -20,7 +20,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       "deadline" => "2026-08-18",
       "confidence" => 0.85,
       "source_quote" => "Book Week Parade starts 9:15am in the Hall.",
-      "page_number" => 2
+      "section_name" => "Important Dates"
     }
   end
 
@@ -33,7 +33,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       event = result["events"].first
       expect(event["title"]).to eq("Book Week Parade")
       expect(event["needs_review"]).to be(false)
-      expect(event["page_number"]).to eq(2)
+      expect(event["section_name"]).to eq("Important Dates")
     end
 
     it "strips HTML tags and unallowlisted URLs from text fields" do
@@ -122,15 +122,15 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(events[3]["needs_review"]).to be(true)
     end
 
-    it "validates page_number as a positive integer" do
-      valid_str = valid_event.merge("page_number" => "3")
-      zero_page = valid_event.merge("page_number" => 0)
-      bad_page = valid_event.merge("page_number" => "two")
+    it "sanitizes section_name and drops blank values" do
+      html_section = valid_event.merge("section_name" => "<h2>Important Dates</h2> https://evil.test/x")
+      blank_section = valid_event.merge("section_name" => "   ")
+      long_section = valid_event.merge("section_name" => "S" * 150)
 
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [valid_str, zero_page, bad_page])
-      expect(result["events"][0]["page_number"]).to eq(3)
-      expect(result["events"][1]["page_number"]).to be_nil
-      expect(result["events"][2]["page_number"]).to be_nil
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [html_section, blank_section, long_section])
+      expect(result["events"][0]["section_name"]).to eq("Important Dates")
+      expect(result["events"][1]["section_name"]).to be_nil
+      expect(result["events"][2]["section_name"].length).to eq(100)
     end
 
     it "strips malformed or hostless URLs even when allowlist is configured" do
