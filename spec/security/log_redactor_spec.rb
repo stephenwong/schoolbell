@@ -1,0 +1,44 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "stringio"
+require_relative "../../lib/security/log_redactor"
+
+RSpec.describe SchoolBell::Security::LogRedactor do
+  let(:io) { StringIO.new }
+  let(:logger) { described_class.new(io: io) }
+
+  it "emits structured JSON and redacts emails, tokens, and sensitive keys" do
+    logger.info(
+      event: "auth_attempt",
+      message: "Login for parent1@household.test with Bearer secret-token-123",
+      request_id: "req-1",
+      user_sub: "google-sub-12345",
+      authorized: true,
+      email: "parent1@household.test",
+      nested: { access_token: "ya29.secret", notes: ["contact parent2@household.test"] }
+    )
+
+    parsed = JSON.parse(io.string)
+    expect(parsed["severity"]).to eq("INFO")
+    expect(parsed["event"]).to eq("auth_attempt")
+    expect(parsed["request_id"]).to eq("req-1")
+    expect(parsed["user_sub_hash"]).to eq(described_class.hash_sub("google-sub-12345"))
+    expect(parsed["authorized"]).to be(true)
+    expect(parsed["email"]).to eq("[REDACTED]")
+    expect(parsed["nested"]["access_token"]).to eq("[REDACTED]")
+    expect(parsed["nested"]["notes"]).to eq(["contact [REDACTED_EMAIL]"])
+    expect(parsed["message"]).not_to include("parent1@household.test")
+    expect(parsed["message"]).not_to include("secret-token-123")
+  end
+
+  it "supports warn and error severities and nil sub hashing" do
+    logger.warn(event: "quota_high", message: "80% reached")
+    logger.error(event: "fetch_failed", message: "timeout")
+
+    lines = io.string.lines.map { |l| JSON.parse(l) }
+    expect(lines.map { |l| l["severity"] }).to eq(%w[WARNING ERROR])
+    expect(described_class.hash_sub(nil)).to be_nil
+    expect(described_class.hash_sub("")).to be_nil
+  end
+end

@@ -1,0 +1,100 @@
+# frozen_string_literal: true
+
+require "base64"
+require "uri"
+
+module SchoolBell
+  class ConfigError < StandardError; end
+
+  class Config
+    EMAIL_REGEX = /\A[^@\s]+@[^@\s]+\.[^@\s]+\z/
+    PROD_MAX_GEMINI_CALLS = 50
+    MIN_SESSION_SECRET_BYTES = 64
+    AES_256_KEY_BYTES = 32
+
+    attr_reader :rack_env, :gemini_model, :gemini_api_key, :allowed_emails,
+                :token_encryption_key, :session_secret, :google_client_id,
+                :google_client_secret, :oauth_redirect_uri, :firestore_project_id,
+                :firestore_prefix, :calendar_timezone, :default_calendar_id,
+                :max_daily_gemini_calls
+
+    def initialize(env = ENV)
+      @rack_env = env.fetch("RACK_ENV", "development")
+      @gemini_model = env.fetch("GEMINI_MODEL", "gemini-3.5-flash-lite")
+      @gemini_api_key = fetch_non_empty(env, "GEMINI_API_KEY")
+      @allowed_emails = parse_allowed_emails(fetch_non_empty(env, "ALLOWED_EMAILS"))
+      @token_encryption_key = decode_encryption_key(fetch_non_empty(env, "TOKEN_ENCRYPTION_KEY"))
+      @session_secret = validate_session_secret(fetch_non_empty(env, "SESSION_SECRET"))
+      @google_client_id = fetch_non_empty(env, "GOOGLE_CLIENT_ID")
+      @google_client_secret = fetch_non_empty(env, "GOOGLE_CLIENT_SECRET")
+      @oauth_redirect_uri = validate_redirect_uri(fetch_non_empty(env, "OAUTH_REDIRECT_URI"))
+      @firestore_project_id = fetch_non_empty(env, "FIRESTORE_PROJECT_ID")
+      @firestore_prefix = env.fetch("FIRESTORE_PREFIX", "")
+      @calendar_timezone = env.fetch("CALENDAR_TIMEZONE", "Australia/Sydney")
+      @default_calendar_id = fetch_non_empty(env, "DEFAULT_CALENDAR_ID")
+      @max_daily_gemini_calls = validate_max_daily_calls(fetch_non_empty(env, "MAX_DAILY_GEMINI_CALLS"))
+    end
+
+    def production?
+      rack_env == "production"
+    end
+
+    private
+
+    def fetch_non_empty(env, key)
+      val = env[key]
+      raise ConfigError, "Missing or empty #{key}" if val.nil? || val.strip.empty?
+
+      val.strip
+    end
+
+    def parse_allowed_emails(raw)
+      emails = raw.split(",").map { |e| e.strip.downcase }.reject(&:empty?).uniq
+      raise ConfigError, "ALLOWED_EMAILS must contain at least one email" if emails.empty?
+
+      invalid = emails.grep_v(EMAIL_REGEX)
+      raise ConfigError, "ALLOWED_EMAILS contains invalid email format" unless invalid.empty?
+
+      emails.freeze
+    end
+
+    def decode_encryption_key(raw)
+      decoded = Base64.strict_decode64(raw)
+      raise ConfigError, "TOKEN_ENCRYPTION_KEY must decode to 32 bytes" unless decoded.bytesize == AES_256_KEY_BYTES
+
+      decoded
+    rescue ArgumentError
+      raise ConfigError, "TOKEN_ENCRYPTION_KEY must be valid strict base64"
+    end
+
+    def validate_session_secret(raw)
+      raise ConfigError, "SESSION_SECRET must be at least 64 bytes" if raw.bytesize < MIN_SESSION_SECRET_BYTES
+
+      raw
+    end
+
+    def validate_redirect_uri(raw)
+      uri = URI.parse(raw)
+      unless %w[http https].include?(uri.scheme) && uri.host && !uri.host.empty?
+        raise ConfigError, "OAUTH_REDIRECT_URI must be a valid HTTP(S) URL"
+      end
+      raise ConfigError, "OAUTH_REDIRECT_URI must use https:// in production" if production? && uri.scheme != "https"
+
+      raw
+    rescue URI::InvalidURIError
+      raise ConfigError, "OAUTH_REDIRECT_URI is malformed"
+    end
+
+    def validate_max_daily_calls(raw)
+      raise ConfigError, "MAX_DAILY_GEMINI_CALLS must be a positive integer" unless /\A\d+\z/.match?(raw)
+
+      val = Integer(raw, 10)
+      raise ConfigError, "MAX_DAILY_GEMINI_CALLS must be > 0" if val <= 0
+      if production? && val > PROD_MAX_GEMINI_CALLS
+        raise ConfigError, "MAX_DAILY_GEMINI_CALLS cannot exceed #{PROD_MAX_GEMINI_CALLS} in production"
+      end
+
+      val
+    end
+  end
+end

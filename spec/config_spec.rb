@@ -1,0 +1,95 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require_relative "../lib/config"
+
+RSpec.describe SchoolBell::Config do
+  let(:valid_env) do
+    {
+      "RACK_ENV" => "development",
+      "GEMINI_MODEL" => "gemini-3.5-flash-lite",
+      "GEMINI_API_KEY" => "key-123",
+      "ALLOWED_EMAILS" => " Parent1@Household.Test , parent2@household.test ",
+      "TOKEN_ENCRYPTION_KEY" => Base64.strict_encode64("a" * 32),
+      "SESSION_SECRET" => "s" * 64,
+      "GOOGLE_CLIENT_ID" => "client-id",
+      "GOOGLE_CLIENT_SECRET" => "client-secret",
+      "OAUTH_REDIRECT_URI" => "http://localhost:8080/auth/callback",
+      "FIRESTORE_PROJECT_ID" => "schoolbell-dev",
+      "FIRESTORE_PREFIX" => "staging_",
+      "CALENDAR_TIMEZONE" => "Australia/Sydney",
+      "DEFAULT_CALENDAR_ID" => "primary",
+      "MAX_DAILY_GEMINI_CALLS" => "20"
+    }
+  end
+
+  it "loads valid configuration and normalizes allowed_emails" do
+    config = described_class.new(valid_env)
+
+    expect(config.allowed_emails).to eq(["parent1@household.test", "parent2@household.test"])
+    expect(config.token_encryption_key.bytesize).to eq(32)
+    expect(config.max_daily_gemini_calls).to eq(20)
+    expect(config.firestore_prefix).to eq("staging_")
+    expect(config.production?).to be(false)
+  end
+
+  it "fails boot when required env vars are missing or empty" do
+    %w[GEMINI_API_KEY ALLOWED_EMAILS TOKEN_ENCRYPTION_KEY SESSION_SECRET
+       GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OAUTH_REDIRECT_URI
+       FIRESTORE_PROJECT_ID DEFAULT_CALENDAR_ID MAX_DAILY_GEMINI_CALLS].each do |key|
+      bad = valid_env.merge(key => "   ")
+      expect { described_class.new(bad) }.to raise_error(SchoolBell::ConfigError, /#{key}/)
+    end
+  end
+
+  it "fails boot when SESSION_SECRET is shorter than 64 bytes" do
+    expect { described_class.new(valid_env.merge("SESSION_SECRET" => "a" * 63)) }
+      .to raise_error(SchoolBell::ConfigError, /64 bytes/)
+  end
+
+  it "fails boot when TOKEN_ENCRYPTION_KEY is invalid base64 or wrong length" do
+    expect { described_class.new(valid_env.merge("TOKEN_ENCRYPTION_KEY" => "not-base64!")) }
+      .to raise_error(SchoolBell::ConfigError, /base64/)
+
+    short_key = Base64.strict_encode64("a" * 16)
+    expect { described_class.new(valid_env.merge("TOKEN_ENCRYPTION_KEY" => short_key)) }
+      .to raise_error(SchoolBell::ConfigError, /32 bytes/)
+  end
+
+  it "fails boot when ALLOWED_EMAILS has no valid emails or malformed entries" do
+    expect { described_class.new(valid_env.merge("ALLOWED_EMAILS" => " , ")) }
+      .to raise_error(SchoolBell::ConfigError, /at least one email/)
+
+    expect { described_class.new(valid_env.merge("ALLOWED_EMAILS" => "not-an-email")) }
+      .to raise_error(SchoolBell::ConfigError, /invalid email/)
+  end
+
+  it "enforces production bounds on MAX_DAILY_GEMINI_CALLS and OAUTH_REDIRECT_URI" do
+    prod_env = valid_env.merge(
+      "RACK_ENV" => "production",
+      "OAUTH_REDIRECT_URI" => "https://schoolbell.example.com/auth/callback",
+      "MAX_DAILY_GEMINI_CALLS" => "50"
+    )
+    expect(described_class.new(prod_env).production?).to be(true)
+
+    expect { described_class.new(prod_env.merge("MAX_DAILY_GEMINI_CALLS" => "51")) }
+      .to raise_error(SchoolBell::ConfigError, /cannot exceed 50/)
+
+    expect { described_class.new(prod_env.merge("OAUTH_REDIRECT_URI" => "http://schoolbell.example.com/auth/callback")) }
+      .to raise_error(SchoolBell::ConfigError, %r{https://})
+  end
+
+  it "rejects malformed redirect URIs and non-positive MAX_DAILY_GEMINI_CALLS" do
+    expect { described_class.new(valid_env.merge("OAUTH_REDIRECT_URI" => "ftp://example.com")) }
+      .to raise_error(SchoolBell::ConfigError, /HTTP\(S\)/)
+
+    expect { described_class.new(valid_env.merge("OAUTH_REDIRECT_URI" => "ht tp://bad")) }
+      .to raise_error(SchoolBell::ConfigError, /malformed/)
+
+    expect { described_class.new(valid_env.merge("MAX_DAILY_GEMINI_CALLS" => "abc")) }
+      .to raise_error(SchoolBell::ConfigError, /positive integer/)
+
+    expect { described_class.new(valid_env.merge("MAX_DAILY_GEMINI_CALLS" => "0")) }
+      .to raise_error(SchoolBell::ConfigError, /> 0/)
+  end
+end

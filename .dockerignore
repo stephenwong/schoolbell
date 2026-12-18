@@ -1,0 +1,6 @@
+.git
+.env*
+spec/
+docs/
+coverage/
+*.log
