@@ -97,7 +97,6 @@ module SchoolBell
 
       def build_payload(newsletter_text, images: [])
         parts = [
-          { text: EXTRACTION_PROMPT },
           { text: "--- BEGIN NEWSLETTER TEXT ---\n#{newsletter_text}\n--- END NEWSLETTER TEXT ---" }
         ]
         Array(images).each do |img|
@@ -110,6 +109,7 @@ module SchoolBell
         end
 
         {
+          systemInstruction: { parts: [{ text: EXTRACTION_PROMPT }] },
           contents: [{ parts: parts }],
           generationConfig: {
             responseMimeType: "application/json",

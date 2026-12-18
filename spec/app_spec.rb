@@ -118,6 +118,48 @@ RSpec.describe SchoolBell::App do
       expect(last_response.status).to eq(302)
       expect(deps[:repo].get_oauth_token("sub-parent-1")).to be_nil
     end
+
+    it "logs a warning when Google token revocation returns false during disconnect" do
+      encrypted = deps[:token_cipher].encrypt("rt-secret", sub: "sub-parent-1")
+      deps[:repo].upsert_oauth_token(
+        sub: "sub-parent-1", email: "parent1@household.test", encrypted_refresh_token: encrypted
+      )
+      sign_in_via_callback(mocks[:oauth])
+      csrf = csrf_token_for("/settings")
+      expect(mocks[:oauth]).to receive(:revoke).with("rt-secret").and_return(false)
+      expect(deps[:logger]).to receive(:warn).with(hash_including(event: "auth_revoke_failed"))
+
+      post_with_csrf("/auth/disconnect", csrf: csrf)
+      expect(last_response.status).to eq(302)
+      expect(deps[:repo].get_oauth_token("sub-parent-1")).to be_nil
+    end
+
+    it "logs out and redirects when the session email is no longer allowlisted" do
+      allow(mocks[:oauth]).to receive(:authorization_url).and_return(
+        url: "https://accounts.google.com/o/oauth2/v2/auth?state=s1",
+        state: "s1", nonce: "n1", code_verifier: "cv1"
+      )
+      allow(mocks[:oauth]).to receive(:exchange_code).and_return(
+        sub: "sub-removed", email: "removed@household.test", access_token: "ya29.test",
+        expires_in: 3600, scope: "openid email profile https://www.googleapis.com/auth/calendar.events",
+        refresh_token_present: true
+      )
+      get "/auth/login"
+      get "/auth/callback", code: "c1", state: "s1"
+      get "/events"
+
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
+    end
+
+    it "returns 500 via error_handler and logs redacted error on unhandled exceptions" do
+      sign_in_via_callback(mocks[:oauth])
+      allow(deps[:repo]).to receive(:list_notices).and_raise(StandardError, "boom")
+      expect(deps[:logger]).to receive(:error).with(hash_including(event: "unhandled_error"))
+
+      get "/events"
+      expect(last_response.status).to eq(500)
+    end
   end
 
   describe ".build_default_deps" do

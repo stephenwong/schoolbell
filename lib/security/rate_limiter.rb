@@ -5,6 +5,8 @@ require "rack/attack"
 module SchoolBell
   module Security
     class MemoryStore
+      MAX_ENTRIES = 10_000
+
       def initialize
         @data = {}
         @mutex = Mutex.new
@@ -27,6 +29,7 @@ module SchoolBell
         @mutex.synchronize do
           now = Time.now.to_f
           prune_expired(now)
+          enforce_cap(key)
           @data[key] = build_entry(value, now, expires_in)
           true
         end
@@ -38,6 +41,7 @@ module SchoolBell
           prune_expired(now)
           entry = @data[key]
           if entry.nil?
+            enforce_cap(key)
             @data[key] = build_entry(amount, now, expires_in)
             return amount
           end
@@ -57,6 +61,10 @@ module SchoolBell
 
       def prune_expired(now)
         @data.delete_if { |_, entry| expired?(entry, now) }
+      end
+
+      def enforce_cap(key)
+        @data.shift while @data.size >= MAX_ENTRIES && !@data.key?(key)
       end
 
       def expired?(entry, now)
@@ -83,7 +91,15 @@ module SchoolBell
         end
 
         Rack::Attack.throttle("admin_ingest/ip", limit: 30, period: 60) do |req|
-          client_ip(req) if req.post? && req.path.start_with?("/admin/sources")
+          client_ip(req) if req.post? && req.path.start_with?("/newsletters")
+        end
+
+        Rack::Attack.throttle("demo_notices/ip", limit: 60, period: 60) do |req|
+          client_ip(req) if req.post? && req.path.start_with?("/demo/notices")
+        end
+
+        Rack::Attack.throttle("admin_notices/ip", limit: 60, period: 60) do |req|
+          client_ip(req) if req.post? && req.path.start_with?("/notices")
         end
       end
     end

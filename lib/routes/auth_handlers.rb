@@ -37,6 +37,7 @@ module SchoolBell
 
       clear_session
       session["sub"] = result[:sub]
+      session["email"] = result[:email]
       req.redirect "/events"
     rescue Auth::UnauthorizedEmailError
       reject_auth(req, "auth_rejected", "Allowlist rejected login", "Forbidden: account is not allowlisted")
@@ -71,7 +72,9 @@ module SchoolBell
       record = deps[:repo].get_oauth_token(sub)
       if record&.dig(:encrypted_refresh_token)
         token = deps[:token_cipher].decrypt(record[:encrypted_refresh_token], sub: sub)
-        deps[:oauth].revoke(token)
+        unless deps[:oauth].revoke(token)
+          deps[:logger].warn(event: "auth_revoke_failed", message: "OAuth token revocation failed", user_sub: sub)
+        end
       end
       deps[:repo].delete_oauth_token(sub)
       deps[:logger].info(event: "auth_disconnect", message: "User disconnected OAuth", user_sub: sub)

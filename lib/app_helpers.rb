@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "date"
 require "json"
 require_relative "extraction/sanitizer"
 
@@ -7,6 +8,12 @@ module SchoolBell
   module AppHelpers
     SAMPLE_JSON_PATH = File.expand_path("../public/sample_extracted.json", __dir__)
     TRUTHY_VALUES = %w[1 true].freeze
+    MAX_TITLE_LENGTH = 200
+    MAX_LOCATION_LENGTH = 200
+    MAX_YEAR_GROUPS = 20
+    MAX_YEAR_GROUP_LENGTH = 50
+    ISO_DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
+    TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
 
     def low_confidence?(confidence)
       confidence.to_f < Extraction::Sanitizer::REVIEW_THRESHOLD
@@ -33,17 +40,41 @@ module SchoolBell
 
     def sanitize_notice_params(params)
       {
-        "title" => params["title"].to_s.strip,
-        "start_date" => params["start_date"].to_s.strip,
-        "end_date" => empty_to_nil(params["end_date"]),
-        "start_time" => empty_to_nil(params["start_time"]),
-        "end_time" => empty_to_nil(params["end_time"]),
+        "title" => clean_notice_text(params["title"], MAX_TITLE_LENGTH),
+        "start_date" => valid_iso_date(params["start_date"]) || "",
+        "end_date" => valid_iso_date(params["end_date"]),
+        "start_time" => valid_time(params["start_time"]),
+        "end_time" => valid_time(params["end_time"]),
         "all_day" => TRUTHY_VALUES.include?(params["all_day"]),
-        "year_groups" => params["year_groups"].to_s.split(",").map(&:strip).reject(&:empty?),
-        "location" => empty_to_nil(params["location"]),
+        "year_groups" => sanitize_year_groups(params["year_groups"]),
+        "location" => empty_to_nil(clean_notice_text(params["location"], MAX_LOCATION_LENGTH)),
         "action_required" => TRUTHY_VALUES.include?(params["action_required"]),
-        "deadline" => empty_to_nil(params["deadline"])
+        "deadline" => valid_iso_date(params["deadline"])
       }
+    end
+
+    def clean_notice_text(val, max_length)
+      val.to_s.gsub(/<[^>]*>/, "").gsub(/[[:cntrl:]]/, " ").strip[0, max_length].to_s.strip
+    end
+
+    def sanitize_year_groups(raw)
+      raw.to_s.split(",").map { |g| clean_notice_text(g, MAX_YEAR_GROUP_LENGTH) }
+         .reject(&:empty?).first(MAX_YEAR_GROUPS)
+    end
+
+    def valid_iso_date(val)
+      str = val.to_s.strip
+      return nil unless ISO_DATE_REGEX.match?(str)
+
+      Date.iso8601(str)
+      str
+    rescue Date::Error
+      nil
+    end
+
+    def valid_time(val)
+      str = val.to_s.strip
+      TIME_REGEX.match?(str) ? str : nil
     end
 
     def empty_to_nil(val)

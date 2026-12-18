@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "roda"
+Regexp.timeout = 1.0 if Regexp.respond_to?(:timeout=)
 require_relative "lib/container"
 require_relative "lib/app_helpers"
 require_relative "lib/view_helpers"
@@ -55,7 +56,14 @@ module SchoolBell
     plugin :sessions,
            secret: default_config.session_secret,
            key: "__session",
+           max_seconds: 7 * 86_400,
+           max_idle_seconds: 86_400,
            cookie_options: { httponly: true, same_site: :lax, secure: default_config.production? }
+    plugin :error_handler do |e|
+      deps[:logger].error(event: "unhandled_error", message: e.message, error_class: e.class.name)
+      response.status = 500
+      "Internal Server Error"
+    end
     plugin :route_csrf,
            check_header: true,
            require_request_specific_tokens: false,
@@ -83,12 +91,20 @@ module SchoolBell
       r.get("healthz") { { "status" => "ok" } }
       r.on("demo") { handle_demo_routes(r) }
       r.on("auth") { handle_auth_routes(r) }
+      r.redirect "/auth/login" unless current_sub
+      if session["email"]
+        email = session["email"].to_s.downcase
+        allowed = deps[:config].allowed_emails.any? { |a| Security::TokenCompare.secure_match?(email, a) }
+        unless allowed
+          session.clear
+          r.redirect "/auth/login"
+        end
+      end
       r.on "admin" do
         r.get("queue") { r.redirect "/events" }
         r.get("sources") { r.redirect "/newsletters" }
         r.get("settings") { r.redirect "/settings" }
       end
-      r.redirect "/auth/login" unless current_sub
       check_csrf!
       handle_admin_routes(r)
     end

@@ -64,9 +64,12 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
                }
              ) do |req|
                body = JSON.parse(req.body)
+               sys_inst = body.dig("systemInstruction", "parts", 0, "text")
                parts = body.dig("contents", 0, "parts")
                gen_cfg = body["generationConfig"]
                req.uri.query.nil? &&
+                 sys_inst == SchoolBell::Extraction::GeminiClient::EXTRACTION_PROMPT &&
+                 parts.none? { |p| p["text"].to_s.include?(SchoolBell::Extraction::GeminiClient::EXTRACTION_PROMPT) } &&
                  parts.none? { |p| p.key?("inline_data") } &&
                  parts.any? { |p| p["text"].to_s.include?(newsletter_text) } &&
                  gen_cfg["responseMimeType"] == "application/json" &&

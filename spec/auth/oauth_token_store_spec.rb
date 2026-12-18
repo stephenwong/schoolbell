@@ -28,7 +28,7 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
       expect(repo).to have_received(:upsert_oauth_token) do |args|
         expect(args[:sub]).to eq(sub)
         expect(args[:email]).to eq(email)
-        expect(args[:access_token]).to eq("ya29.access")
+        expect(args).not_to have_key(:access_token)
         expect(args[:scope]).to eq(scope)
         expect(args[:expires_at]).to be_a(Time)
         expect(token_cipher.decrypt(args[:encrypted_refresh_token], sub: sub)).to eq("1//refresh-secret")
@@ -91,15 +91,13 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
         token_data: { "access_token" => "ya29.refreshed", "expires_in" => 3600, "scope" => scope }
       )
 
-      expect(repo).to have_received(:upsert_oauth_token).with(
-        hash_including(
-          sub: sub,
-          email: email,
-          access_token: "ya29.refreshed",
-          encrypted_refresh_token: nil,
-          scope: scope
-        )
-      )
+      expect(repo).to have_received(:upsert_oauth_token) do |args|
+        expect(args[:sub]).to eq(sub)
+        expect(args[:email]).to eq(email)
+        expect(args).not_to have_key(:access_token)
+        expect(args[:encrypted_refresh_token]).to be_nil
+        expect(args[:scope]).to eq(scope)
+      end
     end
   end
 end

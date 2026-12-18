@@ -45,7 +45,6 @@ module SchoolBell
           sub: sub,
           email: email,
           encrypted_refresh_token: encrypted_refresh_token,
-          access_token: token_data["access_token"],
           expires_at: compute_expires_at(token_data["expires_in"]),
           scope: token_data["scope"]
         )

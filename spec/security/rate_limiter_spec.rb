@@ -52,6 +52,17 @@ RSpec.describe SchoolBell::Security::RateLimiter do
 
       expect(store.instance_variable_get(:@data).keys).to eq(["fresh-bucket"])
     end
+
+    it "caps the store at MAX_ENTRIES by evicting the oldest entry" do
+      stub_const("#{described_class}::MAX_ENTRIES", 3)
+      store.write("k1", 1)
+      store.write("k2", 2)
+      store.write("k3", 3)
+      store.write("k4", 4)
+
+      expect(store.read("k1")).to be_nil
+      expect(store.read("k4")).to eq(4)
+    end
   end
 
   describe ".client_ip" do
@@ -100,19 +111,35 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       expect(last_response.status).to eq(429)
     end
 
-    it "throttles /admin/sources POST requests after 30 hits" do
+    it "throttles /newsletters POST requests after 30 hits" do
       30.times do
-        post "/admin/sources/fetch", {}, { "REMOTE_ADDR" => "203.0.113.6" }
+        post "/newsletters/fetch", {}, { "REMOTE_ADDR" => "203.0.113.6" }
         expect(last_response.status).to eq(200)
       end
 
-      post "/admin/sources/fetch", {}, { "REMOTE_ADDR" => "203.0.113.6" }
+      post "/newsletters/fetch", {}, { "REMOTE_ADDR" => "203.0.113.6" }
       expect(last_response.status).to eq(429)
     end
 
-    it "does not throttle /admin/sources GET requests" do
-      get "/admin/sources", {}, { "REMOTE_ADDR" => "203.0.113.6" }
+    it "does not throttle /newsletters GET requests" do
+      get "/newsletters", {}, { "REMOTE_ADDR" => "203.0.113.6" }
       expect(last_response.status).to eq(200)
+    end
+
+    it "throttles POST /demo/notices and POST /notices after 60 hits" do
+      60.times do
+        post "/demo/notices/demo-1/skip", {}, { "REMOTE_ADDR" => "203.0.113.7" }
+        expect(last_response.status).to eq(200)
+      end
+      post "/demo/notices/demo-1/skip", {}, { "REMOTE_ADDR" => "203.0.113.7" }
+      expect(last_response.status).to eq(429)
+
+      60.times do
+        post "/notices/abc/skip", {}, { "REMOTE_ADDR" => "203.0.113.8" }
+        expect(last_response.status).to eq(200)
+      end
+      post "/notices/abc/skip", {}, { "REMOTE_ADDR" => "203.0.113.8" }
+      expect(last_response.status).to eq(429)
     end
   end
 end

@@ -92,4 +92,15 @@ RSpec.describe SchoolBell::Config do
     expect { described_class.new(valid_env.merge("MAX_DAILY_GEMINI_CALLS" => "0")) }
       .to raise_error(SchoolBell::ConfigError, /> 0/)
   end
+
+  it "rejects invalid RACK_ENV, GEMINI_MODEL, and FIRESTORE_PREFIX" do
+    expect { described_class.new(valid_env.merge("RACK_ENV" => "staging")) }
+      .to raise_error(SchoolBell::ConfigError, /RACK_ENV/)
+
+    expect { described_class.new(valid_env.merge("GEMINI_MODEL" => "gemini/../bad")) }
+      .to raise_error(SchoolBell::ConfigError, /GEMINI_MODEL/)
+
+    expect { described_class.new(valid_env.merge("FIRESTORE_PREFIX" => "bad/prefix!")) }
+      .to raise_error(SchoolBell::ConfigError, /FIRESTORE_PREFIX/)
+  end
 end

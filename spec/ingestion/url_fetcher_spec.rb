@@ -19,7 +19,9 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     new_stub = new_stub.with(host, 443) if host
     new_stub.and_return(http_double)
 
-    %i[use_ssl= open_timeout= read_timeout= ipaddr=].each { |m| allow(http_double).to receive(m) }
+    %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr=].each do |m|
+      allow(http_double).to receive(m)
+    end
     allow(http_double).to receive(:use_ssl=).with(true) if host
 
     response = build_streaming_response(content_type: content_type, chunks: chunks, headers: headers)
@@ -52,6 +54,11 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     it "rejects non-443 ports" do
       expect { fetcher.fetch("https://example.com:8443/newsletter.pdf") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /443/)
+    end
+
+    it "rejects URLs containing userinfo" do
+      expect { fetcher.fetch("https://user:pass@example.com/newsletter.html") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /userinfo/i)
     end
 
     it "rejects malformed URLs or missing host" do
@@ -91,7 +98,23 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       "::ffff:169.254.169.254",
       "::ffff:192.168.1.1",
       "::ffff:100.64.0.1",
-      "::ffff:0.0.0.1"
+      "::ffff:0.0.0.1",
+      "224.0.0.1",
+      "240.0.0.1",
+      "192.0.0.1",
+      "192.0.2.1",
+      "198.18.0.1",
+      "198.51.100.1",
+      "203.0.113.1",
+      "::93.184.216.34",
+      "64:ff9b::93.184.216.34",
+      "64:ff9b:1::1",
+      "100::1",
+      "2001::1",
+      "2001:db8::1",
+      "2002:5db8:d822::1",
+      "fec0::1",
+      "ff02::1"
     ].each do |blocked_ip|
       it "rejects blocked IP #{blocked_ip}" do
         addr = blocked_ip.include?(":") ? Resolv::IPv6.create(blocked_ip) : Resolv::IPv4.create(blocked_ip)
@@ -143,6 +166,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
         host: "school.example.edu.au"
       )
       expect(http_double).to receive(:ipaddr=).with(public_ip)
+      expect(http_double).to receive(:verify_mode=).with(OpenSSL::SSL::VERIFY_PEER)
+      expect(http_double).to receive(:min_version=).with(OpenSSL::SSL::TLS1_2_VERSION)
 
       expect(fetcher.fetch("https://school.example.edu.au/enews?nid=1")).to eq(html_body)
     end

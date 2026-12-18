@@ -8,6 +8,9 @@ module SchoolBell
 
   class Config
     EMAIL_REGEX = /\A[^@\s]+@[^@\s]+\.[^@\s]+\z/
+    ALLOWED_RACK_ENVS = %w[development test production].freeze
+    GEMINI_MODEL_REGEX = /\A[a-zA-Z0-9._-]+\z/
+    FIRESTORE_PREFIX_REGEX = /\A[a-zA-Z0-9_-]*\z/
     PROD_MAX_GEMINI_CALLS = 50
     MIN_SESSION_SECRET_BYTES = 64
     AES_256_KEY_BYTES = 32
@@ -19,8 +22,9 @@ module SchoolBell
                 :max_daily_gemini_calls
 
     def initialize(env = ENV)
-      @rack_env = env.fetch("RACK_ENV", "development")
-      @gemini_model = env.fetch("GEMINI_MODEL", "gemini-3.5-flash-lite")
+      @rack_env = validate_rack_env(env.fetch("RACK_ENV", "development"))
+      @gemini_model = validate_pattern(env.fetch("GEMINI_MODEL", "gemini-3.5-flash-lite"), GEMINI_MODEL_REGEX,
+                                       "GEMINI_MODEL")
       @gemini_api_key = fetch_non_empty(env, "GEMINI_API_KEY")
       @allowed_emails = parse_allowed_emails(fetch_non_empty(env, "ALLOWED_EMAILS"))
       @token_encryption_key = decode_encryption_key(fetch_non_empty(env, "TOKEN_ENCRYPTION_KEY"))
@@ -29,7 +33,8 @@ module SchoolBell
       @google_client_secret = fetch_non_empty(env, "GOOGLE_CLIENT_SECRET")
       @oauth_redirect_uri = validate_redirect_uri(fetch_non_empty(env, "OAUTH_REDIRECT_URI"))
       @firestore_project_id = fetch_non_empty(env, "FIRESTORE_PROJECT_ID")
-      @firestore_prefix = env.fetch("FIRESTORE_PREFIX", "")
+      @firestore_prefix = validate_pattern(env.fetch("FIRESTORE_PREFIX", ""), FIRESTORE_PREFIX_REGEX,
+                                           "FIRESTORE_PREFIX")
       @calendar_timezone = env.fetch("CALENDAR_TIMEZONE", "Australia/Sydney")
       @default_calendar_id = fetch_non_empty(env, "DEFAULT_CALENDAR_ID")
       @max_daily_gemini_calls = validate_max_daily_calls(fetch_non_empty(env, "MAX_DAILY_GEMINI_CALLS"))
@@ -40,6 +45,20 @@ module SchoolBell
     end
 
     private
+
+    def validate_rack_env(raw)
+      unless ALLOWED_RACK_ENVS.include?(raw)
+        raise ConfigError, "RACK_ENV must be one of #{ALLOWED_RACK_ENVS.join(", ")}"
+      end
+
+      raw
+    end
+
+    def validate_pattern(raw, regex, name)
+      raise ConfigError, "#{name} contains invalid characters" unless regex.match?(raw)
+
+      raw
+    end
 
     def fetch_non_empty(env, key)
       val = env[key]

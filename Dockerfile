@@ -34,7 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin appuser
 
 COPY --from=builder /usr/local/bundle /usr/local/bundle
-COPY --chown=appuser:appuser . .
+COPY --chown=root:root . .
 
 ENV RACK_ENV=production \
     PORT=8080 \

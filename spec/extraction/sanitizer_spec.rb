@@ -174,5 +174,25 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(result["events"].first["action_required"]).not_to include("javascript:")
       expect(result["events"].first["action_required"]).not_to include("data:")
     end
+
+    it "caps events at MAX_EVENTS" do
+      many_events = Array.new(120) { |i| valid_event.merge("title" => "Event #{i}") }
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => many_events)
+
+      expect(result["events"].size).to eq(described_class::MAX_EVENTS)
+      expect(result["events"].size).to eq(100)
+    end
+
+    it "strips ASCII control characters and Unicode bidi override characters" do
+      ev = valid_event.merge(
+        "title" => "Sports\u0000\u0007\u202A Day\u202E\u2066\u2069!",
+        "location" => "Hall\u001F\u202B A"
+      )
+      result = sanitizer.sanitize("newsletter_title" => "News\u0008\u202D", "events" => [ev])
+
+      expect(result["newsletter_title"]).to eq("News")
+      expect(result["events"].first["title"]).to eq("Sports Day!")
+      expect(result["events"].first["location"]).to eq("Hall A")
+    end
   end
 end

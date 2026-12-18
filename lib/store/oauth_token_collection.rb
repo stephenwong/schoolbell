@@ -27,8 +27,7 @@ module SchoolBell
           refresh_token = encrypted_refresh_token || existing_data[:encrypted_refresh_token]
           payload = {
             sub: sub.to_s, email: email.to_s, encrypted_refresh_token: refresh_token,
-            access_token: attrs[:access_token], expires_at: attrs[:expires_at],
-            scope: attrs[:scope], updated_at: now
+            expires_at: attrs[:expires_at], scope: attrs[:scope], updated_at: now
           }.compact
 
           tx.set(doc_ref, payload, merge: true)
@@ -46,7 +45,6 @@ module SchoolBell
           sub: id,
           email: data[:email],
           encrypted_refresh_token: data[:encrypted_refresh_token],
-          access_token: data[:access_token],
           expires_at: data[:expires_at],
           scope: data[:scope],
           updated_at: data[:updated_at]

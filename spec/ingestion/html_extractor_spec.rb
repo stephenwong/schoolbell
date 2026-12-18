@@ -106,5 +106,12 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
 
       expect(result[:text]).to eq("Parents Night & Caf")
     end
+
+    it "rescues Regexp::TimeoutError as HtmlExtractionError" do
+      allow(extractor).to receive(:strip_comments_and_noise).and_raise(Regexp::TimeoutError, "timeout")
+
+      expect { extractor.extract!("<html><body><p>Hello</p></body></html>") }
+        .to raise_error(SchoolBell::Ingestion::HtmlExtractionError, /timed out/i)
+    end
   end
 end

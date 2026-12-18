@@ -42,6 +42,8 @@ module SchoolBell
           text: text,
           image_urls: extract_candidate_images(stripped, source_url)
         }
+      rescue Regexp::TimeoutError
+        raise HtmlExtractionError, "HTML extraction timed out"
       end
 
       private

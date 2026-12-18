@@ -21,6 +21,8 @@ module SchoolBell
     end
 
     def handle_admin_notice_action(req, fingerprint)
+      req.halt 404, "Notice not found" unless /\A[a-f0-9]{64}\z/.match?(fingerprint)
+
       notice = deps[:repo].get_notice(fingerprint)
       req.halt 404, "Notice not found" unless notice
 

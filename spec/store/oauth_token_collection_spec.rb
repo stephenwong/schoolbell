@@ -12,18 +12,21 @@ RSpec.describe SchoolBell::Store::OAuthTokenCollection do
     { ciphertext: "ct1", iv: "iv1", auth_tag: "tag1", key_version: 1 }
   end
 
-  it "stores oauth token without calendar_id field" do
+  it "stores oauth token without calendar_id or plaintext access_token fields" do
     oauth_tokens.upsert(
       sub: "sub-1",
       email: "parent1@household.test",
       encrypted_refresh_token: encrypted_token,
+      access_token: "ya29.should-not-be-stored",
       scope: "openid email profile https://www.googleapis.com/auth/calendar.events"
     )
 
     raw = store["staging_oauth_tokens"]["sub-1"]
     expect(raw).not_to have_key(:calendar_id)
+    expect(raw).not_to have_key(:access_token)
     expect(raw[:email]).to eq("parent1@household.test")
     expect(raw[:encrypted_refresh_token]).to eq(encrypted_token)
+    expect(oauth_tokens.get("sub-1")).not_to have_key(:access_token)
   end
 
   it "never overwrites an existing encrypted_refresh_token with nil" do

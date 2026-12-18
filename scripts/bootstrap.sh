@@ -82,8 +82,13 @@ ensure_service_account "${RUNTIME_SA_NAME}" "${RUNTIME_SA}" "SchoolBell Cloud Ru
 ensure_service_account "${DEPLOY_SA_NAME}" "${DEPLOY_SA}" "SchoolBell GitHub Actions Deployer"
 
 echo "==> Binding least-privilege IAM roles"
-bind_project_roles "${RUNTIME_SA}" roles/datastore.user roles/secretmanager.secretAccessor
-bind_project_roles "${DEPLOY_SA}" roles/run.admin roles/artifactregistry.writer
+bind_project_roles "${RUNTIME_SA}" roles/datastore.user
+bind_project_roles "${DEPLOY_SA}" roles/run.developer
+
+gcloud artifacts repositories add-iam-policy-binding "${AR_REPO}" \
+  --location="${REGION}" \
+  --member="serviceAccount:${DEPLOY_SA}" \
+  --role="roles/artifactregistry.writer" >/dev/null
 
 gcloud iam service-accounts add-iam-policy-binding "${RUNTIME_SA}" \
   --member="serviceAccount:${DEPLOY_SA}" \
@@ -104,7 +109,7 @@ if ! gcloud iam workload-identity-pools providers describe "${WIF_PROVIDER}" \
     --display-name="GitHub OIDC" \
     --issuer-uri="https://token.actions.githubusercontent.com" \
     --attribute-mapping="google.subject=assertion.sub,attribute.actor=assertion.actor,attribute.repository=assertion.repository" \
-    --attribute-condition="assertion.repository == '${GITHUB_REPO}'"
+    --attribute-condition="assertion.repository == '${GITHUB_REPO}' && assertion.ref == 'refs/heads/main'"
 fi
 
 PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
@@ -128,6 +133,9 @@ for secret in "${SECRETS[@]}"; do
     gcloud secrets create "${secret}" --replication-policy="automatic"
     echo "    Created empty secret: ${secret} (add a version with: gcloud secrets versions add ${secret} --data-file=-)"
   fi
+  gcloud secrets add-iam-policy-binding "${secret}" \
+    --member="serviceAccount:${RUNTIME_SA}" \
+    --role="roles/secretmanager.secretAccessor" >/dev/null
 done
 
 echo ""

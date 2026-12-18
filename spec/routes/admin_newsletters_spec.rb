@@ -96,19 +96,27 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.status).to eq(404)
     end
 
-    it "returns 422 when retrying a failed newsletter without a source_url" do
+    it "returns 404 when retrying a valid-format but missing newsletter" do
       csrf = csrf_token_for("/events")
-      deps[:repo].save_newsletter("no-url-failed", { status: "failed", error_reason: "timeout" })
-      post_with_csrf("/newsletters/no-url-failed/retry", csrf: csrf)
+      post_with_csrf("/newsletters/#{"e" * 64}/retry", csrf: csrf)
+      expect(last_response.status).to eq(404)
+    end
+
+    it "returns 422 when retrying a failed newsletter without a source_url" do
+      sha = "1" * 64
+      csrf = csrf_token_for("/events")
+      deps[:repo].save_newsletter(sha, { status: "failed", error_reason: "timeout" })
+      post_with_csrf("/newsletters/#{sha}/retry", csrf: csrf)
       expect(last_response.status).to eq(422)
     end
 
     it "returns 422 when retrying a failed newsletter hits UrlFetchError" do
+      sha = "2" * 64
       csrf = csrf_token_for("/events")
-      deps[:repo].save_newsletter("url-failed", { source_url: "https://school.test/bad", status: "failed" })
+      deps[:repo].save_newsletter(sha, { source_url: "https://school.test/bad", status: "failed" })
       expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.test/bad")
                                                     .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked")
-      post_with_csrf("/newsletters/url-failed/retry", csrf: csrf)
+      post_with_csrf("/newsletters/#{sha}/retry", csrf: csrf)
       expect(last_response.status).to eq(422)
     end
   end

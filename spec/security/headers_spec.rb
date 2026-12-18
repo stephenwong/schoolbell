@@ -20,5 +20,18 @@ RSpec.describe SchoolBell::Security::Headers do
     expect(last_response.headers["x-content-type-options"]).to eq("nosniff")
     expect(last_response.headers["strict-transport-security"]).to include("max-age=")
     expect(last_response.headers["referrer-policy"]).to eq("no-referrer")
+    expect(last_response.headers["permissions-policy"]).to include("camera=()")
+    expect(last_response.headers["cross-origin-opener-policy"]).to eq("same-origin")
+    expect(last_response.headers["cross-origin-resource-policy"]).to eq("same-origin")
+    expect(last_response.headers["cache-control"]).to eq("no-store, private")
+    expect(last_response.headers["pragma"]).to eq("no-cache")
+  end
+
+  it "does not set no-store cache headers on static asset paths" do
+    get "/css/base.css"
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.headers["cache-control"]).to be_nil
+    expect(last_response.headers["pragma"]).to be_nil
   end
 end

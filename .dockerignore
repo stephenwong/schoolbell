@@ -4,3 +4,14 @@ spec/
 docs/
 coverage/
 *.log
+scripts/
+.github/
+working-docs/
+graphify-out/
+README.md
+AGENTS.md
+docker-compose.yml
+firebase.json
+firestore.rules
+tmp/
+.bundle/

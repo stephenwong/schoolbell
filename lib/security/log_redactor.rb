@@ -9,10 +9,13 @@ module SchoolBell
     class LogRedactor
       EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/
       BEARER_PATTERN = %r{(Bearer\s+)[A-Za-z0-9\-._~+/=]+}i
+      GOOGLE_API_KEY_PATTERN = /AIza[0-9A-Za-z\-_]{20,}/
+      GOOGLE_ACCESS_TOKEN_PATTERN = /ya29\.[0-9A-Za-z\-_.]+/
       REDACTED_KEYS = %w[
         email emails token access_token refresh_token id_token
         authorization x-goog-api-key cookie set-cookie raw_pdf pdf_text
-        secret password client_secret
+        secret password client_secret code code_verifier state nonce
+        api_key encrypted_refresh_token
       ].freeze
 
       def initialize(io: $stdout)
@@ -80,6 +83,8 @@ module SchoolBell
       def redact_string(str)
         str.gsub(EMAIL_PATTERN, "[REDACTED_EMAIL]")
            .gsub(BEARER_PATTERN, '\1[REDACTED_TOKEN]')
+           .gsub(GOOGLE_API_KEY_PATTERN, "[REDACTED_API_KEY]")
+           .gsub(GOOGLE_ACCESS_TOKEN_PATTERN, "[REDACTED_TOKEN]")
       end
     end
   end

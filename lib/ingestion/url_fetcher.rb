@@ -2,6 +2,7 @@
 
 require "ipaddr"
 require "net/http"
+require "openssl"
 require "resolv"
 require "uri"
 
@@ -15,6 +16,7 @@ module SchoolBell
       MAX_REDIRECTS = 3
       OPEN_TIMEOUT = 10
       READ_TIMEOUT = 30
+      DNS_TIMEOUT = 5
       ALLOWED_CONTENT_TYPES = %r{\A(?:text/html|application/xhtml\+xml)\b}i
       ALLOWED_IMAGE_TYPES = %r{\Aimage/(?:webp|png|jpeg|gif)\b}i
       USER_AGENT = "SchoolBell/1.0 (+https://github.com/schoolbell)"
@@ -43,15 +45,32 @@ module SchoolBell
         IPAddr.new("127.0.0.0/8"),
         IPAddr.new("169.254.0.0/16"),
         IPAddr.new("172.16.0.0/12"),
+        IPAddr.new("192.0.0.0/24"),
+        IPAddr.new("192.0.2.0/24"),
         IPAddr.new("192.168.0.0/16"),
+        IPAddr.new("198.18.0.0/15"),
+        IPAddr.new("198.51.100.0/24"),
+        IPAddr.new("203.0.113.0/24"),
+        IPAddr.new("224.0.0.0/4"),
+        IPAddr.new("240.0.0.0/4"),
+        IPAddr.new("::/96"),
         IPAddr.new("::/128"),
         IPAddr.new("::1/128"),
+        IPAddr.new("64:ff9b::/96"),
+        IPAddr.new("64:ff9b:1::/48"),
+        IPAddr.new("100::/64"),
+        IPAddr.new("2001::/32"),
+        IPAddr.new("2001:db8::/32"),
+        IPAddr.new("2002::/16"),
         IPAddr.new("fc00::/7"),
-        IPAddr.new("fe80::/10")
+        IPAddr.new("fe80::/10"),
+        IPAddr.new("fec0::/10"),
+        IPAddr.new("ff00::/8")
       ].freeze
 
       def initialize(resolver: nil)
         @resolver = resolver || Resolv::DNS.new
+        @resolver.timeouts = DNS_TIMEOUT if @resolver.respond_to?(:timeouts=)
       end
 
       def fetch(url, redirects_remaining: MAX_REDIRECTS)
@@ -86,6 +105,7 @@ module SchoolBell
       def parse_and_validate_uri(url)
         uri = URI.parse(url.to_s)
         raise UrlFetchError, "Only HTTPS URLs are permitted" unless uri.is_a?(URI::HTTPS)
+        raise UrlFetchError, "URL userinfo is not permitted" if uri.userinfo
         raise UrlFetchError, "URL must include a valid host" if uri.host.nil? || uri.host.empty?
         raise UrlFetchError, "Only port 443 is permitted" unless uri.port == 443
 
@@ -132,6 +152,8 @@ module SchoolBell
       def build_http(uri, pinned_ip)
         http = Net::HTTP.new(uri.host, 443)
         http.use_ssl = true
+        http.verify_mode = OpenSSL::SSL::VERIFY_PEER
+        http.min_version = OpenSSL::SSL::TLS1_2_VERSION
         http.ipaddr = pinned_ip
         http.open_timeout = OPEN_TIMEOUT
         http.read_timeout = READ_TIMEOUT

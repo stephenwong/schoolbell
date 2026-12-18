@@ -54,4 +54,23 @@ RSpec.describe SchoolBell::Security::LogRedactor do
     expect(parsed["detail"]).to eq("Bearer [REDACTED_TOKEN] for [REDACTED_EMAIL]")
     expect(parsed["count"]).to eq(3)
   end
+
+  it "redacts OAuth/API keys and Google token patterns" do
+    logger.info(
+      event: "oauth_debug",
+      message: "key=AIzaSyDummyKey1234567890abcdef tok=ya29.a0AfH6SMBx123",
+      code: "c1",
+      code_verifier: "v1",
+      state: "s1",
+      nonce: "n1",
+      api_key: "k1",
+      encrypted_refresh_token: { ciphertext: "ct" }
+    )
+
+    parsed = JSON.parse(io.string)
+    expect(parsed["message"]).to eq("key=[REDACTED_API_KEY] tok=[REDACTED_TOKEN]")
+    %w[code code_verifier state nonce api_key encrypted_refresh_token].each do |key|
+      expect(parsed[key]).to eq("[REDACTED]")
+    end
+  end
 end

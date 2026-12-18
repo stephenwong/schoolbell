@@ -134,15 +134,13 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
       expect(result[:access_token]).to eq("ya29.access")
       expect(result[:refresh_token_present]).to be(true)
 
-      expect(repo).to have_received(:upsert_oauth_token).with(
-        hash_including(
-          sub: "google-sub-1",
-          email: "parent1@household.test",
-          access_token: "ya29.access",
-          scope: required_scope,
-          encrypted_refresh_token: hash_including(:ciphertext, :iv, :auth_tag, :key_version)
-        )
-      )
+      expect(repo).to have_received(:upsert_oauth_token) do |args|
+        expect(args[:sub]).to eq("google-sub-1")
+        expect(args[:email]).to eq("parent1@household.test")
+        expect(args).not_to have_key(:access_token)
+        expect(args[:scope]).to eq(required_scope)
+        expect(args[:encrypted_refresh_token]).to include(:ciphertext, :iv, :auth_tag, :key_version)
+      end
     end
 
     it "rejects state mismatch before calling token endpoint" do
@@ -181,17 +179,42 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
 
-    it "raises UnauthorizedEmailError for non-allowlisted email BEFORE touching Firestore" do
+    it "raises UnauthorizedEmailError for non-allowlisted email, revokes token, and skips Firestore" do
       stub_request(:post, token_url)
         .to_return(
           status: 200,
           body: token_response.merge(id_token: build_id_token({ email: "intruder@other.test" })).to_json,
           headers: { "Content-Type" => "application/json" }
         )
+      revoke_stub = stub_request(:post, revoke_url)
+                    .with(body: { token: "1//refresh-secret" })
+                    .to_return(status: 200, body: "")
 
       expect { exchange_code_with }
         .to raise_error(SchoolBell::Auth::UnauthorizedEmailError)
 
+      expect(revoke_stub).to have_been_requested
+      expect(repo).not_to have_received(:upsert_oauth_token)
+    end
+
+    it "checks ID token and allowlist before scope so unauthorized emails get UnauthorizedEmailError" do
+      stub_request(:post, token_url)
+        .to_return(
+          status: 200,
+          body: token_response.merge(
+            scope: "openid email profile",
+            id_token: build_id_token({ email: "intruder@other.test" })
+          ).to_json,
+          headers: { "Content-Type" => "application/json" }
+        )
+      revoke_stub = stub_request(:post, revoke_url)
+                    .with(body: { token: "1//refresh-secret" })
+                    .to_return(status: 200, body: "")
+
+      expect { exchange_code_with }
+        .to raise_error(SchoolBell::Auth::UnauthorizedEmailError)
+
+      expect(revoke_stub).to have_been_requested
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
 
@@ -257,9 +280,11 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
 
       expect(result[:access_token]).to eq("ya29.refreshed")
       expect(result[:expires_in]).to eq(3600)
-      expect(repo).to have_received(:upsert_oauth_token).with(
-        hash_including(sub: "google-sub-1", access_token: "ya29.refreshed", encrypted_refresh_token: nil)
-      )
+      expect(repo).to have_received(:upsert_oauth_token) do |args|
+        expect(args[:sub]).to eq("google-sub-1")
+        expect(args).not_to have_key(:access_token)
+        expect(args[:encrypted_refresh_token]).to be_nil
+      end
     end
 
     it "raises InvalidGrantError when Google returns invalid_grant" do

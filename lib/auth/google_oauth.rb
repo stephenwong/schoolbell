@@ -78,9 +78,14 @@ module SchoolBell
           code_verifier: code_verifier
         )
 
-        verify_scope!(token_data["scope"])
         claims = @id_token_verifier.verify!(token_data["id_token"], expected_nonce: expected_nonce)
-        email = @allowlist_gate.authorize!(email: claims["email"], email_verified: claims["email_verified"])
+        begin
+          email = @allowlist_gate.authorize!(email: claims["email"], email_verified: claims["email_verified"])
+        rescue UnauthorizedEmailError
+          revoke(token_data["refresh_token"] || token_data["access_token"])
+          raise
+        end
+        verify_scope!(token_data["scope"])
         sub = claims.fetch("sub")
 
         @token_store.persist(sub: sub, email: email, token_data: token_data)

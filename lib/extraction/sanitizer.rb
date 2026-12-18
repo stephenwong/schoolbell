@@ -12,7 +12,10 @@ module SchoolBell
       TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
       URL_REGEX = /(?:https?|ftp):\S+|(?:javascript|data):\s*\S+/i
       HTML_TAG_REGEX = /<[^>]*>/
+      CONTROL_AND_BIDI_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/
       REVIEW_THRESHOLD = 0.7
+
+      MAX_EVENTS = 100
 
       MAX_TITLE_LENGTH = 200
       MAX_LOCATION_LENGTH = 200
@@ -32,7 +35,7 @@ module SchoolBell
         title = sanitize_text(raw_payload["newsletter_title"], max_len: MAX_TITLE_LENGTH)
         title = "Untitled Newsletter" if title.empty?
 
-        events = Array(raw_payload["events"]).filter_map { |ev| sanitize_event(ev) }
+        events = Array(raw_payload["events"]).first(MAX_EVENTS).filter_map { |ev| sanitize_event(ev) }
 
         {
           "newsletter_title" => title,
@@ -89,7 +92,7 @@ module SchoolBell
       end
 
       def sanitize_text(value, max_len:)
-        text = value.to_s.gsub(HTML_TAG_REGEX, "")
+        text = value.to_s.gsub(CONTROL_AND_BIDI_REGEX, "").gsub(HTML_TAG_REGEX, "")
         text = strip_unallowlisted_urls(text)
         text.gsub(/\s+/, " ").strip.slice(0, max_len)
       end
