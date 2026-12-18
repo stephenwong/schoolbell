@@ -86,15 +86,15 @@ jobs:
             "MAX_DAILY_GEMINI_CALLS=50"
             "OAUTH_REDIRECT_URI=${{ vars.PROD_OAUTH_REDIRECT_URI }}"
           )
-          SECRETS=(
-            "GEMINI_API_KEY=GEMINI_API_KEY:latest"
-            "ALLOWED_EMAILS=ALLOWED_EMAILS:latest"
-            "TOKEN_ENCRYPTION_KEY=TOKEN_ENCRYPTION_KEY:latest"
-            "SESSION_SECRET=SESSION_SECRET:latest"
-            "GOOGLE_CLIENT_ID=GOOGLE_CLIENT_ID:latest"
-            "GOOGLE_CLIENT_SECRET=GOOGLE_CLIENT_SECRET:latest"
-            "DEFAULT_CALENDAR_ID=DEFAULT_CALENDAR_ID:latest"
-          )
+          mapfile -t SECRET_NAMES < <(grep -Ev '^[[:space:]]*(#|$)' config/secrets.txt)
+          if [[ ${#SECRET_NAMES[@]} -eq 0 ]]; then
+            echo "ERROR: No secret names found in config/secrets.txt" >&2
+            exit 1
+          fi
+          SECRETS=()
+          for s in "${SECRET_NAMES[@]}"; do
+            SECRETS+=("${s}=${s}:latest")
+          done
           gcloud run deploy schoolbell-prod \
             --image="${IMAGE}" \
             --region="${REGION}" \

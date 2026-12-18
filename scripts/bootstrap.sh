@@ -115,15 +115,13 @@ gcloud iam service-accounts add-iam-policy-binding "${DEPLOY_SA}" \
   --member="${WIF_MEMBER}" >/dev/null
 
 echo "==> Ensuring Secret Manager secrets (populate values manually)"
-SECRETS=(
-  GEMINI_API_KEY
-  ALLOWED_EMAILS
-  TOKEN_ENCRYPTION_KEY
-  SESSION_SECRET
-  GOOGLE_CLIENT_ID
-  GOOGLE_CLIENT_SECRET
-  DEFAULT_CALENDAR_ID
-)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SECRETS_FILE="${SCRIPT_DIR}/../config/secrets.txt"
+mapfile -t SECRETS < <(grep -Ev '^[[:space:]]*(#|$)' "${SECRETS_FILE}")
+if [[ ${#SECRETS[@]} -eq 0 ]]; then
+  echo "ERROR: No secret names found in ${SECRETS_FILE}" >&2
+  exit 1
+fi
 
 for secret in "${SECRETS[@]}"; do
   if ! gcloud secrets describe "${secret}" >/dev/null 2>&1; then

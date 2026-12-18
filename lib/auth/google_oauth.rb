@@ -4,10 +4,11 @@ require "base64"
 require "digest"
 require "faraday"
 require "json"
-require "jwt"
 require "rack/utils"
 require "securerandom"
 require "uri"
+require_relative "id_token_verifier"
+require_relative "oauth_token_store"
 
 module SchoolBell
   module Auth
@@ -23,13 +24,14 @@ module SchoolBell
       AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
       TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
       REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
-      JWKS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs"
-      VALID_ISSUERS = ["https://accounts.google.com", "accounts.google.com"].freeze
+      JWKS_ENDPOINT = IdTokenVerifier::JWKS_ENDPOINT
+      VALID_ISSUERS = IdTokenVerifier::VALID_ISSUERS
       DEFAULT_HTTP_TIMEOUT = 10
 
       # rubocop:disable-next Metrics/ParameterLists
       def initialize(client_id:, client_secret:, redirect_uri:, allowlist_gate:,
-                     token_cipher: nil, repo: nil, http_client: nil)
+                     token_cipher: nil, repo: nil, http_client: nil,
+                     id_token_verifier: nil, token_store: nil)
         @client_id = client_id
         @client_secret = client_secret
         @redirect_uri = redirect_uri
@@ -37,6 +39,8 @@ module SchoolBell
         @token_cipher = token_cipher
         @repo = repo
         @http = http_client || Faraday.new { |f| f.options.timeout = DEFAULT_HTTP_TIMEOUT }
+        @id_token_verifier = id_token_verifier || IdTokenVerifier.new(client_id: client_id, http_client: @http)
+        @token_store = token_store || OAuthTokenStore.new(repo: repo, token_cipher: token_cipher)
       end
 
       def authorization_url(reconsent: false)
@@ -75,11 +79,11 @@ module SchoolBell
         )
 
         verify_scope!(token_data["scope"])
-        claims = verify_id_token!(token_data["id_token"], expected_nonce: expected_nonce)
+        claims = @id_token_verifier.verify!(token_data["id_token"], expected_nonce: expected_nonce)
         email = @allowlist_gate.authorize!(email: claims["email"], email_verified: claims["email_verified"])
         sub = claims.fetch("sub")
 
-        persist_tokens(sub: sub, email: email, token_data: token_data)
+        @token_store.persist(sub: sub, email: email, token_data: token_data)
 
         {
           sub: sub,
@@ -92,15 +96,10 @@ module SchoolBell
       end
 
       def refresh_access_token(sub:)
-        record = @repo&.get_oauth_token(sub)
-        encrypted = record&.dig(:encrypted_refresh_token)
-        raise OAuthError, "No stored refresh token for user" unless encrypted
-        raise OAuthError, "Token cipher not configured" unless @token_cipher
+        stored = @token_store.decrypt_refresh_token(sub: sub)
+        token_data = request_tokens(grant_type: "refresh_token", refresh_token: stored[:refresh_token])
 
-        refresh_token = @token_cipher.decrypt(encrypted, sub: sub)
-        token_data = request_tokens(grant_type: "refresh_token", refresh_token: refresh_token)
-
-        store_token_record(sub: sub, email: record[:email], token_data: token_data)
+        @token_store.update_access_token(sub: sub, email: stored[:email], token_data: token_data)
 
         {
           access_token: token_data["access_token"],
@@ -156,84 +155,10 @@ module SchoolBell
         raise OAuthError, "OAuth token endpoint returned invalid JSON"
       end
 
-      def verify_id_token!(id_token, expected_nonce:)
-        raise InvalidIdTokenError, "Missing id_token" if id_token.to_s.empty?
-
-        jwks = fetch_jwks
-        claims, = JWT.decode(
-          id_token,
-          nil,
-          true,
-          {
-            algorithms: ["RS256"],
-            jwks: jwks,
-            iss: VALID_ISSUERS,
-            verify_iss: true,
-            aud: @client_id,
-            verify_aud: true,
-            verify_expiration: true,
-            verify_iat: true
-          }
-        )
-
-        verify_nonce!(claims["nonce"], expected_nonce)
-        claims
-      rescue JWT::DecodeError => e
-        raise InvalidIdTokenError, "ID token verification failed: #{e.message}"
-      end
-
-      def verify_nonce!(actual_nonce, expected_nonce)
-        return if secure_token_match?(actual_nonce, expected_nonce)
-
-        raise InvalidIdTokenError, "ID token nonce mismatch"
-      end
-
       def secure_token_match?(actual, expected)
         a = actual.to_s
         b = expected.to_s
         !a.empty? && !b.empty? && Rack::Utils.secure_compare(a, b)
-      end
-
-      def fetch_jwks
-        response = @http.get(JWKS_ENDPOINT)
-        raise InvalidIdTokenError, "Failed to fetch Google JWKS" unless response.status == 200
-
-        JSON.parse(response.body)
-      rescue Faraday::Error => e
-        raise InvalidIdTokenError, "Failed to fetch Google JWKS: #{e.class}"
-      rescue JSON::ParserError
-        raise InvalidIdTokenError, "Invalid Google JWKS JSON"
-      end
-
-      def persist_tokens(sub:, email:, token_data:)
-        return unless @repo && @token_cipher
-
-        raw_refresh = token_data["refresh_token"]
-        encrypted_refresh = raw_refresh.to_s.empty? ? nil : @token_cipher.encrypt(raw_refresh, sub: sub)
-
-        store_token_record(
-          sub: sub,
-          email: email,
-          token_data: token_data,
-          encrypted_refresh_token: encrypted_refresh
-        )
-      end
-
-      def store_token_record(sub:, email:, token_data:, encrypted_refresh_token: nil)
-        @repo.upsert_oauth_token(
-          sub: sub,
-          email: email,
-          encrypted_refresh_token: encrypted_refresh_token,
-          access_token: token_data["access_token"],
-          expires_at: compute_expires_at(token_data["expires_in"]),
-          scope: token_data["scope"]
-        )
-      end
-
-      def compute_expires_at(expires_in)
-        return nil unless expires_in
-
-        Time.now.utc + Integer(expires_in)
       end
     end
   end
