@@ -11,15 +11,17 @@
            class="notice-card status-<%= notice[:status] %><%= " needs-review" if notice[:needs_review] %>"
            <% notice_card_data_attrs(notice).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>>
     <div class="notice-row">
-      <div class="date-tile date-tile-<%= date_tile_tone(notice) %>" aria-hidden="true">
-        <span class="date-month"><%= date_parts[:month] %></span>
-        <span class="date-day"><%= date_parts[:day] %></span>
-        <% unless date_parts[:weekday].empty? %>
-          <span class="date-weekday"><%= date_parts[:weekday] %></span>
-        <% end %>
-      </div>
+      <div class="notice-media">
+        <div class="date-tile date-tile-<%= date_tile_tone(notice) %>" aria-hidden="true">
+          <span class="date-month"><%= date_parts[:month] %></span>
+          <span class="date-day"><%= date_parts[:day] %></span>
+          <% unless date_parts[:weekday].empty? %>
+            <span class="date-weekday"><%= date_parts[:weekday] %></span>
+          <% end %>
+        </div>
 
-      <img src="<%= event_icon_for(notice) %>" alt="" width="44" height="44" class="event-icon">
+        <img src="<%= event_icon_for(notice) %>" alt="" width="44" height="44" class="event-icon">
+      </div>
 
       <div class="notice-body">
         <div class="notice-title-row">

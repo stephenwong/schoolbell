@@ -110,4 +110,25 @@ RSpec.describe "SchoolBell /demo" do
     expect(last_response.body).to include("Year 0")
     expect(last_response.body).not_to include("Year 199")
   end
+
+  it "wraps date-tile and event-icon in .notice-media for responsive mobile card layout" do
+    get "/demo"
+
+    expect(last_response.status).to eq(200)
+    media_pattern = %r{
+      <div\s+class="notice-media">\s*
+      <div\s+class="date-tile\b.*?</div>\s*
+      <img\b[^>]*class="event-icon"[^>]*>\s*
+      </div>
+    }xm
+    expect(last_response.body).to match(media_pattern)
+  end
+
+  it "configures container queries and removes duplicate .notice-row padding in notice-card.css" do
+    css = File.read(File.expand_path("../public/css/notice-card.css", __dir__))
+
+    expect(css).to include("container: notice-card / inline-size;")
+    expect(css).to match(/\.notice-row\s*\{[^}]*padding:\s*0;/m)
+    expect(css).not_to match(/\.notice-row\s*\{[^}]*padding:\s*0\.85rem 1rem;/m)
+  end
 end
