@@ -92,6 +92,25 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
         end
     end
 
+    it "includes safe Google RPC error.status from JSON error responses without leaking error.message" do
+      body = {
+        error: {
+          code: 404,
+          status: "NOT_FOUND",
+          message: "models/gemini-decision-2 is not found for key #{api_key}"
+        }
+      }.to_json
+      stub_request(:post, endpoint).to_return(status: 404, body: body)
+
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
+          expect(err.message).to include("HTTP 404")
+          expect(err.message).to include("NOT_FOUND")
+          expect(err.message).not_to include(api_key)
+          expect(err.message).not_to include("is not found")
+        end
+    end
+
     it "raises sanitized DecisionError on timeout" do
       stub_request(:post, endpoint).to_timeout
 

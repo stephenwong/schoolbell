@@ -140,7 +140,35 @@ module SchoolBell
       end
     end
 
+    module DuplicateMatcherLogging
+      private
+
+      def log_decisions_match(unmatched_events, unmatched_routines, batch, result)
+        @logger&.info(
+          event: "decisions_match",
+          message: "Decisions API matched items",
+          unmatched_events: unmatched_events.size,
+          unmatched_routines: unmatched_routines.size,
+          questions: batch[:questions].size,
+          dropped: result[:dropped].size
+        )
+      end
+
+      def log_decisions_fallback(error, unmatched_events, unmatched_routines)
+        @logger&.warn(
+          event: "decisions_fallback",
+          message: "Decisions API failed; falling back to Ruby matcher",
+          error_class: error.class.name,
+          error: error.message,
+          unmatched_events: unmatched_events.size,
+          unmatched_routines: unmatched_routines.size
+        )
+      end
+    end
+
     class DuplicateMatcher
+      include DuplicateMatcherLogging
+
       AUTO_MERGE_THRESHOLD = 0.85
       POSSIBLE_DUP_THRESHOLD = 0.45
       DROP_RELEVANCE_THRESHOLD = 0.35
@@ -148,9 +176,10 @@ module SchoolBell
       CANDIDATE_WINDOW_DAYS = 30
       MAX_CHOICE_OPTIONS = 250
 
-      def initialize(decisions_client: nil, enabled: true)
+      def initialize(decisions_client: nil, enabled: true, logger: nil)
         @decisions_client = decisions_client
         @enabled = enabled
+        @logger = logger
         @fallback = DuplicateMatcherFallback.new
         @enricher = DecisionEnricher.new
       end
@@ -218,7 +247,9 @@ module SchoolBell
         answers = @decisions_client.decide(input: batch[:input], questions: batch[:questions])
         apply_answers(batch[:event_entries], :event, answers, result)
         apply_answers(batch[:routine_entries], :routine, answers, result)
-      rescue Extraction::DecisionError, Ingestion::QuotaError
+        log_decisions_match(unmatched_events, unmatched_routines, batch, result)
+      rescue Extraction::DecisionError, Ingestion::QuotaError => e
+        log_decisions_fallback(e, unmatched_events, unmatched_routines)
         @fallback.resolve(unmatched_events, unmatched_routines, notice_index.values, routine_index.values, result)
       end
 

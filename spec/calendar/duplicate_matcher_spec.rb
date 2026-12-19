@@ -5,6 +5,7 @@ require "spec_helper"
 require_relative "../../lib/ingestion/quota_breaker"
 require_relative "../../lib/extraction/decisions_client"
 require_relative "../../lib/calendar/duplicate_matcher"
+require_relative "../../lib/security/log_redactor"
 
 RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
   let(:decisions_client) { instance_double(SchoolBell::Extraction::DecisionsClient) }
@@ -474,6 +475,44 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(result[:events][0][:event]["category"]).to eq("sport")
       expect(result[:events][1][:event]["category"]).to be_nil
       expect(result[:events][2][:event]["category"]).to be_nil
+    end
+  end
+
+  describe "structured logging" do
+    let(:logger) { instance_double(SchoolBell::Security::LogRedactor) }
+    let(:logged_matcher) { described_class.new(decisions_client: decisions_client, enabled: true, logger: logger) }
+
+    it "logs decisions_match info when Decisions API succeeds" do
+      allow(decisions_client).to receive(:decide).and_return({ "e0_rel" => { "score" => 0.95 } })
+      expect(logger).to receive(:info).with(
+        hash_including(
+          event: "decisions_match",
+          unmatched_events: 1,
+          unmatched_routines: 0,
+          dropped: 0
+        )
+      )
+
+      logged_matcher.match_all(events: [base_event], routines: [], existing_notices: [], existing_routines: [])
+    end
+
+    it "logs decisions_fallback warning with error details when Decisions API fails" do
+      allow(decisions_client).to receive(:decide)
+        .and_raise(SchoolBell::Extraction::DecisionError, "Decisions API error (HTTP 404, NOT_FOUND)")
+      expect(logger).to receive(:warn).with(
+        hash_including(
+          event: "decisions_fallback",
+          error_class: "SchoolBell::Extraction::DecisionError",
+          error: "Decisions API error (HTTP 404, NOT_FOUND)",
+          unmatched_events: 1,
+          unmatched_routines: 0
+        )
+      )
+
+      result = logged_matcher.match_all(
+        events: [base_event], routines: [], existing_notices: [], existing_routines: []
+      )
+      expect(result[:events].size).to eq(1)
     end
   end
 end

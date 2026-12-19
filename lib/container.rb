@@ -50,7 +50,7 @@ module SchoolBell
       decisions = Extraction::DecisionsClient.new(
         api_key: cfg.gemini_api_key, model: cfg.gemini_decision_model, quota_breaker: quota
       )
-      duplicate_matcher = Calendar::DuplicateMatcher.new(decisions_client: decisions)
+      duplicate_matcher = Calendar::DuplicateMatcher.new(decisions_client: decisions, logger: logger)
       url_fetcher = Ingestion::UrlFetcher.new(allowed_hosts: cfg.allowed_newsletter_hosts)
       html_extractor = Ingestion::HtmlExtractor.new
       sanitizer = Extraction::Sanitizer.new

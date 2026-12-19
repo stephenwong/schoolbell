@@ -11,6 +11,7 @@ module SchoolBell
       BASE_URL = "https://generativelanguage.googleapis.com"
       OPEN_TIMEOUT = 10
       READ_TIMEOUT = 30
+      SAFE_RPC_STATUS = /\A[A-Z][A-Z0-9_]{1,40}\z/
 
       def initialize(api_key:, model:, quota_breaker:, connection: nil)
         @api_key = api_key
@@ -53,7 +54,17 @@ module SchoolBell
         status = response.status
         return parse_response(response.body) if status == 200
 
-        raise DecisionError, "Decisions API error (HTTP #{status})"
+        rpc_status = extract_rpc_status(response.body)
+        detail = rpc_status ? "HTTP #{status}, #{rpc_status}" : "HTTP #{status}"
+        raise DecisionError, "Decisions API error (#{detail})"
+      end
+
+      def extract_rpc_status(raw_body)
+        parsed = JSON.parse(raw_body.to_s)
+        code = parsed.dig("error", "status") if parsed.is_a?(Hash)
+        code.is_a?(String) && SAFE_RPC_STATUS.match?(code) ? code : nil
+      rescue JSON::ParserError
+        nil
       end
 
       def parse_response(raw_body)
