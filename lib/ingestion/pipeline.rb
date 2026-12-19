@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "digest"
-require_relative "../calendar/deduper"
+require_relative "../calendar/duplicate_matcher"
 require_relative "../extraction/gemini_client"
 require_relative "../extraction/sanitizer"
 require_relative "html_extractor"
@@ -15,13 +15,16 @@ module SchoolBell
       IMAGE_FETCH_BUDGET_SECONDS = 15
 
       # rubocop:disable-next Metrics/ParameterLists
-      def initialize(html_extractor:, url_fetcher:, gemini_client:, sanitizer:, repo:, model_name:)
+      def initialize(html_extractor:, url_fetcher:, gemini_client:, sanitizer:, repo:, model_name:,
+                     duplicate_matcher: Calendar::DuplicateMatcher.new, logger: nil)
         @html_extractor = html_extractor
         @url_fetcher = url_fetcher
         @gemini_client = gemini_client
         @sanitizer = sanitizer
         @repo = repo
         @model_name = model_name
+        @duplicate_matcher = duplicate_matcher
+        @logger = logger
       end
 
       def ingest(html_bytes, source_url: nil, force_retry: false)
@@ -70,13 +73,18 @@ module SchoolBell
 
       def persist_extracted(meta, sanitized, source_url)
         sha256 = meta[:sha256]
-        notices = sanitized["events"].map do |ev|
-          fp = Calendar::Deduper.fingerprint(ev)
-          @repo.upsert_notice(fp, ev.merge(newsletter_sha256: sha256))
+        matched = @duplicate_matcher.match_all(
+          events: sanitized["events"],
+          routines: Array(sanitized["routines"]),
+          existing_notices: @repo.list_notices,
+          existing_routines: @repo.list_routines
+        )
+        log_dropped_items(matched[:dropped], sha256)
+        notices = Array(matched[:events]).map do |entry|
+          @repo.upsert_notice(entry[:fingerprint], entry[:event].merge(newsletter_sha256: sha256))
         end
-        routines = Array(sanitized["routines"]).map do |rt|
-          fp = routine_fingerprint(rt)
-          @repo.upsert_routine(fp, rt.merge(newsletter_sha256: sha256))
+        routines = Array(matched[:routines]).map do |entry|
+          @repo.upsert_routine(entry[:fingerprint], entry[:routine].merge(newsletter_sha256: sha256))
         end
         newsletter = save_newsletter_record(
           meta, source_url, status: "ok", newsletter_title: sanitized["newsletter_title"], error_reason: nil
@@ -84,11 +92,21 @@ module SchoolBell
         { cached: false, newsletter: newsletter, notices: notices, routines: routines }
       end
 
-      def routine_fingerprint(routine)
-        title = routine["title"].to_s.strip.downcase
-        year_groups = Array(routine["year_groups"]).map { |y| y.to_s.strip }.reject(&:empty?).sort.join(",")
-        days_of_week = Array(routine["days_of_week"]).map { |d| d.to_s.strip.upcase }.reject(&:empty?).sort.join(",")
-        Digest::SHA256.hexdigest("routine:#{title}:#{year_groups}:#{days_of_week}")
+      def log_dropped_items(dropped, sha256)
+        return unless @logger
+
+        Array(dropped).each do |item|
+          @logger.info(
+            event: "ingestion_item_dropped",
+            message: "Auto-dropped extracted #{item[:kind]} (#{item[:reason]})",
+            kind: item[:kind],
+            title: item[:title],
+            reason: item[:reason],
+            score: item[:score],
+            matched_fingerprint: item[:matched_fingerprint],
+            newsletter_sha256: sha256
+          )
+        end
       end
 
       def mark_newsletter_failed(meta, source_url, err)

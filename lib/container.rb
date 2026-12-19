@@ -17,9 +17,11 @@ require_relative "ingestion/url_fetcher"
 require_relative "ingestion/html_extractor"
 require_relative "ingestion/quota_breaker"
 require_relative "ingestion/pipeline"
+require_relative "extraction/decisions_client"
 require_relative "extraction/gemini_client"
 require_relative "extraction/sanitizer"
 require_relative "calendar/deduper"
+require_relative "calendar/duplicate_matcher"
 require_relative "calendar/sync_service"
 
 module SchoolBell
@@ -43,18 +45,25 @@ module SchoolBell
       oauth = build_oauth(cfg, cipher, repo)
       quota = Ingestion::QuotaBreaker.new(firestore: firestore, max_daily_calls: cfg.max_daily_gemini_calls,
                                           prefix: cfg.firestore_prefix)
+      logger = Security::LogRedactor.new
       gemini = Extraction::GeminiClient.new(api_key: cfg.gemini_api_key, model: cfg.gemini_model, quota_breaker: quota)
+      decisions = Extraction::DecisionsClient.new(
+        api_key: cfg.gemini_api_key, model: cfg.gemini_decision_model, quota_breaker: quota
+      )
+      duplicate_matcher = Calendar::DuplicateMatcher.new(decisions_client: decisions)
       url_fetcher = Ingestion::UrlFetcher.new(allowed_hosts: cfg.allowed_newsletter_hosts)
       html_extractor = Ingestion::HtmlExtractor.new
       sanitizer = Extraction::Sanitizer.new
       pipeline = Ingestion::Pipeline.new(
         html_extractor: html_extractor, url_fetcher: url_fetcher, gemini_client: gemini,
-        sanitizer: sanitizer, repo: repo, model_name: cfg.gemini_model
+        sanitizer: sanitizer, repo: repo, model_name: cfg.gemini_model,
+        duplicate_matcher: duplicate_matcher, logger: logger
       )
 
       {
-        config: cfg, logger: Security::LogRedactor.new, repo: repo, token_cipher: cipher, oauth: oauth,
+        config: cfg, logger: logger, repo: repo, token_cipher: cipher, oauth: oauth,
         url_fetcher: url_fetcher, html_extractor: html_extractor, gemini_client: gemini,
+        decisions_client: decisions, duplicate_matcher: duplicate_matcher,
         sanitizer: sanitizer, ingestion_pipeline: pipeline,
         sync_service_factory: build_sync_factory(cfg)
       }

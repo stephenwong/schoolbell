@@ -38,6 +38,12 @@
             <% if notice[:needs_review] %>
               <span class="badge badge-warn">Double-check details</span>
             <% end %>
+            <% if notice[:likely_routine] %>
+              <span class="badge badge-warn">Looks like a routine</span>
+            <% end %>
+            <% if notice[:status] == "approved" && notice[:details_updated] %>
+              <span class="badge badge-warn">Updated in newsletter</span>
+            <% end %>
           </div>
         </div>
 
@@ -124,6 +130,30 @@
                 hx-target="#notice-<%= card_id %>"
                 hx-swap="outerHTML">
           Add back to Calendar
+        </button>
+      </div>
+    <% end %>
+
+    <% if notice[:likely_routine] %>
+      <div class="alert alert-warn notice-alert">
+        <span>This looks like a recurring weekly routine.</span>
+        <button type="button" class="btn btn-secondary btn-sm"
+                hx-post="<%= base_path %>/convert_to_routine"
+                hx-target="#notice-list"
+                hx-swap="outerHTML">
+          Convert to Routine
+        </button>
+      </div>
+    <% end %>
+
+    <% if notice[:possible_duplicate_of] && !notice[:possible_duplicate_of].to_s.empty? %>
+      <div class="alert alert-warn notice-alert">
+        <span>Possible duplicate of <%= notice[:possible_duplicate_title] || "an existing event" %></span>
+        <button type="button" class="btn btn-secondary btn-sm"
+                hx-post="<%= base_path %>/merge"
+                hx-target="#notice-list"
+                hx-swap="outerHTML">
+          Merge into existing
         </button>
       </div>
     <% end %>

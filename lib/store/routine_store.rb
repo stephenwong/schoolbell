@@ -19,6 +19,7 @@ module SchoolBell
       UPSERTABLE_ROUTINE_FIELDS = (MUTABLE_ROUTINE_FIELDS + %i[
         status cal_event_id sync_status source newsletter_sha256 source_quote confidence needs_review
       ]).freeze
+      ENRICHABLE_FIELDS = %i[effective_label start_date end_date].freeze
 
       def initialize(client:, prefix:)
         @client = client
@@ -117,6 +118,7 @@ module SchoolBell
           write_payload[:status] = existing_data[:status] if existing_data.key?(:status)
           write_payload[:sync_status] = existing_data[:sync_status] if existing_data.key?(:sync_status)
           write_payload[:cal_event_id] = existing_data[:cal_event_id] if existing_data.key?(:cal_event_id)
+          preserve_blank_enrichable_fields!(write_payload, existing_data)
         else
           write_payload[:status] ||= "pending"
           write_payload[:sync_status] ||= "unsynced"
@@ -124,6 +126,15 @@ module SchoolBell
           write_payload[:source] ||= "extracted"
         end
         write_payload
+      end
+
+      def preserve_blank_enrichable_fields!(write_payload, existing_data)
+        ENRICHABLE_FIELDS.each do |field|
+          incoming = write_payload[field]
+          if (incoming.nil? || (incoming.is_a?(String) && incoming.strip.empty?)) && existing_data.key?(field)
+            write_payload[field] = existing_data[field]
+          end
+        end
       end
 
       def update_existing(fingerprint, updates, now:)

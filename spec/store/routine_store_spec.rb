@@ -54,6 +54,28 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       expect(reingested[:sync_status]).to eq("synced")
     end
 
+    it "preserves existing enrichable fields when incoming values are nil or blank" do
+      repo.upsert("fp-1", {
+                    title: "Library Day",
+                    days_of_week: ["WE"],
+                    effective_label: "Term 2",
+                    start_date: "2026-04-28",
+                    end_date: "2026-07-03"
+                  }, now: now)
+
+      reingested = repo.upsert("fp-1", {
+                                 title: "Library Day",
+                                 days_of_week: ["WE"],
+                                 effective_label: "   ",
+                                 start_date: nil,
+                                 end_date: ""
+                               }, now: now + 60)
+
+      expect(reingested[:effective_label]).to eq("Term 2")
+      expect(reingested[:start_date]).to eq("2026-04-28")
+      expect(reingested[:end_date]).to eq("2026-07-03")
+    end
+
     it "returns nil when missing" do
       expect(repo.get("missing")).to be_nil
     end
@@ -143,7 +165,7 @@ RSpec.describe SchoolBell::Store::RoutineStore do
 
   describe "#upsert with minimal existing document" do
     it "does not fail when existing doc lacks status, sync_status, and cal_event_id" do
-      client.col("sb_routines").doc("fp-min").set({ title: "Old" })
+      client.col("test_routines").doc("fp-min").set({ title: "Old" })
       record = repo.upsert("fp-min", { title: "Updated", days_of_week: ["TU"] }, now: now)
       expect(record[:title]).to eq("Updated")
       expect(record[:status]).to eq("pending")

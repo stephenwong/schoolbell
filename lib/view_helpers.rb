@@ -13,6 +13,16 @@ module SchoolBell
                            "detached" => "Removed from Calendar" }.freeze
     NEWSLETTER_STATUS_LABELS = { "ok" => "Ready", "failed" => "Couldn't read" }.freeze
 
+    EVENT_CATEGORY_ICONS = {
+      "sport" => "/images/icons/sport.svg",
+      "excursion" => "/images/icons/excursion.svg",
+      "book" => "/images/icons/book.svg",
+      "holiday" => "/images/icons/holiday.svg",
+      "canteen" => "/images/icons/canteen.svg",
+      "celebration" => "/images/icons/celebration.svg",
+      "community" => "/images/icons/community.svg",
+      "general" => "/images/icons/general.svg"
+    }.freeze
     EVENT_ICON_RULES = [
       [/sport|athletic|swim|cross\s+country|gala|carnival|soccer|netball|rugby|cricket/i, "/images/icons/sport.svg"],
       [/excursion|zoo|camp|museum|bus|field\s+trip|incursion/i, "/images/icons/excursion.svg"],
@@ -100,6 +110,9 @@ module SchoolBell
     end
 
     def event_icon_for(notice)
+      cat_icon = EVENT_CATEGORY_ICONS[notice[:category].to_s]
+      return cat_icon if cat_icon
+
       haystack = "#{notice[:title]} #{notice[:section_name]}"
       matched = EVENT_ICON_RULES.find { |pattern, _path| pattern.match?(haystack) }
       matched ? matched[1] : DEFAULT_EVENT_ICON

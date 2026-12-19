@@ -34,7 +34,16 @@ RSpec.describe SchoolBell::Config do
     expect(config.allowed_newsletter_hosts).to eq([])
     expect(config.allowed_hosts).to eq([])
     expect(config.scanner_ban_enabled).to be(true)
+    expect(config.gemini_decision_model).to eq("gemini-decision-2")
     expect(config.production?).to be(false)
+  end
+
+  it "parses and validates GEMINI_DECISION_MODEL" do
+    cfg = described_class.new(valid_env.merge("GEMINI_DECISION_MODEL" => "gemini-decision-1"))
+    expect(cfg.gemini_decision_model).to eq("gemini-decision-1")
+
+    expect { described_class.new(valid_env.merge("GEMINI_DECISION_MODEL" => "bad/../model")) }
+      .to raise_error(SchoolBell::ConfigError, /GEMINI_DECISION_MODEL/)
   end
 
   it "parses ALLOWED_NEWSLETTER_HOSTS and requires it in production" do

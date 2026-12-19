@@ -1,0 +1,145 @@
+# frozen_string_literal: true
+
+require "json"
+require "spec_helper"
+require_relative "../../lib/ingestion/quota_breaker"
+require_relative "../../lib/extraction/decisions_client"
+
+RSpec.describe SchoolBell::Extraction::DecisionsClient do
+  let(:api_key) { "test-secret-api-key" }
+  let(:model) { "gemini-3.5-flash-lite" }
+  let(:endpoint) { "https://generativelanguage.googleapis.com/v1beta/decisions" }
+  let(:quota_breaker) { instance_double(SchoolBell::Ingestion::QuotaBreaker) }
+  let(:client) { described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker) }
+
+  let(:input) { { new_events: [{ id: "e0", title: "Swimming Carnival" }], candidates: [] } }
+  let(:questions) do
+    {
+      "e0_rel" => {
+        type: "noul",
+        instructions: "Is this a genuine upcoming school event for families?"
+      }
+    }
+  end
+  let(:answers_payload) { { "e0_rel" => { "score" => 0.94 } } }
+  let(:success_body) { { "answers" => answers_payload }.to_json }
+
+  before do
+    WebMock.disable_net_connect!
+    allow(quota_breaker).to receive(:consume!).and_return(1)
+  end
+
+  describe "#decide" do
+    it "sends POST /v1beta/decisions with x-goog-api-key header (never ?key=) and returns answers" do
+      stub = stub_request(:post, endpoint)
+             .with(
+               headers: {
+                 "Content-Type" => "application/json",
+                 "x-goog-api-key" => api_key
+               }
+             ) do |req|
+               body = JSON.parse(req.body)
+               req.uri.query.nil? &&
+                 body["model"] == model &&
+                 body["input"] == JSON.parse(JSON.generate(input)) &&
+                 body["questions"] == JSON.parse(JSON.generate(questions))
+             end
+             .to_return(status: 200, body: success_body, headers: { "Content-Type" => "application/json" })
+
+      expect(quota_breaker).to receive(:consume!).once
+      result = client.decide(input: input, questions: questions)
+
+      expect(stub).to have_been_requested.once
+      expect(result).to eq(answers_payload)
+    end
+
+    it "uses a custom Faraday connection when provided" do
+      stubs = Faraday::Adapter::Test::Stubs.new do |stub|
+        stub.post("/v1beta/decisions") do |env|
+          expect(env.request_headers["x-goog-api-key"]).to eq(api_key)
+          [200, { "Content-Type" => "application/json" }, success_body]
+        end
+      end
+      conn = Faraday.new(url: described_class::BASE_URL) { |f| f.adapter :test, stubs }
+      custom_client = described_class.new(
+        api_key: api_key, model: model, quota_breaker: quota_breaker, connection: conn
+      )
+
+      expect(custom_client.decide(input: input, questions: questions)).to eq(answers_payload)
+      stubs.verify_stubbed_calls
+    end
+
+    it "raises sanitized DecisionError on non-200 HTTP without leaking API key or raw body" do
+      stub_request(:post, endpoint)
+        .to_return(status: 400, body: "Invalid key #{api_key} for parent@school.example.edu.au")
+
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
+          expect(err.message).to include("400")
+          expect(err.message).not_to include(api_key)
+          expect(err.message).not_to include("parent@school.example.edu.au")
+        end
+    end
+
+    it "raises sanitized DecisionError on 500 server error" do
+      stub_request(:post, endpoint)
+        .to_return(status: 500, body: "internal stack trace with secret PII")
+
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
+          expect(err.message).to include("500")
+          expect(err.message).not_to include("secret PII")
+        end
+    end
+
+    it "raises sanitized DecisionError on timeout" do
+      stub_request(:post, endpoint).to_timeout
+
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError, /timed out/i)
+    end
+
+    it "raises sanitized DecisionError on non-timeout transport failure" do
+      stub_request(:post, endpoint).to_raise(Faraday::ConnectionFailed.new("connection refused"))
+
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError, /transport error/i)
+    end
+
+    it "raises sanitized DecisionError on malformed JSON response" do
+      stub_request(:post, endpoint).to_return(status: 200, body: "not-json-pii-secret")
+
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
+          expect(err.message).not_to include("not-json-pii-secret")
+        end
+    end
+
+    it "raises sanitized DecisionError when response structure is invalid" do
+      ["null", "[]", "{}", '{"answers":"bad"}', '{"answers":[]}'].each do |bad_body|
+        stub_request(:post, endpoint).to_return(status: 200, body: bad_body)
+
+        expect { client.decide(input: input, questions: questions) }
+          .to raise_error(SchoolBell::Extraction::DecisionError, /response/i)
+      end
+    end
+
+    it "propagates QuotaExceededError without making an HTTP call" do
+      allow(quota_breaker).to receive(:consume!)
+        .and_raise(SchoolBell::Ingestion::QuotaExceededError, "Daily Gemini quota exceeded")
+
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Ingestion::QuotaExceededError)
+      expect(WebMock).not_to have_requested(:post, endpoint)
+    end
+
+    it "propagates QuotaError without making an HTTP call" do
+      allow(quota_breaker).to receive(:consume!)
+        .and_raise(SchoolBell::Ingestion::QuotaError, "Firestore quota check failed")
+
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Ingestion::QuotaError)
+      expect(WebMock).not_to have_requested(:post, endpoint)
+    end
+  end
+end

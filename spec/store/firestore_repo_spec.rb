@@ -39,5 +39,16 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
       expect(repo.oauth_tokens).to be_a(SchoolBell::Store::OAuthTokenCollection)
       expect(repo.usage_counters).to be_a(SchoolBell::Store::UsageCounterStore)
     end
+
+    it "delegates merge_notice_into to notices.merge_into" do
+      repo.upsert_notice("fp-t", { title: "Target", location: "Hall", year_groups: ["Kindy"] })
+      repo.upsert_notice("fp-s", { title: "Source", start_time: "09:00", year_groups: ["Year 1"] })
+
+      merged = repo.merge_notice_into("fp-s", "fp-t")
+      expect(merged[:fingerprint]).to eq("fp-t")
+      expect(merged[:start_time]).to eq("09:00")
+      expect(merged[:year_groups]).to eq(["Kindy", "Year 1"])
+      expect(repo.get_notice("fp-s")[:status]).to eq("skipped")
+    end
   end
 end

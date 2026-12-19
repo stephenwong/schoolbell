@@ -44,6 +44,11 @@
                   <%== csrf_tag("/newsletters/#{nl[:sha256]}/retry") %>
                   <button type="submit" class="btn btn-secondary btn-sm">Try Again</button>
                 </form>
+              <% elsif nl[:status] == "ok" && nl[:source_url] %>
+                <form method="post" action="/newsletters/<%= nl[:sha256] %>/rescan">
+                  <%== csrf_tag("/newsletters/#{nl[:sha256]}/rescan") %>
+                  <button type="submit" class="btn btn-secondary btn-sm">Rescan</button>
+                </form>
               <% end %>
             </td>
           </tr>

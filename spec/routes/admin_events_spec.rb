@@ -207,5 +207,105 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(last_response.body).to include('data-status-filter="past" aria-pressed="false"')
       expect(last_response.body).to include("Show upcoming events")
     end
+
+    it "merges a possible duplicate notice into its target via HTMX" do
+      seed_notice(fp1, title: "Athletics Day", status: "pending",
+                       possible_duplicate_of: fp2, possible_duplicate_title: "Sports Carnival")
+      seed_notice(fp2, title: "Sports Carnival", status: "approved", sync_status: "synced")
+      csrf = csrf_token_for("/events")
+      expect(deps[:repo]).to receive(:merge_notice_into).with(fp1, fp2).and_return(deps[:repo].get_notice(fp2))
+
+      post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('id="notice-list"')
+    end
+
+    it "redirects to /events on non-HTMX notice merge" do
+      seed_notice(fp1, title: "Athletics Day", status: "pending",
+                       possible_duplicate_of: fp2, possible_duplicate_title: "Sports Carnival")
+      csrf = csrf_token_for("/events")
+      expect(deps[:repo]).to receive(:merge_notice_into).with(fp1, fp2).and_return(nil)
+
+      post_with_csrf("/notices/#{fp1}/merge", csrf: csrf)
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/events")
+    end
+
+    it "returns 422 when merging a notice without a valid possible_duplicate_of target" do
+      seed_notice(fp1, status: "pending")
+      csrf = csrf_token_for("/events")
+
+      post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("No merge target")
+    end
+
+    it "returns 404 when merging into a target notice that does not exist" do
+      seed_notice(fp1, status: "pending", possible_duplicate_of: fp2)
+      csrf = csrf_token_for("/events")
+      allow(deps[:repo]).to receive(:merge_notice_into)
+        .with(fp1, fp2)
+        .and_raise(SchoolBell::Store::NotFoundError, "missing target")
+
+      post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(404)
+      expect(last_response.body).to include("Target notice not found")
+    end
+
+    it "renders the Updated in newsletter badge only for approved notices with details_updated" do
+      seed_notice(fp1, status: "approved", sync_status: "synced", details_updated: true)
+      seed_notice(fp2, title: "Pending Update", status: "pending", details_updated: true)
+
+      get "/events"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body.scan("Updated in newsletter").size).to eq(1)
+    end
+
+    it "renders a possible duplicate alert with Merge into existing HTMX button" do
+      seed_notice(fp1, title: "Athletics Day", status: "pending",
+                       possible_duplicate_of: fp2, possible_duplicate_title: "Sports Carnival")
+
+      get "/events"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("Possible duplicate of Sports Carnival")
+      expect(last_response.body).to include("Merge into existing")
+      expect(last_response.body).to include("hx-post=\"/notices/#{fp1}/merge\"")
+      expect(last_response.body).to include('hx-target="#notice-list"')
+      expect(last_response.body).to include('hx-swap="outerHTML"')
+    end
+
+    it "renders Looks like a routine badge and converts a flagged notice to a routine" do
+      seed_notice(fp1, title: "Library Day", start_date: "2026-11-11",
+                       year_groups: ["Year 2"], status: "pending", likely_routine: true)
+
+      get "/events"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("Looks like a routine")
+      expect(last_response.body).to include("Convert to Routine")
+      expect(last_response.body).to include("hx-post=\"/notices/#{fp1}/convert_to_routine\"")
+
+      csrf = csrf_token_for("/events")
+      post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(200)
+      expect(deps[:repo].get_notice(fp1)[:status]).to eq("skipped")
+
+      routines = deps[:repo].list_routines
+      expect(routines.size).to eq(1)
+      expect(routines.first[:title]).to eq("Library Day")
+      expect(routines.first[:days_of_week]).to eq(["WE"])
+      expect(routines.first[:year_groups]).to eq(["Year 2"])
+    end
+
+    it "redirects to /routines on non-HTMX convert_to_routine and returns 422 on weekend/invalid start_date" do
+      seed_notice(fp1, title: "Library Day", start_date: "2026-11-11", status: "pending", likely_routine: true)
+      csrf = csrf_token_for("/events")
+      post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: false)
+      expect(last_response.status).to eq(302)
+      expect(last_response.location).to end_with("/routines")
+
+      seed_notice(fp2, title: "Weekend Fair", start_date: "2026-11-14", status: "pending", likely_routine: true)
+      post_with_csrf("/notices/#{fp2}/convert_to_routine", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(422)
+    end
   end
 end

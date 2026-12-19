@@ -150,4 +150,132 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     result = pipeline.ingest(sample_html, source_url: source_url)
     expect(result[:newsletter][:status]).to eq("ok")
   end
+
+  it "logs auto-dropped items and skips persisting them" do
+    logger = instance_double(SchoolBell::Security::LogRedactor)
+    matcher = instance_double(SchoolBell::Calendar::DuplicateMatcher)
+    logged_pipeline = described_class.new(
+      html_extractor: html_extractor,
+      url_fetcher: url_fetcher,
+      gemini_client: gemini_client,
+      sanitizer: sanitizer,
+      repo: repo,
+      model_name: "gemini-3.5-flash-lite",
+      duplicate_matcher: matcher,
+      logger: logger
+    )
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Term 4 Week 10",
+      "events" => [
+        {
+          "title" => "Local Sponsor Ad",
+          "start_date" => "2026-11-20",
+          "all_day" => true,
+          "year_groups" => [],
+          "confidence" => 0.5,
+          "source_quote" => "Visit our sponsor"
+        }
+      ],
+      "routines" => []
+    )
+    expect(matcher).to receive(:match_all).and_return(
+      events: [],
+      routines: [],
+      dropped: [
+        {
+          kind: "event",
+          title: "Local Sponsor Ad",
+          reason: "low_relevance",
+          score: 0.12,
+          matched_fingerprint: nil
+        }
+      ]
+    )
+    expect(logger).to receive(:info).with(
+      hash_including(
+        event: "ingestion_item_dropped",
+        kind: "event",
+        title: "Local Sponsor Ad",
+        reason: "low_relevance",
+        score: 0.12,
+        matched_fingerprint: nil
+      )
+    )
+
+    result = logged_pipeline.ingest(sample_html, source_url: source_url)
+    expect(result[:notices]).to be_empty
+    expect(repo.list_notices).to be_empty
+  end
+
+  it "deduplicates a repeated routine and marks an approved event updated when new details arrive" do
+    first_html = "<html><body><p>Newsletter Week 1</p></body></html>"
+    second_html = "<html><body><p>Newsletter Week 2</p></body></html>"
+    allow(gemini_client).to receive(:extract).and_return(
+      {
+        "newsletter_title" => "Week 1",
+        "events" => [
+          {
+            "title" => "Cross Country Carnival",
+            "start_date" => "2026-08-21",
+            "all_day" => false,
+            "year_groups" => ["K-6"],
+            "confidence" => 0.95,
+            "source_quote" => "Cross Country Carnival 21 Aug"
+          }
+        ],
+        "routines" => [
+          {
+            "title" => "Sports Day",
+            "year_groups" => ["Year 1"],
+            "days_of_week" => ["FR"],
+            "source_quote" => "Year 1 Sports Day every Friday."
+          }
+        ]
+      },
+      {
+        "newsletter_title" => "Week 2",
+        "events" => [
+          {
+            "title" => "Annual Cross Country Carnival",
+            "start_date" => "2026-08-21",
+            "start_time" => "09:30",
+            "location" => "Main Oval",
+            "all_day" => false,
+            "year_groups" => ["K-6"],
+            "confidence" => 0.95,
+            "source_quote" => "Annual Cross Country Carnival 9:30am Main Oval"
+          }
+        ],
+        "routines" => [
+          {
+            "title" => "Sport Uniform Day",
+            "year_groups" => ["Year 1"],
+            "days_of_week" => ["FR"],
+            "effective_label" => "Term 3",
+            "source_quote" => "Year 1 Sport Uniform Day every Friday."
+          }
+        ]
+      }
+    )
+
+    first = pipeline.ingest(first_html, source_url: source_url)
+    event_fp = first[:notices].first[:fingerprint]
+    routine_fp = first[:routines].first[:fingerprint]
+    repo.update_notice_sync(event_fp, status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+    repo.update_routine_sync(routine_fp, status: "approved", cal_event_id: "gcal-r1", sync_status: "synced")
+
+    second = pipeline.ingest(second_html, source_url: source_url)
+    expect(second[:notices].size).to eq(1)
+    updated_event = second[:notices].first
+    expect(updated_event[:fingerprint]).to eq(event_fp)
+    expect(updated_event[:status]).to eq("approved")
+    expect(updated_event[:start_time]).to eq("09:30")
+    expect(updated_event[:location]).to eq("Main Oval")
+    expect(updated_event[:details_updated]).to be(true)
+
+    expect(second[:routines].size).to eq(1)
+    expect(second[:routines].first[:fingerprint]).to eq(routine_fp)
+    expect(second[:routines].first[:status]).to eq("approved")
+    expect(repo.list_routines.size).to eq(1)
+  end
 end

@@ -176,4 +176,193 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     expect(updated[:sync_status]).to eq("unsynced")
     expect(updated[:cal_event_id]).to be_nil
   end
+
+  it "normalizes details_updated, possible_duplicate_of, and possible_duplicate_title" do
+    notice = notices.upsert("fp-dup", {
+                              title: "Athletics Carnival",
+                              possible_duplicate_of: "fp-immutable-1",
+                              possible_duplicate_title: "Book Week",
+                              details_updated: true
+                            })
+    expect(notice[:details_updated]).to be(true)
+    expect(notice[:possible_duplicate_of]).to eq("fp-immutable-1")
+    expect(notice[:possible_duplicate_title]).to eq("Book Week")
+
+    plain = notices.upsert("fp-plain", title: "Plain Event")
+    expect(plain[:details_updated]).to be(false)
+    expect(plain[:possible_duplicate_of]).to be_nil
+    expect(plain[:possible_duplicate_title]).to be_nil
+  end
+
+  describe "re-upsert enrichment" do
+    before do
+      notices.upsert("fp-enrich", {
+                       title: "Sports Day",
+                       start_date: "2026-09-10",
+                       start_time: "09:00",
+                       end_time: "15:00",
+                       location: "Main Oval",
+                       action_required: true,
+                       deadline: "2026-09-01",
+                       status: "pending"
+                     })
+    end
+
+    it "preserves existing enrichable fields when incoming values are nil or blank" do
+      updated = notices.upsert("fp-enrich", {
+                                 title: "Sports Day",
+                                 start_time: nil,
+                                 end_time: "",
+                                 location: "   ",
+                                 action_required: nil,
+                                 deadline: ""
+                               })
+
+      expect(updated[:start_time]).to eq("09:00")
+      expect(updated[:end_time]).to eq("15:00")
+      expect(updated[:location]).to eq("Main Oval")
+      expect(updated[:action_required]).to be(true)
+      expect(updated[:deadline]).to eq("2026-09-01")
+    end
+
+    it "marks approved notice as details_updated when an enrichable field changes" do
+      notices.update_sync("fp-enrich", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      expect(notices.get("fp-enrich")[:details_updated]).to be(false)
+
+      updated = notices.upsert("fp-enrich", {
+                                 title: "Sports Day",
+                                 location: "Top Oval"
+                               })
+
+      expect(updated[:location]).to eq("Top Oval")
+      expect(updated[:details_updated]).to be(true)
+    end
+
+    it "does not mark approved notice as details_updated when enrichable fields are blank or unchanged" do
+      notices.update_sync("fp-enrich", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+
+      updated = notices.upsert("fp-enrich", {
+                                 title: "Sports Day",
+                                 location: "Main Oval",
+                                 start_time: ""
+                               })
+
+      expect(updated[:details_updated]).to be(false)
+    end
+
+    it "preserves existing details_updated: true on subsequent re-upsert with no changes" do
+      notices.update_sync("fp-enrich", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      notices.upsert("fp-enrich", { title: "Sports Day", location: "Top Oval" })
+      expect(notices.get("fp-enrich")[:details_updated]).to be(true)
+
+      again = notices.upsert("fp-enrich", { title: "Sports Day", location: "Top Oval" })
+      expect(again[:details_updated]).to be(true)
+    end
+
+    it "does not mark pending notice as details_updated when an enrichable field changes" do
+      updated = notices.upsert("fp-enrich", {
+                                 title: "Sports Day",
+                                 location: "Top Oval"
+                               })
+
+      expect(updated[:location]).to eq("Top Oval")
+      expect(updated[:details_updated]).to be(false)
+    end
+
+    it "clears details_updated on update_sync when status is approved unless explicitly passed" do
+      notices.update_sync("fp-enrich", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      notices.upsert("fp-enrich", { title: "Sports Day", location: "Top Oval" })
+      expect(notices.get("fp-enrich")[:details_updated]).to be(true)
+
+      kept = notices.update_sync("fp-enrich", status: "approved", details_updated: true)
+      expect(kept[:details_updated]).to be(true)
+
+      cleared = notices.update_sync("fp-enrich", status: "approved", sync_status: "synced")
+      expect(cleared[:details_updated]).to be(false)
+    end
+  end
+
+  describe "#merge_into" do
+    it "enriches target with blank enrichable fields, unions year_groups, and skips source in a transaction" do
+      notices.upsert("fp-target", {
+                       title: "Book Fair",
+                       start_date: "2026-08-20",
+                       location: "Library",
+                       start_time: "",
+                       year_groups: ["Kindy", "Year 1"],
+                       status: "approved",
+                       cal_event_id: "gcal-target",
+                       sync_status: "synced"
+                     })
+      notices.upsert("fp-source", {
+                       title: "Annual Book Fair",
+                       start_date: "2026-08-20",
+                       start_time: "08:30",
+                       end_time: "15:00",
+                       location: "School Hall",
+                       action_required: true,
+                       deadline: "2026-08-18",
+                       year_groups: ["Year 1", "Year 2"],
+                       possible_duplicate_of: "fp-target",
+                       possible_duplicate_title: "Book Fair"
+                     })
+
+      expect(fake_client).to receive(:transaction).once.and_call_original
+      merged = notices.merge_into("fp-source", "fp-target")
+
+      expect(merged[:fingerprint]).to eq("fp-target")
+      expect(merged[:location]).to eq("Library")
+      expect(merged[:start_time]).to eq("08:30")
+      expect(merged[:end_time]).to eq("15:00")
+      expect(merged[:action_required]).to be(true)
+      expect(merged[:deadline]).to eq("2026-08-18")
+      expect(merged[:year_groups]).to eq(["Kindy", "Year 1", "Year 2"])
+      expect(merged[:details_updated]).to be(true)
+
+      source = notices.get("fp-source")
+      expect(source[:status]).to eq("skipped")
+      expect(source[:possible_duplicate_of]).to be_nil
+      expect(source[:possible_duplicate_title]).to be_nil
+    end
+
+    it "does not set details_updated if target is pending or no enrichable field changed" do
+      notices.upsert("fp-target", {
+                       title: "Assembly",
+                       start_time: "09:00",
+                       year_groups: ["K-6"],
+                       status: "pending"
+                     })
+      notices.upsert("fp-source", {
+                       title: "School Assembly",
+                       start_time: "09:30",
+                       end_time: "10:00",
+                       year_groups: ["K-6"]
+                     })
+
+      merged = notices.merge_into("fp-source", "fp-target")
+      expect(merged[:end_time]).to eq("10:00")
+      expect(merged[:details_updated]).to be(false)
+    end
+
+    it "raises NotFoundError if source or target does not exist" do
+      notices.upsert("fp-exists", title: "Existing")
+
+      expect { notices.merge_into("missing", "fp-exists") }
+        .to raise_error(SchoolBell::Store::NotFoundError)
+      expect { notices.merge_into("fp-exists", "missing") }
+        .to raise_error(SchoolBell::Store::NotFoundError)
+    end
+  end
+
+  describe "category and likely_routine fields" do
+    it "normalizes and preserves category across blank re-upserts" do
+      created = notices.upsert("fp-cat", title: "Walkathon", category: "sport", likely_routine: true)
+      expect(created[:category]).to eq("sport")
+      expect(created[:likely_routine]).to be(true)
+
+      updated = notices.upsert("fp-cat", title: "Walkathon", category: nil, likely_routine: false)
+      expect(updated[:category]).to eq("sport")
+      expect(updated[:likely_routine]).to be(false)
+    end
+  end
 end

@@ -16,7 +16,8 @@ module SchoolBell
     MIN_SESSION_SECRET_BYTES = 64
     AES_256_KEY_BYTES = 32
 
-    attr_reader :rack_env, :gemini_model, :gemini_api_key, :allowed_emails,
+    attr_reader :rack_env, :gemini_model, :gemini_decision_model,
+                :gemini_api_key, :allowed_emails,
                 :token_encryption_key, :session_secret, :google_client_id,
                 :google_client_secret, :oauth_redirect_uri, :firestore_project_id,
                 :firestore_prefix, :calendar_timezone, :default_calendar_id,
@@ -133,6 +134,8 @@ module SchoolBell
       @allowed_newsletter_hosts = parse_allowed_newsletter_hosts(env["ALLOWED_NEWSLETTER_HOSTS"])
       @allowed_hosts = parse_allowed_hosts(env["ALLOWED_HOSTS"])
       @scanner_ban_enabled = bool_default_true?(env["SCANNER_BAN_ENABLED"])
+      @gemini_decision_model = validate_pattern(env.fetch("GEMINI_DECISION_MODEL", "gemini-decision-2"),
+                                                GEMINI_MODEL_REGEX, "GEMINI_DECISION_MODEL")
     end
 
     def parse_allowed_newsletter_hosts(raw)

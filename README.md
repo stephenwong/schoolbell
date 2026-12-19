@@ -36,8 +36,8 @@ flowchart LR
 
 ## ✨ Features
 
-- 🔗 **One-Link Newsletter Ingestion**: Paste your school's eNewsletter URL and SchoolBell fetches the HTML plus up to 6 event flyer images (automatically skipping ads, sponsor banners, and photo galleries).
-- 🤖 **Smart AI Extraction**: Uses the Gemini API to pull out event titles, dates, times, year groups, locations, parent action items, and permission deadlines into clean, validated JSON.
+- 🔗 **One-Link Newsletter Ingestion**: Paste your school's eNewsletter URL and SchoolBell fetches the HTML plus up to 6 event flyer images (automatically skipping ads, sponsor banners, and photo galleries). You can also **Rescan** previously scanned newsletters at any time.
+- 🤖 **Smart AI Extraction & Deduplication**: Uses the Gemini API to pull out event titles, dates, times, year groups, locations, parent action items, and permission deadlines into clean, validated JSON—then automatically merges duplicates, suppresses weekly routine reminders from cluttering one-off events, filters out low-relevance noise, and flags possible duplicates for one-click merging.
 - 📋 **Fast 5-Tab Review Queue**: Breeze through **Upcoming** (default), **To review**, **Added**, **Skipped**, and **Past** events in a snappy HTMX UI—with quick inline edits, low-confidence flags, and one-click **Undo** on skips.
 - 🎒 **Family Year-Group Filters**: Configure your kids' default year groups in **Settings** so everyone in the household immediately sees the events that matter most.
 - 🔁 **Recurring Routines**: Automatically extracts weekly schedules (e.g., sports, library, band) in the same Gemini call—or add them manually—auto-filtered to your saved Family Year Groups and synced as `RRULE` morning reminders (`07:00–07:15`, transparent, night-before + morning-of popups).

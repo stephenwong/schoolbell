@@ -75,6 +75,12 @@ RSpec.describe SchoolBell::ViewHelpers do
         .to eq("/images/icons/community.svg")
       expect(helper.event_icon_for(title: "General Reminder")).to eq("/images/icons/general.svg")
     end
+
+    it "prefers allowlisted category icon and falls back to keyword rules for unknown categories" do
+      expect(helper.event_icon_for({ title: "Walkathon", category: "sport" })).to eq("/images/icons/sport.svg")
+      expect(helper.event_icon_for({ title: "Walkathon", category: "../evil" })).to eq("/images/icons/general.svg")
+      expect(helper.event_icon_for({ title: "Swimming Carnival", category: nil })).to eq("/images/icons/sport.svg")
+    end
   end
 
   describe "#date_tile_tone" do

@@ -119,5 +119,46 @@ RSpec.describe "SchoolBell /newsletters" do
       post_with_csrf("/newsletters/#{sha}/retry", csrf: csrf)
       expect(last_response.status).to eq(422)
     end
+
+    it "renders a Rescan button for ok newsletters and rescans with force_retry" do
+      sha = "3" * 64
+      csrf = csrf_token_for("/events")
+      url = "https://school.example.edu.au/enews?nid=3"
+      deps[:repo].save_newsletter(sha, { source_url: url, status: "ok", newsletter_title: "Term 4 Week 10" })
+
+      get "/newsletters"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("action=\"/newsletters/#{sha}/rescan\"")
+      expect(last_response.body).to include("Rescan")
+
+      expect(mocks[:url_fetcher]).to receive(:fetch).with(url).and_return(sample_html)
+      expect(mocks[:gemini_client]).to receive(:extract).and_return(
+        "newsletter_title" => "Term 4 Week 10",
+        "events" => []
+      )
+
+      post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/events")
+    end
+
+    it "returns 404 when rescanning an invalid or missing newsletter" do
+      csrf = csrf_token_for("/events")
+      post_with_csrf("/newsletters/not-a-sha/rescan", csrf: csrf)
+      expect(last_response.status).to eq(404)
+
+      post_with_csrf("/newsletters/#{"d" * 64}/rescan", csrf: csrf)
+      expect(last_response.status).to eq(404)
+    end
+
+    it "returns 422 when rescanning a newsletter without a source_url" do
+      sha = "4" * 64
+      csrf = csrf_token_for("/events")
+      deps[:repo].save_newsletter(sha, { status: "ok", newsletter_title: "No URL" })
+
+      post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("Cannot rescan newsletter without a source URL.")
+    end
   end
 end

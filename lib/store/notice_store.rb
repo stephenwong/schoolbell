@@ -19,7 +19,9 @@ module SchoolBell
       ].freeze
       UPSERTABLE_NOTICE_FIELDS = (MUTABLE_NOTICE_FIELDS + %i[
         status cal_event_id newsletter_sha256 sync_status confidence source_quote section_name needs_review
+        details_updated possible_duplicate_of possible_duplicate_title category likely_routine
       ]).freeze
+      ENRICHABLE_FIELDS = %i[start_time end_time location action_required deadline].freeze
 
       def initialize(client:, prefix:)
         @client = client
@@ -56,9 +58,47 @@ module SchoolBell
         update_existing(fingerprint, updates, recalculate_ttl: updates.key?(:start_date) || updates.key?(:end_date))
       end
 
-      def update_sync(fingerprint, status: nil, cal_event_id: nil, sync_status: nil)
+      def update_sync(fingerprint, status: nil, cal_event_id: nil, sync_status: nil, details_updated: :omit)
         updates = { status: status, cal_event_id: cal_event_id, sync_status: sync_status }.compact
+        if details_updated == :omit
+          updates[:details_updated] = false if status == "approved"
+        else
+          updates[:details_updated] = details_updated
+        end
         update_existing(fingerprint, updates)
+      end
+
+      def merge_into(source_fingerprint, target_fingerprint)
+        source_id = source_fingerprint.to_s
+        target_id = target_fingerprint.to_s
+        raise ArgumentError, "Cannot merge notice into itself" if source_id == target_id
+
+        source_ref = col("notices").doc(source_id)
+        target_ref = col("notices").doc(target_id)
+        now = Time.now.utc
+
+        merged = @client.transaction do |tx|
+          source_snap = tx.get(source_ref)
+          target_snap = tx.get(target_ref)
+          raise NotFoundError, "Notice #{source_id} not found" unless source_snap.exists?
+          raise NotFoundError, "Notice #{target_id} not found" unless target_snap.exists?
+
+          source_data = symbolize_keys(source_snap.data)
+          target_data = symbolize_keys(target_snap.data)
+          target_updates = build_merge_target_updates(source_data, target_data, now)
+          source_updates = {
+            status: "skipped",
+            possible_duplicate_of: nil,
+            possible_duplicate_title: nil,
+            updated_at: now
+          }
+
+          tx.set(target_ref, target_updates, merge: true)
+          tx.set(source_ref, source_updates, merge: true)
+          target_data.merge(target_updates)
+        end
+
+        normalize(target_id, merged)
       end
 
       def normalize(id, raw)
@@ -71,8 +111,11 @@ module SchoolBell
           deadline: data[:deadline], status: data[:status] || "pending", cal_event_id: data[:cal_event_id],
           newsletter_sha256: data[:newsletter_sha256], sync_status: data[:sync_status] || "unsynced",
           confidence: data[:confidence], source_quote: data[:source_quote], section_name: data[:section_name],
-          needs_review: data[:needs_review], expires_at: data[:expires_at],
-          created_at: data[:created_at], updated_at: data[:updated_at]
+          needs_review: data[:needs_review], details_updated: data[:details_updated] == true,
+          possible_duplicate_of: data[:possible_duplicate_of],
+          possible_duplicate_title: data[:possible_duplicate_title],
+          category: data[:category], likely_routine: data[:likely_routine] == true,
+          expires_at: data[:expires_at], created_at: data[:created_at], updated_at: data[:updated_at]
         }
       end
 
@@ -85,14 +128,62 @@ module SchoolBell
           expires_at: compute_expires_at(merged[:end_date] || merged[:start_date], now)
         )
         if existing
-          write_payload[:status] = existing_data[:status] if existing_data.key?(:status)
-          write_payload[:sync_status] = existing_data[:sync_status] if existing_data.key?(:sync_status)
-          write_payload[:cal_event_id] = existing_data[:cal_event_id] if existing_data.key?(:cal_event_id)
+          merge_existing_notice_fields!(write_payload, existing_data)
         else
           write_payload[:status] ||= "pending"
           write_payload[:sync_status] ||= "unsynced"
         end
         write_payload
+      end
+
+      def merge_existing_notice_fields!(write_payload, existing_data)
+        write_payload[:status] = existing_data[:status] if existing_data.key?(:status)
+        write_payload[:sync_status] = existing_data[:sync_status] if existing_data.key?(:sync_status)
+        write_payload[:cal_event_id] = existing_data[:cal_event_id] if existing_data.key?(:cal_event_id)
+        if blank_value?(write_payload[:category]) && !blank_value?(existing_data[:category])
+          write_payload[:category] = existing_data[:category]
+        end
+
+        changed = preserve_blank_enrichable_fields!(write_payload, existing_data)
+        return unless (existing_data[:status] == "approved" && changed) || existing_data[:details_updated] == true
+
+        write_payload[:details_updated] = true
+      end
+
+      def preserve_blank_enrichable_fields!(write_payload, existing_data)
+        changed = false
+        ENRICHABLE_FIELDS.each do |field|
+          incoming = write_payload[field]
+          if blank_value?(incoming)
+            write_payload[field] = existing_data[field] if existing_data.key?(field)
+          elsif incoming != existing_data[field]
+            changed = true
+          end
+        end
+        changed
+      end
+
+      def build_merge_target_updates(source_data, target_data, now)
+        updates = { updated_at: now }
+        changed = false
+        ENRICHABLE_FIELDS.each do |field|
+          source_val = source_data[field]
+          if field == :action_required
+            next unless target_data[field] != true && source_val == true
+          else
+            next unless blank_value?(target_data[field]) && !blank_value?(source_val)
+          end
+
+          updates[field] = source_val
+          changed = true
+        end
+        updates[:year_groups] = (Array(target_data[:year_groups]) + Array(source_data[:year_groups])).uniq
+        updates[:details_updated] = true if target_data[:status] == "approved" && changed
+        updates
+      end
+
+      def blank_value?(val)
+        val.nil? || (val.is_a?(String) && val.strip.empty?)
       end
 
       def compute_expires_at(date_str, now)
