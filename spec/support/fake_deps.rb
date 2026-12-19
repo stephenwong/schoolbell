@@ -21,10 +21,14 @@ module FakeDepsHelper
       repo: repo, model_name: cfg.gemini_model
     )
 
+    notice_deduplicator = SchoolBell::Calendar::NoticeDeduplicator.new(
+      repo: repo, decisions_client: mocks[:decisions_client], logger: logger
+    )
     deps = {
       config: cfg, logger: logger, repo: repo, token_cipher: cipher,
       oauth: mocks[:oauth], url_fetcher: mocks[:url_fetcher],
       html_extractor: html_extractor, gemini_client: mocks[:gemini_client],
+      decisions_client: mocks[:decisions_client], notice_deduplicator: notice_deduplicator,
       sanitizer: sanitizer, ingestion_pipeline: pipeline,
       sync_service_factory: ->(_token) { mocks[:sync_service] }
     }
@@ -36,6 +40,7 @@ module FakeDepsHelper
       oauth: instance_double(SchoolBell::Auth::GoogleOAuth),
       url_fetcher: instance_double(SchoolBell::Ingestion::UrlFetcher),
       gemini_client: instance_double(SchoolBell::Extraction::GeminiClient),
+      decisions_client: instance_double(SchoolBell::Extraction::DecisionsClient),
       sync_service: instance_double(SchoolBell::Calendar::SyncService)
     }
   end

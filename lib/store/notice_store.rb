@@ -68,6 +68,16 @@ module SchoolBell
         update_existing(fingerprint, updates)
       end
 
+      def flag_possible_duplicate(fingerprint, target_fingerprint:, target_title:)
+        update_existing(
+          fingerprint,
+          {
+            possible_duplicate_of: target_fingerprint.to_s,
+            possible_duplicate_title: target_title.to_s
+          }
+        )
+      end
+
       def merge_into(source_fingerprint, target_fingerprint)
         source_id = source_fingerprint.to_s
         target_id = target_fingerprint.to_s

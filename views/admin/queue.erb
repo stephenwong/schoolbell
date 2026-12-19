@@ -3,6 +3,10 @@
   <p>Check the events found in your school newsletters, make any quick edits, and add them to your family calendar.</p>
 </section>
 
+<% if @dedup_summary %>
+  <div class="alert alert-info" role="status" aria-live="polite"><%= @dedup_summary %></div>
+<% end %>
+
 <% if @notices.empty? %>
   <section class="card empty-state">
     <img src="/images/riso-empty.jpg" alt="" width="160" height="120" class="empty-illustration">

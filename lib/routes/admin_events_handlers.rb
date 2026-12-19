@@ -9,10 +9,12 @@ module SchoolBell
       req.get("events") do
         @notices = sort_notices_by_date(deps[:repo].list_notices)
         @default_year_groups = deps[:repo].get_default_year_groups
+        @dedup_summary = parse_dedup_summary(req.params)
         view("admin/queue")
       end
       req.on "notices" do
         req.post("skip_remaining") { handle_skip_remaining(req) }
+        req.post("deduplicate") { handle_deduplicate(req) }
         req.on(String) { |fingerprint| handle_admin_notice_action(req, fingerprint) }
       end
       req.on("newsletters") { handle_admin_sources(req) }
@@ -94,6 +96,36 @@ module SchoolBell
       req.redirect "/events"
     rescue Store::NotFoundError
       req.halt 404, "Target notice not found"
+    end
+
+    def handle_deduplicate(req)
+      result = deps[:notice_deduplicator].run
+      query = "dedup_merged=#{result[:merged].to_i}" \
+              "&dedup_routines=#{result[:routine_overlaps].to_i}" \
+              "&dedup_flagged=#{result[:flagged].to_i}"
+      req.redirect "/events?#{query}"
+    end
+
+    def parse_dedup_summary(params)
+      keys = %w[dedup_merged dedup_routines dedup_flagged]
+      return nil unless keys.any? { |k| params.key?(k) }
+
+      merged = bound_dedup_count(params["dedup_merged"])
+      routines = bound_dedup_count(params["dedup_routines"])
+      flagged = bound_dedup_count(params["dedup_flagged"])
+      format_dedup_summary(merged: merged, routines: routines, flagged: flagged)
+    end
+
+    def bound_dedup_count(raw)
+      raw.to_s.match?(/\A\d{1,4}\z/) ? raw.to_i : 0
+    end
+
+    def format_dedup_summary(merged:, routines:, flagged:)
+      parts = []
+      parts << "Merged #{merged} duplicate #{merged == 1 ? "event" : "events"}" if merged.positive?
+      parts << "#{routines} routine #{routines == 1 ? "overlap" : "overlaps"} skipped" if routines.positive?
+      parts << "#{flagged} flagged to review" if flagged.positive?
+      parts.empty? ? "No duplicate events found." : "#{parts.join(", ")}."
     end
 
     def handle_skip_remaining(req)

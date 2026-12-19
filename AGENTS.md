@@ -7,7 +7,7 @@ Instructions and conventions for coding agents working in **SchoolBell**.
 - **Runtime**: Ruby 4.0.10, Roda (`app.rb`), Puma, Erubi, vendored HTMX (`public/htmx.min.js`), modular CSS (`public/css/*`), and plain JS (`public/js/*`). No Node/webpack build step and no headless browser or native HTML parser binaries.
 - **Composition & Routing**:
   - `SchoolBell::Container` (`lib/container.rb`) — boot requires, dependency wiring, and `DepsInjector` middleware.
-  - `lib/routes/` — `demo_handlers.rb`, `auth_handlers.rb`, `admin_events_handlers.rb` (5-tab Events lifecycle views: Upcoming default, To review, Added, Skipped, Past; inline Undo on skip; `POST /notices/:fp/merge` for flagged duplicates), `admin_newsletters_handlers.rb` (including `POST /newsletters/:sha256/rescan`), and `/routines` (recurring routines auto-filtered to saved Family Year Groups).
+  - `lib/routes/` — `demo_handlers.rb`, `auth_handlers.rb`, `admin_events_handlers.rb` (5-tab Events lifecycle views: Upcoming default, To review, Added, Skipped, Past; inline Undo on skip; `POST /notices/:fp/merge` for flagged duplicates; `POST /notices/deduplicate` one-click sweep to merge/flag existing duplicates), `admin_newsletters_handlers.rb` (including `POST /newsletters/:sha256/rescan`), and `/routines` (recurring routines auto-filtered to saved Family Year Groups).
   - `SchoolBell::Security::TokenCompare` (`lib/security/token_compare.rb`) — shared constant-time token comparison.
 - **Ingestion & Extraction**:
   1. `SchoolBell::Ingestion::Pipeline` (`lib/ingestion/pipeline.rb`) — orchestrates HTML extraction, caching, flyer image fetching, Gemini extraction, sanitization, and persistence.

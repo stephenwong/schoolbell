@@ -307,5 +307,38 @@ RSpec.describe "SchoolBell /events and /notices" do
       post_with_csrf("/notices/#{fp2}/convert_to_routine", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(422)
     end
+
+    it "runs POST /notices/deduplicate and renders a summary banner on /events" do
+      seed_notice(fp1, title: "Book Week Parade", start_date: "2026-12-20", status: "pending")
+      seed_notice(fp2, title: "Book Week Parade Reminder", start_date: "2026-12-20", status: "pending")
+      allow(deps[:notice_deduplicator]).to receive(:run)
+        .and_return({ merged: 2, routine_overlaps: 1, flagged: 1 })
+
+      get "/events"
+      expect(last_response.body).to include('action="/notices/deduplicate"')
+      expect(last_response.body).to include("Clean up duplicates")
+
+      csrf = csrf_token_for("/events")
+      post_with_csrf("/notices/deduplicate", csrf: csrf)
+      expect(last_response.status).to eq(302)
+      expect(last_response.location).to include("/events?dedup_merged=2&dedup_routines=1&dedup_flagged=1")
+
+      get "/events?dedup_merged=2&dedup_routines=1&dedup_flagged=1"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("Merged 2 duplicate events")
+      expect(last_response.body).to include("1 routine overlap skipped")
+      expect(last_response.body).to include("1 flagged to review")
+    end
+
+    it "shows a no-duplicates message when dedup sweep finds nothing" do
+      get "/events?dedup_merged=0&dedup_routines=0&dedup_flagged=0"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("No duplicate events found.")
+
+      get "/events?dedup_merged=1&dedup_routines=2&dedup_flagged=abc"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("Merged 1 duplicate event")
+      expect(last_response.body).to include("2 routine overlaps skipped")
+    end
   end
 end

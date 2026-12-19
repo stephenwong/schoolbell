@@ -365,4 +365,18 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(updated[:likely_routine]).to be(false)
     end
   end
+
+  describe "#flag_possible_duplicate" do
+    it "sets possible_duplicate_of and possible_duplicate_title without altering status or sync metadata" do
+      notices.update_sync("fp-immutable-1", status: "pending", sync_status: "unsynced")
+      flagged = notices.flag_possible_duplicate(
+        "fp-immutable-1", target_fingerprint: "fp-target-1", target_title: "Book Week Parade"
+      )
+
+      expect(flagged[:status]).to eq("pending")
+      expect(flagged[:sync_status]).to eq("unsynced")
+      expect(flagged[:possible_duplicate_of]).to eq("fp-target-1")
+      expect(flagged[:possible_duplicate_title]).to eq("Book Week Parade")
+    end
+  end
 end

@@ -22,6 +22,7 @@ require_relative "extraction/gemini_client"
 require_relative "extraction/sanitizer"
 require_relative "calendar/deduper"
 require_relative "calendar/duplicate_matcher"
+require_relative "calendar/notice_deduplicator"
 require_relative "calendar/sync_service"
 
 module SchoolBell
@@ -51,6 +52,7 @@ module SchoolBell
         api_key: cfg.gemini_api_key, model: cfg.gemini_decision_model, quota_breaker: quota
       )
       duplicate_matcher = Calendar::DuplicateMatcher.new(decisions_client: decisions, logger: logger)
+      dedup = Calendar::NoticeDeduplicator.new(repo: repo, decisions_client: decisions, logger: logger)
       url_fetcher = Ingestion::UrlFetcher.new(allowed_hosts: cfg.allowed_newsletter_hosts)
       html_extractor = Ingestion::HtmlExtractor.new
       sanitizer = Extraction::Sanitizer.new
@@ -63,9 +65,8 @@ module SchoolBell
       {
         config: cfg, logger: logger, repo: repo, token_cipher: cipher, oauth: oauth,
         url_fetcher: url_fetcher, html_extractor: html_extractor, gemini_client: gemini,
-        decisions_client: decisions, duplicate_matcher: duplicate_matcher,
-        sanitizer: sanitizer, ingestion_pipeline: pipeline,
-        sync_service_factory: build_sync_factory(cfg)
+        decisions_client: decisions, duplicate_matcher: duplicate_matcher, notice_deduplicator: dedup,
+        sanitizer: sanitizer, ingestion_pipeline: pipeline, sync_service_factory: build_sync_factory(cfg)
       }
     end
 

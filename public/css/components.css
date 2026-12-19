@@ -49,6 +49,11 @@
   color: var(--marigold-ink);
 }
 
+.alert-info {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;

@@ -31,6 +31,13 @@
       </button>
       <span class="meta-chip meta-chip-action" data-meta-action<%= " hidden" if action_count == 0 %>><%= action_count %> action needed</span>
       <span class="meta-chip meta-chip-warn" data-meta-review<%= " hidden" if review_count == 0 %>><%= review_count %> to double-check</span>
+      <% active_count = notices.count { |n| n[:status] != "skipped" } %>
+      <% if !demo_mode && active_count >= 2 %>
+        <form method="post" action="/notices/deduplicate" data-busy-form data-busy-label="Checking…">
+          <%== csrf_tag("/notices/deduplicate") %>
+          <button type="submit" class="btn btn-ghost btn-sm">Clean up duplicates</button>
+        </form>
+      <% end %>
       <button type="button" class="btn btn-ghost btn-sm" data-skip-remaining<%= " hidden" if counts[:pending] == 0 %>
               hx-post="<%= skip_remaining_path %>"
               hx-target="#notice-list"
