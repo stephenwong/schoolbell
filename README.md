@@ -92,13 +92,23 @@ Run the bootstrap script once to enable APIs, create Artifact Registry, Firestor
 ```bash
 PROJECT_ID=my-gcp-project GITHUB_REPO=owner/schoolbell ./scripts/bootstrap.sh
 ```
-Then populate the created secrets in Secret Manager (`GEMINI_API_KEY`, `ALLOWED_EMAILS`, `TOKEN_ENCRYPTION_KEY`, `SESSION_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DEFAULT_CALENDAR_ID`) 🔑
+Then populate the created secrets in Secret Manager (`GEMINI_API_KEY`, `ALLOWED_EMAILS`, `TOKEN_ENCRYPTION_KEY`, `SESSION_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DEFAULT_CALENDAR_ID`, `ALLOWED_NEWSLETTER_HOSTS`) 🔑
 
-Enable Firestore TTL policies once so expired notices (180-day TTL) and session revocations (7-day TTL) clean themselves up automatically:
+Enable Firestore TTL policies once so expired notices (180-day TTL), session revocations (7-day TTL), and newsletters (365-day TTL) clean themselves up automatically:
 ```bash
 gcloud firestore fields ttls update expires_at --collection-group=<FIRESTORE_PREFIX>notices --enable-ttl
 gcloud firestore fields ttls update expires_at --collection-group=<FIRESTORE_PREFIX>session_revocations --enable-ttl
+gcloud firestore fields ttls update expires_at --collection-group=<FIRESTORE_PREFIX>newsletters --enable-ttl
 ```
+
+### 📊 Monitoring & Budget Alerts
+Configure Cloud Monitoring log-based alerts for the following structured security events:
+- `jsonPayload.event="scanner_banned"`
+- `jsonPayload.event="ssrf_blocked"`
+- `jsonPayload.event="quota_exceeded"`
+- `jsonPayload.event="auth_rejected"`
+
+Also configure a **GCP Billing Budget alert** (e.g., at $1 / $5 thresholds) to catch unexpected traffic or API spend early.
 
 ### 🔄 CI/CD Pipeline ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml))
 

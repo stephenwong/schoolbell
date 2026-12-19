@@ -183,6 +183,19 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(last_response.body).to include("start_date is required")
     end
 
+    it "returns 502 with a friendly message when Google Calendar raises SyncError" do
+      seed_notice(fp1)
+      csrf = csrf_token_for("/events")
+      allow(mocks[:oauth]).to receive(:refresh_access_token).with(sub: "sub-parent-1")
+                                                            .and_return(access_token: "ya29.fresh")
+      allow(mocks[:sync_service]).to receive(:sync_event)
+        .and_raise(SchoolBell::Calendar::SyncError, "network timeout")
+
+      post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(502)
+      expect(last_response.body).to include("Could not sync to Google Calendar. Please try again.")
+    end
+
     it "renders the 5 status toolbar pills with Upcoming active by default" do
       seed_notice("fp-upcoming", status: "pending", start_date: "2099-06-10")
       get "/events"

@@ -11,6 +11,7 @@ module SchoolBell
       TTL_DAYS = 180
       MIN_TTL_DAYS = 30
       SECONDS_PER_DAY = 86_400
+      MAX_LIST_LIMIT = 500
 
       MUTABLE_NOTICE_FIELDS = %i[
         title start_date end_date start_time end_time all_day
@@ -32,7 +33,7 @@ module SchoolBell
       def list(newsletter_sha256: nil)
         query = col("notices")
         query = query.where(:newsletter_sha256, :==, newsletter_sha256.to_s) if newsletter_sha256
-        query.get.map { |snap| normalize(snap.document_id, snap.data) }
+        query.limit(MAX_LIST_LIMIT).get.map { |snap| normalize(snap.document_id, snap.data) }
       end
 
       def upsert(fingerprint, attrs)

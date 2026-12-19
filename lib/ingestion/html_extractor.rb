@@ -15,7 +15,7 @@ module SchoolBell
       MIN_IMAGE_DIMENSION = 250
 
       HTML_MARKER_REGEX = /<(?:!doctype\s+html|html|head|body|main|article|section|div|p)\b/i
-      NOISE_BLOCK_REGEX = %r{<(script|style|noscript|svg|iframe|head)\b[^>]*>.*?</\1>}im
+      NOISE_BLOCK_REGEX = %r{<(script|style|noscript|svg|iframe|head)\b[^>]*>.*?</\1\s*>}im
       COMMENT_REGEX = /<!--.*?-->/m
       BLOCK_TAGS = %w[p div li tr h1 h2 h3 h4 h5 h6 section article header footer table thead tbody].freeze
       BLOCK_BOUNDARY_REGEX = %r{(?:<br\s*/?>|</(?:#{BLOCK_TAGS.join("|")})>)}i
@@ -105,6 +105,7 @@ module SchoolBell
 
         resolved = URI.join(base_uri.to_s, CGI.unescapeHTML(attrs["src"]))
         return nil unless resolved.is_a?(URI::HTTPS) && resolved.host&.downcase == base_uri.host.downcase
+        return nil if resolved.port != 443 || resolved.userinfo
 
         resolved.to_s
       rescue URI::InvalidURIError

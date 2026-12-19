@@ -1,0 +1,77 @@
+# frozen_string_literal: true
+
+module SchoolBell
+  module Security
+    class RequestGuard
+      ALLOWED_METHODS = %w[GET HEAD POST].freeze
+      MAX_QUERY_BYTES = 4096
+      MAX_PATH_BYTES = 1024
+      HEALTHZ_PATH = "/healthz"
+
+      METHOD_NOT_ALLOWED = [
+        405,
+        { "content-type" => "text/plain", "allow" => "GET, HEAD, POST" },
+        ["Method Not Allowed"]
+      ].freeze
+      URI_TOO_LONG = [414, { "content-type" => "text/plain" }, ["URI Too Long"]].freeze
+      BAD_REQUEST = [400, { "content-type" => "text/plain" }, ["Bad Request"]].freeze
+      FORBIDDEN = [403, { "content-type" => "text/plain" }, ["Forbidden"]].freeze
+
+      def initialize(app, allowed_hosts: [], logger: nil)
+        @app = app
+        @allowed_hosts = Array(allowed_hosts).map { |h| normalize_host(h) }.reject(&:empty?).freeze
+        @logger = logger
+      end
+
+      def call(env)
+        method = env["REQUEST_METHOD"].to_s
+        path = env["PATH_INFO"].to_s
+        query = env["QUERY_STRING"].to_s
+
+        return reject(METHOD_NOT_ALLOWED, "method_not_allowed", method, path) unless ALLOWED_METHODS.include?(method)
+
+        if query.bytesize > MAX_QUERY_BYTES || path.bytesize > MAX_PATH_BYTES
+          return reject(URI_TOO_LONG, "uri_too_long", method, path)
+        end
+        return reject(BAD_REQUEST, "null_byte", method, path) if null_byte?(path) || null_byte?(query)
+        return reject(FORBIDDEN, "cross_site_post", method, path) if cross_site_post?(env, method)
+        return reject(FORBIDDEN, "invalid_host", method, path) unless host_allowed?(env, path)
+
+        @app.call(env)
+      end
+
+      private
+
+      def null_byte?(value)
+        value.include?("\0") || value.match?(/%00/i)
+      end
+
+      def cross_site_post?(env, method)
+        method == "POST" && env["HTTP_SEC_FETCH_SITE"].to_s == "cross-site"
+      end
+
+      def host_allowed?(env, path)
+        return true if @allowed_hosts.empty? || path == HEALTHZ_PATH
+
+        forwarded = env["HTTP_X_FORWARDED_HOST"].to_s.split(",").first.to_s
+        raw_host = forwarded.strip.empty? ? env["HTTP_HOST"].to_s : forwarded
+        @allowed_hosts.include?(normalize_host(raw_host))
+      end
+
+      def normalize_host(value)
+        value.to_s.strip.sub(/:\d+\z/, "").downcase
+      end
+
+      def reject(response, reason, method, path)
+        @logger&.warn(
+          event: "request_rejected",
+          message: "Request rejected by RequestGuard: #{reason}",
+          reason: reason,
+          method: method,
+          path: path[0, 256]
+        )
+        response
+      end
+    end
+  end
+end

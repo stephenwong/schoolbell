@@ -71,13 +71,25 @@ jobs:
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
-      - name: Build and push container image
+      - name: Build container image
         run: |
           IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/app:${IMAGE_TAG}"
           echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
           docker build -t "${IMAGE}" .
-          docker push "${IMAGE}"
+
+      - name: Scan container image (Trivy)
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Push container image
+        run: docker push "${IMAGE}"
 
       - name: Deploy Cloud Run (production)
         run: |
@@ -89,6 +101,8 @@ jobs:
             "CALENDAR_TIMEZONE=Australia/Sydney"
             "MAX_DAILY_GEMINI_CALLS=50"
             "OAUTH_REDIRECT_URI=${{ vars.PROD_OAUTH_REDIRECT_URI }}"
+            "TRUSTED_PROXY_HOPS=2"
+            "SCANNER_BAN_ENABLED=true"
           )
           mapfile -t SECRET_NAMES < <(grep -Ev '^[[:space:]]*(#|$)' config/secrets.txt)
           if [[ ${#SECRET_NAMES[@]} -eq 0 ]]; then
@@ -109,7 +123,7 @@ jobs:
             --max-instances=2 \
             --cpu-throttling \
             --memory=512Mi \
-            --concurrency=15 \
+            --concurrency=10 \
             --timeout=90 \
             --set-env-vars="$(IFS=,; printf '%s' "${ENV_VARS[*]}")" \
             --set-secrets="$(IFS=,; printf '%s' "${SECRETS[*]}")"

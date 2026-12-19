@@ -44,7 +44,7 @@ module SchoolBell
       quota = Ingestion::QuotaBreaker.new(firestore: firestore, max_daily_calls: cfg.max_daily_gemini_calls,
                                           prefix: cfg.firestore_prefix)
       gemini = Extraction::GeminiClient.new(api_key: cfg.gemini_api_key, model: cfg.gemini_model, quota_breaker: quota)
-      url_fetcher = Ingestion::UrlFetcher.new
+      url_fetcher = Ingestion::UrlFetcher.new(allowed_hosts: cfg.allowed_newsletter_hosts)
       html_extractor = Ingestion::HtmlExtractor.new
       sanitizer = Extraction::Sanitizer.new
       pipeline = Ingestion::Pipeline.new(

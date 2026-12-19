@@ -47,4 +47,17 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
       expect(revocations.min_version("sub-1", now: now + 10)).to eq(2)
     end
   end
+
+  describe "cache bounding" do
+    it "evicts the oldest entry when cache reaches MAX_CACHE_ENTRIES" do
+      now = Time.utc(2026, 5, 1, 12, 0, 0)
+      (described_class::MAX_CACHE_ENTRIES + 5).times do |i|
+        revocations.min_version("sub-#{i}", now: now)
+      end
+
+      cache = revocations.instance_variable_get(:@cache)
+      expect(cache.size).to eq(described_class::MAX_CACHE_ENTRIES)
+      expect(cache.key?("sub-0")).to be(false)
+    end
+  end
 end

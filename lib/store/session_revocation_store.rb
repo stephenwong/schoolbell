@@ -10,6 +10,7 @@ module SchoolBell
       COLLECTION = "session_revocations"
       TTL_SECONDS = 7 * 86_400
       CACHE_TTL_SECONDS = 5
+      MAX_CACHE_ENTRIES = 100
 
       def initialize(client:, prefix:)
         @client = client
@@ -55,6 +56,8 @@ module SchoolBell
 
       def write_cache(key, value, now)
         @mutex.synchronize do
+          @cache.delete(key)
+          @cache.shift while @cache.size >= MAX_CACHE_ENTRIES
           @cache[key] = { value: value, expires_at: now + CACHE_TTL_SECONDS }
         end
       end

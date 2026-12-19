@@ -6,6 +6,8 @@ require_relative "field_lookup"
 
 module SchoolBell
   module Calendar
+    class SyncError < StandardError; end
+
     class SyncService
       DETACHED_STATUS_CODES = [404, 410].freeze
       DEFAULT_DURATION_SECONDS = EventBuilder::DEFAULT_DURATION_SECONDS
@@ -41,6 +43,8 @@ module SchoolBell
           cal_event_id: result.id,
           html_link: result.html_link
         }
+      rescue Google::Apis::ClientError, Google::Apis::TransmissionError => e
+        raise SyncError, "Calendar sync failed: #{e.class}"
       end
 
       def patch_existing_event(cal_event_id, gcal_event)
@@ -51,9 +55,11 @@ module SchoolBell
           html_link: result.html_link
         }
       rescue Google::Apis::ClientError => e
-        raise unless DETACHED_STATUS_CODES.include?(e.status_code)
+        return { sync_status: "detached", cal_event_id: cal_event_id } if DETACHED_STATUS_CODES.include?(e.status_code)
 
-        { sync_status: "detached", cal_event_id: cal_event_id }
+        raise SyncError, "Calendar sync failed: #{e.class}"
+      rescue Google::Apis::TransmissionError => e
+        raise SyncError, "Calendar sync failed: #{e.class}"
       end
     end
   end

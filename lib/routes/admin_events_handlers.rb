@@ -76,11 +76,17 @@ module SchoolBell
         )
       end
     rescue Calendar::InvalidEventError => e
-      response.status = 422
-      notice.merge(sync_error: e.message)
+      calendar_sync_error(notice, 422, e.message)
     rescue Auth::InvalidGrantError, Auth::InsufficientScopeError
-      response.status = 401
-      notice.merge(sync_error: "Google Calendar authorization expired. Please reconnect.")
+      calendar_sync_error(notice, 401, "Google Calendar authorization expired. Please reconnect.")
+    rescue Calendar::SyncError => e
+      deps[:logger].warn(event: "calendar_sync_failed", message: e.message, error_class: e.class.name)
+      calendar_sync_error(notice, 502, "Could not sync to Google Calendar. Please try again.")
+    end
+
+    def calendar_sync_error(notice, status, message)
+      response.status = status
+      notice.merge(sync_error: message)
     end
 
     def respond_notice(req, notice)

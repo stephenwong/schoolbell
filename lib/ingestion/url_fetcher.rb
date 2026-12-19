@@ -10,6 +10,7 @@ module SchoolBell
   module Ingestion
     class UrlFetchError < StandardError; end
 
+    # rubocop:disable-next Metrics/ClassLength
     class UrlFetcher
       MAX_BYTES = 5 * 1024 * 1024
       MAX_IMAGE_BYTES = 2 * 1024 * 1024
@@ -20,6 +21,16 @@ module SchoolBell
       ALLOWED_CONTENT_TYPES = %r{\A(?:text/html|application/xhtml\+xml)\b}i
       ALLOWED_IMAGE_TYPES = %r{\Aimage/(?:webp|png|jpeg|gif)\b}i
       USER_AGENT = "SchoolBell/1.0 (+https://github.com/schoolbell)"
+      BLOCKED_HOST_SUFFIXES = %w[.internal .local].freeze
+      RAW_NUMERIC_HOST_REGEX = /\A(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}\z/i
+      IMAGE_MAGIC_VALIDATORS = {
+        "image/png" => ->(data) { data.start_with?("\x89PNG\r\n\x1a\n".b) },
+        "image/jpeg" => ->(data) { data.start_with?("\xFF\xD8\xFF".b) },
+        "image/gif" => ->(data) { data.start_with?("GIF87a".b) || data.start_with?("GIF89a".b) },
+        "image/webp" => lambda { |data|
+          data.bytesize >= 12 && data.start_with?("RIFF".b) && data.byteslice(8, 4) == "WEBP".b
+        }
+      }.freeze
 
       FetchProfile = Data.define(:accept, :content_type_regex, :max_bytes, :expected_label,
                                  :total_timeout, :same_host_redirects)
@@ -73,10 +84,13 @@ module SchoolBell
         IPAddr.new("ff00::/8")
       ].freeze
 
-      def initialize(resolver: nil, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
+      def initialize(resolver: nil, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) },
+                     allowed_hosts: [], logger: nil)
         @resolver = resolver || Resolv::DNS.new
         @resolver.timeouts = DNS_TIMEOUT if @resolver.respond_to?(:timeouts=)
         @clock = clock
+        @allowed_hosts = Array(allowed_hosts).map { |h| h.to_s.strip.downcase }.reject(&:empty?).freeze
+        @logger = logger
       end
 
       def fetch(url, redirects_remaining: MAX_REDIRECTS)
@@ -131,9 +145,51 @@ module SchoolBell
         raise UrlFetchError, "URL must include a valid host" if uri.host.nil? || uri.host.empty?
         raise UrlFetchError, "Only port 443 is permitted" unless uri.port == 443
 
+        validate_host!(uri.host)
         uri
       rescue URI::InvalidURIError
         raise UrlFetchError, "Malformed URL"
+      end
+
+      def validate_host!(host)
+        normalized = host.downcase
+        log_ssrf_block!("trailing_dot_host", host: normalized) if normalized.end_with?(".")
+        raise UrlFetchError, "Trailing-dot hosts are not permitted" if normalized.end_with?(".")
+
+        if blocked_host_literal?(normalized)
+          log_ssrf_block!("blocked_host", host: normalized)
+          raise UrlFetchError, "Host is not permitted"
+        end
+
+        return if @allowed_hosts.empty? || allowed_host?(normalized)
+
+        log_ssrf_block!("host_not_allowlisted", host: normalized)
+        raise UrlFetchError, "Host is not in the allowed hosts list"
+      end
+
+      def blocked_host_literal?(host)
+        return true if host == "localhost" || BLOCKED_HOST_SUFFIXES.any? { |s| host.end_with?(s) }
+        return true if host.start_with?("[") || host.include?(":")
+        return true if RAW_NUMERIC_HOST_REGEX.match?(host)
+
+        IPAddr.new(host)
+        true
+      rescue IPAddr::InvalidAddressError
+        false
+      end
+
+      def allowed_host?(host)
+        @allowed_hosts.any? do |pattern|
+          if pattern.start_with?(".")
+            host.end_with?(pattern) && host.length > pattern.length
+          else
+            host == pattern
+          end
+        end
+      end
+
+      def log_ssrf_block!(reason, **context)
+        @logger&.warn(message: "ssrf_blocked", reason: reason, **context)
       end
 
       def resolve_and_validate_ip(host)
@@ -143,7 +199,10 @@ module SchoolBell
         normalized_ips = addresses.map do |addr|
           ip = IPAddr.new(addr.to_s)
           ip = ip.native if ip.ipv4_mapped?
-          raise UrlFetchError, "Resolved IP is in a blocked range" if blocked_ip?(ip)
+          if blocked_ip?(ip)
+            log_ssrf_block!("blocked_ip", host: host.downcase)
+            raise UrlFetchError, "Resolved IP is in a blocked range"
+          end
 
           ip
         end
@@ -177,7 +236,7 @@ module SchoolBell
         http.verify_mode = OpenSSL::SSL::VERIFY_PEER
         http.min_version = OpenSSL::SSL::TLS1_2_VERSION
         http.ipaddr = pinned_ip
-        http.open_timeout = OPEN_TIMEOUT
+        http.open_timeout = [OPEN_TIMEOUT, remaining_time].min
         http.read_timeout = [READ_TIMEOUT, remaining_time].min
         http
       end
@@ -195,15 +254,24 @@ module SchoolBell
         raise UrlFetchError, "Unexpected HTTP status #{response.code}" unless response.is_a?(Net::HTTPSuccess)
 
         mime_type = validate_content_type!(response, profile.content_type_regex, profile.expected_label)
-        [:ok, { mime_type: mime_type, data: read_bounded_body(response, profile.max_bytes, deadline) }]
+        data = read_bounded_body(response, profile.max_bytes, deadline)
+        validate_image_magic!(mime_type, data) if profile.equal?(IMAGE_PROFILE)
+        [:ok, { mime_type: mime_type, data: data }]
       end
 
       def validate_content_type!(response, regex, label)
         content_type = response["Content-Type"].to_s.strip
         match = regex.match(content_type)
-        raise UrlFetchError, "Expected #{label} Content-Type, got '#{content_type}'" unless match
+        raise UrlFetchError, "Expected #{label} Content-Type" unless match
 
         match[0].downcase
+      end
+
+      def validate_image_magic!(mime_type, data)
+        validator = IMAGE_MAGIC_VALIDATORS[mime_type]
+        return if validator&.call(data)
+
+        raise UrlFetchError, "Image content does not match declared Content-Type"
       end
 
       def read_bounded_body(response, max_bytes, deadline)

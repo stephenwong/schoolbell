@@ -53,6 +53,9 @@ Follow Red → Green → Refactor for all feature and bug-fix work:
 - **Token Encryption**: AES-256-GCM with fresh 12-byte random IV, AAD bound to `"oauth_tokens:#{sub}"`, and `key_version` checks.
 - **CSP & HTMX**: Keep strict CSP (`default-src 'self'; script-src 'self'`, no `'unsafe-inline'`). Keep `<meta name="htmx-config" content='{"includeIndicatorStyles": false}'>` in `views/layout.erb`.
 - **Untrusted AI Output**: Never bypass `Extraction::Sanitizer` before persisting or rendering extracted fields.
+- **Scanner Defense & Request Guard**: Serve static files only via the exact `StaticAssets` allowlist with CDN cache headers. Keep `RequestGuard` active (HTTP method allowlist, query-string cap, Fetch Metadata checks, and `Host` allowlist).
+- **Proxy Trust & Fail2Ban**: Keep `TRUSTED_PROXY_HOPS=2` and `SCANNER_BAN_ENABLED=true` in production (`ci-cd.yml`) so client IP extraction matches Firebase Hosting + Cloud Run and repeat scanners are temporarily banned.
+- **Newsletter Host Allowlist**: Store real school newsletter hostnames only in Secret Manager via `ALLOWED_NEWSLETTER_HOSTS` (never committed to git; use `school.example.edu.au` in `.env.example`, specs, and docs).
 
 ## Privacy & Test Fixtures Policy
 

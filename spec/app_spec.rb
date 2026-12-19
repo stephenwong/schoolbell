@@ -192,8 +192,80 @@ RSpec.describe SchoolBell::App do
     end
 
     it "returns 401 for unauthenticated POST requests instead of redirecting" do
+      expect(deps[:logger]).to receive(:warn).with(hash_including(event: "unauthorized_mutation"))
+
       post "/notices/skip_remaining"
       expect(last_response.status).to eq(401)
+    end
+
+    it "returns 204 for GET /favicon.ico without redirecting" do
+      get "/favicon.ico"
+      expect(last_response.status).to eq(204)
+    end
+
+    it "rejects unauthenticated POST /auth/logout and /auth/disconnect without touching repo" do
+      expect(deps[:repo]).not_to receive(:revoke_sessions!)
+      expect(mocks[:oauth]).not_to receive(:revoke)
+      expect(deps[:logger]).to receive(:warn).with(hash_including(event: "session_revoked_rejected")).twice
+
+      csrf = csrf_token_for("/demo")
+      post_with_csrf("/auth/logout", csrf: csrf)
+      expect(last_response.status).to eq(401)
+
+      csrf = csrf_token_for("/demo")
+      post_with_csrf("/auth/disconnect", csrf: csrf)
+      expect(last_response.status).to eq(401)
+    end
+
+    it "rejects OAuth callback with error param or blank code before exchanging code" do
+      expect(mocks[:oauth]).not_to receive(:exchange_code)
+
+      get "/auth/callback", error: "access_denied", state: "s1"
+      expect(last_response.status).to eq(403)
+
+      get "/auth/callback", code: "   ", state: "s1"
+      expect(last_response.status).to eq(403)
+    end
+
+    it "rejects OAuth callback when oauth_started_at is missing before exchanging code" do
+      expect(mocks[:oauth]).not_to receive(:exchange_code)
+
+      get "/auth/callback", code: "c1", state: "s1"
+      expect(last_response.status).to eq(403)
+    end
+
+    it "rejects OAuth callback when oauth_started_at is older than 300 seconds" do
+      allow(mocks[:oauth]).to receive(:authorization_url).and_return(
+        url: "https://accounts.google.com/o/oauth2/v2/auth", state: "s1", nonce: "n1", code_verifier: "cv1"
+      )
+      expect(mocks[:oauth]).not_to receive(:exchange_code)
+
+      now = Time.now
+      allow(Time).to receive(:now).and_return(now)
+      get "/auth/login"
+
+      allow(Time).to receive(:now).and_return(now + 301)
+      get "/auth/callback", code: "c1", state: "s1"
+      expect(last_response.status).to eq(403)
+    end
+
+    it "logs csrf_rejected and returns empty 403 on CSRF failure" do
+      sign_in_via_callback(mocks[:oauth])
+      expect(deps[:logger]).to receive(:warn).with(hash_including(event: "csrf_rejected"))
+
+      post "/notices/skip_remaining"
+      expect(last_response.status).to eq(403)
+      expect(last_response.body).to eq("")
+    end
+
+    it "redirects / to /demo when session is revoked" do
+      sign_in_via_callback(mocks[:oauth])
+      old_cookie = last_response.headers["set-cookie"].split(";").first
+      deps[:repo].revoke_sessions!("sub-parent-1")
+
+      get "/", {}, "HTTP_COOKIE" => old_cookie
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/demo")
     end
 
     it "returns 400 Bad Request for malformed query parameters" do

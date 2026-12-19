@@ -257,7 +257,7 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
   describe "#fetch_image" do
     it "fetches a valid image over HTTPS with SSRF pinning and returns mime_type and data" do
-      img_bytes = "\x89PNG\r\n\x1a\nfake-png".b
+      img_bytes = "RIFF\x12\x00\x00\x00WEBPfake-webp".b
       stub_request(:get, "https://school.example.edu.au/_rimage/media/2/flyer.webp")
         .to_return(status: 200, body: img_bytes, headers: { "Content-Type" => "image/webp" })
 
@@ -370,6 +370,48 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       expect(http_double).to receive(:read_timeout=).with(5.0)
 
       timed_fetcher.fetch("https://school.example.edu.au/enews")
+    end
+  end
+
+  describe "host allowlist, literal blocking, and image magic bytes" do
+    let(:logger) { instance_double("Logger", warn: nil) }
+
+    it "rejects trailing-dot hosts, localhost, .local, and raw IP literals before DNS" do
+      strict = described_class.new(resolver: resolver, logger: logger)
+      %w[
+        https://school.example.edu.au./enews
+        https://localhost/enews
+        https://printer.local/enews
+        https://93.184.216.34/enews
+        https://2130706433/enews
+        https://0x7f000001/enews
+        https://[::1]/enews
+      ].each do |bad_url|
+        expect { strict.fetch(bad_url) }.to raise_error(SchoolBell::Ingestion::UrlFetchError)
+      end
+      expect(logger).to have_received(:warn).with(hash_including(message: "ssrf_blocked")).at_least(1).times
+    end
+
+    it "enforces allowed_hosts for exact and suffix matches" do
+      strict = described_class.new(resolver: resolver, allowed_hosts: ["school.example.edu.au", ".cdn.example"],
+                                   logger: logger)
+      stub_request(:get, "https://school.example.edu.au/ok")
+        .to_return(status: 200, body: "<html><body>OK</body></html>", headers: { "Content-Type" => "text/html" })
+      stub_request(:get, "https://img.cdn.example/ok")
+        .to_return(status: 200, body: "<html><body>OK</body></html>", headers: { "Content-Type" => "text/html" })
+
+      expect(strict.fetch("https://school.example.edu.au/ok")).to include("OK")
+      expect(strict.fetch("https://img.cdn.example/ok")).to include("OK")
+      expect { strict.fetch("https://evil.example/no") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /allowed hosts/i)
+    end
+
+    it "rejects images whose bytes do not match declared Content-Type" do
+      stub_request(:get, "https://school.example.edu.au/fake.png")
+        .to_return(status: 200, body: "not-a-png", headers: { "Content-Type" => "image/png" })
+
+      expect { fetcher.fetch_image("https://school.example.edu.au/fake.png") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /does not match/i)
     end
   end
 end

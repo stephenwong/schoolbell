@@ -31,7 +31,44 @@ RSpec.describe SchoolBell::Config do
     expect(config.max_daily_gemini_calls).to eq(20)
     expect(config.firestore_prefix).to eq("staging_")
     expect(config.trusted_proxy_hops).to eq(1)
+    expect(config.allowed_newsletter_hosts).to eq([])
+    expect(config.allowed_hosts).to eq([])
+    expect(config.scanner_ban_enabled).to be(true)
     expect(config.production?).to be(false)
+  end
+
+  it "parses ALLOWED_NEWSLETTER_HOSTS and requires it in production" do
+    env = valid_env.merge("ALLOWED_NEWSLETTER_HOSTS" => " School.Example.EDU.AU , news.example.org ")
+    cfg = described_class.new(env)
+    expect(cfg.allowed_newsletter_hosts).to eq(["school.example.edu.au", "news.example.org"])
+
+    expect { described_class.new(valid_env.merge("ALLOWED_NEWSLETTER_HOSTS" => "https://bad.example.com")) }
+      .to raise_error(SchoolBell::ConfigError, /ALLOWED_NEWSLETTER_HOSTS/)
+
+    prod_env = valid_env.merge(
+      "RACK_ENV" => "production",
+      "OAUTH_REDIRECT_URI" => "https://schoolbell.example.com/auth/callback"
+    )
+    expect { described_class.new(prod_env) }
+      .to raise_error(SchoolBell::ConfigError, /ALLOWED_NEWSLETTER_HOSTS/)
+  end
+
+  it "parses ALLOWED_HOSTS and defaults to oauth_redirect_uri host in production" do
+    cfg = described_class.new(valid_env.merge("ALLOWED_HOSTS" => " App.Example.COM , alt.example.com "))
+    expect(cfg.allowed_hosts).to eq(["app.example.com", "alt.example.com"])
+
+    prod_env = valid_env.merge(
+      "RACK_ENV" => "production",
+      "OAUTH_REDIRECT_URI" => "https://SchoolBell.Example.COM/auth/callback",
+      "ALLOWED_NEWSLETTER_HOSTS" => "school.example.edu.au"
+    )
+    expect(described_class.new(prod_env).allowed_hosts).to eq(["schoolbell.example.com"])
+  end
+
+  it "parses SCANNER_BAN_ENABLED with default true" do
+    expect(described_class.new(valid_env.merge("SCANNER_BAN_ENABLED" => "false")).scanner_ban_enabled).to be(false)
+    expect(described_class.new(valid_env.merge("SCANNER_BAN_ENABLED" => "0")).scanner_ban_enabled).to be(false)
+    expect(described_class.new(valid_env.merge("SCANNER_BAN_ENABLED" => "true")).scanner_ban_enabled).to be(true)
   end
 
   it "parses TRUSTED_PROXY_HOPS and validates range 1..5" do
@@ -79,6 +116,7 @@ RSpec.describe SchoolBell::Config do
     prod_env = valid_env.merge(
       "RACK_ENV" => "production",
       "OAUTH_REDIRECT_URI" => "https://schoolbell.example.com/auth/callback",
+      "ALLOWED_NEWSLETTER_HOSTS" => "school.example.edu.au",
       "MAX_DAILY_GEMINI_CALLS" => "50"
     )
     expect(described_class.new(prod_env).production?).to be(true)

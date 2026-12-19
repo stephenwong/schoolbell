@@ -15,3 +15,8 @@ firebase.json
 firestore.rules
 tmp/
 .bundle/
+Dockerfile
+.dockerignore
+.rubocop.yml
+.editorconfig
+config/secrets.txt

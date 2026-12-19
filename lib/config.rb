@@ -11,6 +11,7 @@ module SchoolBell
     ALLOWED_RACK_ENVS = %w[development test production].freeze
     GEMINI_MODEL_REGEX = /\A[a-zA-Z0-9._-]+\z/
     FIRESTORE_PREFIX_REGEX = /\A[a-zA-Z0-9_-]*\z/
+    HOST_REGEX = /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\z/
     PROD_MAX_GEMINI_CALLS = 50
     MIN_SESSION_SECRET_BYTES = 64
     AES_256_KEY_BYTES = 32
@@ -19,7 +20,8 @@ module SchoolBell
                 :token_encryption_key, :session_secret, :google_client_id,
                 :google_client_secret, :oauth_redirect_uri, :firestore_project_id,
                 :firestore_prefix, :calendar_timezone, :default_calendar_id,
-                :max_daily_gemini_calls, :trusted_proxy_hops
+                :max_daily_gemini_calls, :trusted_proxy_hops,
+                :allowed_newsletter_hosts, :allowed_hosts, :scanner_ban_enabled
 
     def initialize(env = ENV)
       @rack_env = validate_rack_env(env.fetch("RACK_ENV", "development"))
@@ -38,7 +40,7 @@ module SchoolBell
       @calendar_timezone = env.fetch("CALENDAR_TIMEZONE", "Australia/Sydney")
       @default_calendar_id = fetch_non_empty(env, "DEFAULT_CALENDAR_ID")
       @max_daily_gemini_calls = validate_max_daily_calls(fetch_non_empty(env, "MAX_DAILY_GEMINI_CALLS"))
-      @trusted_proxy_hops = validate_trusted_proxy_hops(env.fetch("TRUSTED_PROXY_HOPS", "1"))
+      init_security_settings(env)
     end
 
     def production?
@@ -124,6 +126,40 @@ module SchoolBell
       raise ConfigError, "TRUSTED_PROXY_HOPS must be an integer between 1 and 5" unless (1..5).cover?(val)
 
       val
+    end
+
+    def init_security_settings(env)
+      @trusted_proxy_hops = validate_trusted_proxy_hops(env.fetch("TRUSTED_PROXY_HOPS", "1"))
+      @allowed_newsletter_hosts = parse_allowed_newsletter_hosts(env["ALLOWED_NEWSLETTER_HOSTS"])
+      @allowed_hosts = parse_allowed_hosts(env["ALLOWED_HOSTS"])
+      @scanner_ban_enabled = bool_default_true?(env["SCANNER_BAN_ENABLED"])
+    end
+
+    def parse_allowed_newsletter_hosts(raw)
+      hosts = raw.to_s.split(",").map { |h| h.strip.downcase }.reject(&:empty?).uniq
+      if production? && hosts.empty?
+        raise ConfigError, "ALLOWED_NEWSLETTER_HOSTS must contain at least one host in production"
+      end
+
+      invalid = hosts.grep_v(HOST_REGEX)
+      raise ConfigError, "ALLOWED_NEWSLETTER_HOSTS contains invalid host format" unless invalid.empty?
+
+      hosts.freeze
+    end
+
+    def parse_allowed_hosts(raw)
+      hosts = raw.to_s.split(",").map { |h| h.strip.downcase }.reject(&:empty?).uniq
+      return hosts.freeze unless hosts.empty?
+
+      return [URI.parse(@oauth_redirect_uri).host.downcase].freeze if production?
+
+      [].freeze
+    end
+
+    def bool_default_true?(raw)
+      return true if raw.nil?
+
+      !%w[false 0].include?(raw.strip.downcase)
     end
   end
 end

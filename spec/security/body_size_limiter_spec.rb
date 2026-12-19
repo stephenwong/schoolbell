@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "logger"
 require "stringio"
 require_relative "../../lib/security/body_size_limiter"
 
@@ -79,5 +80,21 @@ RSpec.describe SchoolBell::Security::BodySizeLimiter do
       status, = middleware.call(env)
       expect(status).to eq(413)
     end
+  end
+
+  it "logs body_too_large when logger is provided" do
+    logger = instance_double(Logger, warn: nil)
+    logged_middleware = described_class.new(inner_app, max_bytes: max_bytes, logger: logger)
+    env = {
+      "REQUEST_METHOD" => "POST",
+      "PATH_INFO" => "/newsletters",
+      "CONTENT_LENGTH" => (max_bytes + 1).to_s,
+      "rack.input" => StringIO.new("a")
+    }
+    status, = logged_middleware.call(env)
+
+    expect(status).to eq(413)
+    expect(logger).to have_received(:warn)
+      .with(hash_including(event: "body_too_large", method: "POST", path: "/newsletters"))
   end
 end

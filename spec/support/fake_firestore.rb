@@ -36,16 +36,21 @@ module FakeFirestore
   end
 
   class Col
-    def initialize(store, name, filters = [])
+    def initialize(store, name, filters = [], limit_count = nil)
       @store = store
       @name = name
       @filters = filters
+      @limit_count = limit_count
     end
 
     def doc(id) = Doc.new(@store, @name, id)
 
     def where(field, _operator, value)
-      self.class.new(@store, @name, @filters + [[field.to_sym, value]])
+      self.class.new(@store, @name, @filters + [[field.to_sym, value]], @limit_count)
+    end
+
+    def limit(count)
+      self.class.new(@store, @name, @filters, count)
     end
 
     def get
@@ -53,7 +58,8 @@ module FakeFirestore
         @filters.all? { |field, val| data[field] == val }
       end
 
-      docs.map { |id, data| Snapshot.new(data.dup, id) }
+      snaps = docs.map { |id, data| Snapshot.new(data.dup, id) }
+      @limit_count ? snaps.first(@limit_count) : snaps
     end
   end
 

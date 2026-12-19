@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "logger"
 require_relative "../../lib/security/rate_limiter"
 
 RSpec.describe SchoolBell::Security::RateLimiter do
@@ -45,9 +46,10 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       expect(store.read("other")).to be_nil
     end
 
-    it "prunes expired keys on subsequent writes and increments so memory does not leak" do
+    it "prunes expired keys after the prune interval so memory does not leak" do
       store.increment("stale-bucket", 1, expires_in: -1)
       store.write("stale-write", "x", expires_in: -1)
+      store.instance_variable_set(:@last_prune_at, Time.now.to_f - 11)
       store.increment("fresh-bucket", 1, expires_in: 60)
 
       expect(store.instance_variable_get(:@data).keys).to eq(["fresh-bucket"])
@@ -163,16 +165,40 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       expect(last_response.status).to eq(429)
     end
 
-    it "applies a global 120/60s throttle on non-static paths and skips static assets" do
+    it "applies a global 120/60s throttle on non-static paths and skips allowlisted static assets" do
       120.times do
         get "/demo", {}, { "REMOTE_ADDR" => "203.0.113.10" }
         expect(last_response.status).to eq(200)
       end
       get "/demo", {}, { "REMOTE_ADDR" => "203.0.113.10" }
       expect(last_response.status).to eq(429)
+      expect(last_response.headers["retry-after"]).to eq("60")
 
-      get "/css/app.css", {}, { "REMOTE_ADDR" => "203.0.113.10" }
+      get "/css/base.css", {}, { "REMOTE_ADDR" => "203.0.113.10" }
       expect(last_response.status).to eq(200)
+    end
+
+    it "throttles POST /settings after 20 hits" do
+      20.times do
+        post "/settings", {}, { "REMOTE_ADDR" => "203.0.113.11" }
+        expect(last_response.status).to eq(200)
+      end
+      post "/settings", {}, { "REMOTE_ADDR" => "203.0.113.11" }
+      expect(last_response.status).to eq(429)
+    end
+
+    it "bans scanner IPs after 3 recon probes and logs redacted events" do
+      logger = instance_double(Logger, warn: nil)
+      described_class.configure!(logger: logger)
+
+      3.times do
+        get "/.env", {}, { "REMOTE_ADDR" => "203.0.113.20" }
+        expect(last_response.status).to eq(403)
+      end
+
+      get "/", {}, { "REMOTE_ADDR" => "203.0.113.20" }
+      expect(last_response.status).to eq(403)
+      expect(logger).to have_received(:warn).with(hash_including(event: "scanner_banned")).at_least(:once)
     end
   end
 end

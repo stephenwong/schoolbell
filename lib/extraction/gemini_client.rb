@@ -3,6 +3,7 @@
 require "base64"
 require "faraday"
 require "json"
+require "securerandom"
 require_relative "schema"
 
 module SchoolBell
@@ -96,9 +97,11 @@ module SchoolBell
       end
 
       def build_payload(newsletter_text, images: [])
-        parts = [
-          { text: "--- BEGIN NEWSLETTER TEXT ---\n#{newsletter_text}\n--- END NEWSLETTER TEXT ---" }
-        ]
+        nonce = SecureRandom.hex(8)
+        bounded_text = "--- BEGIN NEWSLETTER DATA (#{nonce}) ---\n" \
+                       "#{newsletter_text}\n" \
+                       "--- END NEWSLETTER DATA (#{nonce}) ---"
+        parts = [{ text: bounded_text }]
         Array(images).each do |img|
           parts << {
             inline_data: {

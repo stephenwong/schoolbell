@@ -48,12 +48,20 @@ module SchoolBell
     end
 
     def sanitize_notice_params(params)
+      start_date = valid_iso_date(params["start_date"]) || ""
+      end_date = valid_iso_date(params["end_date"])
+      end_date = nil if !start_date.empty? && end_date && end_date < start_date
+      start_time = valid_time(params["start_time"])
+      end_time = valid_time(params["end_time"])
+      same_day = end_date.nil? || end_date == start_date
+      end_time = nil if same_day && start_time && end_time && end_time <= start_time
+
       {
         "title" => clean_notice_text(params["title"], MAX_TITLE_LENGTH),
-        "start_date" => valid_iso_date(params["start_date"]) || "",
-        "end_date" => valid_iso_date(params["end_date"]),
-        "start_time" => valid_time(params["start_time"]),
-        "end_time" => valid_time(params["end_time"]),
+        "start_date" => start_date,
+        "end_date" => end_date,
+        "start_time" => start_time,
+        "end_time" => end_time,
         "all_day" => TRUTHY_VALUES.include?(params["all_day"]),
         "year_groups" => sanitize_year_groups(params["year_groups"]),
         "location" => empty_to_nil(clean_notice_text(params["location"], MAX_LOCATION_LENGTH)),
@@ -63,7 +71,11 @@ module SchoolBell
     end
 
     def clean_notice_text(val, max_length)
-      val.to_s[0, MAX_RAW_TEXT_CHARS].gsub(/<[^>]*>/, "").gsub(/[[:cntrl:]]/, " ").strip[0, max_length].to_s.strip
+      val.to_s[0, MAX_RAW_TEXT_CHARS]
+         .gsub(Extraction::Sanitizer::CONTROL_AND_BIDI_REGEX, "")
+         .gsub(/<[^>]*>/, "")
+         .gsub(/[[:cntrl:]]/, " ")
+         .strip[0, max_length].to_s.strip
     end
 
     def sanitize_year_groups(raw)

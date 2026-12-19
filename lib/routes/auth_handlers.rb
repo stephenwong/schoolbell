@@ -8,21 +8,28 @@ module SchoolBell
       req.get("login") { start_oauth_login(req) }
       req.get("callback") { handle_oauth_callback(req) }
       req.post "logout" do
-        check_csrf!
-        deps[:repo].revoke_sessions!(current_sub) if current_sub
+        require_authenticated_mutation!(req, "Unauthenticated or revoked logout rejected")
+        deps[:repo].revoke_sessions!(current_sub)
         deps[:logger].info(event: "auth_logout", message: "User logged out", user_sub: current_sub)
         clear_session
         req.redirect "/demo"
       end
       req.post "disconnect" do
-        check_csrf!
-        if current_sub
-          disconnect_user(current_sub)
-          deps[:repo].revoke_sessions!(current_sub)
-        end
+        require_authenticated_mutation!(req, "Unauthenticated or revoked disconnect rejected")
+        disconnect_user(current_sub)
+        deps[:repo].revoke_sessions!(current_sub)
         clear_session
         req.redirect "/demo"
       end
+    end
+
+    def require_authenticated_mutation!(req, message)
+      check_csrf!
+      return if authenticated_session?
+
+      clear_session
+      deps[:logger].warn(event: "session_revoked_rejected", message: message)
+      req.halt 401, "Unauthorized"
     end
 
     def start_oauth_login(req)
@@ -30,10 +37,15 @@ module SchoolBell
       session["oauth_state"] = auth[:state]
       session["oauth_nonce"] = auth[:nonce]
       session["oauth_code_verifier"] = auth[:code_verifier]
+      session["oauth_started_at"] = Time.now.to_i
       req.redirect auth[:url]
     end
 
     def handle_oauth_callback(req)
+      if invalid_oauth_callback?(req, session.delete("oauth_started_at"))
+        reject_auth(req, "auth_failed", "Invalid or expired OAuth callback", "Authentication failed")
+      end
+
       result = exchange_oauth_code(req)
       deps[:logger].info(event: "auth_login", message: "Authorized login", user_sub: result[:sub], authorized: true)
       stored = deps[:repo].get_oauth_token(result[:sub])
@@ -47,6 +59,11 @@ module SchoolBell
       redirect_to_reconsent(req)
     rescue Auth::OAuthError => e
       reject_auth(req, "auth_failed", e.message, "Authentication failed")
+    end
+
+    def invalid_oauth_callback?(req, started_at)
+      req.params["error"] || req.params["code"].to_s.strip.empty? ||
+        started_at.nil? || (Time.now.to_i - started_at.to_i) > 300
     end
 
     def establish_session(result)

@@ -1,0 +1,116 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "logger"
+require_relative "../../lib/security/request_guard"
+
+RSpec.describe SchoolBell::Security::RequestGuard do
+  include Rack::Test::Methods
+
+  let(:logger) { instance_double(Logger, warn: nil) }
+  let(:allowed_hosts) { [] }
+  let(:inner_app) { ->(_env) { [200, { "content-type" => "text/plain" }, ["ok"]] } }
+  let(:app) { described_class.new(inner_app, allowed_hosts: allowed_hosts, logger: logger) }
+
+  describe "HTTP method allowlist" do
+    it "allows GET, HEAD, and POST" do
+      %i[get head post].each do |method|
+        public_send(method, "/")
+        expect(last_response.status).to eq(200)
+      end
+    end
+
+    it "rejects disallowed methods with 405 and Allow header" do
+      %i[put patch delete options].each do |method|
+        public_send(method, "/")
+        expect(last_response.status).to eq(405)
+        expect(last_response.headers["allow"]).to eq("GET, HEAD, POST")
+      end
+
+      expect(logger).to have_received(:warn)
+        .with(hash_including(event: "request_rejected", reason: "method_not_allowed"))
+        .exactly(4).times
+    end
+  end
+
+  describe "URI length limits" do
+    it "rejects QUERY_STRING exceeding 4096 bytes with 414" do
+      get "/", nil, { "QUERY_STRING" => "a=#{"x" * 4096}" }
+
+      expect(last_response.status).to eq(414)
+      expect(logger).to have_received(:warn).with(hash_including(event: "request_rejected", reason: "uri_too_long"))
+    end
+
+    it "allows QUERY_STRING up to 4096 bytes" do
+      get "/", nil, { "QUERY_STRING" => "a=#{"x" * 4094}" }
+      expect(last_response.status).to eq(200)
+    end
+
+    it "rejects PATH_INFO exceeding 1024 bytes with 414" do
+      get "/#{"x" * 1024}"
+
+      expect(last_response.status).to eq(414)
+      expect(logger).to have_received(:warn).with(hash_including(event: "request_rejected", reason: "uri_too_long"))
+    end
+  end
+
+  describe "null byte rejection" do
+    it "rejects literal null byte in PATH_INFO with 400" do
+      status, = app.call({ "REQUEST_METHOD" => "GET", "PATH_INFO" => "/foo\0bar", "QUERY_STRING" => "" })
+
+      expect(status).to eq(400)
+      expect(logger).to have_received(:warn).with(hash_including(event: "request_rejected", reason: "null_byte"))
+    end
+
+    it "rejects encoded %00 in PATH_INFO or QUERY_STRING case-insensitively with 400" do
+      ["/foo%00bar", "/foo%00"].each do |path|
+        status, = app.call({ "REQUEST_METHOD" => "GET", "PATH_INFO" => path, "QUERY_STRING" => "" })
+        expect(status).to eq(400)
+      end
+
+      status, = app.call({ "REQUEST_METHOD" => "GET", "PATH_INFO" => "/", "QUERY_STRING" => "x=1%002" })
+      expect(status).to eq(400)
+    end
+  end
+
+  describe "Fetch Metadata defense-in-depth" do
+    it "rejects cross-site POST requests with 403" do
+      post "/notices/1/skip", {}, { "HTTP_SEC_FETCH_SITE" => "cross-site" }
+
+      expect(last_response.status).to eq(403)
+      expect(logger).to have_received(:warn).with(hash_including(event: "request_rejected", reason: "cross_site_post"))
+    end
+
+    it "allows same-origin POST and cross-site GET requests" do
+      post "/notices/1/skip", {}, { "HTTP_SEC_FETCH_SITE" => "same-origin" }
+      expect(last_response.status).to eq(200)
+
+      get "/", {}, { "HTTP_SEC_FETCH_SITE" => "cross-site" }
+      expect(last_response.status).to eq(200)
+    end
+  end
+
+  describe "Host allowlist" do
+    let(:allowed_hosts) { ["schoolbell.example.com"] }
+
+    it "allows matching Host or X-Forwarded-Host (stripping port, downcasing)" do
+      get "/", {}, { "HTTP_HOST" => "SchoolBell.Example.Com:443" }
+      expect(last_response.status).to eq(200)
+
+      get "/", {}, { "HTTP_HOST" => "internal:8080", "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com, proxy.local" }
+      expect(last_response.status).to eq(200)
+    end
+
+    it "rejects disallowed Host with 403" do
+      get "/", {}, { "HTTP_HOST" => "evil.example.com" }
+
+      expect(last_response.status).to eq(403)
+      expect(logger).to have_received(:warn).with(hash_including(event: "request_rejected", reason: "invalid_host"))
+    end
+
+    it "exempts /healthz from host validation" do
+      get "/healthz", {}, { "HTTP_HOST" => "10.0.0.1:8080" }
+      expect(last_response.status).to eq(200)
+    end
+  end
+end

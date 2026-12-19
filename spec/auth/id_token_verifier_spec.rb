@@ -110,5 +110,31 @@ RSpec.describe SchoolBell::Auth::IdTokenVerifier do
       expect { verifier.verify!(build_id_token, expected_nonce: valid_nonce) }
         .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Invalid Google JWKS JSON/)
     end
+
+    it "caches JWKS across calls within the TTL" do
+      verifier.verify!(build_id_token, expected_nonce: valid_nonce)
+      verifier.verify!(build_id_token, expected_nonce: valid_nonce)
+
+      expect(a_request(:get, jwks_url)).to have_been_made.once
+    end
+
+    it "refreshes JWKS once when verification fails with a signature/key error" do
+      rotated_jwk = JWT::JWK.new(other_rsa_key, { use: "sig", alg: "RS256", kid: "test-key-2" })
+      rotated_payload = { keys: [rotated_jwk.export] }.to_json
+
+      stub_request(:get, jwks_url)
+        .to_return(status: 200, body: jwks_payload, headers: { "Content-Type" => "application/json" })
+        .then
+        .to_return(status: 200, body: rotated_payload, headers: { "Content-Type" => "application/json" })
+
+      # Prime cache with original key
+      verifier.verify!(build_id_token, expected_nonce: valid_nonce)
+
+      # Verify token signed with rotated key triggers a single refresh
+      claims = verifier.verify!(build_id_token({}, key: other_rsa_key, kid: "test-key-2"),
+                                expected_nonce: valid_nonce)
+      expect(claims["sub"]).to eq("google-sub-1")
+      expect(a_request(:get, jwks_url)).to have_been_made.twice
+    end
   end
 end

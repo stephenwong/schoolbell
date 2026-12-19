@@ -120,11 +120,11 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         expect(result).to eq(sync_status: "detached", cal_event_id: "gcal-existing-99")
       end
 
-      it "re-raises other ClientError status codes" do
+      it "wraps other ClientError status codes in SyncError" do
         error = Google::Apis::ClientError.new("Bad Request", status_code: 400)
         expect(calendar_service).to receive(:patch_event).and_raise(error)
 
-        expect { sync_service.sync_event(existing_event) }.to raise_error(Google::Apis::ClientError)
+        expect { sync_service.sync_event(existing_event) }.to raise_error(SchoolBell::Calendar::SyncError)
       end
     end
 

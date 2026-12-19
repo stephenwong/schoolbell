@@ -10,7 +10,7 @@ module SchoolBell
     class Sanitizer
       DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
       TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
-      URL_REGEX = /(?:https?|ftp):\S+|(?:javascript|data):\s*\S+|\bwww\.\S+/i
+      URL_REGEX = %r{(?:https?|ftp):\S+|(?<!\w)//\S+|(?:javascript|vbscript|data|mailto):\s*\S+|\bwww\.\S+}i
       HTML_TAG_REGEX = /<[^>]*>/
       CONTROL_AND_BIDI_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/
       REVIEW_THRESHOLD = 0.7
@@ -92,7 +92,7 @@ module SchoolBell
       end
 
       def sanitize_text(value, max_len:)
-        text = value.to_s.gsub(CONTROL_AND_BIDI_REGEX, "").gsub(HTML_TAG_REGEX, "")
+        text = value.to_s.gsub(CONTROL_AND_BIDI_REGEX, "").gsub(HTML_TAG_REGEX, "").gsub(/[<>]/, "")
         text = strip_unallowlisted_urls(text)
         text.gsub(/\s+/, " ").strip.slice(0, max_len)
       end

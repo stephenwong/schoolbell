@@ -1,16 +1,18 @@
 # frozen_string_literal: true
 
 require "rack/attack"
-require_relative "headers"
+require_relative "static_assets"
 
 module SchoolBell
   module Security
     class MemoryStore
       MAX_ENTRIES = 10_000
+      PRUNE_INTERVAL = 10.0
 
       def initialize
         @data = {}
         @mutex = Mutex.new
+        @last_prune_at = Time.now.to_f
       end
 
       def read(key)
@@ -29,7 +31,7 @@ module SchoolBell
       def write(key, value, expires_in: nil)
         @mutex.synchronize do
           now = Time.now.to_f
-          prune_expired(now)
+          maybe_prune_expired(now)
           enforce_cap(key)
           @data[key] = build_entry(value, now, expires_in)
           true
@@ -39,7 +41,7 @@ module SchoolBell
       def increment(key, amount = 1, expires_in: nil)
         @mutex.synchronize do
           now = Time.now.to_f
-          prune_expired(now)
+          maybe_prune_expired(now)
           entry = @data[key]
           if entry.nil?
             enforce_cap(key)
@@ -60,8 +62,11 @@ module SchoolBell
 
       private
 
-      def prune_expired(now)
+      def maybe_prune_expired(now)
+        return unless (now - @last_prune_at) >= PRUNE_INTERVAL || @data.size >= MAX_ENTRIES
+
         @data.delete_if { |_, entry| expired?(entry, now) }
+        @last_prune_at = now
       end
 
       def enforce_cap(key)
@@ -78,6 +83,11 @@ module SchoolBell
     end
 
     module RateLimiter
+      SCANNER_PREFIXES = %w[
+        /.env /.git /wp-admin /wp-login.php /phpmyadmin /phpinfo /xmlrpc.php /actuator /cgi-bin
+      ].freeze
+      SCANNER_SUFFIXES = %w[.php .asp .aspx .jsp .sql .bak].freeze
+
       def self.client_ip(req, trusted_hops: 1)
         ips = req.env["HTTP_X_FORWARDED_FOR"].to_s.split(",").map(&:strip).reject(&:empty?)
         return req.ip if ips.empty?
@@ -90,25 +100,81 @@ module SchoolBell
         req.path.to_s.squeeze("/")
       end
 
-      def self.static_path?(path)
-        Headers::STATIC_PATH_PREFIXES.any? { |prefix| path.start_with?(prefix) }
+      def self.static_request?(req)
+        (req.get? || req.head?) && StaticAssets.include?(normalized_path(req))
       end
 
-      def self.configure!(store: MemoryStore.new, trusted_hops: 1)
+      def self.scanner_probe?(req)
+        path = normalized_path(req).downcase
+        query = req.env["QUERY_STRING"].to_s.downcase
+        return true if path.include?("..") || path.include?("%00") || query.include?("%00")
+        return true if SCANNER_PREFIXES.any? { |prefix| path.start_with?(prefix) }
+
+        SCANNER_SUFFIXES.any? { |suffix| path.end_with?(suffix) }
+      end
+
+      def self.configure!(store: MemoryStore.new, trusted_hops: 1, scanner_ban_enabled: true, logger: nil)
         Rack::Attack.cache.store = store
         Rack::Attack.throttles.clear
+        Rack::Attack.blocklists.clear
 
+        configure_throttles(trusted_hops)
+        configure_scanner_ban(trusted_hops) if scanner_ban_enabled
+        configure_responders(logger)
+      end
+
+      def self.configure_throttles(trusted_hops)
         Rack::Attack.throttle("global/ip", limit: 120, period: 60) do |req|
-          client_ip(req, trusted_hops: trusted_hops) unless static_path?(normalized_path(req))
+          client_ip(req, trusted_hops: trusted_hops) unless static_request?(req)
+        end
+
+        Rack::Attack.throttle("static/ip", limit: 300, period: 60) do |req|
+          client_ip(req, trusted_hops: trusted_hops) if static_request?(req)
         end
 
         Rack::Attack.throttle("auth/ip", limit: 20, period: 60) do |req|
           client_ip(req, trusted_hops: trusted_hops) if normalized_path(req).start_with?("/auth")
         end
 
+        register_post_throttle("admin_settings/ip", "/settings", limit: 20, trusted_hops: trusted_hops)
         register_post_throttle("admin_ingest/ip", "/newsletters", limit: 30, trusted_hops: trusted_hops)
         register_post_throttle("demo_notices/ip", "/demo/notices", limit: 30, trusted_hops: trusted_hops)
         register_post_throttle("admin_notices/ip", "/notices", limit: 60, trusted_hops: trusted_hops)
+      end
+
+      def self.configure_scanner_ban(trusted_hops)
+        Rack::Attack.blocklist("scanner/fail2ban") do |req|
+          ip = client_ip(req, trusted_hops: trusted_hops)
+          Rack::Attack::Fail2Ban.filter("scanner:#{ip}", maxretry: 3, findtime: 60, bantime: 900) do
+            scanner_probe?(req)
+          end
+        end
+      end
+
+      def self.configure_responders(logger)
+        Rack::Attack.throttled_responder = lambda do |req|
+          match_data = req.env["rack.attack.match_data"] || {}
+          retry_after = (match_data[:period] || 60).to_i
+          logger&.warn(
+            event: "rate_limit_triggered",
+            message: "Rate limit triggered",
+            matched: req.env["rack.attack.matched"],
+            path: normalized_path(req)[0, 256],
+            method: req.request_method
+          )
+          [429, { "content-type" => "text/plain", "retry-after" => retry_after.to_s }, ["Too Many Requests"]]
+        end
+
+        Rack::Attack.blocklisted_responder = lambda do |req|
+          logger&.warn(
+            event: "scanner_banned",
+            message: "Request blocked by scanner fail2ban",
+            matched: req.env["rack.attack.matched"],
+            path: normalized_path(req)[0, 256],
+            method: req.request_method
+          )
+          [403, { "content-type" => "text/plain" }, ["Forbidden"]]
+        end
       end
 
       def self.register_post_throttle(name, prefix, limit:, trusted_hops:)

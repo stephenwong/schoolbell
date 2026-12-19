@@ -125,4 +125,17 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(notice[:sync_status]).to eq("synced")
     expect(notice[:cal_event_id]).to eq("gcal-keep")
   end
+
+  it "stops fetching candidate images once the aggregate wall-clock budget is spent" do
+    ticks = [0.0, 20.0].each
+    allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { ticks.next }
+    expect(url_fetcher).not_to receive(:fetch_image)
+    expect(gemini_client).to receive(:extract).with(anything, images: []).and_return(
+      "newsletter_title" => "Budget Exceeded",
+      "events" => []
+    )
+
+    result = pipeline.ingest(sample_html, source_url: source_url)
+    expect(result[:newsletter][:status]).to eq("ok")
+  end
 end

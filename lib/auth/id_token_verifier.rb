@@ -10,16 +10,37 @@ module SchoolBell
     class IdTokenVerifier
       JWKS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs"
       VALID_ISSUERS = ["https://accounts.google.com", "accounts.google.com"].freeze
+      JWKS_CACHE_TTL_SECONDS = 3600
 
       def initialize(client_id:, http_client:)
         @client_id = client_id
         @http = http_client
+        @jwks_mutex = Mutex.new
+        @jwks_cache = nil
+        @jwks_cached_at = nil
       end
 
       def verify!(id_token, expected_nonce:)
         raise InvalidIdTokenError, "Missing id_token" if id_token.to_s.empty?
 
-        jwks = fetch_jwks
+        claims = decode_with_jwks_refresh(id_token)
+        verify_nonce!(claims["nonce"], expected_nonce)
+        claims
+      rescue JWT::DecodeError => e
+        raise InvalidIdTokenError, "ID token verification failed: #{e.message}"
+      end
+
+      private
+
+      def decode_with_jwks_refresh(id_token)
+        decode_token(id_token, fetch_jwks)
+      rescue JWT::VerificationError, JWT::DecodeError => e
+        raise unless key_or_signature_error?(e)
+
+        decode_token(id_token, fetch_jwks(force_refresh: true))
+      end
+
+      def decode_token(id_token, jwks)
         claims, = JWT.decode(
           id_token,
           nil,
@@ -35,14 +56,12 @@ module SchoolBell
             verify_iat: true
           }
         )
-
-        verify_nonce!(claims["nonce"], expected_nonce)
         claims
-      rescue JWT::DecodeError => e
-        raise InvalidIdTokenError, "ID token verification failed: #{e.message}"
       end
 
-      private
+      def key_or_signature_error?(error)
+        error.is_a?(JWT::VerificationError) || error.message.to_s.match?(/kid|jwk|signature|key/i)
+      end
 
       def verify_nonce!(actual_nonce, expected_nonce)
         return if Security::TokenCompare.secure_match?(actual_nonce, expected_nonce)
@@ -50,11 +69,21 @@ module SchoolBell
         raise InvalidIdTokenError, "ID token nonce mismatch"
       end
 
-      def fetch_jwks
-        response = @http.get(JWKS_ENDPOINT)
-        raise InvalidIdTokenError, "Failed to fetch Google JWKS" unless response.status == 200
+      def fetch_jwks(force_refresh: false)
+        @jwks_mutex.synchronize do
+          now = Time.now.to_f
+          if !force_refresh && @jwks_cache && @jwks_cached_at && (now - @jwks_cached_at) < JWKS_CACHE_TTL_SECONDS
+            return @jwks_cache
+          end
 
-        JSON.parse(response.body)
+          response = @http.get(JWKS_ENDPOINT)
+          raise InvalidIdTokenError, "Failed to fetch Google JWKS" unless response.status == 200
+
+          parsed = JSON.parse(response.body)
+          @jwks_cache = parsed
+          @jwks_cached_at = now
+          parsed
+        end
       rescue Faraday::Error => e
         raise InvalidIdTokenError, "Failed to fetch Google JWKS: #{e.class}"
       rescue JSON::ParserError

@@ -11,6 +11,7 @@ module SchoolBell
   module Ingestion
     class Pipeline
       MAX_ERROR_REASON_LENGTH = 200
+      IMAGE_FETCH_BUDGET_SECONDS = 15
 
       # rubocop:disable-next Metrics/ParameterLists
       def initialize(html_extractor:, url_fetcher:, gemini_client:, sanitizer:, repo:, model_name:)
@@ -46,11 +47,19 @@ module SchoolBell
       end
 
       def fetch_candidate_images(image_urls)
-        Array(image_urls).filter_map do |img_url|
-          @url_fetcher.fetch_image(img_url)
-        rescue UrlFetchError
-          nil
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + IMAGE_FETCH_BUDGET_SECONDS
+        Array(image_urls).each_with_object([]) do |img_url, images|
+          break images if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+
+          img = fetch_single_image(img_url)
+          images << img if img
         end
+      end
+
+      def fetch_single_image(img_url)
+        @url_fetcher.fetch_image(img_url)
+      rescue UrlFetchError
+        nil
       end
 
       def persist_extracted(meta, sanitized, source_url)
