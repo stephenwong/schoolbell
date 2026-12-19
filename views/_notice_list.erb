@@ -1,4 +1,7 @@
 <section id="notice-list" class="notice-list" aria-label="School events">
+  <% if defined?(merge_message) && merge_message && !merge_message.to_s.empty? %>
+    <div class="alert alert-info" role="status" aria-live="polite"><%= merge_message %></div>
+  <% end %>
   <% last_week_key = nil %>
   <% notices.each do |notice| %>
     <% week = week_group_for(notice[:start_date]) %>

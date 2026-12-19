@@ -48,7 +48,7 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
       expect(merged[:fingerprint]).to eq("fp-t")
       expect(merged[:start_time]).to eq("09:00")
       expect(merged[:year_groups]).to eq(["Kindy", "Year 1"])
-      expect(repo.get_notice("fp-s")[:status]).to eq("skipped")
+      expect(repo.get_notice("fp-s")[:status]).to eq("merged")
     end
   end
 end

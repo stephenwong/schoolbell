@@ -203,10 +203,12 @@ module SchoolBell
         unmatched_routines = partition_exact(routines, routine_index, :routine, result[:routines])
         return result if unmatched_events.empty? && unmatched_routines.empty?
 
+        candidate_notices = active_candidate_index(notice_index)
         if @enabled && @decisions_client
-          resolve_with_decisions(unmatched_events, unmatched_routines, notice_index, routine_index, result)
+          resolve_with_decisions(unmatched_events, unmatched_routines, candidate_notices, routine_index, result)
         else
-          @fallback.resolve(unmatched_events, unmatched_routines, notice_index.values, routine_index.values, result)
+          @fallback.resolve(unmatched_events, unmatched_routines, candidate_notices.values, routine_index.values,
+                            result)
         end
         result
       end
@@ -220,11 +222,16 @@ module SchoolBell
             kind: kind,
             fingerprint: fp,
             title: FieldLookup.field(item, :title).to_s,
+            status: FieldLookup.non_empty_str(item, :status),
             start_date: FieldLookup.non_empty_str(item, :start_date),
             days_of_week: @fallback.normalize_days(FieldLookup.field(item, :days_of_week)),
             year_groups: @fallback.normalize_years(FieldLookup.field(item, :year_groups))
           }
         end
+      end
+
+      def active_candidate_index(notice_index)
+        notice_index.reject { |_fp, cand| %w[merged skipped].include?(cand[:status]) }
       end
 
       def compute_fingerprint(item, kind)

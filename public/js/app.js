@@ -20,6 +20,12 @@
       return;
     }
 
+    if (event.target.closest("[data-hide-past-skipped]")) {
+      filters.toggleHidePastSkipped();
+      filters.applyFilters();
+      return;
+    }
+
     var editBtn = event.target.closest("[data-edit-toggle]");
     if (editBtn) {
       var targetId = editBtn.getAttribute("aria-controls");
@@ -147,6 +153,33 @@
     }
     filters.applyFilters();
     syncRoutineCounts();
+  });
+
+  function showHtmxError(message) {
+    var list = document.getElementById("notice-list");
+    var container = list || document.querySelector("main");
+    if (!container) return;
+    var existing = container.querySelector("[data-htmx-error]");
+    if (existing) existing.parentNode.removeChild(existing);
+    var banner = document.createElement("div");
+    banner.className = "alert alert-danger";
+    banner.setAttribute("role", "alert");
+    banner.setAttribute("data-htmx-error", "true");
+    banner.textContent = message;
+    container.insertBefore(banner, container.firstChild);
+  }
+
+  document.addEventListener("htmx:responseError", function (event) {
+    var xhr = event && event.detail && event.detail.xhr;
+    var status = xhr ? xhr.status : 0;
+    var message = status >= 400
+      ? "Action failed (HTTP " + status + "). Please refresh and try again."
+      : "Action failed. Please try again.";
+    showHtmxError(message);
+  });
+
+  document.addEventListener("htmx:sendError", function () {
+    showHtmxError("Network error. Please check your connection and try again.");
   });
 
   function applyRoutineStatusFilter(filter) {

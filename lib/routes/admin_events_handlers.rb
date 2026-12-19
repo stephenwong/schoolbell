@@ -81,17 +81,18 @@ module SchoolBell
       nil
     end
 
-    def render_notice_list_htmx
+    def render_notice_list_htmx(merge_message: nil)
       notices = sort_notices_by_date(deps[:repo].list_notices)
-      render("_notice_list", locals: { notices: notices, demo_mode: false })
+      render("_notice_list", locals: { notices: notices, demo_mode: false, merge_message: merge_message })
     end
 
     def handle_notice_merge(req, notice)
       target_fp = notice[:possible_duplicate_of].to_s
       req.halt 422, "No merge target" unless /\A[a-f0-9]{64}\z/.match?(target_fp)
 
-      deps[:repo].merge_notice_into(notice[:fingerprint], target_fp)
-      return render_notice_list_htmx if htmx_request?
+      merged_target = deps[:repo].merge_notice_into(notice[:fingerprint], target_fp)
+      target_title = merged_target&.dig(:title) || notice[:possible_duplicate_title] || "existing event"
+      return render_notice_list_htmx(merge_message: "Merged duplicate into #{target_title}.") if htmx_request?
 
       req.redirect "/events"
     rescue Store::NotFoundError

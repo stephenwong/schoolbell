@@ -54,6 +54,40 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(result[:routines]).to eq([{ routine: base_routine, fingerprint: rt_fp, action: :merge }])
       expect(result[:dropped]).to eq([])
     end
+
+    it "matches merged notices by exact fingerprint and excludes merged/skipped from Decisions candidates" do
+      merged_ev_fp = SchoolBell::Calendar::Deduper.fingerprint(base_event)
+      skipped_ev_fp = "9" * 64
+      active_ev_fp = "8" * 64
+
+      new_ev = base_event.merge("title" => "Swimming Gala", "start_date" => "2026-11-11")
+      existing_notices = [
+        base_event.merge(fingerprint: merged_ev_fp, status: "merged", merged_into: active_ev_fp),
+        { "title" => "Skipped Carnival", "start_date" => "2026-11-11", "fingerprint" => skipped_ev_fp,
+          "status" => "skipped" },
+        { "title" => "Active Carnival", "start_date" => "2026-11-11", "fingerprint" => active_ev_fp,
+          "status" => "pending" }
+      ]
+
+      captured_questions = nil
+      expect(decisions_client).to receive(:decide).once do |questions:, **_rest|
+        captured_questions = questions
+        { "e0_rel" => { "score" => 0.95 }, "e0_dup" => { "choice" => "new_item", "confidence" => 0.9 } }
+      end
+
+      result = matcher.match_all(
+        events: [base_event, new_ev],
+        routines: [],
+        existing_notices: existing_notices,
+        existing_routines: []
+      )
+
+      expect(result[:events].first).to eq({ event: base_event, fingerprint: merged_ev_fp, action: :merge })
+      criteria_titles = captured_questions["e0_dup"][:criteria].values
+      expect(criteria_titles).to include("Active Carnival")
+      expect(criteria_titles).not_to include("Swimming Carnival")
+      expect(criteria_titles).not_to include("Skipped Carnival")
+    end
   end
 
   describe "Step 2 & 3: Decisions API batch" do

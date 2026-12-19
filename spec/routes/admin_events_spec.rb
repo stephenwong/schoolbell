@@ -205,6 +205,7 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(last_response.body).to include('data-status-filter="approved" aria-pressed="false"')
       expect(last_response.body).to include('data-status-filter="skipped" aria-pressed="false"')
       expect(last_response.body).to include('data-status-filter="past" aria-pressed="false"')
+      expect(last_response.body).to include('data-hide-past-skipped aria-pressed="false" hidden')
       expect(last_response.body).to include("Show upcoming events")
     end
 
@@ -218,6 +219,9 @@ RSpec.describe "SchoolBell /events and /notices" do
       post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include('id="notice-list"')
+      expect(last_response.body).to include('role="status"')
+      expect(last_response.body).to include('aria-live="polite"')
+      expect(last_response.body).to include("Merged duplicate into Sports Carnival.")
     end
 
     it "redirects to /events on non-HTMX notice merge" do
@@ -272,6 +276,7 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(last_response.body).to include("hx-post=\"/notices/#{fp1}/merge\"")
       expect(last_response.body).to include('hx-target="#notice-list"')
       expect(last_response.body).to include('hx-swap="outerHTML"')
+      expect(last_response.body).to include('hx-disabled-elt="this"')
     end
 
     it "renders Looks like a routine badge and converts a flagged notice to a routine" do

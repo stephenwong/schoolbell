@@ -152,7 +152,8 @@
         <button type="button" class="btn btn-secondary btn-sm"
                 hx-post="<%= base_path %>/merge"
                 hx-target="#notice-list"
-                hx-swap="outerHTML">
+                hx-swap="outerHTML"
+                hx-disabled-elt="this">
           Merge into existing
         </button>
       </div>

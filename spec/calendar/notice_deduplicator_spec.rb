@@ -68,7 +68,7 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       expect(kept[:start_time]).to eq("09:00")
       expect(kept[:year_groups]).to contain_exactly("Year 3", "Year 4")
       expect(kept[:details_updated]).to be(true)
-      expect(dup[:status]).to eq("skipped")
+      expect(dup[:status]).to eq("merged")
     end
 
     it "skips pending notices that overlap with existing routines" do
@@ -148,7 +148,7 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       result = deduper.run
 
       expect(result).to eq({ merged: 1, routine_overlaps: 0, flagged: 0 })
-      expect(repo.get_notice(fp("b"))[:status]).to eq("skipped")
+      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
     end
 
     it "handles routine overlap, possible duplicate, distinct event, and disabled mode in fallback" do
@@ -191,8 +191,8 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
 
       expect(result).to eq({ merged: 2, routine_overlaps: 0, flagged: 0 })
       expect(repo.get_notice(fp("a"))[:location]).to eq("Library")
-      expect(repo.get_notice(fp("b"))[:status]).to eq("skipped")
-      expect(repo.get_notice(fp("c"))[:status]).to eq("skipped")
+      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
+      expect(repo.get_notice(fp("c"))[:status]).to eq("merged")
     end
 
     it "skips Decisions call when pending notices have no in-window candidates" do
@@ -257,7 +257,7 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       result = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger).run
       expect(result).to eq({ merged: 1, routine_overlaps: 0, flagged: 0 })
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
-      expect(repo.get_notice(fp("a"))[:status]).to eq("skipped")
+      expect(repo.get_notice(fp("a"))[:status]).to eq("merged")
     end
   end
 end

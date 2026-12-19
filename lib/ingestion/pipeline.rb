@@ -76,7 +76,7 @@ module SchoolBell
         matched = @duplicate_matcher.match_all(
           events: sanitized["events"],
           routines: Array(sanitized["routines"]),
-          existing_notices: @repo.list_notices,
+          existing_notices: @repo.list_notices(include_merged: true),
           existing_routines: @repo.list_routines
         )
         log_dropped_items(matched[:dropped], sha256)

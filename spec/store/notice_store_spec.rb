@@ -320,9 +320,37 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(merged[:details_updated]).to be(true)
 
       source = notices.get("fp-source")
-      expect(source[:status]).to eq("skipped")
+      expect(source[:status]).to eq("merged")
+      expect(source[:merged_into]).to eq("fp-target")
       expect(source[:possible_duplicate_of]).to be_nil
       expect(source[:possible_duplicate_title]).to be_nil
+    end
+
+    it "follows merged_into chain when target is already merged and clears reciprocal duplicate flag" do
+      notices.upsert("fp-root", title: "Book Fair Root", year_groups: ["K-6"],
+                                possible_duplicate_of: "fp-source", possible_duplicate_title: "Source Fair")
+      notices.upsert("fp-mid", title: "Book Fair Mid", status: "merged",
+                               merged_into: "fp-root", year_groups: ["Year 1"])
+      notices.upsert("fp-source", title: "Source Fair", location: "Hall", year_groups: ["Year 2"])
+
+      merged = notices.merge_into("fp-source", "fp-mid")
+
+      expect(merged[:fingerprint]).to eq("fp-root")
+      expect(merged[:location]).to eq("Hall")
+      expect(merged[:year_groups]).to eq(["K-6", "Year 2"])
+      expect(merged[:possible_duplicate_of]).to be_nil
+      expect(merged[:possible_duplicate_title]).to be_nil
+      expect(notices.get("fp-source")[:status]).to eq("merged")
+      expect(notices.get("fp-source")[:merged_into]).to eq("fp-root")
+    end
+
+    it "excludes merged notices from #list by default and includes them when include_merged: true" do
+      notices.upsert("fp-active", title: "Active Event")
+      notices.upsert("fp-old", title: "Old Duplicate")
+      notices.merge_into("fp-old", "fp-active")
+
+      expect(notices.list.map { |n| n[:fingerprint] }).not_to include("fp-old")
+      expect(notices.list(include_merged: true).map { |n| n[:fingerprint] }).to include("fp-old")
     end
 
     it "does not set details_updated if target is pending or no enrichable field changed" do

@@ -19,7 +19,7 @@ module SchoolBell
       ].freeze
       UPSERTABLE_NOTICE_FIELDS = (MUTABLE_NOTICE_FIELDS + %i[
         status cal_event_id newsletter_sha256 sync_status confidence source_quote section_name needs_review
-        details_updated possible_duplicate_of possible_duplicate_title category likely_routine
+        details_updated possible_duplicate_of possible_duplicate_title merged_into category likely_routine
       ]).freeze
       ENRICHABLE_FIELDS = %i[start_time end_time location action_required deadline].freeze
 
@@ -32,10 +32,11 @@ module SchoolBell
         fetch_record("notices", fingerprint) { |id, data| normalize(id, data) }
       end
 
-      def list(newsletter_sha256: nil)
+      def list(newsletter_sha256: nil, include_merged: false)
         query = col("notices")
         query = query.where(:newsletter_sha256, :==, newsletter_sha256.to_s) if newsletter_sha256
-        query.limit(MAX_LIST_LIMIT).get.map { |snap| normalize(snap.document_id, snap.data) }
+        records = query.limit(MAX_LIST_LIMIT).get.map { |snap| normalize(snap.document_id, snap.data) }
+        include_merged ? records : records.reject { |n| n[:status] == "merged" }
       end
 
       def upsert(fingerprint, attrs)
@@ -84,20 +85,23 @@ module SchoolBell
         raise ArgumentError, "Cannot merge notice into itself" if source_id == target_id
 
         source_ref = col("notices").doc(source_id)
-        target_ref = col("notices").doc(target_id)
         now = Time.now.utc
+        resolved_target_id = target_id
 
         merged = @client.transaction do |tx|
           source_snap = tx.get(source_ref)
-          target_snap = tx.get(target_ref)
           raise NotFoundError, "Notice #{source_id} not found" unless source_snap.exists?
-          raise NotFoundError, "Notice #{target_id} not found" unless target_snap.exists?
 
+          resolved_target_id, target_ref, target_data = resolve_merge_target(tx, target_id, source_id)
           source_data = symbolize_keys(source_snap.data)
-          target_data = symbolize_keys(target_snap.data)
           target_updates = build_merge_target_updates(source_data, target_data, now)
+          if target_data[:possible_duplicate_of].to_s == source_id
+            target_updates[:possible_duplicate_of] = nil
+            target_updates[:possible_duplicate_title] = nil
+          end
           source_updates = {
-            status: "skipped",
+            status: "merged",
+            merged_into: resolved_target_id,
             possible_duplicate_of: nil,
             possible_duplicate_title: nil,
             updated_at: now
@@ -108,7 +112,7 @@ module SchoolBell
           target_data.merge(target_updates)
         end
 
-        normalize(target_id, merged)
+        normalize(resolved_target_id, merged)
       end
 
       def normalize(id, raw)
@@ -124,6 +128,7 @@ module SchoolBell
           needs_review: data[:needs_review], details_updated: data[:details_updated] == true,
           possible_duplicate_of: data[:possible_duplicate_of],
           possible_duplicate_title: data[:possible_duplicate_title],
+          merged_into: data[:merged_into],
           category: data[:category], likely_routine: data[:likely_routine] == true,
           expires_at: data[:expires_at], created_at: data[:created_at], updated_at: data[:updated_at]
         }
@@ -171,6 +176,25 @@ module SchoolBell
           end
         end
         changed
+      end
+
+      def resolve_merge_target(tx, target_id, source_id)
+        visited = { source_id => true }
+        current_id = target_id
+        loop do
+          raise ArgumentError, "Cannot merge notice into a cycle" if visited[current_id]
+
+          visited[current_id] = true
+          ref = col("notices").doc(current_id)
+          snap = tx.get(ref)
+          raise NotFoundError, "Notice #{current_id} not found" unless snap.exists?
+
+          data = symbolize_keys(snap.data)
+          next_id = data[:merged_into].to_s
+          return [current_id, ref, data] unless data[:status] == "merged" && !next_id.empty?
+
+          current_id = next_id
+        end
       end
 
       def build_merge_target_updates(source_data, target_data, now)
