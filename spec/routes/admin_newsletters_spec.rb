@@ -160,5 +160,60 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include("Cannot rescan newsletter without a source URL.")
     end
+
+    it "renders busy-state form attributes and ingest status banner on /newsletters" do
+      sha_ok = "5" * 64
+      sha_failed = "6" * 64
+      url = "https://school.example.edu.au/enews?nid=5"
+      deps[:repo].save_newsletter(sha_ok, { source_url: url, status: "ok", newsletter_title: "Term 4 Week 11" })
+      deps[:repo].save_newsletter(sha_failed, { source_url: url, status: "failed", error_reason: "timeout" })
+
+      get "/newsletters"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("data-busy-form")
+      expect(last_response.body).to include('data-busy-label="Finding events…"')
+      expect(last_response.body).to include('data-busy-label="Rescanning…"')
+      expect(last_response.body).to include('data-busy-label="Retrying…"')
+      expect(last_response.body).to include("data-ingest-status")
+    end
+
+    it "logs structured warnings with action context on known ingestion errors" do
+      sha = "7" * 64
+      csrf = csrf_token_for("/events")
+      url = "https://school.example.edu.au/enews?nid=7"
+      deps[:repo].save_newsletter(sha, { source_url: url, status: "ok", newsletter_title: "Term 4" })
+
+      expect(deps[:logger]).to receive(:warn).with(
+        event: "newsletter_ingest_failed",
+        action: "rescan",
+        error_class: "SchoolBell::Ingestion::UrlFetchError",
+        message: "Blocked IP"
+      )
+      expect(mocks[:url_fetcher]).to receive(:fetch).with(url)
+                                                    .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
+      post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("Rescan failed: Blocked IP")
+    end
+
+    it "rescues unexpected StandardError during rescan with error logging and friendly 422" do
+      sha = "8" * 64
+      csrf = csrf_token_for("/events")
+      url = "https://school.example.edu.au/enews?nid=8"
+      deps[:repo].save_newsletter(sha, { source_url: url, status: "ok", newsletter_title: "Term 4" })
+
+      expect(deps[:logger]).to receive(:error).with(
+        event: "newsletter_ingest_unexpected_error",
+        action: "rescan",
+        error_class: "RuntimeError",
+        message: "boom"
+      )
+      expect(mocks[:url_fetcher]).to receive(:fetch).with(url).and_raise(RuntimeError, "boom")
+      post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include(
+        "Rescan failed: Something went wrong while scanning this newsletter. Please try again."
+      )
+    end
   end
 end

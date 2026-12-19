@@ -7,6 +7,12 @@ module SchoolBell
       Extraction::ExtractionError, Extraction::SanitizationError
     ].freeze
 
+    ACTION_ERROR_PREFIXES = {
+      "fetch" => "Couldn't scan newsletter",
+      "retry" => "Retry failed",
+      "rescan" => "Rescan failed"
+    }.freeze
+
     private
 
     def handle_admin_sources(req)
@@ -17,7 +23,7 @@ module SchoolBell
     end
 
     def handle_fetch_post(req)
-      fetch_and_ingest(req, req.params["url"].to_s.strip)
+      fetch_and_ingest(req, req.params["url"].to_s.strip, action: "fetch")
     end
 
     def handle_newsletter_retry(req, sha256)
@@ -37,15 +43,35 @@ module SchoolBell
         return render_sources_error("Cannot #{action} newsletter without a source URL.")
       end
 
-      fetch_and_ingest(req, newsletter[:source_url], force_retry: true)
+      fetch_and_ingest(req, newsletter[:source_url], force_retry: true, action: action)
     end
 
-    def fetch_and_ingest(req, url, force_retry: false)
+    def fetch_and_ingest(req, url, force_retry: false, action: "fetch")
       html_bytes = deps[:url_fetcher].fetch(url)
       deps[:ingestion_pipeline].ingest(html_bytes, source_url: url, force_retry: force_retry)
       req.redirect "/events"
     rescue *INGESTION_ERRORS => e
-      render_sources_error(e.message)
+      deps[:logger]&.warn(
+        event: "newsletter_ingest_failed",
+        action: action,
+        error_class: e.class.name,
+        message: e.message
+      )
+      render_sources_error(format_action_error(action, e.message))
+    rescue StandardError => e
+      deps[:logger]&.error(
+        event: "newsletter_ingest_unexpected_error",
+        action: action,
+        error_class: e.class.name,
+        message: e.message
+      )
+      friendly = "Something went wrong while scanning this newsletter. Please try again."
+      render_sources_error(format_action_error(action, friendly))
+    end
+
+    def format_action_error(action, message)
+      prefix = ACTION_ERROR_PREFIXES.fetch(action, "Couldn't scan newsletter")
+      "#{prefix}: #{message}"
     end
 
     def render_sources_view

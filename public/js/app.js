@@ -73,6 +73,66 @@
   });
 
   document.addEventListener("DOMContentLoaded", filters.initFilters);
+  document.addEventListener("submit", function (event) {
+    var form = event.target.closest("[data-busy-form]");
+    if (!form) return;
+    if (form.getAttribute("data-busy-active") === "true") {
+      event.preventDefault();
+      return;
+    }
+    form.setAttribute("data-busy-active", "true");
+
+    var activeBtn = event.submitter || form.querySelector('button[type="submit"]');
+    var label = form.getAttribute("data-busy-label");
+    if (activeBtn) {
+      if (!activeBtn.hasAttribute("data-original-label")) {
+        activeBtn.setAttribute("data-original-label", activeBtn.textContent);
+      }
+      if (label) {
+        activeBtn.textContent = label;
+      }
+      activeBtn.classList.add("is-busy");
+      activeBtn.setAttribute("aria-busy", "true");
+    }
+
+    var submitButtons = document.querySelectorAll('[data-busy-form] button[type="submit"]');
+    for (var i = 0; i < submitButtons.length; i += 1) {
+      submitButtons[i].disabled = true;
+    }
+
+    var banner = document.querySelector("[data-ingest-status]");
+    if (banner) {
+      banner.hidden = false;
+      var prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (banner.scrollIntoView) {
+        banner.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "nearest" });
+      }
+    }
+  });
+
+  window.addEventListener("pageshow", function () {
+    var busyForms = document.querySelectorAll('[data-busy-form][data-busy-active="true"]');
+    for (var i = 0; i < busyForms.length; i += 1) {
+      busyForms[i].removeAttribute("data-busy-active");
+    }
+
+    var submitButtons = document.querySelectorAll('[data-busy-form] button[type="submit"]');
+    for (var j = 0; j < submitButtons.length; j += 1) {
+      var btn = submitButtons[j];
+      btn.disabled = false;
+      btn.classList.remove("is-busy");
+      btn.removeAttribute("aria-busy");
+      if (btn.hasAttribute("data-original-label")) {
+        btn.textContent = btn.getAttribute("data-original-label");
+      }
+    }
+
+    var banner = document.querySelector("[data-ingest-status]");
+    if (banner) {
+      banner.hidden = true;
+    }
+  });
+
   document.addEventListener("htmx:afterSwap", function (event) {
     var target = event && event.detail && event.detail.target;
     var swapped = target && target.classList && target.classList.contains("notice-card-skipped") ? target : null;

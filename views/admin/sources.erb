@@ -1,7 +1,7 @@
 <section class="card">
   <h2>Add a Newsletter</h2>
   <p class="card-subtitle">Paste the web link to your school's online newsletter and we'll pull out the dates for you.</p>
-  <form method="post" action="/newsletters/fetch" class="form-grid">
+  <form method="post" action="/newsletters/fetch" class="form-grid" data-busy-form data-busy-label="Finding events…">
     <%== csrf_tag("/newsletters/fetch") %>
     <div class="form-field form-field-wide">
       <label for="newsletter-url">Newsletter web link (e.g. Schoolzine)</label>
@@ -11,6 +11,12 @@
       <button type="submit" class="btn btn-primary">Find Events</button>
     </div>
   </form>
+  <div class="ingest-status" role="status" aria-live="polite" hidden data-ingest-status>
+    <p class="ingest-status-text">Scanning newsletter for events and routines — this usually takes 10–20 seconds…</p>
+    <div class="ingest-progress" aria-hidden="true">
+      <div class="ingest-progress-bar"></div>
+    </div>
+  </div>
 </section>
 
 <section class="card">
@@ -40,12 +46,12 @@
             </td>
             <td>
               <% if nl[:status] == "failed" && nl[:source_url] %>
-                <form method="post" action="/newsletters/<%= nl[:sha256] %>/retry">
+                <form method="post" action="/newsletters/<%= nl[:sha256] %>/retry" data-busy-form data-busy-label="Retrying…">
                   <%== csrf_tag("/newsletters/#{nl[:sha256]}/retry") %>
                   <button type="submit" class="btn btn-secondary btn-sm">Try Again</button>
                 </form>
               <% elsif nl[:status] == "ok" && nl[:source_url] %>
-                <form method="post" action="/newsletters/<%= nl[:sha256] %>/rescan">
+                <form method="post" action="/newsletters/<%= nl[:sha256] %>/rescan" data-busy-form data-busy-label="Rescanning…">
                   <%== csrf_tag("/newsletters/#{nl[:sha256]}/rescan") %>
                   <button type="submit" class="btn btn-secondary btn-sm">Rescan</button>
                 </form>
