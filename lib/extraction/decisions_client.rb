@@ -11,7 +11,7 @@ module SchoolBell
       BASE_URL = "https://generativelanguage.googleapis.com"
       OPEN_TIMEOUT = 10
       READ_TIMEOUT = 30
-      SAFE_RPC_STATUS = /\A[A-Z][A-Z0-9_]{1,40}\z/
+      SAFE_RPC_STATUS = /\A[A-Za-z][A-Za-z0-9_]{1,40}\z/
 
       def initialize(api_key:, model:, quota_breaker:, connection: nil)
         @api_key = api_key
@@ -22,7 +22,8 @@ module SchoolBell
 
       def decide(input:, questions:)
         @quota_breaker.consume!
-        payload = { model: @model, input: input, questions: questions }
+        serialized_input = input.is_a?(String) ? input : JSON.generate(input)
+        payload = { model: @model, input: serialized_input, questions: questions }
         response = post_decisions(payload)
         handle_response(response)
       end
@@ -61,8 +62,12 @@ module SchoolBell
 
       def extract_rpc_status(raw_body)
         parsed = JSON.parse(raw_body.to_s)
-        code = parsed.dig("error", "status") if parsed.is_a?(Hash)
-        code.is_a?(String) && SAFE_RPC_STATUS.match?(code) ? code : nil
+        return nil unless parsed.is_a?(Hash) && parsed["error"].is_a?(Hash)
+
+        err = parsed["error"]
+        [err["status"], err["type"], err["code"]].find do |val|
+          val.is_a?(String) && SAFE_RPC_STATUS.match?(val)
+        end
       rescue JSON::ParserError
         nil
       end

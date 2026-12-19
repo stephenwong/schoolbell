@@ -41,7 +41,7 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
                body = JSON.parse(req.body)
                req.uri.query.nil? &&
                  body["model"] == model &&
-                 body["input"] == JSON.parse(JSON.generate(input)) &&
+                 body["input"] == JSON.generate(input) &&
                  body["questions"] == JSON.parse(JSON.generate(questions))
              end
              .to_return(status: 200, body: success_body, headers: { "Content-Type" => "application/json" })
@@ -108,6 +108,45 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
           expect(err.message).to include("NOT_FOUND")
           expect(err.message).not_to include(api_key)
           expect(err.message).not_to include("is not found")
+        end
+    end
+
+    it "passes string input through without double-encoding" do
+      raw_input = "Event summary text"
+      stub = stub_request(:post, endpoint)
+             .with do |req|
+               body = JSON.parse(req.body)
+               body["input"] == raw_input
+             end
+             .to_return(status: 200, body: success_body, headers: { "Content-Type" => "application/json" })
+
+      client.decide(input: raw_input, questions: questions)
+      expect(stub).to have_been_requested.once
+    end
+
+    it "includes safe error.type or error.code from JSON error responses when error.status is absent" do
+      type_body = {
+        error: { type: "invalid_request_error", message: "bad input #{api_key}" }
+      }.to_json
+      stub_request(:post, endpoint).to_return(status: 400, body: type_body)
+
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
+          expect(err.message).to include("HTTP 400")
+          expect(err.message).to include("invalid_request_error")
+          expect(err.message).not_to include(api_key)
+        end
+
+      code_body = {
+        error: { code: "INVALID_ARGUMENT", message: "bad input #{api_key}" }
+      }.to_json
+      stub_request(:post, endpoint).to_return(status: 400, body: code_body)
+
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
+          expect(err.message).to include("HTTP 400")
+          expect(err.message).to include("INVALID_ARGUMENT")
+          expect(err.message).not_to include(api_key)
         end
     end
 
