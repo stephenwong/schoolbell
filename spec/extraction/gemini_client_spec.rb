@@ -72,6 +72,7 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
                  parts.none? { |p| p["text"].to_s.include?(SchoolBell::Extraction::GeminiClient::EXTRACTION_PROMPT) } &&
                  parts.none? { |p| p.key?("inline_data") } &&
                  parts.any? { |p| p["text"].to_s.include?(newsletter_text) } &&
+                 parts.any? { |p| p["text"].to_s.include?("Current date: #{Date.today.iso8601}") } &&
                  gen_cfg["responseMimeType"] == "application/json" &&
                  gen_cfg["responseSchema"] == SchoolBell::Extraction::Schema::RESPONSE_SCHEMA
              end

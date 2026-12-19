@@ -43,13 +43,16 @@ module SchoolBell
 
     def format_date_parts(iso_date)
       date = parse_iso_date(iso_date)
-      return { month: "TBD", day: "—", weekday: "" } unless date
+      return { month: "TBD", day: "—", weekday: "", year: nil } unless date
 
-      { month: date.strftime("%b").upcase, day: date.strftime("%-d"), weekday: date.strftime("%a") }
+      { month: date.strftime("%b").upcase, day: date.strftime("%-d"), weekday: date.strftime("%a"), year: date.year }
     end
 
-    def format_short_date(iso_date)
-      parse_iso_date(iso_date)&.strftime("%-d %b") || iso_date.to_s
+    def format_short_date(iso_date, today: Date.today)
+      date = parse_iso_date(iso_date)
+      return iso_date.to_s unless date
+
+      date.year == today.year ? date.strftime("%-d %b") : date.strftime("%-d %b %Y")
     end
 
     def format_time_range(notice)
@@ -180,7 +183,7 @@ module SchoolBell
       Array(notices).sort_by do |n|
         d = n[:start_date].to_s.strip
         if d.empty?
-          [1, "", n[:start_time].to_s.strip, n[:title].to_s.downcase]
+          [1, [], n[:start_time].to_s.strip, n[:title].to_s.downcase]
         else
           [0, d.bytes.map(&:-@), n[:start_time].to_s.strip, n[:title].to_s.downcase]
         end

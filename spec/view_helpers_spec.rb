@@ -14,11 +14,12 @@ RSpec.describe SchoolBell::ViewHelpers do
 
   describe "#format_date_parts and #format_short_date" do
     it "formats valid ISO dates and falls back cleanly on blank or invalid dates" do
-      expect(helper.format_date_parts("2026-09-18")).to eq(month: "SEP", day: "18", weekday: "Fri")
-      expect(helper.format_date_parts(nil)).to eq(month: "TBD", day: "—", weekday: "")
-      expect(helper.format_date_parts("not-a-date")).to eq(month: "TBD", day: "—", weekday: "")
+      expect(helper.format_date_parts("2026-09-18")).to eq(month: "SEP", day: "18", weekday: "Fri", year: 2026)
+      expect(helper.format_date_parts(nil)).to eq(month: "TBD", day: "—", weekday: "", year: nil)
+      expect(helper.format_date_parts("not-a-date")).to eq(month: "TBD", day: "—", weekday: "", year: nil)
 
-      expect(helper.format_short_date("2026-09-16")).to eq("16 Sep")
+      expect(helper.format_short_date("2026-09-16", today: Date.new(2026, 1, 1))).to eq("16 Sep")
+      expect(helper.format_short_date("2025-12-15", today: Date.new(2026, 1, 1))).to eq("15 Dec 2025")
       expect(helper.format_short_date("bad")).to eq("bad")
     end
   end
@@ -128,7 +129,7 @@ RSpec.describe SchoolBell::ViewHelpers do
         "data-needs-review" => "true",
         "data-week-key" => "2026-09-14",
         "data-week-label" => "Term 3 · Week 9",
-        "data-week-range" => "14–20 Sep"
+        "data-week-range" => "14–20 Sep 2026"
       )
     end
 

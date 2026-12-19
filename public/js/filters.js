@@ -5,6 +5,7 @@
   var DEFAULT_SIG_KEY = "schoolbell:defaultYearsSig";
   var statusFilter = "upcoming";
   var sortDir = "desc";
+  var hidePastSkipped = false;
 
   function readDefaultYears() {
     var row = document.querySelector("[data-default-years]");
@@ -23,10 +24,17 @@
       if (!da && !db) return 0;
       if (!da) return 1;
       if (!db) return -1;
+      var dateCmp = da < db ? -1 : da > db ? 1 : 0;
+      if (dateCmp !== 0) return sortDir === "desc" ? -dateCmp : dateCmp;
       var ta = a.getAttribute("data-start-time") || "";
       var tb = b.getAttribute("data-start-time") || "";
-      var cmp = da.localeCompare(db) || ta.localeCompare(tb);
-      return sortDir === "desc" ? -cmp : cmp;
+      var timeCmp = ta < tb ? -1 : ta > tb ? 1 : 0;
+      if (timeCmp !== 0) return timeCmp;
+      var titleA = (a.querySelector(".notice-title") || {}).textContent || "";
+      var titleB = (b.querySelector(".notice-title") || {}).textContent || "";
+      titleA = titleA.trim();
+      titleB = titleB.trim();
+      return titleA < titleB ? -1 : titleA > titleB ? 1 : 0;
     });
     var emptyState = list.querySelector("[data-empty-filter]");
     for (var i = 0; i < cards.length; i += 1) {
@@ -101,6 +109,11 @@
     return sortDir;
   }
 
+  function toggleHidePastSkipped() {
+    hidePastSkipped = !hidePastSkipped;
+    return hidePastSkipped;
+  }
+
   function clearYearFilters() {
     var chips = document.querySelectorAll("[data-year-chip]");
     for (var i = 0; i < chips.length; i += 1) {
@@ -131,6 +144,13 @@
 
     var skipRemainingBtn = document.querySelector("[data-skip-remaining]");
     if (skipRemainingBtn) skipRemainingBtn.hidden = summary.pendingCount === 0;
+
+    var hidePastSkippedBtn = document.querySelector("[data-hide-past-skipped]");
+    if (hidePastSkippedBtn) {
+      hidePastSkippedBtn.hidden = statusFilter !== "past";
+      hidePastSkippedBtn.setAttribute("aria-pressed", hidePastSkipped ? "true" : "false");
+      hidePastSkippedBtn.textContent = hidePastSkipped ? "Show skipped" : "Hide skipped";
+    }
 
     var resetBtn = document.querySelector("[data-year-reset]");
     if (resetBtn) resetBtn.hidden = summary.selectedYearsCount === 0;
@@ -195,7 +215,7 @@
       } else if (statusFilter === "skipped") {
         matchesStatus = !isPast && status === "skipped";
       } else if (statusFilter === "past") {
-        matchesStatus = isPast;
+        matchesStatus = isPast && (!hidePastSkipped || status !== "skipped");
       }
 
       var matchesYear = cardMatchesYears(card, selectedYears);
@@ -366,6 +386,7 @@
     initFilters: initFilters,
     saveYears: saveYears,
     setStatusFilter: setStatusFilter,
+    toggleHidePastSkipped: toggleHidePastSkipped,
     toggleSortDir: toggleSortDir,
   };
 })(window);

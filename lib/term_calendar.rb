@@ -78,10 +78,12 @@ module SchoolBell
     end
 
     def self.format_range(monday, sunday)
-      if monday.month == sunday.month
-        "#{monday.day}–#{sunday.day} #{monday.strftime("%b")}"
+      if monday.year != sunday.year
+        "#{monday.strftime("%-d %b %Y")} – #{sunday.strftime("%-d %b %Y")}"
+      elsif monday.month == sunday.month
+        "#{monday.day}–#{sunday.day} #{monday.strftime("%b %Y")}"
       else
-        "#{monday.strftime("%-d %b")} – #{sunday.strftime("%-d %b")}"
+        "#{monday.strftime("%-d %b")} – #{sunday.strftime("%-d %b %Y")}"
       end
     end
 

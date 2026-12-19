@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "base64"
+require "date"
 require "faraday"
 require "json"
 require "securerandom"
@@ -102,7 +103,8 @@ module SchoolBell
 
       def build_payload(newsletter_text, images: [])
         nonce = SecureRandom.hex(8)
-        bounded_text = "--- BEGIN NEWSLETTER DATA (#{nonce}) ---\n" \
+        bounded_text = "Current date: #{Date.today.iso8601}\n\n" \
+                       "--- BEGIN NEWSLETTER DATA (#{nonce}) ---\n" \
                        "#{newsletter_text}\n" \
                        "--- END NEWSLETTER DATA (#{nonce}) ---"
         parts = [{ text: bounded_text }]
