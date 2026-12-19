@@ -145,6 +145,9 @@
     var skipRemainingBtn = document.querySelector("[data-skip-remaining]");
     if (skipRemainingBtn) skipRemainingBtn.hidden = summary.pendingCount === 0;
 
+    var clearSkippedBtn = document.querySelector("[data-clear-skipped]");
+    if (clearSkippedBtn) clearSkippedBtn.hidden = statusFilter !== "skipped" || summary.skippedCount === 0;
+
     var hidePastSkippedBtn = document.querySelector("[data-hide-past-skipped]");
     if (hidePastSkippedBtn) {
       hidePastSkippedBtn.hidden = statusFilter !== "past";

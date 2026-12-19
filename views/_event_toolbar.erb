@@ -34,10 +34,23 @@
       <span class="meta-chip meta-chip-warn" data-meta-review<%= " hidden" if review_count == 0 %>><%= review_count %> to double-check</span>
       <% active_count = notices.count { |n| n[:status] != "skipped" } %>
       <% if !demo_mode && active_count >= 2 %>
+        <button type="button" class="btn btn-ghost btn-sm" data-merge-mode-toggle aria-pressed="false">
+          Select to merge
+        </button>
         <form method="post" action="/notices/deduplicate" data-busy-form data-busy-label="Checking…">
           <%== csrf_tag("/notices/deduplicate") %>
           <button type="submit" class="btn btn-ghost btn-sm">Clean up duplicates</button>
         </form>
+      <% end %>
+      <% if !demo_mode && counts[:skipped] > 0 %>
+        <button type="button" class="btn btn-ghost btn-sm btn-delete-subtle"
+                data-clear-skipped hidden
+                hx-post="/notices/clear_skipped"
+                hx-target="#notice-list"
+                hx-swap="outerHTML"
+                hx-confirm="Permanently delete all <%= counts[:skipped] %> skipped events?">
+          Clear skipped
+        </button>
       <% end %>
       <button type="button" class="btn btn-ghost btn-sm" data-skip-remaining<%= " hidden" if counts[:pending] == 0 %>
               hx-post="<%= skip_remaining_path %>"
@@ -60,6 +73,15 @@
         <button type="button" class="year-reset" data-year-reset hidden>Show all years</button>
       </div>
       <span class="year-filter-hint" data-year-hint hidden></span>
+    </div>
+  <% end %>
+  <% unless demo_mode %>
+    <div class="merge-bar" data-merge-bar hidden role="region" aria-label="Merge selected events">
+      <span class="merge-bar-count"><strong data-merge-count>0</strong> selected</span>
+      <div class="merge-bar-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-merge-open disabled>Compare &amp; merge</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-merge-cancel>Cancel</button>
+      </div>
     </div>
   <% end %>
 </section>

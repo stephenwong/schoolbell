@@ -259,5 +259,42 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(repo.get_notice(fp("a"))[:status]).to eq("merged")
     end
+
+    it "merges exact [start_date, normalized_title] duplicates deterministically without calling Decisions API" do
+      repo.upsert_notice(fp("a"), title: "End of Year Mass – Whole School", start_date: "2026-12-10",
+                                  status: "approved")
+      repo.upsert_notice(fp("b"), title: "End of Year Mass: Whole School", start_date: "2026-12-10",
+                                  location: "School Hall", status: "pending")
+
+      expect(decisions_client).not_to receive(:decide)
+      result = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger).run
+
+      expect(result).to eq({ merged: 1, routine_overlaps: 0, flagged: 0 })
+      expect(repo.get_notice(fp("a"))[:location]).to eq("School Hall")
+      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
+    end
+
+    it "uses extract_duplicate_choice to merge multi-copy clusters even when probability splits" do
+      repo.upsert_notice(fp("a"), title: "Athletics Carnival Copy A", start_date: "2026-12-20", status: "approved")
+      repo.upsert_notice(fp("b"), title: "Athletics Carnival Copy B", start_date: "2026-12-20", status: "pending")
+      repo.upsert_notice(fp("c"), title: "Track and Field Day", start_date: "2026-12-20",
+                                  location: "Oval", status: "pending")
+
+      allow(decisions_client).to receive(:decide) do |questions:, **|
+        answers = {}
+        questions.each do |q_key, q_body|
+          cands = q_body[:criteria].keys.reject { |k| k == "new_item" }
+          probs = cands.to_h { |k| [k, 0.95 / cands.size] }.merge("new_item" => 0.05)
+          answers[q_key] = { "choice" => cands.first, "probabilities" => probs }
+        end
+        answers
+      end
+
+      result = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger).run
+      expect(result).to eq({ merged: 2, routine_overlaps: 0, flagged: 0 })
+      expect(repo.get_notice(fp("a"))[:location]).to eq("Oval")
+      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
+      expect(repo.get_notice(fp("c"))[:status]).to eq("merged")
+    end
   end
 end

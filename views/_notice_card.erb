@@ -9,8 +9,21 @@
 <% else %>
   <article id="notice-<%= card_id %>"
            class="notice-card status-<%= notice[:status] %><%= " needs-review" if notice[:needs_review] %>"
-           <% notice_card_data_attrs(notice).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>>
+           <% notice_card_data_attrs(notice).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>
+           <% unless demo_mode %>
+           data-merge-fp="<%= card_id %>"
+           data-merge-title="<%= notice[:title] %>"
+           data-merge-date="<%= notice[:start_date] %>"
+           data-merge-time="<%= format_time_range(notice) %>"
+           data-merge-location="<%= notice[:location] %>"
+           data-merge-status="<%= notice[:status] %>"
+           <% end %>>
     <div class="notice-row">
+      <% unless demo_mode %>
+        <label class="merge-select-control" hidden>
+          <input type="checkbox" class="merge-select-checkbox" data-merge-select value="<%= card_id %>" aria-label="Select <%= notice[:title] %> to merge">
+        </label>
+      <% end %>
       <div class="notice-media">
         <div class="date-tile date-tile-<%= date_tile_tone(notice) %>" aria-hidden="true">
           <span class="date-month"><%= date_parts[:month] %></span>
@@ -84,6 +97,27 @@
 
         <% if notice[:source_quote] && !notice[:source_quote].to_s.strip.empty? %>
           <p class="quote-excerpt">&ldquo;<%= notice[:source_quote] %>&rdquo;</p>
+        <% end %>
+
+        <% mentions = Array(notice[:mentions]) %>
+        <% if mentions.size > 1 %>
+          <details class="mentions-drawer">
+            <summary class="mentions-toggle">Mentioned in <%= mentions.size %> places</summary>
+            <ul class="mentions-list">
+              <% mentions.each do |m| %>
+                <% quote = m[:quote] || m["quote"] %>
+                <% section = m[:section_name] || m["section_name"] %>
+                <li class="mention-item">
+                  <% if quote && !quote.to_s.strip.empty? %>
+                    <span class="mention-quote">&ldquo;<%= quote %>&rdquo;</span>
+                  <% end %>
+                  <% if section && !section.to_s.strip.empty? %>
+                    <span class="section-tag"><%= section %></span>
+                  <% end %>
+                </li>
+              <% end %>
+            </ul>
+          </details>
         <% end %>
       </div>
 

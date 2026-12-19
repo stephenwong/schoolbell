@@ -345,5 +345,135 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(last_response.body).to include("Merged 1 duplicate event")
       expect(last_response.body).to include("2 routine overlaps skipped")
     end
+
+    describe "POST /notices/merge_batch" do
+      let(:fp3) { "d" * 64 }
+
+      it "merges selected notices into target via HTMX and sanitizes field overrides" do
+        seed_notice(fp1, title: "Athletics Day", status: "pending")
+        seed_notice(fp2, title: "Sports Carnival", status: "pending")
+        seed_notice(fp3, title: "Athletics Carnival", status: "pending")
+        csrf = csrf_token_for("/events")
+
+        expect(deps[:repo]).to receive(:merge_notices_batch).with(
+          target_fingerprint: fp1,
+          source_fingerprints: [fp2, fp3],
+          overrides: hash_including(title: "Sports Carnival", location: "Oval")
+        ).and_return(deps[:repo].get_notice(fp1).merge(title: "Sports Carnival"))
+
+        post_with_csrf(
+          "/notices/merge_batch",
+          {
+            "target_fingerprint" => fp1,
+            "source_fingerprints" => [fp2, fp3, fp1, fp2],
+            "title" => "<b>Sports Carnival</b>",
+            "location" => "Oval"
+          },
+          csrf: csrf, htmx: true
+        )
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include('id="notice-list"')
+        expect(last_response.body).to include('role="status"')
+        expect(last_response.body).to include("Merged 2 events into Sports Carnival.")
+      end
+
+      it "redirects to /events on non-HTMX batch merge" do
+        seed_notice(fp1, title: "Athletics Day", status: "pending")
+        seed_notice(fp2, title: "Sports Carnival", status: "pending")
+        csrf = csrf_token_for("/events")
+        expect(deps[:repo]).to receive(:merge_notices_batch)
+          .with(target_fingerprint: fp1, source_fingerprints: [fp2], overrides: {})
+          .and_return(deps[:repo].get_notice(fp1))
+
+        post_with_csrf(
+          "/notices/merge_batch",
+          { "target_fingerprint" => fp1, "source_fingerprints" => [fp2] },
+          csrf: csrf
+        )
+        expect(last_response.status).to eq(302)
+        expect(last_response.headers["location"]).to end_with("/events")
+      end
+
+      it "returns 422 for invalid target_fingerprint or empty source_fingerprints" do
+        csrf = csrf_token_for("/events")
+        post_with_csrf(
+          "/notices/merge_batch",
+          { "target_fingerprint" => "bad-id", "source_fingerprints" => [fp2] },
+          csrf: csrf, htmx: true
+        )
+        expect(last_response.status).to eq(422)
+
+        post_with_csrf(
+          "/notices/merge_batch",
+          { "target_fingerprint" => fp1, "source_fingerprints" => [fp1] },
+          csrf: csrf, htmx: true
+        )
+        expect(last_response.status).to eq(422)
+      end
+
+      it "returns 422 when more than 10 source fingerprints are provided" do
+        csrf = csrf_token_for("/events")
+        too_many = (1..11).map { |i| format("%064x", i) }
+        post_with_csrf(
+          "/notices/merge_batch",
+          { "target_fingerprint" => fp1, "source_fingerprints" => too_many },
+          csrf: csrf, htmx: true
+        )
+        expect(last_response.status).to eq(422)
+      end
+    end
+
+    describe "POST /notices/:fp/delete" do
+      it "deletes a skipped notice via HTMX and returns an empty body" do
+        seed_notice(fp1, title: "Old Assembly", status: "skipped")
+        csrf = csrf_token_for("/events")
+        expect(deps[:repo]).to receive(:delete_notice).with(fp1)
+
+        post_with_csrf("/notices/#{fp1}/delete", csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to eq("")
+      end
+
+      it "redirects to /events on non-HTMX delete of a skipped notice" do
+        seed_notice(fp1, title: "Old Assembly", status: "skipped")
+        csrf = csrf_token_for("/events")
+        expect(deps[:repo]).to receive(:delete_notice).with(fp1)
+
+        post_with_csrf("/notices/#{fp1}/delete", csrf: csrf)
+        expect(last_response.status).to eq(302)
+        expect(last_response.headers["location"]).to end_with("/events")
+      end
+
+      it "returns 422 when deleting a notice that is not skipped" do
+        seed_notice(fp1, title: "Active Event", status: "pending")
+        csrf = csrf_token_for("/events")
+
+        post_with_csrf("/notices/#{fp1}/delete", csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(422)
+      end
+    end
+
+    describe "POST /notices/clear_skipped" do
+      it "deletes all skipped notices via HTMX and returns updated _notice_list" do
+        seed_notice(fp1, title: "Old Assembly", status: "skipped")
+        csrf = csrf_token_for("/events")
+        expect(deps[:repo]).to receive(:delete_skipped_notices).and_return(1)
+
+        post_with_csrf("/notices/clear_skipped", csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include('id="notice-list"')
+        expect(last_response.body).to include('role="status"')
+        expect(last_response.body).to include("Cleared 1 skipped event.")
+      end
+
+      it "redirects to /events on non-HTMX clear_skipped" do
+        csrf = csrf_token_for("/events")
+        expect(deps[:repo]).to receive(:delete_skipped_notices).and_return(2)
+
+        post_with_csrf("/notices/clear_skipped", csrf: csrf)
+        expect(last_response.status).to eq(302)
+        expect(last_response.headers["location"]).to end_with("/events")
+      end
+    end
   end
 end

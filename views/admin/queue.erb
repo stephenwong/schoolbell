@@ -15,4 +15,26 @@
 <% else %>
   <%== render("_event_toolbar", locals: { notices: @notices, demo_mode: false, default_year_groups: @default_year_groups }) %>
   <%== render("_notice_list", locals: { notices: @notices, demo_mode: false }) %>
+
+  <dialog id="merge-dialog" class="merge-dialog" aria-labelledby="merge-dialog-title">
+    <form method="post" action="/notices/merge_batch"
+          class="merge-dialog-form"
+          hx-post="/notices/merge_batch"
+          hx-target="#notice-list"
+          hx-swap="outerHTML"
+          data-merge-form>
+      <%== csrf_tag("/notices/merge_batch") %>
+      <div class="merge-dialog-header">
+        <h3 id="merge-dialog-title">Compare &amp; merge events</h3>
+        <button type="button" class="btn btn-ghost btn-sm" data-merge-dialog-close aria-label="Close">Close</button>
+      </div>
+      <p class="merge-dialog-intro">Choose which event to keep and pick the details to preserve.</p>
+      <div class="merge-dialog-body" data-merge-dialog-body></div>
+      <div class="merge-dialog-hidden" data-merge-dialog-hidden></div>
+      <div class="merge-dialog-footer">
+        <button type="button" class="btn btn-ghost btn-sm" data-merge-dialog-close>Cancel</button>
+        <button type="submit" class="btn btn-primary btn-sm">Merge selected events</button>
+      </div>
+    </form>
+  </dialog>
 <% end %>

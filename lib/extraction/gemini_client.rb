@@ -27,6 +27,12 @@ module SchoolBell
         `WE`, `TH`, `FR`) in `days_of_week`.
         Exclude canteen opening days, commercial advertisements, sponsor banners, volunteer rosters,
         decorative photos, and past-event recaps.
+        If an event is mentioned multiple times across sections or attached flyers within this newsletter,
+        consolidate it into ONE event entry by merging time ranges, locations, year groups, and keeping
+        the most informative source_quote.
+        Resolve yearless dates (e.g., "10 Dec") using the newsletter's publication year and the provided
+        Current date. Cross-check any weekday named in the text (e.g., "Thursday 10 December") against the
+        calendar year. Never emit a past year for an upcoming event unless the source explicitly states that year.
         Return structured JSON matching the provided schema. Include exact dates (YYYY-MM-DD),
         times (HH:MM 24-hour), year groups, locations, required parent actions, deadlines,
         confidence (0.0-1.0), a short verbatim source_quote, and the newsletter section_name (e.g., "Important Dates").

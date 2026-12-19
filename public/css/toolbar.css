@@ -168,3 +168,31 @@
 .sort-btn {
   font-variant-numeric: tabular-nums;
 }
+
+.merge-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.55rem 0.75rem;
+  border: 1.5px solid var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--teal-soft);
+}
+
+.merge-bar[hidden] {
+  display: none;
+}
+
+.merge-bar-count {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--teal-ink);
+}
+
+.merge-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}

@@ -73,6 +73,21 @@ module SchoolBell
         [choice, prob.to_f]
       end
 
+      def extract_duplicate_choice(answer)
+        return [nil, 0.0] unless answer.is_a?(Hash)
+
+        probs = answer["probabilities"]
+        return extract_choice(answer) unless probs.is_a?(Hash) && probs.key?("new_item")
+
+        dup_prob = (1.0 - probs["new_item"].to_f).clamp(0.0, 1.0)
+        best_id = probs.except("new_item")
+                       .max_by { |_, val| val.to_f }
+                       &.first
+        return [nil, 0.0] unless best_id
+
+        [best_id, dup_prob]
+      end
+
       private
 
       def action_question(id)

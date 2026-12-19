@@ -407,4 +407,159 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(flagged[:possible_duplicate_title]).to eq("Book Week Parade")
     end
   end
+
+  describe "lossless mentions and merge enhancements" do
+    it "normalizes mentions capped at 5 entries and deduplicated by normalized quote" do
+      raw_mentions = [
+        { quote: "Book Fair in Hall", section_name: "Dates", newsletter_sha256: "sha-1" },
+        { quote: "  book fair   in hall ", section_name: "Body", newsletter_sha256: "sha-2" },
+        { quote: "Quote 2", section_name: "S2", newsletter_sha256: "sha-1" },
+        { quote: "Quote 3", section_name: "S3", newsletter_sha256: "sha-1" },
+        { quote: "Quote 4", section_name: "S4", newsletter_sha256: "sha-1" },
+        { quote: "Quote 5", section_name: "S5", newsletter_sha256: "sha-1" },
+        { quote: "Quote 6", section_name: "S6", newsletter_sha256: "sha-1" }
+      ]
+
+      notice = notices.upsert("fp-mentions", title: "Book Fair", mentions: raw_mentions)
+      expect(notice[:mentions].size).to eq(5)
+      expect(notice[:mentions].map { |m| m[:quote] }).to eq([
+                                                              "Book Fair in Hall",
+                                                              "Quote 2",
+                                                              "Quote 3",
+                                                              "Quote 4",
+                                                              "Quote 5"
+                                                            ])
+    end
+
+    it "clears all_day when incoming start_time arrives on upsert and keeps longer source_quote" do
+      notices.upsert("fp-allday", {
+                       title: "Carols Night",
+                       start_date: "2026-12-03",
+                       all_day: true,
+                       source_quote: "Carols Night",
+                       section_name: nil,
+                       newsletter_sha256: "sha-1",
+                       status: "approved",
+                       cal_event_id: "gcal-1",
+                       sync_status: "synced"
+                     })
+
+      updated = notices.upsert("fp-allday", {
+                                 title: "Carols Night",
+                                 start_date: "2026-12-03",
+                                 start_time: "18:00",
+                                 source_quote: "Carols Night starts at 6:00pm on the main oval.",
+                                 section_name: "Upcoming Events",
+                                 newsletter_sha256: "sha-2"
+                               })
+
+      expect(updated[:all_day]).to be(false)
+      expect(updated[:start_time]).to eq("18:00")
+      expect(updated[:section_name]).to eq("Upcoming Events")
+      expect(updated[:source_quote]).to eq("Carols Night starts at 6:00pm on the main oval.")
+      expect(updated[:mentions].map { |m| m[:quote] }).to include(
+        "Carols Night",
+        "Carols Night starts at 6:00pm on the main oval."
+      )
+      expect(updated[:details_updated]).to be(true)
+    end
+
+    it "clears all_day, enriches section_name, keeps longer quote, and merges mentions in #merge_into" do
+      notices.upsert("fp-t", {
+                       title: "Assembly",
+                       start_date: "2026-10-12",
+                       all_day: true,
+                       source_quote: "Assembly Monday",
+                       section_name: "",
+                       newsletter_sha256: "sha-1",
+                       status: "approved",
+                       cal_event_id: "gcal-t",
+                       sync_status: "synced"
+                     })
+      notices.upsert("fp-s", {
+                       title: "Whole School Assembly",
+                       start_date: "2026-10-12",
+                       start_time: "09:15",
+                       source_quote: "Whole School Assembly on Monday at 9:15am in the hall.",
+                       section_name: "Dates to Remember",
+                       newsletter_sha256: "sha-2"
+                     })
+
+      merged = notices.merge_into("fp-s", "fp-t")
+      expect(merged[:all_day]).to be(false)
+      expect(merged[:start_time]).to eq("09:15")
+      expect(merged[:section_name]).to eq("Dates to Remember")
+      expect(merged[:source_quote]).to eq("Whole School Assembly on Monday at 9:15am in the hall.")
+      expect(merged[:mentions].map { |m| m[:quote] }).to contain_exactly(
+        "Assembly Monday",
+        "Whole School Assembly on Monday at 9:15am in the hall."
+      )
+      expect(merged[:details_updated]).to be(true)
+    end
+  end
+
+  describe "#merge_batch" do
+    it "merges multiple sources into target and applies mutable field overrides" do
+      notices.upsert("fp-target", title: "Mass", start_date: "2026-12-10", year_groups: ["K-6"])
+      notices.upsert("fp-src-1", title: "End of Year Mass", start_time: "09:30", location: "Hall",
+                                 year_groups: ["Year 1"])
+      notices.upsert("fp-src-2", title: "School Mass", end_time: "10:30", year_groups: ["Year 2"])
+
+      merged = notices.merge_batch(
+        %w[fp-src-1 fp-src-2 fp-target],
+        "fp-target",
+        field_overrides: { title: "End of Year Mass - Whole School", location: "School Hall" }
+      )
+
+      expect(merged[:fingerprint]).to eq("fp-target")
+      expect(merged[:title]).to eq("End of Year Mass - Whole School")
+      expect(merged[:location]).to eq("School Hall")
+      expect(merged[:start_time]).to eq("09:30")
+      expect(merged[:end_time]).to eq("10:30")
+      expect(merged[:year_groups]).to eq(["K-6", "Year 1", "Year 2"])
+      expect(notices.get("fp-src-1")[:status]).to eq("merged")
+      expect(notices.get("fp-src-2")[:status]).to eq("merged")
+    end
+  end
+
+  describe "#delete and #delete_skipped" do
+    it "deletes a skipped notice and refuses to delete non-skipped or missing notices" do
+      notices.upsert("fp-skip", title: "Bogus", status: "skipped")
+      notices.upsert("fp-approved", title: "Real", status: "approved", cal_event_id: "gcal-1")
+
+      expect { notices.delete("fp-missing") }.to raise_error(SchoolBell::Store::NotFoundError)
+      expect { notices.delete("fp-approved") }.to raise_error(ArgumentError, /skipped/)
+      expect(notices.get("fp-approved")).not_to be_nil
+
+      expect(notices.delete("fp-skip")).to be(true)
+      expect(notices.get("fp-skip")).to be_nil
+    end
+
+    it "deletes all skipped notices and returns the deleted count" do
+      notices.upsert("fp-skip-1", title: "Skip 1", status: "skipped")
+      notices.upsert("fp-skip-2", title: "Skip 2", status: "skipped")
+      notices.upsert("fp-keep", title: "Keep", status: "pending")
+
+      expect(notices.delete_skipped).to eq(2)
+      expect(notices.get("fp-skip-1")).to be_nil
+      expect(notices.get("fp-skip-2")).to be_nil
+      expect(notices.get("fp-keep")).not_to be_nil
+    end
+  end
+
+  describe "FirestoreRepo delegations" do
+    let(:repo) { SchoolBell::Store::FirestoreRepo.new(client: fake_client, prefix: "staging_") }
+
+    it "delegates merge_notices_batch, delete_notice, and delete_skipped_notices" do
+      repo.upsert_notice("fp-t", title: "T", start_date: "2026-12-01")
+      repo.upsert_notice("fp-s", title: "S", start_date: "2026-12-01", location: "Hall")
+      merged = repo.merge_notices_batch(["fp-s"], "fp-t", field_overrides: { title: "Merged T" })
+      expect(merged[:title]).to eq("Merged T")
+
+      repo.upsert_notice("fp-d1", title: "D1", status: "skipped")
+      repo.upsert_notice("fp-d2", title: "D2", status: "skipped")
+      expect(repo.delete_notice("fp-d1")).to be(true)
+      expect(repo.delete_skipped_notices).to eq(1)
+    end
+  end
 end

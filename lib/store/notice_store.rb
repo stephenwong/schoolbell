@@ -12,6 +12,7 @@ module SchoolBell
       MIN_TTL_DAYS = 30
       SECONDS_PER_DAY = 86_400
       MAX_LIST_LIMIT = 500
+      MAX_MENTIONS = 5
 
       MUTABLE_NOTICE_FIELDS = %i[
         title start_date end_date start_time end_time all_day
@@ -20,8 +21,9 @@ module SchoolBell
       UPSERTABLE_NOTICE_FIELDS = (MUTABLE_NOTICE_FIELDS + %i[
         status cal_event_id newsletter_sha256 sync_status confidence source_quote section_name needs_review
         details_updated possible_duplicate_of possible_duplicate_title merged_into category likely_routine
+        mentions
       ]).freeze
-      ENRICHABLE_FIELDS = %i[start_time end_time location action_required deadline].freeze
+      ENRICHABLE_FIELDS = %i[start_time end_time location action_required deadline section_name].freeze
 
       def initialize(client:, prefix:)
         @client = client
@@ -115,6 +117,39 @@ module SchoolBell
         normalize(resolved_target_id, merged)
       end
 
+      def merge_batch(source_fingerprints, target_fingerprint, field_overrides: {})
+        target_id = target_fingerprint.to_s
+        source_ids = Array(source_fingerprints).map(&:to_s).uniq.reject { |id| id.empty? || id == target_id }
+
+        source_ids.each do |source_id|
+          result = merge_into(source_id, target_id)
+          target_id = result[:fingerprint]
+        end
+
+        overrides = filter_mutable_fields(field_overrides || {})
+        return update_fields(target_id, overrides) unless overrides.empty?
+
+        get(target_id)
+      end
+
+      def delete(fingerprint) # rubocop:disable Naming/PredicateMethod
+        doc_ref = col("notices").doc(fingerprint.to_s)
+        snap = doc_ref.get
+        raise NotFoundError, "Notice #{fingerprint} not found" unless snap.exists?
+
+        data = symbolize_keys(snap.data)
+        raise ArgumentError, "Only skipped notices can be deleted" unless data[:status] == "skipped"
+
+        doc_ref.delete
+        true
+      end
+
+      def delete_skipped
+        snaps = col("notices").where(:status, :==, "skipped").limit(MAX_LIST_LIMIT).get.to_a
+        snaps.each { |snap| col("notices").doc(snap.document_id).delete }
+        snaps.size
+      end
+
       def normalize(id, raw)
         data = symbolize_keys(raw)
         {
@@ -125,13 +160,9 @@ module SchoolBell
           deadline: data[:deadline], status: data[:status] || "pending", cal_event_id: data[:cal_event_id],
           newsletter_sha256: data[:newsletter_sha256], sync_status: data[:sync_status] || "unsynced",
           confidence: data[:confidence], source_quote: data[:source_quote], section_name: data[:section_name],
-          needs_review: data[:needs_review], details_updated: data[:details_updated] == true,
-          possible_duplicate_of: data[:possible_duplicate_of],
-          possible_duplicate_title: data[:possible_duplicate_title],
-          merged_into: data[:merged_into],
-          category: data[:category], likely_routine: data[:likely_routine] == true,
-          expires_at: data[:expires_at], created_at: data[:created_at], updated_at: data[:updated_at]
-        }
+          mentions: normalize_mentions(data[:mentions]),
+          needs_review: data[:needs_review], details_updated: data[:details_updated] == true
+        }.merge(normalize_metadata(data))
       end
 
       private
@@ -152,14 +183,15 @@ module SchoolBell
       end
 
       def merge_existing_notice_fields!(write_payload, existing_data)
-        write_payload[:status] = existing_data[:status] if existing_data.key?(:status)
-        write_payload[:sync_status] = existing_data[:sync_status] if existing_data.key?(:sync_status)
-        write_payload[:cal_event_id] = existing_data[:cal_event_id] if existing_data.key?(:cal_event_id)
+        %i[status sync_status cal_event_id].each do |field|
+          write_payload[field] = existing_data[field] if existing_data.key?(field)
+        end
         if blank_value?(write_payload[:category]) && !blank_value?(existing_data[:category])
           write_payload[:category] = existing_data[:category]
         end
 
         changed = preserve_blank_enrichable_fields!(write_payload, existing_data)
+        changed = true if apply_merge_context!(write_payload, existing_data, write_payload)
         return unless (existing_data[:status] == "approved" && changed) || existing_data[:details_updated] == true
 
         write_payload[:details_updated] = true
@@ -199,6 +231,14 @@ module SchoolBell
 
       def build_merge_target_updates(source_data, target_data, now)
         updates = { updated_at: now }
+        changed = enrich_target_fields!(updates, source_data, target_data)
+        changed = true if apply_merge_context!(updates, target_data, source_data)
+        updates[:year_groups] = (Array(target_data[:year_groups]) + Array(source_data[:year_groups])).uniq
+        updates[:details_updated] = true if target_data[:status] == "approved" && changed
+        updates
+      end
+
+      def enrich_target_fields!(updates, source_data, target_data)
         changed = false
         ENRICHABLE_FIELDS.each do |field|
           source_val = source_data[field]
@@ -211,9 +251,82 @@ module SchoolBell
           updates[field] = source_val
           changed = true
         end
-        updates[:year_groups] = (Array(target_data[:year_groups]) + Array(source_data[:year_groups])).uniq
-        updates[:details_updated] = true if target_data[:status] == "approved" && changed
-        updates
+        changed
+      end
+
+      def apply_merge_context!(updates, primary_data, secondary_data)
+        all_day_cleared = false
+        if primary_data[:all_day] == true && !blank_value?(secondary_data[:start_time])
+          updates[:all_day] = false
+          all_day_cleared = true
+        end
+        best_quote = preferred_source_quote(primary_data[:source_quote], secondary_data[:source_quote])
+        updates[:source_quote] = best_quote if best_quote && best_quote != primary_data[:source_quote]
+        mentions = collect_mentions(primary_data, secondary_data)
+        updates[:mentions] = mentions unless mentions.empty?
+        all_day_cleared
+      end
+
+      def normalize_metadata(data)
+        {
+          possible_duplicate_of: data[:possible_duplicate_of],
+          possible_duplicate_title: data[:possible_duplicate_title],
+          merged_into: data[:merged_into],
+          category: data[:category],
+          likely_routine: data[:likely_routine] == true,
+          expires_at: data[:expires_at],
+          created_at: data[:created_at],
+          updated_at: data[:updated_at]
+        }
+      end
+
+      def normalize_mentions(raw_mentions)
+        seen = {}
+        result = []
+        Array(raw_mentions).each do |entry|
+          break if result.size >= MAX_MENTIONS
+          next unless entry.is_a?(Hash)
+
+          item = symbolize_keys(entry)
+          quote = item[:quote].to_s.strip
+          next if quote.empty?
+
+          key = quote.downcase.gsub(/\s+/, " ")
+          next if seen[key]
+
+          seen[key] = true
+          result << {
+            quote: quote,
+            section_name: item[:section_name],
+            newsletter_sha256: item[:newsletter_sha256]
+          }
+        end
+        result
+      end
+
+      def collect_mentions(*sources)
+        combined = []
+        sources.each do |source|
+          combined.concat(Array(source[:mentions]))
+          quote = source[:source_quote].to_s.strip
+          next if quote.empty?
+
+          combined << {
+            quote: quote,
+            section_name: source[:section_name],
+            newsletter_sha256: source[:newsletter_sha256]
+          }
+        end
+        normalize_mentions(combined)
+      end
+
+      def preferred_source_quote(primary_quote, secondary_quote)
+        primary = primary_quote.to_s.strip
+        secondary = secondary_quote.to_s.strip
+        return primary_quote if secondary.empty?
+        return secondary_quote if primary.empty?
+
+        secondary.length > primary.length ? secondary_quote : primary_quote
       end
 
       def blank_value?(val)

@@ -40,6 +40,9 @@ module SchoolBell
       def_delegator :@notices, :update_sync, :update_notice_sync
       def_delegator :@notices, :flag_possible_duplicate, :flag_notice_possible_duplicate
       def_delegator :@notices, :merge_into, :merge_notice_into
+      def_delegator :@notices, :merge_batch, :merge_notices_batch
+      def_delegator :@notices, :delete, :delete_notice
+      def_delegator :@notices, :delete_skipped, :delete_skipped_notices
 
       def_delegator :@routines, :get, :get_routine
       def_delegator :@routines, :list, :list_routines

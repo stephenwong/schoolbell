@@ -15,6 +15,8 @@ module SchoolBell
       req.on "notices" do
         req.post("skip_remaining") { handle_skip_remaining(req) }
         req.post("deduplicate") { handle_deduplicate(req) }
+        req.post("merge_batch") { handle_merge_batch(req) }
+        req.post("clear_skipped") { handle_clear_skipped(req) }
         req.on(String) { |fingerprint| handle_admin_notice_action(req, fingerprint) }
       end
       req.on("newsletters") { handle_admin_sources(req) }
@@ -55,6 +57,7 @@ module SchoolBell
       req.post("skip") { respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: "skipped")) }
       req.post("restore") { respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: "pending")) }
       req.post("merge") { handle_notice_merge(req, notice) }
+      req.post("delete") { handle_notice_delete(req, notice) }
       req.post("convert_to_routine") { handle_convert_to_routine(req, notice) }
     end
 
@@ -97,6 +100,59 @@ module SchoolBell
       req.redirect "/events"
     rescue Store::NotFoundError
       req.halt 404, "Target notice not found"
+    end
+
+    def handle_merge_batch(req)
+      target_fp = req.params["target_fingerprint"].to_s.strip
+      req.halt 422, "Invalid merge target" unless /\A[a-f0-9]{64}\z/.match?(target_fp)
+
+      sources = parse_merge_sources(req.params["source_fingerprints"], target_fp)
+      req.halt 422, "Select at least one other event to merge" if sources.empty?
+      req.halt 422, "Too many events selected (max 10)" if sources.size > 10
+
+      merged_target = deps[:repo].merge_notices_batch(
+        target_fingerprint: target_fp, source_fingerprints: sources, overrides: extract_merge_overrides(req.params)
+      )
+      target_title = merged_target&.dig(:title) || "existing event"
+      msg = "Merged #{sources.size} #{sources.size == 1 ? "event" : "events"} into #{target_title}."
+      return render_notice_list_htmx(merge_message: msg) if htmx_request?
+
+      req.redirect "/events"
+    rescue Store::NotFoundError
+      req.halt 404, "Target notice not found"
+    end
+
+    def parse_merge_sources(raw_sources, target_fp)
+      Array(raw_sources).map { |fp| fp.to_s.strip }.grep(/\A[a-f0-9]{64}\z/).uniq.reject { |fp| fp == target_fp }
+    end
+
+    def extract_merge_overrides(params)
+      override_keys = %w[title start_date end_date start_time end_time all_day location year_groups]
+      present = params.slice(*override_keys)
+      return {} if present.empty?
+
+      sanitize_notice_params(present).transform_keys(&:to_sym).slice(*present.keys.map(&:to_sym))
+    end
+
+    def handle_notice_delete(req, notice)
+      req.halt 422, "Only skipped events can be deleted" unless notice[:status] == "skipped"
+
+      deps[:repo].delete_notice(notice[:fingerprint])
+      return "" if htmx_request?
+
+      req.redirect "/events"
+    end
+
+    def handle_clear_skipped(req)
+      count = deps[:repo].delete_skipped_notices
+      msg = if count.positive?
+              "Cleared #{count} skipped #{count == 1 ? "event" : "events"}."
+            else
+              "No skipped events to clear."
+            end
+      return render_notice_list_htmx(merge_message: msg) if htmx_request?
+
+      req.redirect "/events"
     end
 
     def handle_deduplicate(req)

@@ -549,4 +549,106 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(result[:events].size).to eq(1)
     end
   end
+
+  describe "intra-batch consolidation" do
+    it "collapses duplicate events within the same newsletter before matching against Firestore" do
+      table_ev = {
+        "title" => "End of Year Mass – Whole School",
+        "start_date" => "2026-12-10",
+        "start_time" => nil,
+        "location" => nil,
+        "source_quote" => "End of Year Mass - 10 Dec",
+        "section_name" => "Important Dates",
+        "year_groups" => ["Year 3"]
+      }
+      body_ev = {
+        "title" => "End of Year Mass: Whole School",
+        "start_date" => "2026-12-10",
+        "start_time" => "09:30",
+        "end_time" => "10:30",
+        "location" => "School Hall",
+        "source_quote" => "Join us for the End of Year Mass on Thursday 10 December at 9:30am in the School Hall.",
+        "section_name" => "Principal's Message",
+        "year_groups" => ["Whole School"]
+      }
+
+      expect(decisions_client).to receive(:decide).once.and_return(
+        { "e0_rel" => { "score" => 0.95 } }
+      )
+
+      result = matcher.match_all(
+        events: [table_ev, body_ev],
+        routines: [],
+        existing_notices: [],
+        existing_routines: []
+      )
+
+      expect(result[:events].size).to eq(1)
+      merged = result[:events].first[:event]
+      expect(merged["start_time"]).to eq("09:30")
+      expect(merged["end_time"]).to eq("10:30")
+      expect(merged["location"]).to eq("School Hall")
+      expect(merged["year_groups"]).to contain_exactly("Year 3", "Whole School")
+      expect(merged["source_quote"]).to include("Thursday 10 December")
+      expect(merged["mentions"].size).to eq(2)
+    end
+
+    it "matches canonical_key [normalized_title, start_date] ignoring location/end_time in partition_exact" do
+      existing_fp = "a" * 64
+      existing_notices = [
+        {
+          "title" => "Swimming Carnival – Years 3-6",
+          "start_date" => "2026-11-10",
+          "location" => "Aquatic Centre",
+          "fingerprint" => existing_fp,
+          "status" => "approved"
+        }
+      ]
+      incoming = {
+        "title" => "Swimming Carnival: Years 3-6",
+        "start_date" => "2026-11-10",
+        "location" => "School Pool",
+        "end_time" => "15:00"
+      }
+
+      expect(decisions_client).not_to receive(:decide)
+
+      result = matcher.match_all(
+        events: [incoming],
+        routines: [],
+        existing_notices: existing_notices,
+        existing_routines: []
+      )
+
+      expect(result[:events]).to eq([{ event: incoming, fingerprint: existing_fp, action: :merge }])
+    end
+
+    it "aggregates 1 - probs['new_item'] to prevent probability splitting across multiple duplicates" do
+      existing_notices = [
+        { "title" => "Swimming Carnival Copy 1", "start_date" => "2026-11-10", "fingerprint" => "1" * 64 },
+        { "title" => "Swimming Carnival Copy 2", "start_date" => "2026-11-10", "fingerprint" => "2" * 64 },
+        { "title" => "Swimming Carnival Copy 3", "start_date" => "2026-11-10", "fingerprint" => "3" * 64 }
+      ]
+      incoming = { "title" => "Swim Day", "start_date" => "2026-11-10" }
+
+      expect(decisions_client).to receive(:decide).once.and_return(
+        {
+          "e0_rel" => { "score" => 0.95 },
+          "e0_dup" => {
+            "choice" => "n0",
+            "probabilities" => { "n0" => 0.30, "n1" => 0.35, "n2" => 0.30, "new_item" => 0.05 }
+          }
+        }
+      )
+
+      result = matcher.match_all(
+        events: [incoming],
+        routines: [],
+        existing_notices: existing_notices,
+        existing_routines: []
+      )
+
+      expect(result[:events]).to eq([{ event: incoming, fingerprint: "2" * 64, action: :merge }])
+    end
+  end
 end

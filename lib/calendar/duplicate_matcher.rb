@@ -47,6 +47,20 @@ module SchoolBell
         nil
       end
 
+      def normalize_title_tokens(title)
+        title.to_s.downcase.gsub(/[^a-z0-9\s]/, " ").split
+             .reject { |word| FILLER_WORDS.include?(word) }
+             .map { |word| word.length > 3 && word.end_with?("s") && !word.end_with?("ss") ? word[0...-1] : word }
+             .uniq
+      end
+
+      def token_similarity(tokens_a, tokens_b)
+        return 0.0 if tokens_a.empty? || tokens_b.empty?
+
+        overlap = (tokens_a & tokens_b).size
+        (2.0 * overlap) / (tokens_a.size + tokens_b.size)
+      end
+
       private
 
       def match_event(event, notices, routines, result)
@@ -107,20 +121,6 @@ module SchoolBell
           end
         end
         [best_cand, best_score]
-      end
-
-      def normalize_title_tokens(title)
-        title.to_s.downcase.gsub(/[^a-z0-9\s]/, " ").split
-             .reject { |word| FILLER_WORDS.include?(word) }
-             .map { |word| word.length > 3 && word.end_with?("s") && !word.end_with?("ss") ? word[0...-1] : word }
-             .uniq
-      end
-
-      def token_similarity(tokens_a, tokens_b)
-        return 0.0 if tokens_a.empty? || tokens_b.empty?
-
-        overlap = (tokens_a & tokens_b).size
-        (2.0 * overlap) / (tokens_a.size + tokens_b.size)
       end
 
       def extract_item_days(item)
@@ -199,7 +199,8 @@ module SchoolBell
         routine_index = index_items(existing_routines, :routine)
         result = { events: [], routines: [], dropped: [] }
 
-        unmatched_events = partition_exact(events, notice_index, :event, result[:events])
+        consolidated_events = consolidate_events(events)
+        unmatched_events = partition_exact(consolidated_events, notice_index, :event, result[:events])
         unmatched_routines = partition_exact(routines, routine_index, :routine, result[:routines])
         return result if unmatched_events.empty? && unmatched_routines.empty?
 
@@ -238,14 +239,103 @@ module SchoolBell
         kind == :event ? Deduper.fingerprint(item) : self.class.routine_fingerprint(item)
       end
 
+      def consolidate_events(events)
+        Array(events).each_with_object([]) do |item, groups|
+          match_idx = groups.index { |existing| same_batch_event?(existing, item) }
+          if match_idx
+            groups[match_idx] = merge_event_items(groups[match_idx], item)
+          else
+            groups << attach_initial_mention(item)
+          end
+        end
+      end
+
+      def same_batch_event?(item_a, item_b)
+        date_a = FieldLookup.non_empty_str(item_a, :start_date)
+        date_b = FieldLookup.non_empty_str(item_b, :start_date)
+        return false if date_a.nil? || date_a != date_b
+
+        return true if Deduper.canonical_key(item_a) == Deduper.canonical_key(item_b)
+
+        tokens_a = @fallback.normalize_title_tokens(FieldLookup.field(item_a, :title))
+        tokens_b = @fallback.normalize_title_tokens(FieldLookup.field(item_b, :title))
+        @fallback.token_similarity(tokens_a, tokens_b) >= DuplicateMatcherFallback::HIGH_OVERLAP
+      end
+
+      def attach_initial_mention(item)
+        quote = FieldLookup.non_empty_str(item, :source_quote)
+        return item unless quote
+
+        item.merge("mentions" => [build_mention(item, quote)])
+      end
+
+      def merge_event_items(target, incoming)
+        merged = target.dup
+        merge_blank_fields!(merged, incoming)
+        merged["all_day"] = false if FieldLookup.non_empty_str(merged, "start_time")
+        merged["source_quote"] = richer_quote(merged, incoming)
+        years = union_year_groups(merged, incoming)
+        merged["year_groups"] = years if years.any?
+        merged["mentions"] = merge_mentions(merged, incoming)
+        merged
+      end
+
+      def merge_blank_fields!(merged, incoming)
+        %w[start_time end_time location action_required deadline section_name].each do |field|
+          inc = FieldLookup.non_empty_str(incoming, field)
+          merged[field] = inc if FieldLookup.non_empty_str(merged, field).nil? && inc
+        end
+      end
+
+      def richer_quote(merged, incoming)
+        cur_quote = FieldLookup.non_empty_str(merged, "source_quote")
+        inc_quote = FieldLookup.non_empty_str(incoming, "source_quote")
+        return inc_quote if inc_quote && (cur_quote.nil? || inc_quote.length > cur_quote.length)
+
+        cur_quote
+      end
+
+      def union_year_groups(merged, incoming)
+        (Array(FieldLookup.field(merged, :year_groups)) + Array(FieldLookup.field(incoming, :year_groups)))
+          .map { |y| y.to_s.strip }.reject(&:empty?).uniq
+      end
+
+      def merge_mentions(target, incoming)
+        existing = Array(FieldLookup.field(target, :mentions))
+        inc_quote = FieldLookup.non_empty_str(incoming, :source_quote)
+        list = existing.dup
+        list << build_mention(incoming, inc_quote) if inc_quote
+        list.uniq { |m| Deduper.normalize_title(m[:quote] || m["quote"]) }.first(5)
+      end
+
+      def build_mention(item, quote)
+        {
+          quote: quote,
+          section_name: FieldLookup.non_empty_str(item, :section_name)
+        }.compact
+      end
+
       def partition_exact(items, index, kind, matched_out)
+        canonical_index = kind == :event ? build_canonical_index(index) : {}
         Array(items).each_with_object([]) do |item, unmatched|
           fp = compute_fingerprint(item, kind)
           if index.key?(fp)
             matched_out << { kind => item, fingerprint: fp, action: :merge }
+          elsif kind == :event && (canon_fp = canonical_index[Deduper.canonical_key(item)])
+            matched_out << { kind => item, fingerprint: canon_fp, action: :merge }
           else
             unmatched << item
           end
+        end
+      end
+
+      def build_canonical_index(notice_index)
+        active = active_candidate_index(notice_index)
+        active.values.sort_by { |c| c[:status] == "approved" ? 0 : 1 }.each_with_object({}) do |cand, map|
+          key = Deduper.canonical_key(cand)
+          next if key[0].empty? || key[1].empty?
+
+          map[key] ||= cand[:fingerprint]
         end
       end
 
@@ -347,7 +437,7 @@ module SchoolBell
       end
 
       def apply_item_choice(item, kind, entry, answers, result)
-        picked_id, prob = @enricher.extract_choice(answers["#{entry[:id]}_dup"])
+        picked_id, prob = @enricher.extract_duplicate_choice(answers["#{entry[:id]}_dup"])
         matched = find_shortlist_candidate(entry[:shortlist], picked_id)
         return record_matched_choice(item, kind, matched, prob, result) if matched && prob >= AUTO_MERGE_THRESHOLD
 

@@ -29,6 +29,17 @@ module SchoolBell
       MAX_YEAR_GROUP_LENGTH = 50
       MAX_YEAR_GROUPS = 20
 
+      WEEKDAY_MAP = {
+        "sunday" => 0, "sun" => 0,
+        "monday" => 1, "mon" => 1,
+        "tuesday" => 2, "tues" => 2, "tue" => 2,
+        "wednesday" => 3, "wed" => 3,
+        "thursday" => 4, "thurs" => 4, "thur" => 4, "thu" => 4,
+        "friday" => 5, "fri" => 5,
+        "saturday" => 6, "sat" => 6
+      }.freeze
+      WEEKDAY_REGEX = /\b(#{WEEKDAY_MAP.keys.join("|")})\b/i
+
       def initialize(allowed_url_hosts: [])
         @allowed_url_hosts = allowed_url_hosts.map { |h| h.to_s.downcase }.freeze
       end
@@ -38,8 +49,11 @@ module SchoolBell
 
         title = sanitize_text(raw_payload["newsletter_title"], max_len: MAX_TITLE_LENGTH)
         title = "Untitled Newsletter" if title.empty?
+        anchor_year = TermCalendar.extract_year(title) || Date.today.year
 
-        events = Array(raw_payload["events"]).first(MAX_EVENTS).filter_map { |ev| sanitize_event(ev) }
+        events = Array(raw_payload["events"]).first(MAX_EVENTS).filter_map do |ev|
+          sanitize_event(ev, anchor_year: anchor_year)
+        end
         routines = Array(raw_payload["routines"]).first(MAX_ROUTINES).filter_map do |r|
           sanitize_routine(r, newsletter_title: title)
         end
@@ -53,7 +67,7 @@ module SchoolBell
 
       private
 
-      def sanitize_event(raw)
+      def sanitize_event(raw, anchor_year: Date.today.year)
         return nil unless raw.is_a?(Hash)
 
         title = sanitize_text(raw["title"], max_len: MAX_TITLE_LENGTH)
@@ -62,16 +76,27 @@ module SchoolBell
 
         confidence = clamp_confidence(raw["confidence"])
 
-        build_sanitized_event(raw, title, start_date, confidence)
+        build_sanitized_event(raw, title, start_date, confidence, anchor_year: anchor_year)
       end
 
-      def build_sanitized_event(raw, title, start_date, confidence)
+      def build_sanitized_event(raw, title, start_date, confidence, anchor_year: Date.today.year)
+        source_quote = sanitize_text(raw["source_quote"], max_len: MAX_QUOTE_LENGTH)
+        orig_year = Date.iso8601(start_date).year
+        corrected_start, year_needs_review, target_year = correct_drifted_year(
+          start_date, anchor_year: anchor_year, source_quote: source_quote
+        )
+
         end_date = valid_date(raw["end_date"])
-        end_date = nil if end_date && end_date < start_date
+        deadline = valid_date(raw["deadline"])
+        if target_year != orig_year
+          end_date = shift_same_drifted_year(end_date, from_year: orig_year, to_year: target_year)
+          deadline = shift_same_drifted_year(deadline, from_year: orig_year, to_year: target_year)
+        end
+        end_date = nil if end_date && end_date < corrected_start
 
         {
           "title" => title,
-          "start_date" => start_date,
+          "start_date" => corrected_start,
           "end_date" => end_date,
           "start_time" => valid_time(raw["start_time"]),
           "end_time" => valid_time(raw["end_time"]),
@@ -79,12 +104,50 @@ module SchoolBell
           "year_groups" => sanitize_year_groups(raw["year_groups"]),
           "location" => optional_text(raw["location"], max_len: MAX_LOCATION_LENGTH),
           "action_required" => optional_text(raw["action_required"], max_len: MAX_ACTION_LENGTH),
-          "deadline" => valid_date(raw["deadline"]),
+          "deadline" => deadline,
           "confidence" => confidence,
-          "needs_review" => confidence < REVIEW_THRESHOLD,
-          "source_quote" => sanitize_text(raw["source_quote"], max_len: MAX_QUOTE_LENGTH),
+          "needs_review" => confidence < REVIEW_THRESHOLD || year_needs_review,
+          "source_quote" => source_quote,
           "section_name" => optional_text(raw["section_name"], max_len: MAX_SECTION_LENGTH)
         }
+      end
+
+      def correct_drifted_year(date_str, anchor_year:, source_quote:)
+        date = Date.iso8601(date_str)
+        return [date_str, false, date.year] if date.year >= anchor_year
+        return [date_str, false, date.year] if source_quote.to_s.match?(/\b#{date.year}\b/)
+
+        candidate = shift_date_year(date, anchor_year)
+        weekday_match = source_quote.to_s[WEEKDAY_REGEX]
+        return resolve_weekday_drift(date, date_str, anchor_year, candidate, weekday_match) if weekday_match
+
+        candidate ? [candidate.iso8601, false, anchor_year] : [date_str, true, date.year]
+      end
+
+      def resolve_weekday_drift(date, date_str, anchor_year, candidate, weekday_match)
+        expected_wday = WEEKDAY_MAP[weekday_match.downcase]
+        return [candidate.iso8601, false, anchor_year] if candidate&.wday == expected_wday
+
+        next_year = anchor_year + 1
+        next_candidate = shift_date_year(date, next_year)
+        return [next_candidate.iso8601, false, next_year] if next_candidate&.wday == expected_wday
+
+        candidate ? [candidate.iso8601, true, anchor_year] : [date_str, true, date.year]
+      end
+
+      def shift_same_drifted_year(date_str, from_year:, to_year:)
+        return date_str if date_str.nil?
+
+        date = Date.iso8601(date_str)
+        return date_str unless date.year == from_year
+
+        shift_date_year(date, to_year)&.iso8601 || date_str
+      end
+
+      def shift_date_year(date, target_year)
+        Date.new(target_year, date.month, date.day)
+      rescue Date::Error
+        nil
       end
 
       def sanitize_routine(raw, newsletter_title: nil)

@@ -7,11 +7,22 @@
       <span class="skipped-title"><%= notice[:title] %></span>
       <span class="skipped-date"><%= format_short_date(notice[:start_date]) %></span>
     </div>
-    <button type="button" class="btn btn-ghost btn-sm"
-            hx-post="<%= base_path %>/restore"
-            hx-target="#notice-<%= card_id %>"
-            hx-swap="outerHTML">
-      Undo
-    </button>
+    <div class="skipped-actions">
+      <button type="button" class="btn btn-ghost btn-sm"
+              hx-post="<%= base_path %>/restore"
+              hx-target="#notice-<%= card_id %>"
+              hx-swap="outerHTML">
+        Undo
+      </button>
+      <% unless base_path.start_with?("/demo/") %>
+        <button type="button" class="btn btn-ghost btn-sm btn-delete-subtle"
+                hx-post="<%= base_path %>/delete"
+                hx-target="#notice-<%= card_id %>"
+                hx-swap="outerHTML"
+                aria-label="Delete <%= notice[:title] %>">
+          Delete
+        </button>
+      <% end %>
+    </div>
   </div>
 </article>

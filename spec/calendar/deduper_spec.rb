@@ -57,4 +57,29 @@ RSpec.describe SchoolBell::Calendar::Deduper do
       expect(described_class.fingerprint(other)).not_to eq(described_class.fingerprint(base_event))
     end
   end
+
+  describe ".normalize_title" do
+    it "lowercases, normalizes Unicode dashes/quotes/punctuation to spaces, and collapses whitespace" do
+      expect(described_class.normalize_title("  End–of—Year  Mass: 'Whole School'! "))
+        .to eq("end of year mass whole school")
+      expect(described_class.normalize_title("Year 3’s \"Book-Week\" Parade"))
+        .to eq("year 3 s book week parade")
+    end
+
+    it "handles nil and blank titles" do
+      expect(described_class.normalize_title(nil)).to eq("")
+      expect(described_class.normalize_title("   ")).to eq("")
+    end
+  end
+
+  describe ".canonical_key" do
+    it "returns [normalized_title, start_date] ignoring volatile fields" do
+      a = { title: "End of Year Mass – Whole School", start_date: "2026-12-10", location: "Church" }
+      b = { "title" => "end of year mass: whole school", "start_date" => "2026-12-10",
+            "location" => "School Hall", "start_time" => "09:30", "year_groups" => ["Year 6"] }
+
+      expect(described_class.canonical_key(a)).to eq(["end of year mass whole school", "2026-12-10"])
+      expect(described_class.canonical_key(b)).to eq(described_class.canonical_key(a))
+    end
+  end
 end

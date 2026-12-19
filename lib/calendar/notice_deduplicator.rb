@@ -7,7 +7,7 @@ require_relative "duplicate_matcher"
 
 module SchoolBell
   module Calendar
-    class NoticeDeduplicator
+    class NoticeDeduplicator # rubocop:disable Metrics/ClassLength
       DETAIL_FIELDS = %i[start_time end_time location action_required deadline].freeze
       AUTO_MERGE_THRESHOLD = DuplicateMatcher::AUTO_MERGE_THRESHOLD
       POSSIBLE_DUP_THRESHOLD = DuplicateMatcher::POSSIBLE_DUP_THRESHOLD
@@ -29,6 +29,9 @@ module SchoolBell
         routines = @repo.list_routines
         return counts if notices.size < 2 && routines.empty?
 
+        notices = merge_exact_canonical!(notices, counts)
+        return counts if notices.size < 2 && routines.empty?
+
         batch = build_batch(notices, routines)
         return counts if batch[:entries].empty?
 
@@ -38,6 +41,23 @@ module SchoolBell
       end
 
       private
+
+      def merge_exact_canonical!(notices, counts)
+        canonical_targets = {}
+        state = { merged_into: {}, skipped: Set.new, counts: counts }
+
+        notices.each_with_object([]) do |notice, remaining|
+          key = Deduper.canonical_key(notice)
+          target_fp = key[0].empty? || key[1].empty? ? nil : canonical_targets[key]
+
+          if target_fp && notice[:status] == "pending"
+            merge_duplicate(notice, target_fp, state)
+          else
+            canonical_targets[key] ||= notice[:fingerprint] unless key[0].empty? || key[1].empty?
+            remaining << notice
+          end
+        end
+      end
 
       def active_notices_by_priority
         @repo.list_notices
@@ -152,7 +172,7 @@ module SchoolBell
 
       def match_for_entry(entry, mode, answers)
         if mode == :decisions
-          picked_id, prob = @enricher.extract_choice(answers["#{entry[:id]}_dup"])
+          picked_id, prob = @enricher.extract_duplicate_choice(answers["#{entry[:id]}_dup"])
           [find_candidate(entry[:shortlist], picked_id), prob]
         else
           best_fallback_match(entry[:notice], entry[:shortlist])
@@ -246,6 +266,6 @@ module SchoolBell
           error_class: error.class.name, error: error.message, pending_events: pending_count
         )
       end
-    end
+    end # rubocop:enable Metrics/ClassLength
   end
 end
