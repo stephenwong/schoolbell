@@ -138,4 +138,47 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       expect(described_class::URL_PATTERN).to eq(SchoolBell::Calendar::EventBuilder::URL_PATTERN)
     end
   end
+
+  describe "#sync_routine" do
+    let(:routine_data) do
+      {
+        title: "Sport Uniform",
+        year_groups: ["Year 3"],
+        days_of_week: %w[TU FR],
+        start_date: "2026-05-04",
+        reminder_time: "07:00"
+      }
+    end
+
+    it "inserts a new recurring routine event built by RoutineBuilder" do
+      created = Google::Apis::CalendarV3::Event.new(
+        id: "gcal-rt-1",
+        html_link: "https://calendar.google.com/event?eid=rt1"
+      )
+      expect(calendar_service).to receive(:insert_event) do |cal_id, gcal_event|
+        expect(cal_id).to eq("shared-family@group.calendar.google.com")
+        expect(gcal_event.summary).to eq("Sport Uniform (Year 3)")
+        expect(gcal_event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=TU,FR"])
+        created
+      end
+
+      result = sync_service.sync_routine(routine_data)
+      expect(result).to eq(
+        sync_status: "synced",
+        cal_event_id: "gcal-rt-1",
+        html_link: "https://calendar.google.com/event?eid=rt1"
+      )
+    end
+
+    it "patches an existing routine event and returns detached on 404/410" do
+      existing = routine_data.merge(cal_event_id: "gcal-rt-99")
+      error = Google::Apis::ClientError.new("Not Found", status_code: 404)
+      expect(calendar_service).to receive(:patch_event).with(
+        "shared-family@group.calendar.google.com", "gcal-rt-99", anything
+      ).and_raise(error)
+
+      result = sync_service.sync_routine(existing)
+      expect(result).to eq(sync_status: "detached", cal_event_id: "gcal-rt-99")
+    end
+  end
 end

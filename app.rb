@@ -10,6 +10,7 @@ require_relative "lib/view_helpers"
 require_relative "lib/routes/demo_handlers"
 require_relative "lib/routes/auth_handlers"
 require_relative "lib/routes/admin_events_handlers"
+require_relative "lib/routes/admin_routines_handlers"
 require_relative "lib/routes/admin_newsletters_handlers"
 
 module SchoolBell
@@ -19,6 +20,7 @@ module SchoolBell
     include DemoHandlers
     include AuthHandlers
     include AdminEventsHandlers
+    include AdminRoutinesHandlers
     include AdminNewslettersHandlers
 
     DepsInjector = Container::DepsInjector
@@ -147,6 +149,7 @@ module SchoolBell
         r.get("settings") { r.redirect "/settings" }
       end
       check_csrf!
+      r.on("routines") { handle_admin_routines(r) }
       handle_admin_routes(r)
     end
   end

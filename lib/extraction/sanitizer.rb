@@ -16,12 +16,15 @@ module SchoolBell
       REVIEW_THRESHOLD = 0.7
 
       MAX_EVENTS = 100
+      MAX_ROUTINES = 50
+      ALLOWED_DAYS = %w[MO TU WE TH FR].freeze
 
       MAX_TITLE_LENGTH = 200
       MAX_LOCATION_LENGTH = 200
       MAX_ACTION_LENGTH = 500
       MAX_QUOTE_LENGTH = 500
       MAX_SECTION_LENGTH = 100
+      MAX_EFFECTIVE_LABEL_LENGTH = 100
       MAX_YEAR_GROUP_LENGTH = 50
       MAX_YEAR_GROUPS = 20
 
@@ -36,10 +39,12 @@ module SchoolBell
         title = "Untitled Newsletter" if title.empty?
 
         events = Array(raw_payload["events"]).first(MAX_EVENTS).filter_map { |ev| sanitize_event(ev) }
+        routines = Array(raw_payload["routines"]).first(MAX_ROUTINES).filter_map { |r| sanitize_routine(r) }
 
         {
           "newsletter_title" => title,
-          "events" => events
+          "events" => events,
+          "routines" => routines
         }
       end
 
@@ -77,6 +82,39 @@ module SchoolBell
           "source_quote" => sanitize_text(raw["source_quote"], max_len: MAX_QUOTE_LENGTH),
           "section_name" => optional_text(raw["section_name"], max_len: MAX_SECTION_LENGTH)
         }
+      end
+
+      def sanitize_routine(raw)
+        return nil unless raw.is_a?(Hash)
+
+        title = sanitize_text(raw["title"], max_len: MAX_TITLE_LENGTH)
+        days = sanitize_days_of_week(raw["days_of_week"])
+        return nil if title.empty? || days.empty?
+
+        confidence = clamp_confidence(raw["confidence"])
+        start_date = valid_date(raw["start_date"])
+        end_date = valid_date(raw["end_date"])
+        end_date = nil if start_date && end_date && end_date < start_date
+
+        {
+          "title" => title,
+          "year_groups" => sanitize_year_groups(raw["year_groups"]),
+          "days_of_week" => days,
+          "effective_label" => optional_text(raw["effective_label"], max_len: MAX_EFFECTIVE_LABEL_LENGTH),
+          "start_date" => start_date,
+          "end_date" => end_date,
+          "source_quote" => sanitize_text(raw["source_quote"], max_len: MAX_QUOTE_LENGTH),
+          "section_name" => optional_text(raw["section_name"], max_len: MAX_SECTION_LENGTH),
+          "confidence" => confidence,
+          "needs_review" => confidence < REVIEW_THRESHOLD
+        }
+      end
+
+      def sanitize_days_of_week(raw_days)
+        Array(raw_days)
+          .map { |d| d.to_s.strip.upcase }
+          .select { |d| ALLOWED_DAYS.include?(d) }
+          .uniq
       end
 
       def sanitize_year_groups(raw_groups)

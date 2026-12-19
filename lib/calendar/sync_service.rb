@@ -3,6 +3,7 @@
 require "google/apis/calendar_v3"
 require_relative "event_builder"
 require_relative "field_lookup"
+require_relative "routine_builder"
 
 module SchoolBell
   module Calendar
@@ -20,11 +21,24 @@ module SchoolBell
         @calendar_timezone = calendar_timezone
         @service = service || Google::Apis::CalendarV3::CalendarService.new
         @event_builder = EventBuilder.new(calendar_timezone: calendar_timezone)
+        @routine_builder = RoutineBuilder.new(calendar_timezone: calendar_timezone)
       end
 
       def sync_event(event)
         data = event || {}
         gcal_event = @event_builder.build(data)
+        cal_event_id = FieldLookup.non_empty_str(data, :cal_event_id)
+
+        if cal_event_id
+          patch_existing_event(cal_event_id, gcal_event)
+        else
+          insert_new_event(gcal_event)
+        end
+      end
+
+      def sync_routine(routine)
+        data = routine || {}
+        gcal_event = @routine_builder.build(data)
         cal_event_id = FieldLookup.non_empty_str(data, :cal_event_id)
 
         if cal_event_id

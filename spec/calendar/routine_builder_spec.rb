@@ -1,0 +1,65 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require_relative "../../lib/calendar/routine_builder"
+
+RSpec.describe SchoolBell::Calendar::RoutineBuilder do
+  subject(:builder) { described_class.new(calendar_timezone: "Australia/Sydney") }
+
+  it "builds a recurring calendar event snapped to the first matching weekday" do
+    # 2026-05-04 is a Monday; days_of_week are TU, FR -> snaps to 2026-05-05 (Tuesday)
+    event = builder.build(
+      title: "Sport Uniform",
+      year_groups: ["Year 3", "Year 4"],
+      days_of_week: %w[TU FR],
+      start_date: "2026-05-04",
+      end_date: "2026-06-26",
+      reminder_time: "07:00",
+      effective_label: "Term 2",
+      source_quote: "Wear sport uniform. See https://evil.example.com"
+    )
+
+    expect(event.summary).to eq("Sport Uniform (Year 3, Year 4)")
+    expect(event.start.date_time).to eq("2026-05-05T07:00:00")
+    expect(event.start.time_zone).to eq("Australia/Sydney")
+    expect(event.end.date_time).to eq("2026-05-05T07:15:00")
+    expect(event.end.time_zone).to eq("Australia/Sydney")
+    expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=TU,FR;UNTIL=20260626T235959Z"])
+    expect(event.transparency).to eq("transparent")
+    expect(event.color_id).to eq("2")
+    expect(event.reminders.use_default).to be(false)
+    expect(event.reminders.overrides.map { |o| [o.reminder_method, o.minutes] }).to contain_exactly(
+      ["popup", 0],
+      ["popup", 690] # 19:30 prev day -> 07:00 = 11h30m = 690 min
+    )
+    expect(event.description).to include("Term 2")
+    expect(event.description).to include("Wear sport uniform.")
+    expect(event.description).not_to include("https://evil.example.com")
+  end
+
+  it "omits year groups from summary and UNTIL from RRULE when absent" do
+    event = builder.build(
+      title: "Library Bag",
+      days_of_week: ["WE"],
+      start_date: "2026-05-06" # already Wednesday
+    )
+
+    expect(event.summary).to eq("Library Bag")
+    expect(event.start.date_time).to eq("2026-05-06T07:00:00")
+    expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=WE"])
+  end
+
+  it "raises InvalidEventError when start_date is missing or invalid" do
+    expect { builder.build(title: "X", days_of_week: ["MO"]) }
+      .to raise_error(SchoolBell::Calendar::InvalidEventError)
+    expect { builder.build(title: "X", days_of_week: ["MO"], start_date: "not-a-date") }
+      .to raise_error(SchoolBell::Calendar::InvalidEventError)
+  end
+
+  it "raises InvalidEventError when days_of_week is empty or invalid" do
+    expect { builder.build(title: "X", days_of_week: [], start_date: "2026-05-04") }
+      .to raise_error(SchoolBell::Calendar::InvalidEventError)
+    expect { builder.build(title: "X", days_of_week: ["SU"], start_date: "2026-05-04") }
+      .to raise_error(SchoolBell::Calendar::InvalidEventError)
+  end
+end

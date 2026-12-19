@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require_relative "../calendar/deduper"
 require_relative "../extraction/gemini_client"
 require_relative "../extraction/sanitizer"
@@ -28,7 +29,12 @@ module SchoolBell
         sha256 = meta[:sha256]
         existing = @repo.get_newsletter(sha256)
         if existing && existing[:status] == "ok" && !force_retry
-          return { cached: true, newsletter: existing, notices: @repo.list_notices(newsletter_sha256: sha256) }
+          return {
+            cached: true,
+            newsletter: existing,
+            notices: @repo.list_notices(newsletter_sha256: sha256),
+            routines: @repo.list_routines(newsletter_sha256: sha256)
+          }
         end
 
         extract_and_persist(meta, source_url: source_url)
@@ -68,10 +74,21 @@ module SchoolBell
           fp = Calendar::Deduper.fingerprint(ev)
           @repo.upsert_notice(fp, ev.merge(newsletter_sha256: sha256))
         end
+        routines = Array(sanitized["routines"]).map do |rt|
+          fp = routine_fingerprint(rt)
+          @repo.upsert_routine(fp, rt.merge(newsletter_sha256: sha256))
+        end
         newsletter = save_newsletter_record(
           meta, source_url, status: "ok", newsletter_title: sanitized["newsletter_title"], error_reason: nil
         )
-        { cached: false, newsletter: newsletter, notices: notices }
+        { cached: false, newsletter: newsletter, notices: notices, routines: routines }
+      end
+
+      def routine_fingerprint(routine)
+        title = routine["title"].to_s.strip.downcase
+        year_groups = Array(routine["year_groups"]).map { |y| y.to_s.strip }.reject(&:empty?).sort.join(",")
+        days_of_week = Array(routine["days_of_week"]).map { |d| d.to_s.strip.upcase }.reject(&:empty?).sort.join(",")
+        Digest::SHA256.hexdigest("routine:#{title}:#{year_groups}:#{days_of_week}")
       end
 
       def mark_newsletter_failed(meta, source_url, err)

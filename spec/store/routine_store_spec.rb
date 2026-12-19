@@ -1,0 +1,154 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require_relative "../support/fake_firestore"
+require_relative "../../lib/store/routine_store"
+
+RSpec.describe SchoolBell::Store::RoutineStore do
+  let(:store) { {} }
+  let(:client) { FakeFirestore::Client.new(store) }
+  let(:repo) { described_class.new(client: client, prefix: "test_") }
+  let(:now) { Time.utc(2026, 5, 1, 10, 0, 0) }
+
+  describe "#upsert and #get" do
+    it "inserts a new routine with defaults and 180-day expires_at TTL" do
+      saved = repo.upsert("fp-1", {
+                            title: "Sport Uniform",
+                            year_groups: ["Year 3"],
+                            days_of_week: %w[TU FR],
+                            effective_label: "Term 2",
+                            newsletter_sha256: "sha-abc",
+                            source_quote: "Year 3 sport days are Tuesday and Friday."
+                          }, now: now)
+
+      expect(saved[:fingerprint]).to eq("fp-1")
+      expect(saved[:title]).to eq("Sport Uniform")
+      expect(saved[:year_groups]).to eq(["Year 3"])
+      expect(saved[:days_of_week]).to eq(%w[TU FR])
+      expect(saved[:status]).to eq("pending")
+      expect(saved[:reminder_time]).to eq("07:00")
+      expect(saved[:source]).to eq("extracted")
+      expect(saved[:sync_status]).to eq("unsynced")
+      expect(saved[:expires_at]).to eq(now + (180 * 86_400))
+
+      fetched = repo.get("fp-1")
+      expect(fetched[:title]).to eq("Sport Uniform")
+      expect(store.keys).to eq(["test_routines"])
+    end
+
+    it "preserves existing status, cal_event_id, and sync_status on re-ingest" do
+      repo.upsert("fp-1", { title: "Library Day", days_of_week: ["WE"] }, now: now)
+      repo.update_sync("fp-1", status: "added", cal_event_id: "gcal-1", sync_status: "synced", now: now)
+
+      reingested = repo.upsert("fp-1", {
+                                 title: "Library Day Updated",
+                                 days_of_week: ["WE"],
+                                 status: "pending",
+                                 cal_event_id: nil,
+                                 sync_status: "unsynced"
+                               }, now: now + 60)
+
+      expect(reingested[:title]).to eq("Library Day Updated")
+      expect(reingested[:status]).to eq("added")
+      expect(reingested[:cal_event_id]).to eq("gcal-1")
+      expect(reingested[:sync_status]).to eq("synced")
+    end
+
+    it "returns nil when missing" do
+      expect(repo.get("missing")).to be_nil
+    end
+  end
+
+  describe "#create" do
+    it "generates a 64-hex fingerprint and sets manual defaults" do
+      created = repo.create({
+                              title: "Swim Bag",
+                              year_groups: ["Year 1"],
+                              days_of_week: ["TH"],
+                              reminder_time: "06:45"
+                            }, now: now)
+
+      expect(created[:fingerprint]).to match(/\A[0-9a-f]{64}\z/)
+      expect(created[:source]).to eq("manual")
+      expect(created[:status]).to eq("pending")
+      expect(created[:reminder_time]).to eq("06:45")
+    end
+
+    it "defaults reminder_time to 07:00" do
+      created = repo.create({ title: "Library Book", days_of_week: ["MO"] }, now: now)
+      expect(created[:reminder_time]).to eq("07:00")
+    end
+  end
+
+  describe "#list" do
+    it "lists all routines or filters by newsletter_sha256" do
+      repo.upsert("fp-a", { title: "A", days_of_week: ["MO"], newsletter_sha256: "sha-1" }, now: now)
+      repo.upsert("fp-b", { title: "B", days_of_week: ["TU"], newsletter_sha256: "sha-2" }, now: now)
+
+      expect(repo.list.map { |r| r[:fingerprint] }).to contain_exactly("fp-a", "fp-b")
+      expect(repo.list(newsletter_sha256: "sha-1").map { |r| r[:fingerprint] }).to eq(["fp-a"])
+    end
+  end
+
+  describe "#update_fields" do
+    it "updates allowed mutable fields only" do
+      repo.upsert("fp-1", { title: "Old", days_of_week: ["MO"], source: "extracted" }, now: now)
+      updated = repo.update_fields("fp-1", {
+                                     title: "New",
+                                     year_groups: ["Year 4"],
+                                     days_of_week: %w[MO WE],
+                                     effective_label: "Term 3",
+                                     start_date: "2026-07-20",
+                                     end_date: "2026-09-25",
+                                     reminder_time: "07:15",
+                                     source: "hacked"
+                                   }, now: now + 30)
+
+      expect(updated[:title]).to eq("New")
+      expect(updated[:year_groups]).to eq(["Year 4"])
+      expect(updated[:days_of_week]).to eq(%w[MO WE])
+      expect(updated[:effective_label]).to eq("Term 3")
+      expect(updated[:start_date]).to eq("2026-07-20")
+      expect(updated[:end_date]).to eq("2026-09-25")
+      expect(updated[:reminder_time]).to eq("07:15")
+      expect(updated[:source]).to eq("extracted")
+    end
+
+    it "raises NotFoundError when missing" do
+      expect { repo.update_fields("missing", { title: "X" }) }
+        .to raise_error(SchoolBell::Store::NotFoundError)
+    end
+  end
+
+  describe "#update_sync" do
+    it "updates sync metadata and raises NotFoundError when missing" do
+      repo.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
+      updated = repo.update_sync("fp-1", status: "added", cal_event_id: "evt-9", sync_status: "synced", now: now)
+      expect(updated[:status]).to eq("added")
+      expect(updated[:cal_event_id]).to eq("evt-9")
+      expect(updated[:sync_status]).to eq("synced")
+
+      expect { repo.update_sync("missing", status: "added") }
+        .to raise_error(SchoolBell::Store::NotFoundError)
+    end
+  end
+
+  describe "#delete" do
+    it "deletes the document" do
+      repo.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
+      repo.delete("fp-1")
+      expect(repo.get("fp-1")).to be_nil
+    end
+  end
+
+  describe "#upsert with minimal existing document" do
+    it "does not fail when existing doc lacks status, sync_status, and cal_event_id" do
+      client.col("sb_routines").doc("fp-min").set({ title: "Old" })
+      record = repo.upsert("fp-min", { title: "Updated", days_of_week: ["TU"] }, now: now)
+      expect(record[:title]).to eq("Updated")
+      expect(record[:status]).to eq("pending")
+      expect(record[:sync_status]).to eq("unsynced")
+      expect(record[:cal_event_id]).to be_nil
+    end
+  end
+end

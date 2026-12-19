@@ -31,6 +31,32 @@ module SchoolBell
         source_quote
       ].freeze
 
+      ROUTINE_PROPERTIES = {
+        "title" => { "type" => "STRING" }.freeze,
+        "year_groups" => {
+          "type" => "ARRAY",
+          "items" => { "type" => "STRING" }.freeze
+        }.freeze,
+        "days_of_week" => {
+          "type" => "ARRAY",
+          "items" => { "type" => "STRING" }.freeze
+        }.freeze,
+        "effective_label" => { "type" => "STRING", "nullable" => true }.freeze,
+        "start_date" => { "type" => "STRING", "nullable" => true }.freeze,
+        "end_date" => { "type" => "STRING", "nullable" => true }.freeze,
+        "source_quote" => { "type" => "STRING" }.freeze,
+        "section_name" => { "type" => "STRING", "nullable" => true }.freeze,
+        "confidence" => { "type" => "NUMBER" }.freeze
+      }.freeze
+
+      ROUTINE_REQUIRED = %w[
+        title
+        year_groups
+        days_of_week
+        source_quote
+        confidence
+      ].freeze
+
       RESPONSE_SCHEMA = {
         "type" => "OBJECT",
         "required" => %w[newsletter_title events].freeze,
@@ -42,6 +68,14 @@ module SchoolBell
               "type" => "OBJECT",
               "required" => EVENT_REQUIRED,
               "properties" => EVENT_PROPERTIES
+            }.freeze
+          }.freeze,
+          "routines" => {
+            "type" => "ARRAY",
+            "items" => {
+              "type" => "OBJECT",
+              "required" => ROUTINE_REQUIRED,
+              "properties" => ROUTINE_PROPERTIES
             }.freeze
           }.freeze
         }.freeze

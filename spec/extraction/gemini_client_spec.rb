@@ -205,4 +205,16 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
       expect(WebMock).not_to have_requested(:post, endpoint)
     end
   end
+
+  describe "EXTRACTION_PROMPT" do
+    subject(:prompt) { described_class::EXTRACTION_PROMPT }
+
+    it "instructs extraction of recurring weekly student routines separately from one-off events" do
+      expect(prompt).to match(/routines/i)
+      expect(prompt).to match(/days_of_week|MO.*FR/i)
+      expect(prompt).to match(/canteen/i)
+      expect(prompt).to match(/volunteer/i)
+      expect(prompt).to match(/advertisements/i)
+    end
+  end
 end

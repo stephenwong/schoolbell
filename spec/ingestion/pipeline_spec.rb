@@ -45,6 +45,15 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
           "source_quote" => "Book Week Parade 9:15am",
           "section_name" => "Important Dates"
         }
+      ],
+      "routines" => [
+        {
+          "title" => "Sport Uniform",
+          "year_groups" => ["Year 3"],
+          "days_of_week" => %w[TU FR],
+          "effective_label" => "Term 4",
+          "source_quote" => "Year 3 sport days are Tuesday and Friday."
+        }
       ]
     )
 
@@ -52,10 +61,13 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(first[:cached]).to be(false)
     expect(first[:newsletter][:status]).to eq("ok")
     expect(first[:notices].size).to eq(1)
+    expect(first[:routines].size).to eq(1)
+    expect(first[:routines].first[:title]).to eq("Sport Uniform")
 
     second = pipeline.ingest(sample_html, source_url: source_url)
     expect(second[:cached]).to be(true)
     expect(second[:notices].size).to eq(1)
+    expect(second[:routines].size).to eq(1)
   end
 
   it "marks the newsletter failed and re-raises on extraction errors" do

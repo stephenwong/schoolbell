@@ -15,6 +15,7 @@ Turn Australian school web eNewsletters (like Schoolzine) into reviewed Google C
 - 🤖 **Smart AI Extraction**: Uses the Gemini API to pull out event titles, dates, times, year groups, locations, parent action items, and permission deadlines into clean, validated JSON.
 - 📋 **Fast 5-Tab Review Queue**: Breeze through **Upcoming** (default), **To review**, **Added**, **Skipped**, and **Past** events in a snappy HTMX UI—with quick inline edits, low-confidence flags, and one-click **Undo** on skips.
 - 🎒 **Family Year-Group Filters**: Configure your kids' default year groups in **Settings** so everyone in the household immediately sees the events that matter most.
+- 🔁 **Recurring Routines (`/routines`)**: Automatically extracts weekly schedules (e.g., sports, library, band) in the same Gemini call—or add them manually—auto-filtered to your saved Family Year Groups and synced as `RRULE` morning reminders (`07:00–07:15`, transparent, night-before + morning-of popups).
 - 📅 **Idempotent Google Calendar Sync**: Approve events to sync them straight to your shared family Google Calendar—no duplicates, even if you re-ingest a newsletter.
 - 🛡️ **Defense-in-Depth Security**: Built with strict CSP, SSRF-pinned HTTPS fetching, AES-256-GCM encrypted OAuth tokens, server-side session revocation, 64 KiB body caps, and daily Gemini cost caps.
 - 🧹 **Tidy Auto-Retention**: Notices automatically expire via a 180-day Firestore TTL (30-day minimum floor), while re-ingesting a newsletter preserves your existing approved/skipped statuses.
@@ -94,9 +95,10 @@ PROJECT_ID=my-gcp-project GITHUB_REPO=owner/schoolbell ./scripts/bootstrap.sh
 ```
 Then populate the created secrets in Secret Manager (`GEMINI_API_KEY`, `ALLOWED_EMAILS`, `TOKEN_ENCRYPTION_KEY`, `SESSION_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DEFAULT_CALENDAR_ID`, `ALLOWED_NEWSLETTER_HOSTS`) 🔑
 
-Enable Firestore TTL policies once so expired notices (180-day TTL), session revocations (7-day TTL), and newsletters (365-day TTL) clean themselves up automatically:
+Enable Firestore TTL policies once so expired notices (180-day TTL), routines (180-day TTL), session revocations (7-day TTL), and newsletters (365-day TTL) clean themselves up automatically:
 ```bash
 gcloud firestore fields ttls update expires_at --collection-group=<FIRESTORE_PREFIX>notices --enable-ttl
+gcloud firestore fields ttls update expires_at --collection-group=<FIRESTORE_PREFIX>routines --enable-ttl
 gcloud firestore fields ttls update expires_at --collection-group=<FIRESTORE_PREFIX>session_revocations --enable-ttl
 gcloud firestore fields ttls update expires_at --collection-group=<FIRESTORE_PREFIX>newsletters --enable-ttl
 ```

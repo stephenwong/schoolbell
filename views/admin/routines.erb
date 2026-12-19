@@ -1,0 +1,39 @@
+<section class="page-intro">
+  <h2>Routines</h2>
+  <p>Manage weekly recurring reminders like library day, sport uniform, or music lessons.</p>
+</section>
+
+<div class="toolbar">
+  <div class="toolbar-row">
+    <% if @show_all %>
+      <a class="btn btn-ghost btn-sm" href="/routines">Show family year groups</a>
+    <% elsif !@default_year_groups.empty? %>
+      <a class="btn btn-ghost btn-sm" href="/routines?all=1">Show all year groups</a>
+    <% end %>
+  </div>
+</div>
+
+<section class="card">
+  <details>
+    <summary class="btn btn-primary btn-sm">+ Add Routine</summary>
+    <form class="edit-form" method="post" action="/routines">
+      <input type="hidden" name="_csrf" value="<%= csrf_token %>">
+      <%== render("_routine_form", locals: { routine: { reminder_time: "07:00", days_of_week: [] }, id_prefix: "routine-new" }) %>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary btn-sm">Save Routine</button>
+      </div>
+    </form>
+  </details>
+</section>
+
+<% if @routines.empty? %>
+  <section class="card empty-state">
+    <p>No routines yet. Use <strong>+ Add Routine</strong> above to add a weekly reminder.</p>
+  </section>
+<% else %>
+  <section class="notice-list" aria-label="Routines">
+    <% @routines.each do |routine| %>
+      <%== render("_routine_card", locals: { routine: routine }) %>
+    <% end %>
+  </section>
+<% end %>

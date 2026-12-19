@@ -24,6 +24,20 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
     }
   end
 
+  let(:valid_routine) do
+    {
+      "title" => "Library Day",
+      "year_groups" => ["Year 3", "Year 4"],
+      "days_of_week" => %w[TU TH],
+      "effective_label" => "Term 4, Weeks 5 to 10",
+      "start_date" => "2026-11-09",
+      "end_date" => "2026-12-18",
+      "source_quote" => "Year 3 and 4 have Library Day on Tuesdays and Thursdays.",
+      "section_name" => "Reminders",
+      "confidence" => 0.9
+    }
+  end
+
   describe "#sanitize" do
     it "sanitizes a valid extraction payload" do
       result = sanitizer.sanitize("newsletter_title" => "Term 3 Week 5", "events" => [valid_event])
@@ -200,6 +214,87 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(result["newsletter_title"]).to eq("News")
       expect(result["events"].first["title"]).to eq("Sports Day!")
       expect(result["events"].first["location"]).to eq("Hall A")
+    end
+
+    it "defaults routines to an empty array when omitted" do
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [])
+
+      expect(result["routines"]).to eq([])
+    end
+
+    it "sanitizes a valid routine" do
+      result = sanitizer.sanitize(
+        "newsletter_title" => "Term 4 Week 5",
+        "events" => [],
+        "routines" => [valid_routine]
+      )
+
+      expect(result["routines"].size).to eq(1)
+      routine = result["routines"].first
+      expect(routine["title"]).to eq("Library Day")
+      expect(routine["year_groups"]).to eq(["Year 3", "Year 4"])
+      expect(routine["days_of_week"]).to eq(%w[TU TH])
+      expect(routine["effective_label"]).to eq("Term 4, Weeks 5 to 10")
+      expect(routine["start_date"]).to eq("2026-11-09")
+      expect(routine["end_date"]).to eq("2026-12-18")
+      expect(routine["source_quote"]).to eq("Year 3 and 4 have Library Day on Tuesdays and Thursdays.")
+      expect(routine["section_name"]).to eq("Reminders")
+      expect(routine["confidence"]).to eq(0.9)
+      expect(routine["needs_review"]).to be(false)
+    end
+
+    it "filters, uppercases, strips, and dedupes days_of_week preserving order" do
+      routine = valid_routine.merge("days_of_week" => [" fr ", "SA", "tu", "FR", "SU", "invalid", "mo"])
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [], "routines" => [routine])
+
+      expect(result["routines"].first["days_of_week"]).to eq(%w[FR TU MO])
+    end
+
+    it "drops routines with non-hash input, blank title, or no valid weekday codes" do
+      bad_days = valid_routine.merge("days_of_week" => %w[SA SU XX])
+      blank_title = valid_routine.merge("title" => "   ")
+      non_hash = "not-a-hash"
+
+      result = sanitizer.sanitize(
+        "newsletter_title" => "News",
+        "events" => [],
+        "routines" => [bad_days, blank_title, non_hash]
+      )
+      expect(result["routines"]).to be_empty
+    end
+
+    it "clears inverted end_date on routines when end_date is earlier than start_date" do
+      routine = valid_routine.merge("start_date" => "2026-11-10", "end_date" => "2026-11-08")
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [], "routines" => [routine])
+
+      expect(result["routines"].first["end_date"]).to be_nil
+    end
+
+    it "bounds routine text lengths and sets needs_review when confidence < 0.7" do
+      routine = valid_routine.merge(
+        "title" => "R" * 300,
+        "effective_label" => "L" * 200,
+        "section_name" => "S" * 200,
+        "source_quote" => "Q" * 700,
+        "confidence" => 0.5
+      )
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [], "routines" => [routine])
+      r = result["routines"].first
+
+      expect(r["title"].length).to eq(200)
+      expect(r["effective_label"].length).to eq(100)
+      expect(r["section_name"].length).to eq(100)
+      expect(r["source_quote"].length).to eq(500)
+      expect(r["confidence"]).to eq(0.5)
+      expect(r["needs_review"]).to be(true)
+    end
+
+    it "caps routines at MAX_ROUTINES" do
+      many_routines = Array.new(65) { |i| valid_routine.merge("title" => "Routine #{i}") }
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [], "routines" => many_routines)
+
+      expect(result["routines"].size).to eq(described_class::MAX_ROUTINES)
+      expect(result["routines"].size).to eq(50)
     end
   end
 end

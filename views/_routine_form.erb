@@ -1,0 +1,47 @@
+<% weekdays = [["MO", "Mon"], ["TU", "Tue"], ["WE", "Wed"], ["TH", "Thu"], ["FR", "Fri"]] %>
+<% selected_days = Array(routine[:days_of_week]).map { |d| d.to_s.upcase } %>
+<% reminder_time = routine[:reminder_time].to_s.empty? ? "07:00" : routine[:reminder_time] %>
+
+<div class="form-grid">
+  <label class="field">
+    <span>Title</span>
+    <input type="text" name="title" value="<%= routine[:title] %>" maxlength="200" required placeholder="e.g. Library Day">
+  </label>
+
+  <label class="field">
+    <span>Year Group(s)</span>
+    <input type="text" name="year_groups" value="<%= Array(routine[:year_groups]).join(', ') %>" placeholder="e.g. Year 2, Year 3">
+  </label>
+
+  <label class="field">
+    <span>Term / Label</span>
+    <input type="text" name="effective_label" value="<%= routine[:effective_label] %>" maxlength="80" placeholder="e.g. Term 2">
+  </label>
+
+  <label class="field">
+    <span>Morning time</span>
+    <input type="time" name="reminder_time" value="<%= reminder_time %>">
+  </label>
+
+  <label class="field">
+    <span>Start date</span>
+    <input type="date" name="start_date" value="<%= routine[:start_date] %>">
+  </label>
+
+  <label class="field">
+    <span>End date</span>
+    <input type="date" name="end_date" value="<%= routine[:end_date] %>">
+  </label>
+</div>
+
+<fieldset class="field">
+  <legend>Days of week</legend>
+  <div class="year-tags">
+    <% weekdays.each do |code, label| %>
+      <label class="checkbox-inline" for="<%= id_prefix %>-day-<%= code %>">
+        <input id="<%= id_prefix %>-day-<%= code %>" type="checkbox" name="days_of_week[]" value="<%= code %>"<%= " checked" if selected_days.include?(code) %>>
+        <span><%= label %></span>
+      </label>
+    <% end %>
+  </div>
+</fieldset>

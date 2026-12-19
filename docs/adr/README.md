@@ -13,6 +13,7 @@ This directory records the significant architectural, security, and operational 
 | [005-firebase-hosting-cloud-run-fronting.md](005-firebase-hosting-cloud-run-fronting.md) | Firebase Hosting Fronting Cloud Run | Accepted | 2026-12-19 |
 | [006-defense-in-depth-hardening.md](006-defense-in-depth-hardening.md) | Defense-in-Depth Hardening | Accepted | 2026-12-19 |
 | [007-autonomous-scanner-defense-hardening.md](007-autonomous-scanner-defense-hardening.md) | Autonomous Scanner Defense Hardening | Accepted | 2026-12-19 |
+| [008-recurring-routines-extraction-and-sync.md](008-recurring-routines-extraction-and-sync.md) | Recurring Routines Extraction and Calendar Sync | Accepted | 2026-12-19 |
 
 Start new records from [000-template.md](000-template.md).
 

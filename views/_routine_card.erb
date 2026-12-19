@@ -1,0 +1,114 @@
+<% card_id = routine[:fingerprint] %>
+<% base_path = "/routines/#{card_id}" %>
+<% day_labels = { "MO" => "Mon", "TU" => "Tue", "WE" => "Wed", "TH" => "Thu", "FR" => "Fri" } %>
+<% days_display = Array(routine[:days_of_week]).map { |d| day_labels[d.to_s.upcase] || d }.join(", ") %>
+<% sync_label = friendly_sync_status(routine[:sync_status]) %>
+<% is_skipped = routine[:status] == "skipped" %>
+
+<article id="routine-<%= card_id %>" class="notice-card status-<%= routine[:status] || 'pending' %>">
+  <div class="notice-row">
+    <div class="notice-body">
+      <div class="notice-title-row">
+        <h3 class="notice-title"><%= routine[:title] %></h3>
+        <div class="badges">
+          <% if is_skipped %>
+            <span class="badge">Skipped</span>
+          <% elsif sync_label %>
+            <span class="badge <%= routine[:sync_status] == 'detached' ? 'badge-warn' : 'badge-sync' %>"><%= sync_label %></span>
+          <% end %>
+          <% if routine[:effective_label] && !routine[:effective_label].to_s.empty? %>
+            <span class="section-tag"><%= routine[:effective_label] %></span>
+          <% end %>
+        </div>
+      </div>
+
+      <div class="notice-meta">
+        <% unless days_display.empty? %>
+          <span class="meta-item"><%= days_display %></span>
+        <% end %>
+        <span class="meta-item meta-time"><%= routine[:reminder_time].to_s.empty? ? "07:00" : routine[:reminder_time] %></span>
+        <% if routine[:start_date] && !routine[:start_date].to_s.empty? %>
+          <span class="meta-item">
+            <%= routine[:start_date] %><%= " to #{routine[:end_date]}" if routine[:end_date] && !routine[:end_date].to_s.empty? %>
+          </span>
+        <% end %>
+      </div>
+
+      <% unless Array(routine[:year_groups]).empty? %>
+        <div class="year-tags">
+          <% Array(routine[:year_groups]).each do |yg| %>
+            <span class="year-tag"><%= yg %></span>
+          <% end %>
+        </div>
+      <% end %>
+    </div>
+
+    <div class="notice-quick-actions">
+      <% if is_skipped %>
+        <button type="button" class="btn btn-secondary btn-sm"
+                hx-post="<%= base_path %>/restore"
+                hx-target="#routine-<%= card_id %>"
+                hx-swap="outerHTML">
+          Restore
+        </button>
+      <% elsif routine[:status] == "synced" && routine[:sync_status] != "detached" %>
+        <button type="button" class="btn btn-secondary btn-sm"
+                hx-post="<%= base_path %>/sync"
+                hx-target="#routine-<%= card_id %>"
+                hx-swap="outerHTML">
+          Update Calendar
+        </button>
+      <% else %>
+        <button type="button" class="btn btn-primary btn-sm"
+                hx-post="<%= base_path %>/sync"
+                hx-target="#routine-<%= card_id %>"
+                hx-swap="outerHTML">
+          Add to Calendar
+        </button>
+      <% end %>
+
+      <% unless is_skipped %>
+        <button type="button" class="btn btn-ghost btn-sm"
+                hx-post="<%= base_path %>/skip"
+                hx-target="#routine-<%= card_id %>"
+                hx-swap="outerHTML">
+          Skip
+        </button>
+      <% end %>
+
+      <form method="post" action="<%= base_path %>/delete">
+        <input type="hidden" name="_csrf" value="<%= csrf_token %>">
+        <button type="submit" class="btn btn-ghost btn-sm">Delete</button>
+      </form>
+    </div>
+  </div>
+
+  <% if routine[:sync_error] %>
+    <div class="alert alert-danger notice-alert">
+      <span><%= routine[:sync_error] %></span>
+      <a class="btn btn-secondary btn-sm" href="/auth/login?reconsent=1">Reconnect Google Calendar</a>
+    </div>
+  <% end %>
+
+  <% if routine[:sync_status] == "detached" %>
+    <div class="alert alert-warn notice-alert">
+      <span>This routine was deleted from Google Calendar.</span>
+    </div>
+  <% end %>
+
+  <details class="edit-details">
+    <summary class="btn btn-ghost btn-sm">Edit</summary>
+    <form class="edit-form"
+          method="post"
+          action="<%= base_path %>/edit"
+          hx-post="<%= base_path %>/edit"
+          hx-target="#routine-<%= card_id %>"
+          hx-swap="outerHTML">
+      <input type="hidden" name="_csrf" value="<%= csrf_token %>">
+      <%== render("_routine_form", locals: { routine: routine, id_prefix: "routine-#{card_id}" }) %>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-secondary btn-sm">Save changes</button>
+      </div>
+    </form>
+  </details>
+</article>

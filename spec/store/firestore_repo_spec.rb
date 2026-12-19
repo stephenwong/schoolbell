@@ -19,12 +19,14 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
         encrypted_refresh_token: { ciphertext: "ct" }
       )
       repo.touch_usage_counter("2026-05-01", gemini_calls: 1)
+      repo.upsert_routine("rt1", { title: "Sport Uniform", days_of_week: ["FR"] })
 
       expect(store.keys).to contain_exactly(
         "staging_newsletters",
         "staging_notices",
         "staging_oauth_tokens",
-        "staging_usage_counters"
+        "staging_usage_counters",
+        "staging_routines"
       )
     end
   end
@@ -33,6 +35,7 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
     it "exposes sub-store instances" do
       expect(repo.newsletters).to be_a(SchoolBell::Store::NewsletterStore)
       expect(repo.notices).to be_a(SchoolBell::Store::NoticeStore)
+      expect(repo.routines).to be_a(SchoolBell::Store::RoutineStore)
       expect(repo.oauth_tokens).to be_a(SchoolBell::Store::OAuthTokenCollection)
       expect(repo.usage_counters).to be_a(SchoolBell::Store::UsageCounterStore)
     end
