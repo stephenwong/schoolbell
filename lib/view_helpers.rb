@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "security/static_assets"
 require_relative "term_calendar"
 
 module SchoolBell
@@ -35,6 +36,10 @@ module SchoolBell
        "/images/icons/community.svg"]
     ].freeze
     DEFAULT_EVENT_ICON = "/images/icons/general.svg"
+
+    def asset_path(path)
+      Security::StaticAssets.versioned_path(path)
+    end
 
     def format_date_parts(iso_date)
       date = parse_iso_date(iso_date)

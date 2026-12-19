@@ -6,15 +6,15 @@
   <meta name="csrf-token" content="<%= csrf_token %>">
   <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowScriptTags": false, "allowEval": false, "selfRequestsOnly": true, "historyCacheSize": 0, "historyEnabled": false, "allowNestedOobSwaps": false}'>
   <title>SchoolBell</title>
-  <link rel="stylesheet" href="/css/base.css">
-  <link rel="stylesheet" href="/css/header.css">
-  <link rel="stylesheet" href="/css/components.css">
-  <link rel="stylesheet" href="/css/toolbar.css">
-  <link rel="stylesheet" href="/css/notice-card.css">
-  <link rel="stylesheet" href="/css/forms.css">
-  <script src="/htmx.min.js" defer></script>
-  <script src="/js/filters.js" defer></script>
-  <script src="/js/app.js" defer></script>
+  <link rel="stylesheet" href="<%= asset_path("/css/base.css") %>">
+  <link rel="stylesheet" href="<%= asset_path("/css/header.css") %>">
+  <link rel="stylesheet" href="<%= asset_path("/css/components.css") %>">
+  <link rel="stylesheet" href="<%= asset_path("/css/toolbar.css") %>">
+  <link rel="stylesheet" href="<%= asset_path("/css/notice-card.css") %>">
+  <link rel="stylesheet" href="<%= asset_path("/css/forms.css") %>">
+  <script src="<%= asset_path("/htmx.min.js") %>" defer></script>
+  <script src="<%= asset_path("/js/filters.js") %>" defer></script>
+  <script src="<%= asset_path("/js/app.js") %>" defer></script>
 </head>
 <body>
   <div class="container">
