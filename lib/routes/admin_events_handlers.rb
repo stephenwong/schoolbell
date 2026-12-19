@@ -6,17 +6,32 @@ module SchoolBell
 
     def handle_admin_routes(req)
       @demo_mode = false
-      req.get("events") { @notices = sort_notices_by_date(deps[:repo].list_notices) and view("admin/queue") }
+      req.get("events") do
+        @notices = sort_notices_by_date(deps[:repo].list_notices)
+        @default_year_groups = deps[:repo].get_default_year_groups
+        view("admin/queue")
+      end
       req.on "notices" do
         req.post("skip_remaining") { handle_skip_remaining(req) }
         req.on(String) { |fingerprint| handle_admin_notice_action(req, fingerprint) }
       end
       req.on("newsletters") { handle_admin_sources(req) }
-      req.get "settings" do
-        @token_record = deps[:repo].get_oauth_token(current_sub)
-        @calendar_id = deps[:config].default_calendar_id
-        @timezone = deps[:config].calendar_timezone
-        view("admin/settings")
+      req.on("settings") { handle_admin_settings(req) }
+    end
+
+    def handle_admin_settings(req)
+      req.is do
+        req.get do
+          @token_record = deps[:repo].get_oauth_token(current_sub)
+          @calendar_id = deps[:config].default_calendar_id
+          @timezone = deps[:config].calendar_timezone
+          @default_year_groups = deps[:repo].get_default_year_groups
+          view("admin/settings")
+        end
+      end
+      req.post "year_groups" do
+        deps[:repo].save_default_year_groups(Array(req.params["year_groups"]))
+        req.redirect "/settings"
       end
     end
 
@@ -60,6 +75,9 @@ module SchoolBell
                                 cal_event_id: result[:cal_event_id], sync_status: result[:sync_status]
         )
       end
+    rescue Calendar::InvalidEventError => e
+      response.status = 422
+      notice.merge(sync_error: e.message)
     rescue Auth::InvalidGrantError, Auth::InsufficientScopeError
       response.status = 401
       notice.merge(sync_error: "Google Calendar authorization expired. Please reconnect.")

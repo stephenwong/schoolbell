@@ -29,6 +29,6 @@ Front the `schoolbell-prod` Cloud Run service in `australia-southeast1` with Fir
 
 ## Consequences
 
-- Production is reachable at `https://<project-id>.web.app` (e.g., `https://schoolbell-sw01.web.app`).
+- Production is reachable at `https://<project-id>.web.app`.
 - The session cookie name `__session` is now a deployment invariant and must not be renamed while Firebase Hosting fronts Cloud Run.
 - `OAUTH_REDIRECT_URI` (and the Google Cloud OAuth 2.0 Client's Authorized redirect URIs) must use `https://<project-id>.web.app/auth/callback`.

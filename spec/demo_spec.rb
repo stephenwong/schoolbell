@@ -82,4 +82,32 @@ RSpec.describe "SchoolBell /demo" do
     post "/demo/notices/demo-1/approve", {}
     expect(last_response.status).to eq(403)
   end
+
+  it "does not serve sample_extracted.json directly from public/" do
+    get "/sample_extracted.json"
+
+    expect(last_response.status).not_to eq(200)
+  end
+
+  it "bounds oversized titles and comma-heavy year_groups on demo edit" do
+    csrf = csrf_token_for("/demo")
+    huge_title = "A" * 5000
+    huge_year_groups = Array.new(200) { |i| "Year #{i}" }.join(",")
+
+    post_with_csrf(
+      "/demo/notices/demo-1/edit",
+      {
+        "title" => huge_title,
+        "start_date" => "2026-08-14",
+        "year_groups" => huge_year_groups
+      },
+      csrf: csrf, htmx: true
+    )
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("A" * 200)
+    expect(last_response.body).not_to include("A" * 201)
+    expect(last_response.body).to include("Year 0")
+    expect(last_response.body).not_to include("Year 199")
+  end
 end

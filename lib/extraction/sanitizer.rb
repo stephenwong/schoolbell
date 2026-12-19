@@ -10,7 +10,7 @@ module SchoolBell
     class Sanitizer
       DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
       TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
-      URL_REGEX = /(?:https?|ftp):\S+|(?:javascript|data):\s*\S+/i
+      URL_REGEX = /(?:https?|ftp):\S+|(?:javascript|data):\s*\S+|\bwww\.\S+/i
       HTML_TAG_REGEX = /<[^>]*>/
       CONTROL_AND_BIDI_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/
       REVIEW_THRESHOLD = 0.7

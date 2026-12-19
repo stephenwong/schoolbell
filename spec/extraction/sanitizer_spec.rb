@@ -175,6 +175,13 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(result["events"].first["action_required"]).not_to include("data:")
     end
 
+    it "strips bare www. URLs" do
+      ev = valid_event.merge("action_required" => "Visit www.evil.example/phish for forms")
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+
+      expect(result["events"].first["action_required"]).to eq("Visit for forms")
+    end
+
     it "caps events at MAX_EVENTS" do
       many_events = Array.new(120) { |i| valid_event.merge("title" => "Event #{i}") }
       result = sanitizer.sanitize("newsletter_title" => "News", "events" => many_events)

@@ -9,6 +9,6 @@
     <p>No events to review yet. <a href="/newsletters">Add a school newsletter link</a> to get started.</p>
   </section>
 <% else %>
-  <%== render("_event_toolbar", locals: { notices: @notices, demo_mode: false }) %>
+  <%== render("_event_toolbar", locals: { notices: @notices, demo_mode: false, default_year_groups: @default_year_groups }) %>
   <%== render("_notice_list", locals: { notices: @notices, demo_mode: false }) %>
 <% end %>

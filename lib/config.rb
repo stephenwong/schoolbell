@@ -19,7 +19,7 @@ module SchoolBell
                 :token_encryption_key, :session_secret, :google_client_id,
                 :google_client_secret, :oauth_redirect_uri, :firestore_project_id,
                 :firestore_prefix, :calendar_timezone, :default_calendar_id,
-                :max_daily_gemini_calls
+                :max_daily_gemini_calls, :trusted_proxy_hops
 
     def initialize(env = ENV)
       @rack_env = validate_rack_env(env.fetch("RACK_ENV", "development"))
@@ -38,6 +38,7 @@ module SchoolBell
       @calendar_timezone = env.fetch("CALENDAR_TIMEZONE", "Australia/Sydney")
       @default_calendar_id = fetch_non_empty(env, "DEFAULT_CALENDAR_ID")
       @max_daily_gemini_calls = validate_max_daily_calls(fetch_non_empty(env, "MAX_DAILY_GEMINI_CALLS"))
+      @trusted_proxy_hops = validate_trusted_proxy_hops(env.fetch("TRUSTED_PROXY_HOPS", "1"))
     end
 
     def production?
@@ -112,6 +113,15 @@ module SchoolBell
       if production? && val > PROD_MAX_GEMINI_CALLS
         raise ConfigError, "MAX_DAILY_GEMINI_CALLS cannot exceed #{PROD_MAX_GEMINI_CALLS} in production"
       end
+
+      val
+    end
+
+    def validate_trusted_proxy_hops(raw)
+      raise ConfigError, "TRUSTED_PROXY_HOPS must be an integer between 1 and 5" unless /\A\d+\z/.match?(raw)
+
+      val = Integer(raw, 10)
+      raise ConfigError, "TRUSTED_PROXY_HOPS must be an integer between 1 and 5" unless (1..5).cover?(val)
 
       val
     end

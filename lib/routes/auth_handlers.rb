@@ -9,13 +9,17 @@ module SchoolBell
       req.get("callback") { handle_oauth_callback(req) }
       req.post "logout" do
         check_csrf!
+        deps[:repo].revoke_sessions!(current_sub) if current_sub
         deps[:logger].info(event: "auth_logout", message: "User logged out", user_sub: current_sub)
         clear_session
         req.redirect "/demo"
       end
       req.post "disconnect" do
         check_csrf!
-        disconnect_user(current_sub) if current_sub
+        if current_sub
+          disconnect_user(current_sub)
+          deps[:repo].revoke_sessions!(current_sub)
+        end
         clear_session
         req.redirect "/demo"
       end
@@ -35,9 +39,7 @@ module SchoolBell
       stored = deps[:repo].get_oauth_token(result[:sub])
       return redirect_to_reconsent(req) if !result[:refresh_token_present] && stored&.dig(:encrypted_refresh_token).nil?
 
-      clear_session
-      session["sub"] = result[:sub]
-      session["email"] = result[:email]
+      establish_session(result)
       req.redirect "/events"
     rescue Auth::UnauthorizedEmailError
       reject_auth(req, "auth_rejected", "Allowlist rejected login", "Forbidden: account is not allowlisted")
@@ -45,6 +47,13 @@ module SchoolBell
       redirect_to_reconsent(req)
     rescue Auth::OAuthError => e
       reject_auth(req, "auth_failed", e.message, "Authentication failed")
+    end
+
+    def establish_session(result)
+      clear_session
+      session["sub"] = result[:sub]
+      session["email"] = result[:email]
+      session["sv"] = deps[:repo].session_min_version(result[:sub])
     end
 
     def redirect_to_reconsent(req)

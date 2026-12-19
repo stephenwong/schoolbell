@@ -26,3 +26,23 @@
   </div>
   <p class="settings-note">Signing out keeps your calendar connected for next time. Disconnecting removes SchoolBell's access to your Google Calendar.</p>
 </section>
+
+<section class="card">
+  <h2>Default Year Groups</h2>
+  <p class="settings-note">Choose which year groups are pre-selected on the Events page.</p>
+  <form method="post" action="/settings/year_groups">
+    <%== csrf_tag("/settings/year_groups") %>
+    <div class="year-chips">
+      <% selected_years = Array(@default_year_groups) %>
+      <% SchoolBell::ViewHelpers::PRIMARY_YEAR_GROUPS.each do |group| %>
+        <label class="year-chip">
+          <input type="checkbox" name="year_groups[]" value="<%= group %>"<%= " checked" if selected_years.include?(group) %>>
+          <%= group %>
+        </label>
+      <% end %>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">Save Year Groups</button>
+    </div>
+  </form>
+</section>

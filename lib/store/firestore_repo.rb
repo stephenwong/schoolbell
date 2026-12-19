@@ -7,6 +7,8 @@ require_relative "collection_helpers"
 require_relative "newsletter_store"
 require_relative "notice_store"
 require_relative "oauth_token_collection"
+require_relative "session_revocation_store"
+require_relative "settings_store"
 require_relative "usage_counter_store"
 
 module SchoolBell
@@ -23,7 +25,7 @@ module SchoolBell
       MUTABLE_NOTICE_FIELDS = NoticeStore::MUTABLE_NOTICE_FIELDS
       UPSERTABLE_NOTICE_FIELDS = NoticeStore::UPSERTABLE_NOTICE_FIELDS
 
-      attr_reader :prefix, :newsletters, :notices, :oauth_tokens, :usage_counters
+      attr_reader :prefix, :newsletters, :notices, :oauth_tokens, :usage_counters, :settings, :session_revocations
 
       def_delegator :@newsletters, :get, :get_newsletter
       def_delegator :@newsletters, :list, :list_newsletters
@@ -42,6 +44,12 @@ module SchoolBell
       def_delegator :@usage_counters, :get, :get_usage_counter
       def_delegator :@usage_counters, :touch, :touch_usage_counter
 
+      def_delegator :@settings, :get_default_year_groups
+      def_delegator :@settings, :save_default_year_groups
+
+      def_delegator :@session_revocations, :min_version, :session_min_version
+      def_delegator :@session_revocations, :bump!, :revoke_sessions!
+
       def initialize(client: nil, project_id: ENV.fetch("FIRESTORE_PROJECT_ID", nil),
                      prefix: ENV.fetch("FIRESTORE_PREFIX", ""))
         @client = client || Google::Cloud::Firestore.new(project_id: project_id)
@@ -50,6 +58,8 @@ module SchoolBell
         @notices = NoticeStore.new(client: @client, prefix: @prefix)
         @oauth_tokens = OAuthTokenCollection.new(client: @client, prefix: @prefix)
         @usage_counters = UsageCounterStore.new(client: @client, prefix: @prefix)
+        @settings = SettingsStore.new(client: @client, prefix: @prefix)
+        @session_revocations = SessionRevocationStore.new(client: @client, prefix: @prefix)
       end
     end
   end

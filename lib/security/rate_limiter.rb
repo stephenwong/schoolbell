@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rack/attack"
+require_relative "headers"
 
 module SchoolBell
   module Security
@@ -77,29 +78,42 @@ module SchoolBell
     end
 
     module RateLimiter
-      def self.client_ip(req)
-        last_ip = req.env["HTTP_X_FORWARDED_FOR"].to_s.split(",").map(&:strip).reject(&:empty?).last
-        last_ip || req.ip
+      def self.client_ip(req, trusted_hops: 1)
+        ips = req.env["HTTP_X_FORWARDED_FOR"].to_s.split(",").map(&:strip).reject(&:empty?)
+        return req.ip if ips.empty?
+
+        hops = [trusted_hops.to_i, 1].max
+        ips[-hops] || ips.first
       end
 
-      def self.configure!(store: MemoryStore.new)
+      def self.normalized_path(req)
+        req.path.to_s.squeeze("/")
+      end
+
+      def self.static_path?(path)
+        Headers::STATIC_PATH_PREFIXES.any? { |prefix| path.start_with?(prefix) }
+      end
+
+      def self.configure!(store: MemoryStore.new, trusted_hops: 1)
         Rack::Attack.cache.store = store
         Rack::Attack.throttles.clear
 
+        Rack::Attack.throttle("global/ip", limit: 120, period: 60) do |req|
+          client_ip(req, trusted_hops: trusted_hops) unless static_path?(normalized_path(req))
+        end
+
         Rack::Attack.throttle("auth/ip", limit: 20, period: 60) do |req|
-          client_ip(req) if req.path.start_with?("/auth")
+          client_ip(req, trusted_hops: trusted_hops) if normalized_path(req).start_with?("/auth")
         end
 
-        Rack::Attack.throttle("admin_ingest/ip", limit: 30, period: 60) do |req|
-          client_ip(req) if req.post? && req.path.start_with?("/newsletters")
-        end
+        register_post_throttle("admin_ingest/ip", "/newsletters", limit: 30, trusted_hops: trusted_hops)
+        register_post_throttle("demo_notices/ip", "/demo/notices", limit: 30, trusted_hops: trusted_hops)
+        register_post_throttle("admin_notices/ip", "/notices", limit: 60, trusted_hops: trusted_hops)
+      end
 
-        Rack::Attack.throttle("demo_notices/ip", limit: 60, period: 60) do |req|
-          client_ip(req) if req.post? && req.path.start_with?("/demo/notices")
-        end
-
-        Rack::Attack.throttle("admin_notices/ip", limit: 60, period: 60) do |req|
-          client_ip(req) if req.post? && req.path.start_with?("/notices")
+      def self.register_post_throttle(name, prefix, limit:, trusted_hops:)
+        Rack::Attack.throttle(name, limit: limit, period: 60) do |req|
+          client_ip(req, trusted_hops: trusted_hops) if req.post? && normalized_path(req).start_with?(prefix)
         end
       end
     end

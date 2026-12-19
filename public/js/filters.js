@@ -2,9 +2,17 @@
 
 (function (global) {
   var STORAGE_KEY = "schoolbell:yearGroups";
-  var DEFAULT_YEARS = ["Year 1", "Year 5"];
+  var DEFAULT_SIG_KEY = "schoolbell:defaultYearsSig";
   var statusFilter = "upcoming";
   var sortDir = "desc";
+
+  function readDefaultYears() {
+    var row = document.querySelector("[data-default-years]");
+    if (!row) return [];
+    var raw = row.getAttribute("data-default-years") || "";
+    if (!raw) return [];
+    return raw.split("|").filter(function (v) { return v.length > 0; });
+  }
 
   function sortCards(list) {
     var cards = Array.prototype.slice.call(list.querySelectorAll(".notice-card"));
@@ -31,13 +39,21 @@
   }
 
   function loadSavedYears() {
+    var defaults = readDefaultYears();
+    var sig = defaults.join("|");
     try {
+      var savedSig = global.localStorage.getItem(DEFAULT_SIG_KEY);
+      if (savedSig !== sig) {
+        global.localStorage.setItem(DEFAULT_SIG_KEY, sig);
+        global.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
+        return defaults.slice();
+      }
       var raw = global.localStorage.getItem(STORAGE_KEY);
-      if (raw === null) return DEFAULT_YEARS.slice();
+      if (raw === null) return defaults.slice();
       var parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : DEFAULT_YEARS.slice();
+      return Array.isArray(parsed) ? parsed : defaults.slice();
     } catch (_err) {
-      return DEFAULT_YEARS.slice();
+      return defaults.slice();
     }
   }
 

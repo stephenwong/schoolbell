@@ -160,6 +160,48 @@ RSpec.describe SchoolBell::App do
       get "/events"
       expect(last_response.status).to eq(500)
     end
+
+    it "rejects replayed session cookie after logout and allows fresh login" do
+      sign_in_via_callback(mocks[:oauth])
+      old_cookie = last_response.headers["set-cookie"].split(";").first
+      csrf = csrf_token_for("/settings")
+
+      post_with_csrf("/auth/logout", csrf: csrf)
+      expect(last_response.status).to eq(302)
+
+      get "/events", {}, "HTTP_COOKIE" => old_cookie
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
+
+      sign_in_via_callback(mocks[:oauth])
+      get "/events"
+      expect(last_response.status).to eq(200)
+    end
+
+    it "rejects replayed session cookie after disconnect" do
+      sign_in_via_callback(mocks[:oauth])
+      old_cookie = last_response.headers["set-cookie"].split(";").first
+      csrf = csrf_token_for("/settings")
+
+      post_with_csrf("/auth/disconnect", csrf: csrf)
+      expect(last_response.status).to eq(302)
+
+      get "/events", {}, "HTTP_COOKIE" => old_cookie
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
+    end
+
+    it "returns 401 for unauthenticated POST requests instead of redirecting" do
+      post "/notices/skip_remaining"
+      expect(last_response.status).to eq(401)
+    end
+
+    it "returns 400 Bad Request for malformed query parameters" do
+      expect(deps[:logger]).to receive(:warn).with(hash_including(event: "invalid_request_params"))
+
+      get "/auth/callback?a[]=1&a[b]=2"
+      expect(last_response.status).to eq(400)
+    end
   end
 
   describe ".build_default_deps" do

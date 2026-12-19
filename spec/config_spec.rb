@@ -30,7 +30,18 @@ RSpec.describe SchoolBell::Config do
     expect(config.token_encryption_key.bytesize).to eq(32)
     expect(config.max_daily_gemini_calls).to eq(20)
     expect(config.firestore_prefix).to eq("staging_")
+    expect(config.trusted_proxy_hops).to eq(1)
     expect(config.production?).to be(false)
+  end
+
+  it "parses TRUSTED_PROXY_HOPS and validates range 1..5" do
+    expect(described_class.new(valid_env.merge("TRUSTED_PROXY_HOPS" => "2")).trusted_proxy_hops).to eq(2)
+    expect(described_class.new(valid_env.merge("TRUSTED_PROXY_HOPS" => "5")).trusted_proxy_hops).to eq(5)
+
+    %w[0 6 -1 abc].each do |bad|
+      expect { described_class.new(valid_env.merge("TRUSTED_PROXY_HOPS" => bad)) }
+        .to raise_error(SchoolBell::ConfigError, /TRUSTED_PROXY_HOPS/)
+    end
   end
 
   it "fails boot when required env vars are missing or empty" do

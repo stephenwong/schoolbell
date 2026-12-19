@@ -42,11 +42,13 @@ module SchoolBell
     end
 
     def self.rack_app(deps_override = nil)
-      Security::RateLimiter.configure!
+      trusted_hops = (deps_override&.dig(:config) || default_config).trusted_proxy_hops
+      Security::RateLimiter.configure!(trusted_hops: trusted_hops)
       default_deps unless deps_override
       app_instance = self
       Rack::Builder.new do
         use Security::Headers
+        use Security::BodySizeLimiter
         use Rack::Attack
         use(DepsInjector, deps_override) if deps_override
         run app_instance.freeze.app
@@ -60,9 +62,17 @@ module SchoolBell
            max_idle_seconds: 86_400,
            cookie_options: { httponly: true, same_site: :lax, secure: default_config.production? }
     plugin :error_handler do |e|
-      deps[:logger].error(event: "unhandled_error", message: e.message, error_class: e.class.name)
-      response.status = 500
-      "Internal Server Error"
+      if e.is_a?(Rack::QueryParser::ParameterTypeError) ||
+         e.is_a?(Rack::QueryParser::InvalidParameterError) ||
+         e.is_a?(Rack::QueryParser::QueryLimitError)
+        deps[:logger].warn(event: "invalid_request_params", message: e.message, error_class: e.class.name)
+        response.status = 400
+        "Bad Request"
+      else
+        deps[:logger].error(event: "unhandled_error", message: e.message, error_class: e.class.name)
+        response.status = 500
+        "Internal Server Error"
+      end
     end
     plugin :route_csrf,
            check_header: true,
@@ -85,20 +95,27 @@ module SchoolBell
       session["sub"]
     end
 
+    def authenticated_session?
+      sub = current_sub
+      email = session["email"].to_s.downcase
+      return false if sub.nil? || sub.to_s.empty? || email.empty?
+
+      allowed = deps[:config].allowed_emails.any? { |a| Security::TokenCompare.secure_match?(email, a) }
+      return false unless allowed
+
+      session["sv"].to_i >= deps[:repo].session_min_version(sub)
+    end
+
     route do |r|
       r.public
       r.root { r.redirect(current_sub ? "/events" : "/demo") }
       r.get("healthz") { { "status" => "ok" } }
       r.on("demo") { handle_demo_routes(r) }
       r.on("auth") { handle_auth_routes(r) }
-      r.redirect "/auth/login" unless current_sub
-      if session["email"]
-        email = session["email"].to_s.downcase
-        allowed = deps[:config].allowed_emails.any? { |a| Security::TokenCompare.secure_match?(email, a) }
-        unless allowed
-          session.clear
-          r.redirect "/auth/login"
-        end
+      unless authenticated_session?
+        session.clear
+        r.halt 401, "Unauthorized" unless r.get?
+        r.redirect "/auth/login"
       end
       r.on "admin" do
         r.get("queue") { r.redirect "/events" }

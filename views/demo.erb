@@ -2,5 +2,5 @@
   <strong>Demo mode</strong> — Try editing, adding to calendar, or skipping these sample school events. Nothing is saved.
 </section>
 
-<%== render("_event_toolbar", locals: { notices: @notices, demo_mode: true }) %>
+<%== render("_event_toolbar", locals: { notices: @notices, demo_mode: true, default_year_groups: [] }) %>
 <%== render("_notice_list", locals: { notices: @notices, demo_mode: true }) %>

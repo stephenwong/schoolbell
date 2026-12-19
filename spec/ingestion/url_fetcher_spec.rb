@@ -292,5 +292,84 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       expect { fetcher.fetch_image("https://school.example.edu.au/huge.jpg") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /limit/i)
     end
+
+    it "allows same-host redirects for images" do
+      img_bytes = "\x89PNG\r\n\x1a\nfake-png".b
+      stub_request(:get, "https://school.example.edu.au/old.png")
+        .to_return(status: 302, headers: { "Location" => "https://SCHOOL.EXAMPLE.EDU.AU/new.png" })
+      stub_request(:get, "https://school.example.edu.au/new.png")
+        .to_return(status: 200, body: img_bytes, headers: { "Content-Type" => "image/png" })
+
+      result = fetcher.fetch_image("https://school.example.edu.au/old.png")
+      expect(result).to eq(mime_type: "image/png", data: img_bytes)
+    end
+
+    it "rejects cross-origin redirects for images" do
+      stub_request(:get, "https://school.example.edu.au/flyer.png")
+        .to_return(status: 302, headers: { "Location" => "https://other.example.com/flyer.png" })
+
+      expect { fetcher.fetch_image("https://school.example.edu.au/flyer.png") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Cross-origin image redirect is not permitted")
+    end
+  end
+
+  describe "request hardening and total timeout" do
+    it "sends Accept-Encoding: identity on requests" do
+      stub_request(:get, "https://school.example.edu.au/enews?nid=1")
+        .with(headers: { "Accept-Encoding" => "identity" })
+        .to_return(status: 200, body: "<html><body>OK</body></html>", headers: { "Content-Type" => "text/html" })
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews?nid=1")).to eq("<html><body>OK</body></html>")
+    end
+
+    it "raises UrlFetchError when total timeout is exceeded across streaming chunks" do
+      now = 0.0
+      clock = -> { now }
+      timed_fetcher = described_class.new(resolver: resolver, clock: clock)
+
+      http_double = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http_double)
+      %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr=].each do |m|
+        allow(http_double).to receive(m)
+      end
+
+      response = Net::HTTPOK.new("1.1", "200", "OK")
+      response["Content-Type"] = "text/html"
+      allow(response).to receive(:read_body) do |&blk|
+        blk.call("chunk1")
+        now += 16.0
+        blk.call("chunk2")
+      end
+      allow(http_double).to receive(:start).and_yield(http_double)
+      allow(http_double).to receive(:request).and_yield(response)
+
+      expect { timed_fetcher.fetch("https://school.example.edu.au/slow") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Request exceeded total timeout")
+    end
+
+    it "raises UrlFetchError when total timeout is exceeded across redirect hops" do
+      ticks = [0.0, 1.0, 16.0].each
+      clock = -> { ticks.next }
+      timed_fetcher = described_class.new(resolver: resolver, clock: clock)
+
+      stub_request(:get, "https://a.example/1")
+        .to_return(status: 302, headers: { "Location" => "https://a.example/2" })
+      stub_request(:get, "https://a.example/2")
+        .to_return(status: 200, body: "<html><body>OK</body></html>", headers: { "Content-Type" => "text/html" })
+
+      expect { timed_fetcher.fetch("https://a.example/1") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Request exceeded total timeout")
+    end
+
+    it "clamps http.read_timeout to remaining deadline time" do
+      ticks = [0.0, 10.0, 10.0].each
+      clock = -> { ticks.next }
+      timed_fetcher = described_class.new(resolver: resolver, clock: clock)
+
+      http_double = stub_streaming_http(content_type: "text/html", chunks: ["ok"])
+      expect(http_double).to receive(:read_timeout=).with(5.0)
+
+      timed_fetcher.fetch("https://school.example.edu.au/enews")
+    end
   end
 end

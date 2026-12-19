@@ -80,6 +80,17 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       req_without_xff = instance_double(Rack::Request, env: {}, ip: "10.0.0.1")
       expect(described_class.client_ip(req_without_xff)).to eq("10.0.0.1")
     end
+
+    it "extracts the IP at trusted_hops from the right or falls back to the first IP" do
+      req = instance_double(
+        Rack::Request,
+        env: { "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 203.0.113.9, 10.0.0.1" },
+        ip: "127.0.0.1"
+      )
+      expect(described_class.client_ip(req, trusted_hops: 1)).to eq("10.0.0.1")
+      expect(described_class.client_ip(req, trusted_hops: 2)).to eq("203.0.113.9")
+      expect(described_class.client_ip(req, trusted_hops: 5)).to eq("198.51.100.1")
+    end
   end
 
   describe ".configure!" do
@@ -126,8 +137,8 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       expect(last_response.status).to eq(200)
     end
 
-    it "throttles POST /demo/notices and POST /notices after 60 hits" do
-      60.times do
+    it "throttles POST /demo/notices after 30 hits and POST /notices after 60 hits" do
+      30.times do
         post "/demo/notices/demo-1/skip", {}, { "REMOTE_ADDR" => "203.0.113.7" }
         expect(last_response.status).to eq(200)
       end
@@ -140,6 +151,28 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       end
       post "/notices/abc/skip", {}, { "REMOTE_ADDR" => "203.0.113.8" }
       expect(last_response.status).to eq(429)
+    end
+
+    it "normalizes duplicate slashes in paths before matching throttles" do
+      20.times do
+        get "/auth/login", {}, { "PATH_INFO" => "//auth/login", "REMOTE_ADDR" => "203.0.113.9" }
+        expect(last_response.status).to eq(200)
+      end
+
+      get "/auth/login", {}, { "PATH_INFO" => "//auth/login", "REMOTE_ADDR" => "203.0.113.9" }
+      expect(last_response.status).to eq(429)
+    end
+
+    it "applies a global 120/60s throttle on non-static paths and skips static assets" do
+      120.times do
+        get "/demo", {}, { "REMOTE_ADDR" => "203.0.113.10" }
+        expect(last_response.status).to eq(200)
+      end
+      get "/demo", {}, { "REMOTE_ADDR" => "203.0.113.10" }
+      expect(last_response.status).to eq(429)
+
+      get "/css/app.css", {}, { "REMOTE_ADDR" => "203.0.113.10" }
+      expect(last_response.status).to eq(200)
     end
   end
 end

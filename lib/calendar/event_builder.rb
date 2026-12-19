@@ -6,6 +6,8 @@ require_relative "field_lookup"
 
 module SchoolBell
   module Calendar
+    class InvalidEventError < StandardError; end
+
     class EventBuilder
       DEFAULT_DURATION_SECONDS = 3600
       URL_PATTERN = %r{(?:https?://|www\.)\S+}i
@@ -30,6 +32,7 @@ module SchoolBell
 
       def build_event_times(data)
         start_date_str = FieldLookup.non_empty_str(data, :start_date)
+        validate_start_date!(start_date_str)
         end_date_str = FieldLookup.non_empty_str(data, :end_date)
         start_time_str = FieldLookup.non_empty_str(data, :start_time)
         end_time_str = FieldLookup.non_empty_str(data, :end_time)
@@ -39,6 +42,14 @@ module SchoolBell
         else
           build_timed_event_times(start_date_str, end_date_str, start_time_str, end_time_str)
         end
+      end
+
+      def validate_start_date!(start_date_str)
+        raise InvalidEventError, "Event start_date is required" if start_date_str.nil?
+
+        Date.parse(start_date_str)
+      rescue Date::Error, TypeError
+        raise InvalidEventError, "Event start_date is invalid: #{start_date_str}"
       end
 
       def build_all_day_times(start_date_str, end_date_str)

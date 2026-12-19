@@ -6,8 +6,10 @@ require_relative "extraction/sanitizer"
 
 module SchoolBell
   module AppHelpers
-    SAMPLE_JSON_PATH = File.expand_path("../public/sample_extracted.json", __dir__)
+    SAMPLE_JSON_PATH = File.expand_path("../data/sample_extracted.json", __dir__)
     TRUTHY_VALUES = %w[1 true].freeze
+    MAX_RAW_TEXT_CHARS = 2048
+    MAX_YEAR_GROUP_SPLITS = 100
     MAX_TITLE_LENGTH = 200
     MAX_LOCATION_LENGTH = 200
     MAX_YEAR_GROUPS = 20
@@ -15,22 +17,29 @@ module SchoolBell
     ISO_DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
     TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
 
+    def self.demo_events_template
+      @demo_events_template ||= begin
+        raw = JSON.parse(File.read(SAMPLE_JSON_PATH))
+        Array(raw["events"]).each_with_index.map do |ev, idx|
+          {
+            id: "demo-#{idx + 1}", title: ev["title"], start_date: ev["start_date"], end_date: ev["end_date"],
+            start_time: ev["start_time"], end_time: ev["end_time"], all_day: ev["all_day"] == true,
+            year_groups: Array(ev["year_groups"]).freeze, location: ev["location"],
+            action_required: ev["action_required"] == true, deadline: ev["deadline"],
+            confidence: ev["confidence"].to_f,
+            needs_review: ev["confidence"].to_f < Extraction::Sanitizer::REVIEW_THRESHOLD,
+            source_quote: ev["source_quote"], section_name: ev["section_name"], status: "pending"
+          }.freeze
+        end.freeze
+      end
+    end
+
     def low_confidence?(confidence)
       confidence.to_f < Extraction::Sanitizer::REVIEW_THRESHOLD
     end
 
     def load_demo_events
-      raw = JSON.parse(File.read(SAMPLE_JSON_PATH))
-      Array(raw["events"]).each_with_index.map do |ev, idx|
-        {
-          id: "demo-#{idx + 1}", title: ev["title"], start_date: ev["start_date"], end_date: ev["end_date"],
-          start_time: ev["start_time"], end_time: ev["end_time"], all_day: ev["all_day"] == true,
-          year_groups: Array(ev["year_groups"]), location: ev["location"],
-          action_required: ev["action_required"] == true, deadline: ev["deadline"],
-          confidence: ev["confidence"].to_f, needs_review: low_confidence?(ev["confidence"]),
-          source_quote: ev["source_quote"], section_name: ev["section_name"], status: "pending"
-        }
-      end
+      AppHelpers.demo_events_template.map { |ev| ev.merge(year_groups: ev[:year_groups].dup) }
     end
 
     def build_sync_service_for(sub)
@@ -54,11 +63,12 @@ module SchoolBell
     end
 
     def clean_notice_text(val, max_length)
-      val.to_s.gsub(/<[^>]*>/, "").gsub(/[[:cntrl:]]/, " ").strip[0, max_length].to_s.strip
+      val.to_s[0, MAX_RAW_TEXT_CHARS].gsub(/<[^>]*>/, "").gsub(/[[:cntrl:]]/, " ").strip[0, max_length].to_s.strip
     end
 
     def sanitize_year_groups(raw)
-      raw.to_s.split(",").map { |g| clean_notice_text(g, MAX_YEAR_GROUP_LENGTH) }
+      raw.to_s[0, MAX_RAW_TEXT_CHARS].split(",", MAX_YEAR_GROUP_SPLITS)
+         .map { |g| clean_notice_text(g, MAX_YEAR_GROUP_LENGTH) }
          .reject(&:empty?).first(MAX_YEAR_GROUPS)
     end
 

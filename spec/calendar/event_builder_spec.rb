@@ -120,5 +120,17 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
         expect(gcal_event.description).to eq('Source: "Gold coin donation for Stewart House."')
       end
     end
+
+    context "with invalid or missing start_date" do
+      it "raises InvalidEventError when start_date is missing" do
+        expect { builder.build(title: "No Date", all_day: true) }
+          .to raise_error(SchoolBell::Calendar::InvalidEventError, /start_date/i)
+      end
+
+      it "raises InvalidEventError when start_date is unparseable" do
+        expect { builder.build(title: "Bad Date", start_date: "not-a-date", all_day: true) }
+          .to raise_error(SchoolBell::Calendar::InvalidEventError, /start_date/i)
+      end
+    end
   end
 end

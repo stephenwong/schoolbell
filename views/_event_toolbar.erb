@@ -41,7 +41,7 @@
   </div>
 
   <% unless year_groups.empty? %>
-    <div class="year-filter-row" role="group" aria-label="Filter by my kids' year groups">
+    <div class="year-filter-row" role="group" aria-label="Filter by my kids' year groups" data-default-years="<%= Array(default_year_groups).join("|") %>">
       <span class="year-filter-label">My kids' years:</span>
       <div class="year-chips">
         <% year_groups.each do |group| %>
