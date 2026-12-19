@@ -1,11 +1,20 @@
 # 🔔 SchoolBell
 
 [![CI/CD](https://github.com/stephenwong/schoolbell/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/stephenwong/schoolbell/actions/workflows/ci-cd.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Ruby](https://img.shields.io/badge/Ruby-4.0.10-CC342D?logo=ruby&logoColor=white)
 ![Google Cloud Run](https://img.shields.io/badge/Google%20Cloud%20Run-Deploy-4285F4?logo=googlecloud&logoColor=white)
 ![Gemini API](https://img.shields.io/badge/Gemini%20API-Structured%20JSON-8E75B2?logo=googlegemini&logoColor=white)
 
 Turn Australian school web eNewsletters (like Schoolzine) into reviewed Google Calendar events—without the weekly copy-paste chore! 🏫✨📅
+
+<p align="center">
+  <img src="docs/screenshots/demo.jpg" alt="SchoolBell event review queue screenshot" width="720">
+</p>
+
+## 💡 Why SchoolBell?
+
+School newsletters pack important dates, permission deadlines, year-group exceptions, and weekly routines across long HTML pages and embedded flyer images. SchoolBell extracts everything in one pass, filters it to your kids' year groups, and lets you review and sync approved events straight to your shared family Google Calendar.
 
 ---
 
@@ -33,12 +42,8 @@ flowchart LR
 - 🎒 **Family Year-Group Filters**: Configure your kids' default year groups in **Settings** so everyone in the household immediately sees the events that matter most.
 - 🔁 **Recurring Routines**: Automatically extracts weekly schedules (e.g., sports, library, band) in the same Gemini call—or add them manually—auto-filtered to your saved Family Year Groups and synced as `RRULE` morning reminders (`07:00–07:15`, transparent, night-before + morning-of popups).
 - 📅 **Idempotent Google Calendar Sync**: Approve events to sync them straight to your shared family Google Calendar—no duplicates, even if you re-ingest a newsletter.
-- 🛡️ **Defense-in-Depth Security**: Built with strict CSP, SSRF-pinned HTTPS fetching, AES-256-GCM encrypted OAuth tokens, server-side session revocation, and daily Gemini cost caps.
+- 🛡️ **Defense-in-Depth Security**: Built with strict CSP, SSRF-pinned HTTPS fetching, AES-256-GCM encrypted OAuth tokens, server-side session revocation, and daily Gemini cost caps. See [SECURITY.md](SECURITY.md) for details.
 - 🧹 **Tidy Auto-Retention**: Old notices and routines automatically expire via Firestore TTLs, while re-ingesting a newsletter preserves your existing approved/skipped statuses.
-
-<p align="center">
-  <img src="docs/screenshots/demo.jpg" alt="SchoolBell event review queue screenshot" width="600">
-</p>
 
 ---
 
@@ -107,3 +112,13 @@ Open `http://localhost:8080/demo` 👀
 | 🧹 **Linter** | `bundle exec rubocop` |
 | 🔒 **Security Scan** | `bundle exec brakeman --force --no-pager` |
 | 📦 **Gem Audit** | `bundle exec bundler-audit check --update` |
+
+---
+
+## 🛡️ Security
+
+Security controls, threat mitigations, and vulnerability reporting instructions are documented in [SECURITY.md](SECURITY.md).
+
+## 📄 License
+
+Released under the [MIT License](LICENSE).

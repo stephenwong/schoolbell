@@ -1,0 +1,22 @@
+# Security Policy
+
+## Reporting a Vulnerability
+
+If you discover a security vulnerability in SchoolBell, please report it privately rather than opening a public GitHub issue.
+
+- **Preferred method**: Use GitHub's [Private Vulnerability Reporting](https://github.com/stephenwong/schoolbell/security/advisories/new) on this repository.
+- **What to include**: A description of the issue, reproduction steps, and the affected component or endpoint.
+
+We aim to acknowledge reports within 48 hours and provide a fix or mitigation plan as quickly as possible.
+
+## Security Architecture
+
+SchoolBell is designed with defense-in-depth controls across ingestion, authentication, storage, and HTTP handling:
+
+- **SSRF Protection (`SchoolBell::Ingestion::UrlFetcher`)**: Enforces `https://` on port `443`, host allowlisting (`ALLOWED_NEWSLETTER_HOSTS`), single DNS resolution with IPv4-mapped IPv6 normalization, blocking of private/loopback/link-local/CGNAT CIDRs, pinned IP connections (`Net::HTTP#ipaddr=`), max 3 re-validated redirect hops, `Content-Type` validation, and bounded streaming reads.
+- **Untrusted AI Output Sanitization (`SchoolBell::Extraction::Sanitizer`)**: All Gemini API output is treated as untrusted—HTML and non-allowlisted URLs are stripped, dates/times are validated, string lengths are bounded, and low-confidence items (`< 0.7`) are flagged for review.
+- **Authentication & Session Security**: Google OAuth 2.0 with PKCE (`S256`), `state`, `nonce`, and ID token verification; constant-time email allowlist comparison (`Rack::Utils.secure_compare`); and server-side session revocation backed by Firestore.
+- **Token Encryption**: Stored OAuth tokens are encrypted at rest with AES-256-GCM using a fresh 12-byte random IV, AAD bound to `"oauth_tokens:#{sub}"`, and `key_version` validation.
+- **HTTP & Browser Hardening**: Strict Content Security Policy (`default-src 'self'; script-src 'self'`, no `'unsafe-inline'`), vendored HTMX, `RequestGuard` (HTTP method allowlist, query-string cap, Fetch Metadata checks, `Host` allowlist), exact-allowlist static asset serving, and temporary IP bans for repeat scanners.
+- **Cost & Quota Protection**: Atomic daily Gemini API call cap in Firestore (`QuotaBreaker`) that fails closed.
+- **Automated Security Checks**: CI runs `brakeman`, `bundler-audit`, and secret scanning on every push.
