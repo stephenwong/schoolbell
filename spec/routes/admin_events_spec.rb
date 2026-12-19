@@ -355,12 +355,6 @@ RSpec.describe "SchoolBell /events and /notices" do
         seed_notice(fp3, title: "Athletics Carnival", status: "pending")
         csrf = csrf_token_for("/events")
 
-        expect(deps[:repo]).to receive(:merge_notices_batch).with(
-          target_fingerprint: fp1,
-          source_fingerprints: [fp2, fp3],
-          overrides: hash_including(title: "Sports Carnival", location: "Oval")
-        ).and_return(deps[:repo].get_notice(fp1).merge(title: "Sports Carnival"))
-
         post_with_csrf(
           "/notices/merge_batch",
           {
@@ -375,15 +369,17 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(last_response.body).to include('id="notice-list"')
         expect(last_response.body).to include('role="status"')
         expect(last_response.body).to include("Merged 2 events into Sports Carnival.")
+        merged = deps[:repo].get_notice(fp1)
+        expect(merged[:title]).to eq("Sports Carnival")
+        expect(merged[:location]).to eq("Oval")
+        expect(deps[:repo].get_notice(fp2)[:status]).to eq("merged")
+        expect(deps[:repo].get_notice(fp3)[:status]).to eq("merged")
       end
 
       it "redirects to /events on non-HTMX batch merge" do
         seed_notice(fp1, title: "Athletics Day", status: "pending")
         seed_notice(fp2, title: "Sports Carnival", status: "pending")
         csrf = csrf_token_for("/events")
-        expect(deps[:repo]).to receive(:merge_notices_batch)
-          .with(target_fingerprint: fp1, source_fingerprints: [fp2], overrides: {})
-          .and_return(deps[:repo].get_notice(fp1))
 
         post_with_csrf(
           "/notices/merge_batch",
@@ -392,6 +388,7 @@ RSpec.describe "SchoolBell /events and /notices" do
         )
         expect(last_response.status).to eq(302)
         expect(last_response.headers["location"]).to end_with("/events")
+        expect(deps[:repo].get_notice(fp2)[:status]).to eq("merged")
       end
 
       it "returns 422 for invalid target_fingerprint or empty source_fingerprints" do

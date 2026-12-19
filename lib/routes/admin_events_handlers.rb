@@ -111,7 +111,7 @@ module SchoolBell
       req.halt 422, "Too many events selected (max 10)" if sources.size > 10
 
       merged_target = deps[:repo].merge_notices_batch(
-        target_fingerprint: target_fp, source_fingerprints: sources, overrides: extract_merge_overrides(req.params)
+        sources, target_fp, field_overrides: extract_merge_overrides(req.params)
       )
       target_title = merged_target&.dig(:title) || "existing event"
       msg = "Merged #{sources.size} #{sources.size == 1 ? "event" : "events"} into #{target_title}."
