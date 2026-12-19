@@ -5,7 +5,7 @@ require_relative "collection_helpers"
 
 module SchoolBell
   module Store
-    class NoticeStore
+    class NoticeStore # rubocop:disable Metrics/ClassLength
       include CollectionHelpers
 
       TTL_DAYS = 180
@@ -178,7 +178,7 @@ module SchoolBell
         changed
       end
 
-      def resolve_merge_target(tx, target_id, source_id)
+      def resolve_merge_target(transaction, target_id, source_id)
         visited = { source_id => true }
         current_id = target_id
         loop do
@@ -186,7 +186,7 @@ module SchoolBell
 
           visited[current_id] = true
           ref = col("notices").doc(current_id)
-          snap = tx.get(ref)
+          snap = transaction.get(ref)
           raise NotFoundError, "Notice #{current_id} not found" unless snap.exists?
 
           data = symbolize_keys(snap.data)
@@ -255,6 +255,6 @@ module SchoolBell
       def extract_notice_payload(fingerprint, data)
         { fingerprint: fingerprint }.merge(data.slice(*UPSERTABLE_NOTICE_FIELDS))
       end
-    end
+    end # rubocop:enable Metrics/ClassLength
   end
 end

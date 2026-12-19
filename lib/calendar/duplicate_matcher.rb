@@ -166,7 +166,7 @@ module SchoolBell
       end
     end
 
-    class DuplicateMatcher
+    class DuplicateMatcher # rubocop:disable Metrics/ClassLength
       include DuplicateMatcherLogging
 
       AUTO_MERGE_THRESHOLD = 0.85
@@ -408,6 +408,6 @@ module SchoolBell
           summary[:days_of_week] = cand[:days_of_week] if cand[:kind] == :routine
         end
       end
-    end
+    end # rubocop:enable Metrics/ClassLength
   end
 end
