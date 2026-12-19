@@ -65,6 +65,12 @@ module SchoolBell
         }
       end
 
+      def self.strip_html_tags(text)
+        cleaned = text.to_s
+        cleaned = cleaned.gsub(HTML_TAG_REGEX, "") while HTML_TAG_REGEX.match?(cleaned)
+        cleaned.gsub(/[<>]/, "")
+      end
+
       private
 
       def sanitize_event(raw, anchor_year: Date.today.year)
@@ -189,17 +195,12 @@ module SchoolBell
       end
 
       def sanitize_days_of_week(raw_days)
-        Array(raw_days)
-          .map { |d| d.to_s.strip.upcase }
-          .select { |d| ALLOWED_DAYS.include?(d) }
-          .uniq
+        Array(raw_days).map { |d| d.to_s.strip.upcase }.select { |d| ALLOWED_DAYS.include?(d) }.uniq
       end
 
       def sanitize_year_groups(raw_groups)
-        Array(raw_groups)
-          .first(MAX_YEAR_GROUPS)
-          .map { |yg| sanitize_text(yg, max_len: MAX_YEAR_GROUP_LENGTH) }
-          .reject(&:empty?)
+        Array(raw_groups).first(MAX_YEAR_GROUPS)
+                         .map { |yg| sanitize_text(yg, max_len: MAX_YEAR_GROUP_LENGTH) }.reject(&:empty?)
       end
 
       def optional_text(value, max_len:)
@@ -208,9 +209,8 @@ module SchoolBell
       end
 
       def sanitize_text(value, max_len:)
-        text = value.to_s.gsub(CONTROL_AND_BIDI_REGEX, "").gsub(HTML_TAG_REGEX, "").gsub(/[<>]/, "")
-        text = strip_unallowlisted_urls(text)
-        text.gsub(/\s+/, " ").strip.slice(0, max_len)
+        text = self.class.strip_html_tags(value.to_s.gsub(CONTROL_AND_BIDI_REGEX, ""))
+        strip_unallowlisted_urls(text).gsub(/\s+/, " ").strip.slice(0, max_len)
       end
 
       def strip_unallowlisted_urls(text)

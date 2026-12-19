@@ -41,5 +41,17 @@ RSpec.describe SchoolBell::AppHelpers do
       expect(result["title"]).to eq("Hello World")
       expect(result["location"]).to eq("Hall Main")
     end
+
+    it "repeatedly strips nested HTML tags and stray angle brackets" do
+      result = helper.sanitize_notice_params(
+        "title" => "<scr<script>ipt>Sports Day",
+        "start_date" => "2026-09-20",
+        "location" => "Hall <img src=x"
+      )
+
+      expect(result["title"]).not_to include("<", ">", "<script")
+      expect(result["title"]).to eq("iptSports Day")
+      expect(result["location"]).to eq("Hall img src=x")
+    end
   end
 end

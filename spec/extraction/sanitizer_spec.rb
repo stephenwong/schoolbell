@@ -66,6 +66,14 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(event["source_quote"]).not_to include("https://tracker.test")
     end
 
+    it "repeatedly strips nested HTML tags" do
+      dirty = valid_event.merge("title" => "<scr<script>ipt>Sports Day")
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [dirty])
+
+      expect(result["events"].first["title"]).not_to include("<", ">", "<script")
+      expect(result["events"].first["title"]).to eq("iptSports Day")
+    end
+
     it "preserves allowlisted URLs when configured" do
       custom_sanitizer = described_class.new(allowed_url_hosts: ["school.edu.au"])
       ev = valid_event.merge("action_required" => "Pay at https://school.edu.au/pay not https://evil.test/pay")
@@ -412,6 +420,34 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
         expect(event["start_date"]).to eq("2024-02-29")
         expect(event["needs_review"]).to be(true)
+      end
+
+      it "leaves Feb 29 with a weekday unshifted and marks needs_review when anchor year is not a leap year" do
+        ev = valid_event.merge(
+          "start_date" => "2024-02-29",
+          "end_date" => nil,
+          "deadline" => nil,
+          "source_quote" => "Leap Day fun on Monday 29 February."
+        )
+        result = sanitizer.sanitize("newsletter_title" => "Term 1 Week 5 (2026)", "events" => [ev])
+        event = result["events"].first
+
+        expect(event["start_date"]).to eq("2024-02-29")
+        expect(event["needs_review"]).to be(true)
+      end
+
+      it "keeps end_date unchanged when it is in a different year than the drifted start_date" do
+        ev = valid_event.merge(
+          "start_date" => "2025-12-10",
+          "end_date" => "2027-01-05",
+          "deadline" => nil,
+          "source_quote" => "Summer Program from 10 December."
+        )
+        result = sanitizer.sanitize("newsletter_title" => "Term 4 Week 5 (2026)", "events" => [ev])
+        event = result["events"].first
+
+        expect(event["start_date"]).to eq("2026-12-10")
+        expect(event["end_date"]).to eq("2027-01-05")
       end
     end
   end

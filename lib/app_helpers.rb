@@ -71,11 +71,11 @@ module SchoolBell
     end
 
     def clean_notice_text(val, max_length)
-      val.to_s[0, MAX_RAW_TEXT_CHARS]
-         .gsub(Extraction::Sanitizer::CONTROL_AND_BIDI_REGEX, "")
-         .gsub(/<[^>]*>/, "")
-         .gsub(/[[:cntrl:]]/, " ")
-         .strip[0, max_length].to_s.strip
+      cleaned = val.to_s[0, MAX_RAW_TEXT_CHARS]
+                   .gsub(Extraction::Sanitizer::CONTROL_AND_BIDI_REGEX, "")
+      Extraction::Sanitizer.strip_html_tags(cleaned)
+                           .gsub(/[[:cntrl:]]/, " ")
+                           .strip[0, max_length].to_s.strip
     end
 
     def sanitize_year_groups(raw)
