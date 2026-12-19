@@ -30,7 +30,9 @@
       </div>
       <nav class="nav-links" aria-label="Primary">
         <% if @demo_mode %>
-          <a class="btn btn-primary" href="/auth/login">Sign in with Google</a>
+          <a class="nav-link" href="/demo" <%== request.path == "/demo" ? 'aria-current="page"' : "" %>>Events</a>
+          <a class="nav-link" href="/demo/routines" <%== nav_current_attr("/demo/routines") %>>Routines</a>
+          <a class="btn btn-primary nav-cta" href="/auth/login">Sign in with Google</a>
         <% else %>
           <a class="nav-link" href="/events" <%== nav_current_attr("/events") %>>Events</a>
           <a class="nav-link" href="/routines" <%== nav_current_attr("/routines") %>>Routines</a>

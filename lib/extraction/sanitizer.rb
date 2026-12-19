@@ -2,6 +2,7 @@
 
 require "date"
 require "uri"
+require_relative "../term_calendar"
 
 module SchoolBell
   module Extraction
@@ -39,7 +40,9 @@ module SchoolBell
         title = "Untitled Newsletter" if title.empty?
 
         events = Array(raw_payload["events"]).first(MAX_EVENTS).filter_map { |ev| sanitize_event(ev) }
-        routines = Array(raw_payload["routines"]).first(MAX_ROUTINES).filter_map { |r| sanitize_routine(r) }
+        routines = Array(raw_payload["routines"]).first(MAX_ROUTINES).filter_map do |r|
+          sanitize_routine(r, newsletter_title: title)
+        end
 
         {
           "newsletter_title" => title,
@@ -84,23 +87,26 @@ module SchoolBell
         }
       end
 
-      def sanitize_routine(raw)
+      def sanitize_routine(raw, newsletter_title: nil)
         return nil unless raw.is_a?(Hash)
 
         title = sanitize_text(raw["title"], max_len: MAX_TITLE_LENGTH)
         days = sanitize_days_of_week(raw["days_of_week"])
         return nil if title.empty? || days.empty?
 
+        effective_label = optional_text(raw["effective_label"], max_len: MAX_EFFECTIVE_LABEL_LENGTH)
+        term_info = TermCalendar.resolve_term_dates(
+          effective_label: effective_label,
+          newsletter_title: newsletter_title
+        ) || {}
+        start_date, end_date = resolve_routine_dates(raw, term_info)
         confidence = clamp_confidence(raw["confidence"])
-        start_date = valid_date(raw["start_date"])
-        end_date = valid_date(raw["end_date"])
-        end_date = nil if start_date && end_date && end_date < start_date
 
         {
           "title" => title,
           "year_groups" => sanitize_year_groups(raw["year_groups"]),
           "days_of_week" => days,
-          "effective_label" => optional_text(raw["effective_label"], max_len: MAX_EFFECTIVE_LABEL_LENGTH),
+          "effective_label" => effective_label || term_info[:effective_label],
           "start_date" => start_date,
           "end_date" => end_date,
           "source_quote" => sanitize_text(raw["source_quote"], max_len: MAX_QUOTE_LENGTH),
@@ -108,6 +114,15 @@ module SchoolBell
           "confidence" => confidence,
           "needs_review" => confidence < REVIEW_THRESHOLD
         }
+      end
+
+      def resolve_routine_dates(raw, term_info)
+        raw_start = valid_date(raw["start_date"])
+        raw_end = valid_date(raw["end_date"])
+        start_date = raw_start || term_info[:start_date]
+        end_date = raw_end.nil? && raw["end_date"].to_s.strip.empty? ? term_info[:end_date] : raw_end
+        end_date = nil if start_date && end_date && end_date < start_date
+        [start_date, end_date]
       end
 
       def sanitize_days_of_week(raw_days)

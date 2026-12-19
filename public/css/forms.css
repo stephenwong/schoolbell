@@ -72,3 +72,72 @@
   padding-top: 0.75rem;
   border-top: 1px dashed var(--border-soft);
 }
+
+.edit-drawer-actions {
+  margin-top: 0.75rem;
+  justify-content: space-between;
+}
+
+.delete-inline-form {
+  margin: 0;
+}
+
+.day-picker-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.day-picker-fieldset > legend {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+  padding: 0;
+  margin-bottom: 0.35rem;
+}
+
+.day-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.day-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.7rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.day-chip:hover {
+  background: var(--marigold-soft);
+  transform: translate(-1px, -1px);
+  box-shadow: 1px 1px 0 var(--border);
+}
+
+.day-chip input[type="checkbox"] {
+  width: 0.95rem;
+  height: 0.95rem;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.day-chip:has(input:checked) {
+  background: var(--primary);
+  color: #ffffff;
+  box-shadow: var(--shadow-riso-sm);
+}
+
+.day-chip:has(input:checked) input[type="checkbox"] {
+  accent-color: var(--surface);
+}

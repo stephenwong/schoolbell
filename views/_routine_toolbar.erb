@@ -1,0 +1,62 @@
+<% all_count = routines.size %>
+<% pending_count = routines.count { |r| (r[:status] || "pending") == "pending" } %>
+<% synced_count = routines.count { |r| r[:status] == "synced" } %>
+<% skipped_count = routines.count { |r| r[:status] == "skipped" } %>
+<% form_action = demo_mode ? "/demo/routines" : "/routines" %>
+
+<section class="toolbar" aria-label="Routine filters and actions">
+  <div class="toolbar-top">
+    <div class="status-pills" role="group" aria-label="Show routines by status">
+      <button type="button" class="pill-btn" data-routine-status-filter="all" aria-pressed="true">
+        All <span class="pill-count" data-routine-count="all"><%= all_count %></span>
+      </button>
+      <button type="button" class="pill-btn" data-routine-status-filter="pending" aria-pressed="false">
+        To review <span class="pill-count" data-routine-count="pending"><%= pending_count %></span>
+      </button>
+      <button type="button" class="pill-btn" data-routine-status-filter="synced" aria-pressed="false">
+        Added <span class="pill-count" data-routine-count="synced"><%= synced_count %></span>
+      </button>
+      <button type="button" class="pill-btn" data-routine-status-filter="skipped" aria-pressed="false">
+        Skipped <span class="pill-count" data-routine-count="skipped"><%= skipped_count %></span>
+      </button>
+    </div>
+
+    <div class="toolbar-meta">
+      <button type="button" class="btn btn-primary btn-sm"
+              data-edit-toggle
+              aria-expanded="false"
+              aria-controls="add-routine-drawer">
+        + Add Routine
+      </button>
+    </div>
+  </div>
+
+  <% if show_all || !Array(default_year_groups).empty? %>
+    <div class="year-filter-row">
+      <% if show_all %>
+        <span class="year-filter-label">Showing all year groups</span>
+        <a class="year-reset" href="/routines">Show family year groups</a>
+      <% else %>
+        <span class="year-filter-label">My kids' years:</span>
+        <div class="year-chips">
+          <% Array(default_year_groups).each do |yg| %>
+            <span class="year-tag"><%= yg %></span>
+          <% end %>
+          <a class="year-reset" href="/routines?all=1">Show all year groups</a>
+        </div>
+      <% end %>
+    </div>
+  <% end %>
+
+  <div id="add-routine-drawer" class="edit-drawer" data-edit-drawer hidden>
+    <div class="edit-drawer-content">
+      <form class="form-grid" method="post" action="<%= form_action %>" aria-label="Add a new routine">
+        <input type="hidden" name="_csrf" value="<%= csrf_token %>">
+        <%== render("_routine_form", locals: { routine: { reminder_time: "07:00", days_of_week: [] }, id_prefix: "routine-new" }) %>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Save Routine</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>

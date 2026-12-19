@@ -48,4 +48,52 @@ RSpec.describe SchoolBell::TermCalendar do
       expect(described_class.week_group_for("not-a-date")).to eq(key: "tbd", label: "Date TBC", date_range: "")
     end
   end
+
+  describe ".resolve_term_dates" do
+    it "resolves term label and NSW start/end dates from newsletter title" do
+      resolved = described_class.resolve_term_dates(
+        newsletter_title: "Wattle Grove Primary School — Term 4 Week 9 eNewsletter",
+        fallback_year: 2026
+      )
+
+      expect(resolved).to eq(
+        effective_label: "Term 4",
+        start_date: "2026-10-12",
+        end_date: "2026-12-18"
+      )
+    end
+
+    it "prefers explicit term and year in effective_label over newsletter title" do
+      resolved = described_class.resolve_term_dates(
+        effective_label: "Term 2 2027",
+        newsletter_title: "Term 1 2026 Newsletter",
+        fallback_year: 2026
+      )
+
+      expect(resolved).to eq(
+        effective_label: "Term 2",
+        start_date: "2027-04-26",
+        end_date: "2027-07-02"
+      )
+    end
+
+    it "returns nil when neither label nor newsletter title mentions a term" do
+      resolved = described_class.resolve_term_dates(
+        effective_label: "Weekly",
+        newsletter_title: "Wattle Grove News",
+        fallback_year: 2026
+      )
+
+      expect(resolved).to be_nil
+    end
+
+    it "returns label with nil dates when year is not in NSW_TERMS" do
+      resolved = described_class.resolve_term_dates(
+        newsletter_title: "Term 2 2035 Newsletter",
+        fallback_year: 2035
+      )
+
+      expect(resolved).to eq(effective_label: "Term 2", start_date: nil, end_date: nil)
+    end
+  end
 end

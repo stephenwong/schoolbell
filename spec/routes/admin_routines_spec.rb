@@ -90,6 +90,22 @@ RSpec.describe "SchoolBell /routines routes" do
       expect(last_response.body).not_to match(/\bstyle\s*=/i)
     end
 
+    it "renders routines with Events-style cards, unified toolbar, and styled edit drawers" do
+      get "/routines"
+      expect(last_response.status).to eq(200)
+      body = last_response.body
+
+      expect(body).to include('class="notice-media"')
+      expect(body).to include('class="date-tile')
+      expect(body).to include('class="event-icon"')
+      expect(body).to include("data-edit-toggle")
+      expect(body).to include("data-edit-drawer")
+      expect(body).to include('class="form-field')
+      expect(body).to include("7:00 AM")
+      expect(body).to include("20 Apr")
+      expect(body).not_to include('class="edit-details"')
+    end
+
     it "creates a manual routine via POST /routines and sanitizes params" do
       expect(deps[:repo]).to receive(:create_routine) do |attrs|
         expect(attrs["title"]).to eq("Sport Uniform")
@@ -206,6 +222,7 @@ RSpec.describe "SchoolBell /routines routes" do
         htmx: true
       )
       expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("notice-card-skipped")
       expect(last_response.body).to include("Restore")
     end
 

@@ -11,6 +11,7 @@ RSpec.describe "SchoolBell /demo" do
 
     expect(last_response.status).to eq(200)
     expect(last_response.body).to include("Demo mode")
+    expect(last_response.body).to include("<h2>Upcoming Events</h2>")
     expect(last_response.body).to include("Zone Athletics Carnival")
     expect(last_response.body).to include("Double-check details")
     expect(last_response.body).to include("From newsletter")
@@ -130,5 +131,59 @@ RSpec.describe "SchoolBell /demo" do
     expect(css).to include("container: notice-card / inline-size;")
     expect(css).to match(/\.notice-row\s*\{[^}]*padding:\s*0;/m)
     expect(css).not_to match(/\.notice-row\s*\{[^}]*padding:\s*0\.85rem 1rem;/m)
+  end
+
+  it "renders the interactive demo routines page with term dates inferred from the newsletter" do
+    get "/demo/routines"
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("Demo mode")
+    expect(last_response.body).to include("data-routine-status-filter=\"all\"")
+    expect(last_response.body).to include("Sports Days")
+    expect(last_response.body).to include("Library Day")
+    expect(last_response.body).to include("Term 4")
+    expect(last_response.body).to include("12 Oct")
+    expect(last_response.body).to include("18 Dec")
+  end
+
+  it "handles stateless HTMX sync, edit, skip, restore, and delete on /demo/routines" do
+    csrf = csrf_token_for("/demo/routines")
+
+    post_with_csrf("/demo/routines/demo-r-1/sync", {}, csrf: csrf, htmx: true)
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("Added (demo)")
+
+    post_with_csrf("/demo/routines/demo-r-1/skip", {}, csrf: csrf, htmx: true)
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("notice-card-skipped")
+    expect(last_response.body).to include("Restore")
+
+    post_with_csrf("/demo/routines/demo-r-1/restore", {}, csrf: csrf, htmx: true)
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("Add to Calendar")
+
+    post_with_csrf(
+      "/demo/routines/demo-r-1/edit",
+      { "title" => "Updated Sports Days", "days_of_week" => %w[MO WE], "reminder_time" => "07:15" },
+      csrf: csrf, htmx: true
+    )
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("Updated Sports Days")
+    expect(last_response.body).to include("07:15")
+
+    post_with_csrf("/demo/routines/demo-r-1/delete", {}, csrf: csrf, htmx: true)
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to eq("")
+
+    post_with_csrf("/demo/routines/demo-r-1/delete", {}, csrf: csrf)
+    expect(last_response.status).to eq(302)
+    expect(last_response.headers["location"]).to end_with("/demo/routines")
+
+    post_with_csrf("/demo/routines", { "title" => "Music" }, csrf: csrf)
+    expect(last_response.status).to eq(302)
+    expect(last_response.headers["location"]).to end_with("/demo/routines")
+
+    post_with_csrf("/demo/routines/demo-r-999/sync", {}, csrf: csrf)
+    expect(last_response.status).to eq(404)
   end
 end

@@ -22,13 +22,20 @@
 
     var editBtn = event.target.closest("[data-edit-toggle]");
     if (editBtn) {
-      var card = editBtn.closest(".notice-card");
-      var drawer = card && card.querySelector("[data-edit-drawer]");
+      var targetId = editBtn.getAttribute("aria-controls");
+      var container = editBtn.closest(".notice-card, .toolbar");
+      var drawer = (targetId && document.getElementById(targetId)) || (container && container.querySelector("[data-edit-drawer]"));
       if (drawer) {
         var opening = drawer.hidden;
         drawer.hidden = !opening;
         editBtn.setAttribute("aria-expanded", opening ? "true" : "false");
       }
+      return;
+    }
+
+    var routineStatusBtn = event.target.closest("[data-routine-status-filter]");
+    if (routineStatusBtn) {
+      applyRoutineStatusFilter(routineStatusBtn.getAttribute("data-routine-status-filter"));
       return;
     }
 
@@ -79,5 +86,33 @@
       swapped.setAttribute("data-session-skipped", "true");
     }
     filters.applyFilters();
+    syncRoutineCounts();
   });
+
+  function applyRoutineStatusFilter(filter) {
+    var btns = document.querySelectorAll("[data-routine-status-filter]");
+    for (var i = 0; i < btns.length; i += 1) {
+      btns[i].setAttribute("aria-pressed", btns[i].getAttribute("data-routine-status-filter") === filter ? "true" : "false");
+    }
+    var cards = document.querySelectorAll("[data-routine-list] [data-routine-status]");
+    for (var j = 0; j < cards.length; j += 1) {
+      var status = cards[j].getAttribute("data-routine-status");
+      cards[j].hidden = filter !== "all" && status !== filter;
+    }
+  }
+
+  function syncRoutineCounts() {
+    var list = document.querySelector("[data-routine-list]");
+    if (!list) return;
+    var cards = list.querySelectorAll("[data-routine-status]");
+    var counts = { all: cards.length, pending: 0, synced: 0, skipped: 0 };
+    for (var i = 0; i < cards.length; i += 1) {
+      var st = cards[i].getAttribute("data-routine-status");
+      if (Object.prototype.hasOwnProperty.call(counts, st)) counts[st] += 1;
+    }
+    ["all", "pending", "synced", "skipped"].forEach(function (key) {
+      var el = document.querySelector('[data-routine-count="' + key + '"]');
+      if (el) el.textContent = String(counts[key]);
+    });
+  }
 })();

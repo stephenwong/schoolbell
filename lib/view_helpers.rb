@@ -108,7 +108,7 @@ module SchoolBell
     def date_tile_tone(notice)
       return "coral" if notice_action_required?(notice)
       return "marigold" if notice[:needs_review]
-      return "teal" if notice[:status] == "approved"
+      return "teal" if %w[approved synced].include?(notice[:status])
 
       %w[teal marigold coral][notice[:title].to_s.bytes.sum % 3]
     end

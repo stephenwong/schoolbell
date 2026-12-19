@@ -1,0 +1,16 @@
+<section class="demo-banner">
+  <strong>Demo mode</strong> — Try editing, adding to calendar, or skipping these sample weekly routines. Nothing is saved.
+</section>
+
+<section class="page-intro">
+  <h2>Routines</h2>
+  <p>Manage weekly recurring reminders like library day, sport uniform, or music lessons.</p>
+</section>
+
+<%== render("_routine_toolbar", locals: { routines: @routines, demo_mode: true, default_year_groups: [], show_all: false }) %>
+
+<section class="notice-list" aria-label="Routines" data-routine-list>
+  <% @routines.each do |routine| %>
+    <%== render("_routine_card", locals: { routine: routine, demo_mode: true }) %>
+  <% end %>
+</section>

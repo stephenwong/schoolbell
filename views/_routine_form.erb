@@ -2,43 +2,41 @@
 <% selected_days = Array(routine[:days_of_week]).map { |d| d.to_s.upcase } %>
 <% reminder_time = routine[:reminder_time].to_s.empty? ? "07:00" : routine[:reminder_time] %>
 
-<div class="form-grid">
-  <label class="field">
-    <span>Title</span>
-    <input type="text" name="title" value="<%= routine[:title] %>" maxlength="200" required placeholder="e.g. Library Day">
-  </label>
-
-  <label class="field">
-    <span>Year Group(s)</span>
-    <input type="text" name="year_groups" value="<%= Array(routine[:year_groups]).join(', ') %>" placeholder="e.g. Year 2, Year 3">
-  </label>
-
-  <label class="field">
-    <span>Term / Label</span>
-    <input type="text" name="effective_label" value="<%= routine[:effective_label] %>" maxlength="80" placeholder="e.g. Term 2">
-  </label>
-
-  <label class="field">
-    <span>Morning time</span>
-    <input type="time" name="reminder_time" value="<%= reminder_time %>">
-  </label>
-
-  <label class="field">
-    <span>Start date</span>
-    <input type="date" name="start_date" value="<%= routine[:start_date] %>">
-  </label>
-
-  <label class="field">
-    <span>End date</span>
-    <input type="date" name="end_date" value="<%= routine[:end_date] %>">
-  </label>
+<div class="form-field form-field-wide">
+  <label for="<%= id_prefix %>-title">Routine name</label>
+  <input id="<%= id_prefix %>-title" type="text" name="title" value="<%= routine[:title] %>" maxlength="200" required placeholder="e.g. Library Day">
 </div>
 
-<fieldset class="field">
+<div class="form-field">
+  <label for="<%= id_prefix %>-year-groups">Year groups</label>
+  <input id="<%= id_prefix %>-year-groups" type="text" name="year_groups" value="<%= Array(routine[:year_groups]).join(", ") %>" placeholder="e.g. Year 2, Year 3">
+</div>
+
+<div class="form-field">
+  <label for="<%= id_prefix %>-effective-label">Term / label</label>
+  <input id="<%= id_prefix %>-effective-label" type="text" name="effective_label" value="<%= routine[:effective_label] %>" maxlength="80" placeholder="e.g. Term 2">
+</div>
+
+<div class="form-field">
+  <label for="<%= id_prefix %>-reminder-time">Morning reminder</label>
+  <input id="<%= id_prefix %>-reminder-time" type="time" name="reminder_time" value="<%= reminder_time %>">
+</div>
+
+<div class="form-field">
+  <label for="<%= id_prefix %>-start-date">Start date</label>
+  <input id="<%= id_prefix %>-start-date" type="date" name="start_date" value="<%= routine[:start_date] %>">
+</div>
+
+<div class="form-field">
+  <label for="<%= id_prefix %>-end-date">End date</label>
+  <input id="<%= id_prefix %>-end-date" type="date" name="end_date" value="<%= routine[:end_date] %>">
+</div>
+
+<fieldset class="form-field form-field-wide day-picker-fieldset">
   <legend>Days of week</legend>
-  <div class="year-tags">
+  <div class="day-chips">
     <% weekdays.each do |code, label| %>
-      <label class="checkbox-inline" for="<%= id_prefix %>-day-<%= code %>">
+      <label class="day-chip" for="<%= id_prefix %>-day-<%= code %>">
         <input id="<%= id_prefix %>-day-<%= code %>" type="checkbox" name="days_of_week[]" value="<%= code %>"<%= " checked" if selected_days.include?(code) %>>
         <span><%= label %></span>
       </label>

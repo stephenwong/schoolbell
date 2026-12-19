@@ -296,5 +296,19 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(result["routines"].size).to eq(described_class::MAX_ROUTINES)
       expect(result["routines"].size).to eq(50)
     end
+
+    it "infers routine effective_label, start_date, and end_date from newsletter title term" do
+      routine = valid_routine.merge("effective_label" => nil, "start_date" => nil, "end_date" => nil)
+      result = sanitizer.sanitize(
+        "newsletter_title" => "Wattle Grove Primary School — Term 2 Week 3 (2026)",
+        "events" => [],
+        "routines" => [routine]
+      )
+      r = result["routines"].first
+
+      expect(r["effective_label"]).to eq("Term 2")
+      expect(r["start_date"]).to eq("2026-04-20")
+      expect(r["end_date"]).to eq("2026-07-03")
+    end
   end
 end

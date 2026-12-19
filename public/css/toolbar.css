@@ -19,6 +19,17 @@
   gap: 0.65rem;
 }
 
+.toolbar-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.toolbar > .edit-drawer {
+  margin-top: 0.1rem;
+}
+
 .status-pills {
   display: inline-flex;
   flex-wrap: wrap;

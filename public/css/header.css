@@ -65,6 +65,11 @@ header.app-header {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
+  width: 100%;
+}
+
+.nav-cta {
+  margin-left: auto;
 }
 
 .nav-link {

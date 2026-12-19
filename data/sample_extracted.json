@@ -61,5 +61,43 @@
       "source_quote": "The Library Book Fair may also open Friday afternoon 27 September from 2:00pm pending hall availability.",
       "section_name": "Important Dates"
     }
+  ],
+  "routines": [
+    {
+      "title": "Sports Days",
+      "year_groups": ["Year 1"],
+      "days_of_week": ["TU", "FR"],
+      "reminder_time": "07:00",
+      "confidence": 0.94,
+      "source_quote": "Year 1 students wear sports uniform every Tuesday and Friday.",
+      "section_name": "Sport"
+    },
+    {
+      "title": "Library Day",
+      "year_groups": ["Year 2", "Year 3"],
+      "days_of_week": ["WE"],
+      "reminder_time": "07:00",
+      "confidence": 0.92,
+      "source_quote": "Please pack library bags on Wednesdays for Years 2 and 3.",
+      "section_name": "Library"
+    },
+    {
+      "title": "Sports Days",
+      "year_groups": ["Year 5"],
+      "days_of_week": ["TU", "FR"],
+      "reminder_time": "07:00",
+      "confidence": 0.94,
+      "source_quote": "Year 5 sports uniform days are Tuesday and Friday.",
+      "section_name": "Sport"
+    },
+    {
+      "title": "Canteen Open",
+      "year_groups": ["K-6"],
+      "days_of_week": ["MO", "TH", "FR"],
+      "reminder_time": "07:30",
+      "confidence": 0.89,
+      "source_quote": "The school canteen is open Monday, Thursday, and Friday for online lunch orders.",
+      "section_name": "Canteen"
+    }
   ]
 }

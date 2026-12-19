@@ -26,6 +26,31 @@ module SchoolBell
     }.freeze
 
     TBD_GROUP = { key: "tbd", label: "Date TBC", date_range: "" }.freeze
+    TERM_REGEX = /\bTerm\s*([1-4])\b/i
+    YEAR_REGEX = /\b(20\d{2})\b/
+
+    def self.resolve_term_dates(effective_label: nil, newsletter_title: nil, fallback_year: Date.today.year)
+      term_num = extract_term_number(effective_label) || extract_term_number(newsletter_title)
+      return nil unless term_num
+
+      year = extract_year(effective_label) || extract_year(newsletter_title) || fallback_year
+      match = NSW_TERMS[year]&.find { |t| t[:term] == term_num } || {}
+      {
+        effective_label: "Term #{term_num}",
+        start_date: match[:start]&.iso8601,
+        end_date: match[:finish]&.iso8601
+      }
+    end
+
+    def self.extract_term_number(text)
+      match = TERM_REGEX.match(text.to_s)
+      match ? match[1].to_i : nil
+    end
+
+    def self.extract_year(text)
+      match = YEAR_REGEX.match(text.to_s)
+      match ? match[1].to_i : nil
+    end
 
     def self.week_group_for(iso_date)
       date = parse_iso_date(iso_date)
