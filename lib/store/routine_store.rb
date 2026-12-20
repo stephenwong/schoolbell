@@ -139,13 +139,15 @@ module SchoolBell
 
       def update_existing(fingerprint, updates, now:)
         doc_ref = col("routines").doc(fingerprint.to_s)
-        snap = doc_ref.get
-        raise NotFoundError, "Routine #{fingerprint} not found" unless snap.exists?
+        @client.transaction do |tx|
+          snap = tx.get(doc_ref)
+          raise NotFoundError, "Routine #{fingerprint} not found" unless snap.exists?
 
-        existing_data = symbolize_keys(snap.data)
-        payload = updates.merge(updated_at: now)
-        doc_ref.update(payload)
-        normalize(snap.document_id, existing_data.merge(payload))
+          existing_data = symbolize_keys(snap.data)
+          payload = updates.merge(updated_at: now)
+          tx.update(doc_ref, payload)
+          normalize(snap.document_id, existing_data.merge(payload))
+        end
       end
     end
   end

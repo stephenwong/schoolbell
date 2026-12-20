@@ -43,7 +43,7 @@ module SchoolBell
           now = Time.now.to_f
           maybe_prune_expired(now)
           entry = @data[key]
-          if entry.nil?
+          if entry.nil? || expired?(entry, now)
             enforce_cap(key)
             @data[key] = build_entry(amount, now, expires_in)
             return amount

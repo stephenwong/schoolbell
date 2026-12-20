@@ -158,10 +158,12 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
           body: token_response.merge(scope: "openid email profile").to_json,
           headers: { "Content-Type" => "application/json" }
         )
+      revoke_stub = stub_request(:post, revoke_url).to_return(status: 200)
 
       expect { exchange_code_with }
         .to raise_error(SchoolBell::Auth::InsufficientScopeError, /calendar\.events/)
 
+      expect(revoke_stub).to have_been_requested.once
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
 

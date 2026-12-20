@@ -92,7 +92,11 @@ module SchoolBell
         rule = "RRULE:FREQ=WEEKLY;BYDAY=#{days.join(",")}"
         return rule unless end_date_str
 
-        parsed = Date.parse(end_date_str)
+        begin
+          parsed = Date.parse(end_date_str)
+        rescue Date::Error, TypeError
+          raise InvalidEventError, "Routine end_date is invalid: #{end_date_str}"
+        end
         "#{rule};UNTIL=#{parsed.strftime("%Y%m%d")}T235959Z"
       end
 

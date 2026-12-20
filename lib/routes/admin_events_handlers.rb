@@ -221,12 +221,12 @@ module SchoolBell
 
     def calendar_sync_error(notice, status, message)
       response.status = status
-      notice.merge(sync_error: message)
+      notice.merge(sync_error: message, sync_reconsent: status == 401)
     end
 
     def respond_notice(req, notice)
       return render("_notice_card", locals: { notice: notice, demo_mode: false }) if htmx_request?
-      return req.redirect "/auth/login?reconsent=1" if notice[:sync_error]
+      return req.redirect "/auth/login?reconsent=1" if notice[:sync_reconsent]
 
       req.redirect "/events"
     end

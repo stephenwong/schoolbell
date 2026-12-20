@@ -34,6 +34,12 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       expect(store.increment("exp", 1, expires_in: 60)).to eq(1)
     end
 
+    it "resets expired entries directly inside increment before prune runs" do
+      store.increment("exp-inc", 5, expires_in: -1)
+
+      expect(store.increment("exp-inc", 1, expires_in: 60)).to eq(1)
+    end
+
     it "deletes individual keys and clears all keys" do
       store.write("k", "v", expires_in: 60)
       store.write("other", "v2", expires_in: 60)

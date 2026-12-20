@@ -131,6 +131,11 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
         expect { builder.build(title: "Bad Date", start_date: "not-a-date", all_day: true) }
           .to raise_error(SchoolBell::Calendar::InvalidEventError, /start_date/i)
       end
+
+      it "raises InvalidEventError when end_date is unparseable on all-day event" do
+        expect { builder.build(title: "Bad End", start_date: "2026-10-12", end_date: "not-a-date", all_day: true) }
+          .to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
+      end
     end
   end
 end

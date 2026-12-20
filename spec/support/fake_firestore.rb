@@ -66,6 +66,8 @@ module FakeFirestore
   class Tx
     def get(doc_ref) = doc_ref.get
     def set(doc_ref, payload, merge: false) = doc_ref.set(payload, merge: merge)
+    def update(doc_ref, payload) = doc_ref.update(payload)
+    def delete(doc_ref) = doc_ref.delete
   end
 
   class Client

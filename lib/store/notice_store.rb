@@ -134,13 +134,15 @@ module SchoolBell
 
       def delete(fingerprint) # rubocop:disable Naming/PredicateMethod
         doc_ref = col("notices").doc(fingerprint.to_s)
-        snap = doc_ref.get
-        raise NotFoundError, "Notice #{fingerprint} not found" unless snap.exists?
+        @client.transaction do |tx|
+          snap = tx.get(doc_ref)
+          raise NotFoundError, "Notice #{fingerprint} not found" unless snap.exists?
 
-        data = symbolize_keys(snap.data)
-        raise ArgumentError, "Only skipped notices can be deleted" unless data[:status] == "skipped"
+          data = symbolize_keys(snap.data)
+          raise ArgumentError, "Only skipped notices can be deleted" unless data[:status] == "skipped"
 
-        doc_ref.delete
+          tx.delete(doc_ref)
+        end
         true
       end
 
@@ -201,7 +203,9 @@ module SchoolBell
         changed = false
         ENRICHABLE_FIELDS.each do |field|
           incoming = write_payload[field]
-          if blank_value?(incoming)
+          if field == :action_required && existing_data[field] == true && incoming != true
+            write_payload[field] = true
+          elsif blank_value?(incoming)
             write_payload[field] = existing_data[field] if existing_data.key?(field)
           elsif incoming != existing_data[field]
             changed = true
@@ -346,19 +350,21 @@ module SchoolBell
 
       def update_existing(fingerprint, updates, recalculate_ttl: false)
         doc_ref = col("notices").doc(fingerprint.to_s)
-        snap = doc_ref.get
-        raise NotFoundError, "Notice #{fingerprint} not found" unless snap.exists?
+        @client.transaction do |tx|
+          snap = tx.get(doc_ref)
+          raise NotFoundError, "Notice #{fingerprint} not found" unless snap.exists?
 
-        now = Time.now.utc
-        existing_data = symbolize_keys(snap.data)
-        payload = updates.merge(updated_at: now)
-        if recalculate_ttl
-          merged = existing_data.merge(payload)
-          payload[:expires_at] = compute_expires_at(merged[:end_date] || merged[:start_date], now)
+          now = Time.now.utc
+          existing_data = symbolize_keys(snap.data)
+          payload = updates.merge(updated_at: now)
+          if recalculate_ttl
+            merged = existing_data.merge(payload)
+            payload[:expires_at] = compute_expires_at(merged[:end_date] || merged[:start_date], now)
+          end
+          tx.update(doc_ref, payload)
+
+          normalize(snap.document_id, existing_data.merge(payload))
         end
-        doc_ref.update(payload)
-
-        normalize(snap.document_id, existing_data.merge(payload))
       end
 
       def filter_mutable_fields(params)

@@ -47,7 +47,7 @@ module SchoolBell
 
     def self.rack_app(deps_override = nil)
       cfg = deps_override&.dig(:config) || default_config
-      logger = deps_override&.dig(:logger) || default_deps[:logger]
+      logger = deps_override ? (deps_override[:logger] || Security::LogRedactor.new) : default_deps[:logger]
       Security::RateLimiter.configure!(
         trusted_hops: cfg.trusted_proxy_hops,
         scanner_ban_enabled: cfg.scanner_ban_enabled,

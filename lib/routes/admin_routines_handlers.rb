@@ -79,7 +79,7 @@ module SchoolBell
 
     def respond_routine(req, routine)
       return render("_routine_card", locals: { routine: routine }) if htmx_request?
-      return req.redirect "/auth/login?reconsent=1" if routine[:sync_error]
+      return req.redirect "/auth/login?reconsent=1" if routine[:sync_reconsent]
 
       req.redirect "/routines"
     end

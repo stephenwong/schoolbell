@@ -53,7 +53,12 @@ module SchoolBell
       end
 
       def build_all_day_times(start_date_str, end_date_str)
-        exclusive_end = (Date.parse(end_date_str || start_date_str) + 1).iso8601
+        target_date = end_date_str || start_date_str
+        begin
+          exclusive_end = (Date.parse(target_date) + 1).iso8601
+        rescue Date::Error, TypeError
+          raise InvalidEventError, "Event end_date is invalid: #{target_date}"
+        end
         [
           Google::Apis::CalendarV3::EventDateTime.new(date: start_date_str),
           Google::Apis::CalendarV3::EventDateTime.new(date: exclusive_end)

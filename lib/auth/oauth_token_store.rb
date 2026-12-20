@@ -35,6 +35,8 @@ module SchoolBell
       end
 
       def update_access_token(sub:, email:, token_data:)
+        return unless @repo
+
         store_token_record(sub: sub, email: email, token_data: token_data)
       end
 

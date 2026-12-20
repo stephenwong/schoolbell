@@ -10,6 +10,7 @@ environment ENV.fetch("RACK_ENV", "production")
 first_data_timeout 10
 persistent_timeout 15
 
-lowlevel_error_handler do |_error|
+lowlevel_error_handler do |error|
+  warn("puma_lowlevel_error class=#{error.class} message=#{error.message}")
   [500, { "content-type" => "text/plain" }, ["Internal Server Error"]]
 end

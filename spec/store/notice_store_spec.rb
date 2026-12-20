@@ -259,6 +259,16 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(again[:details_updated]).to be(true)
     end
 
+    it "preserves action_required: true when re-upsert supplies false" do
+      notices.upsert("fp-action", { title: "Excursion", start_date: "2026-05-01", action_required: true })
+      notices.update_sync("fp-action", status: "approved", cal_event_id: "gcal-a", sync_status: "synced")
+
+      updated = notices.upsert("fp-action", { title: "Excursion", start_date: "2026-05-01", action_required: false })
+
+      expect(updated[:action_required]).to be(true)
+      expect(updated[:details_updated]).to be(false)
+    end
+
     it "does not mark pending notice as details_updated when an enrichable field changes" do
       updated = notices.upsert("fp-enrich", {
                                  title: "Sports Day",

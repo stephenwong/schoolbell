@@ -16,16 +16,17 @@ module SchoolBell
         @client = client
         @prefix = prefix
         @cache = {}
+        @epochs = Hash.new(0)
         @mutex = Mutex.new
       end
 
       def min_version(sub, now: Time.now.utc)
         key = sub.to_s
-        cached = read_cache(key, now)
+        cached, expected_epoch = read_cache_with_epoch(key, now)
         return cached unless cached.nil?
 
         version = fetch_record(COLLECTION, key) { |_id, data| symbolize_keys(data)[:min_version].to_i } || 0
-        write_cache(key, version, now)
+        write_cache(key, version, now, expected_epoch)
         version
       end
 
@@ -39,23 +40,28 @@ module SchoolBell
           tx.set(doc_ref, { min_version: updated, updated_at: now, expires_at: now + TTL_SECONDS }, merge: true)
           updated
         end
-        @mutex.synchronize { @cache.delete(key) }
+        @mutex.synchronize do
+          @epochs[key] += 1
+          @cache.delete(key)
+        end
         next_version
       end
 
       private
 
-      def read_cache(key, now)
+      def read_cache_with_epoch(key, now)
         @mutex.synchronize do
           entry = @cache[key]
-          return nil unless entry && entry[:expires_at] > now
+          return [entry[:value], @epochs[key]] if entry && entry[:expires_at] > now
 
-          entry[:value]
+          [nil, @epochs[key]]
         end
       end
 
-      def write_cache(key, value, now)
+      def write_cache(key, value, now, expected_epoch)
         @mutex.synchronize do
+          return unless @epochs[key] == expected_epoch
+
           @cache.delete(key)
           @cache.shift while @cache.size >= MAX_CACHE_ENTRIES
           @cache[key] = { value: value, expires_at: now + CACHE_TTL_SECONDS }
