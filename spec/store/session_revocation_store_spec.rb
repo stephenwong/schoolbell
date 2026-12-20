@@ -46,6 +46,18 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
       expect(second).to eq(2)
       expect(revocations.min_version("sub-1", now: now + 10)).to eq(2)
     end
+
+    it "does not repopulate cache with a stale version when bump! runs during a cache-miss read" do
+      now = Time.utc(2026, 5, 1, 12, 0, 0)
+      allow(revocations).to receive(:fetch_record) do |_collection, key|
+        revocations.bump!(key, now: now)
+        0
+      end
+
+      expect(revocations.min_version("sub-race", now: now)).to eq(0)
+      allow(revocations).to receive(:fetch_record).and_call_original
+      expect(revocations.min_version("sub-race", now: now)).to eq(1)
+    end
   end
 
   describe "cache bounding" do
