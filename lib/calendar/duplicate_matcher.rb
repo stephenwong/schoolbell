@@ -6,169 +6,13 @@ require_relative "../extraction/decisions_client"
 require_relative "../ingestion/quota_breaker"
 require_relative "decision_enricher"
 require_relative "deduper"
+require_relative "duplicate_matcher/fallback"
+require_relative "duplicate_matcher/logging"
 require_relative "field_lookup"
 
 module SchoolBell
   module Calendar
-    class DuplicateMatcherFallback
-      FILLER_WORDS = %w[annual school day uniform reminder].freeze
-      WEEKDAY_CODES = %w[SU MO TU WE TH FR SA].freeze
-      HIGH_OVERLAP = 0.8
-      MED_OVERLAP = 0.5
-
-      def resolve(unmatched_events, unmatched_routines, notices, routines, result)
-        unmatched_events.each { |item| match_event(item, notices, routines, result) }
-        unmatched_routines.each { |item| match_routine(item, routines, result) }
-      end
-
-      def drop_entry(kind, item, reason, score, matched_fingerprint)
-        {
-          kind: kind,
-          title: FieldLookup.field(item, :title),
-          reason: reason,
-          score: score,
-          matched_fingerprint: matched_fingerprint
-        }
-      end
-
-      def normalize_days(days)
-        Array(days).map { |day| day.to_s.strip.upcase }.reject(&:empty?).uniq
-      end
-
-      def normalize_years(years)
-        Array(years).map { |yr| yr.to_s.strip.downcase }.reject(&:empty?).uniq
-      end
-
-      def parse_date(date_str)
-        return nil unless date_str
-
-        Date.iso8601(date_str)
-      rescue Date::Error
-        nil
-      end
-
-      def normalize_title_tokens(title)
-        title.to_s.downcase.gsub(/[^a-z0-9\s]/, " ").split
-             .reject { |word| FILLER_WORDS.include?(word) }
-             .map { |word| word.length > 3 && word.end_with?("s") && !word.end_with?("ss") ? word[0...-1] : word }
-             .uniq
-      end
-
-      def token_similarity(tokens_a, tokens_b)
-        return 0.0 if tokens_a.empty? || tokens_b.empty?
-
-        overlap = (tokens_a & tokens_b).size
-        (2.0 * overlap) / (tokens_a.size + tokens_b.size)
-      end
-
-      private
-
-      def match_event(event, notices, routines, result)
-        tokens = normalize_title_tokens(FieldLookup.field(event, :title))
-        start_date = FieldLookup.non_empty_str(event, :start_date)
-        best_notice, notice_score = best_token_match(tokens, notices.select { |n| n[:start_date] == start_date })
-
-        if best_notice && notice_score >= HIGH_OVERLAP
-          return result[:events] << { event: event, fingerprint: best_notice[:fingerprint], action: :merge }
-        end
-
-        rt_match, rt_score = best_routine_overlap(event, tokens, routines)
-        if rt_match && rt_score >= HIGH_OVERLAP
-          return result[:dropped] << drop_entry("event", event, "routine_overlap", rt_score, rt_match[:fingerprint])
-        end
-
-        if best_notice && notice_score >= MED_OVERLAP
-          tagged = event.merge(
-            "possible_duplicate_of" => best_notice[:fingerprint],
-            "possible_duplicate_title" => best_notice[:title]
-          )
-          return result[:events] << { event: tagged, fingerprint: Deduper.fingerprint(event),
-                                      action: :possible_duplicate }
-        end
-
-        result[:events] << { event: event, fingerprint: Deduper.fingerprint(event), action: :new }
-      end
-
-      def match_routine(routine, routines, result)
-        tokens = normalize_title_tokens(FieldLookup.field(routine, :title))
-        matched, score = best_routine_overlap(routine, tokens, routines)
-        entry =
-          if matched && score >= HIGH_OVERLAP
-            { routine: routine, fingerprint: matched[:fingerprint], action: :merge }
-          else
-            { routine: routine, fingerprint: DuplicateMatcher.routine_fingerprint(routine), action: :new }
-          end
-        result[:routines] << entry
-      end
-
-      def best_routine_overlap(item, item_tokens, routines)
-        item_days = extract_item_days(item)
-        item_years = normalize_years(FieldLookup.field(item, :year_groups))
-        candidates = routines.select do |rt|
-          days_overlap?(item_days, rt[:days_of_week]) && years_overlap?(item_years, rt[:year_groups])
-        end
-        best_token_match(item_tokens, candidates)
-      end
-
-      def best_token_match(tokens, candidates)
-        best_cand = nil
-        best_score = 0.0
-        candidates.each do |cand|
-          score = token_similarity(tokens, normalize_title_tokens(cand[:title]))
-          if score > best_score
-            best_score = score
-            best_cand = cand
-          end
-        end
-        [best_cand, best_score]
-      end
-
-      def extract_item_days(item)
-        days = normalize_days(FieldLookup.field(item, :days_of_week))
-        return days if days.any?
-
-        date = parse_date(FieldLookup.non_empty_str(item, :start_date))
-        date ? [WEEKDAY_CODES[date.wday]] : []
-      end
-
-      def days_overlap?(days_a, days_b)
-        days_a.any? && days_b.any? && days_a.intersect?(days_b)
-      end
-
-      def years_overlap?(years_a, years_b)
-        years_a.empty? || years_b.empty? || years_a.intersect?(years_b)
-      end
-    end
-
-    module DuplicateMatcherLogging
-      private
-
-      def log_decisions_match(unmatched_events, unmatched_routines, batch, result)
-        @logger&.info(
-          event: "decisions_match",
-          message: "Decisions API matched items",
-          unmatched_events: unmatched_events.size,
-          unmatched_routines: unmatched_routines.size,
-          questions: batch[:questions].size,
-          dropped: result[:dropped].size
-        )
-      end
-
-      def log_decisions_fallback(error, unmatched_events, unmatched_routines)
-        @logger&.warn(
-          event: "decisions_fallback",
-          message: "Decisions API failed; falling back to Ruby matcher",
-          error_class: error.class.name,
-          error: error.message,
-          unmatched_events: unmatched_events.size,
-          unmatched_routines: unmatched_routines.size
-        )
-      end
-    end
-
     class DuplicateMatcher # rubocop:disable Metrics/ClassLength
-      include DuplicateMatcherLogging
-
       AUTO_MERGE_THRESHOLD = 0.85
       POSSIBLE_DUP_THRESHOLD = 0.45
       DROP_RELEVANCE_THRESHOLD = 0.35
@@ -180,6 +24,7 @@ module SchoolBell
         @decisions_client = decisions_client
         @enabled = enabled
         @logger = logger
+        @matcher_logger = DuplicateMatcherLogger.new(logger)
         @fallback = DuplicateMatcherFallback.new
         @enricher = DecisionEnricher.new
       end
@@ -344,9 +189,9 @@ module SchoolBell
         answers = @decisions_client.decide(input: batch[:input], questions: batch[:questions])
         apply_answers(batch[:event_entries], :event, answers, result)
         apply_answers(batch[:routine_entries], :routine, answers, result)
-        log_decisions_match(unmatched_events, unmatched_routines, batch, result)
+        @matcher_logger.log_match(unmatched_events, unmatched_routines, batch, result)
       rescue Extraction::DecisionError, Ingestion::QuotaError => e
-        log_decisions_fallback(e, unmatched_events, unmatched_routines)
+        @matcher_logger.log_fallback(e, unmatched_events, unmatched_routines)
         @fallback.resolve(unmatched_events, unmatched_routines, notice_index.values, routine_index.values, result)
       end
 
