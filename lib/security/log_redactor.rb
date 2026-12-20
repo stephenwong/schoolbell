@@ -11,12 +11,12 @@ module SchoolBell
       BEARER_PATTERN = %r{(Bearer\s+)[A-Za-z0-9\-._~+/=]+}i
       GOOGLE_API_KEY_PATTERN = /AIza[0-9A-Za-z\-_]{20,}/
       GOOGLE_ACCESS_TOKEN_PATTERN = /ya29\.[0-9A-Za-z\-_.]+/
-      REDACTED_KEYS = %w[
-        email emails token access_token refresh_token id_token
-        authorization x-goog-api-key cookie set-cookie raw_pdf pdf_text
-        secret password client_secret code code_verifier state nonce
-        api_key encrypted_refresh_token
-      ].freeze
+      REDACTED_KEYS = Set.new(%w[
+                                email emails token access_token refresh_token id_token
+                                authorization x-goog-api-key cookie set-cookie raw_pdf pdf_text
+                                secret password client_secret code code_verifier state nonce
+                                api_key encrypted_refresh_token
+                              ]).freeze
 
       def initialize(io: $stdout)
         @io = io

@@ -16,6 +16,7 @@ module SchoolBell
     MAX_YEAR_GROUP_LENGTH = 50
     ISO_DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
     TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
+    FINGERPRINT_REGEX = /\A[a-f0-9]{64}\z/
 
     def self.demo_events_template
       @demo_events_template ||= begin

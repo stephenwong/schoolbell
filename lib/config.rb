@@ -71,8 +71,18 @@ module SchoolBell
       val.strip
     end
 
+    def parse_csv_list(raw)
+      raw.to_s.split(",").map { |item| item.strip.downcase }.reject(&:empty?).uniq
+    end
+
+    def parse_positive_int(raw, error_message)
+      raise ConfigError, error_message unless /\A\d+\z/.match?(raw)
+
+      Integer(raw, 10)
+    end
+
     def parse_allowed_emails(raw)
-      emails = raw.split(",").map { |e| e.strip.downcase }.reject(&:empty?).uniq
+      emails = parse_csv_list(raw)
       raise ConfigError, "ALLOWED_EMAILS must contain at least one email" if emails.empty?
 
       invalid = emails.grep_v(EMAIL_REGEX)
@@ -109,9 +119,7 @@ module SchoolBell
     end
 
     def validate_max_daily_calls(raw)
-      raise ConfigError, "MAX_DAILY_GEMINI_CALLS must be a positive integer" unless /\A\d+\z/.match?(raw)
-
-      val = Integer(raw, 10)
+      val = parse_positive_int(raw, "MAX_DAILY_GEMINI_CALLS must be a positive integer")
       raise ConfigError, "MAX_DAILY_GEMINI_CALLS must be > 0" if val <= 0
       if production? && val > PROD_MAX_GEMINI_CALLS
         raise ConfigError, "MAX_DAILY_GEMINI_CALLS cannot exceed #{PROD_MAX_GEMINI_CALLS} in production"
@@ -121,9 +129,7 @@ module SchoolBell
     end
 
     def validate_trusted_proxy_hops(raw)
-      raise ConfigError, "TRUSTED_PROXY_HOPS must be an integer between 1 and 5" unless /\A\d+\z/.match?(raw)
-
-      val = Integer(raw, 10)
+      val = parse_positive_int(raw, "TRUSTED_PROXY_HOPS must be an integer between 1 and 5")
       raise ConfigError, "TRUSTED_PROXY_HOPS must be an integer between 1 and 5" unless (1..5).cover?(val)
 
       val
@@ -139,7 +145,7 @@ module SchoolBell
     end
 
     def parse_allowed_newsletter_hosts(raw)
-      hosts = raw.to_s.split(",").map { |h| h.strip.downcase }.reject(&:empty?).uniq
+      hosts = parse_csv_list(raw)
       if production? && hosts.empty?
         raise ConfigError, "ALLOWED_NEWSLETTER_HOSTS must contain at least one host in production"
       end
@@ -151,7 +157,7 @@ module SchoolBell
     end
 
     def parse_allowed_hosts(raw)
-      hosts = raw.to_s.split(",").map { |h| h.strip.downcase }.reject(&:empty?).uniq
+      hosts = parse_csv_list(raw)
       return hosts.freeze unless hosts.empty?
 
       return [URI.parse(@oauth_redirect_uri).host.downcase].freeze if production?

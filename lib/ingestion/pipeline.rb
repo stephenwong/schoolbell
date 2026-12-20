@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "digest"
 require_relative "../calendar/duplicate_matcher"
 require_relative "../extraction/gemini_client"
 require_relative "../extraction/sanitizer"

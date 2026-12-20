@@ -40,7 +40,7 @@ module SchoolBell
     end
 
     def handle_admin_notice_action(req, fingerprint)
-      req.halt 404, "Notice not found" unless /\A[a-f0-9]{64}\z/.match?(fingerprint)
+      req.halt 404, "Notice not found" unless AppHelpers::FINGERPRINT_REGEX.match?(fingerprint)
 
       notice = deps[:repo].get_notice(fingerprint)
       req.halt 404, "Notice not found" unless notice
@@ -91,7 +91,7 @@ module SchoolBell
 
     def handle_notice_merge(req, notice)
       target_fp = notice[:possible_duplicate_of].to_s
-      req.halt 422, "No merge target" unless /\A[a-f0-9]{64}\z/.match?(target_fp)
+      req.halt 422, "No merge target" unless AppHelpers::FINGERPRINT_REGEX.match?(target_fp)
 
       merged_target = deps[:repo].merge_notice_into(notice[:fingerprint], target_fp)
       target_title = merged_target&.dig(:title) || notice[:possible_duplicate_title] || "existing event"
@@ -104,7 +104,7 @@ module SchoolBell
 
     def handle_merge_batch(req)
       target_fp = req.params["target_fingerprint"].to_s.strip
-      req.halt 422, "Invalid merge target" unless /\A[a-f0-9]{64}\z/.match?(target_fp)
+      req.halt 422, "Invalid merge target" unless AppHelpers::FINGERPRINT_REGEX.match?(target_fp)
 
       sources = parse_merge_sources(req.params["source_fingerprints"], target_fp)
       req.halt 422, "Select at least one other event to merge" if sources.empty?
@@ -123,7 +123,7 @@ module SchoolBell
     end
 
     def parse_merge_sources(raw_sources, target_fp)
-      Array(raw_sources).map { |fp| fp.to_s.strip }.grep(/\A[a-f0-9]{64}\z/).uniq.reject { |fp| fp == target_fp }
+      Array(raw_sources).map { |fp| fp.to_s.strip }.grep(AppHelpers::FINGERPRINT_REGEX).uniq.reject { |fp| fp == target_fp }
     end
 
     def extract_merge_overrides(params)
@@ -199,24 +199,28 @@ module SchoolBell
     end
 
     def sync_notice_to_calendar(notice, recreate: false)
-      sync_service = build_sync_service_for(current_sub)
-      result = sync_service.sync_event(recreate ? notice.merge(cal_event_id: nil) : notice)
-
-      if result[:sync_status] == "detached"
-        deps[:repo].update_notice_sync(notice[:fingerprint], sync_status: "detached")
-      else
-        deps[:repo].update_notice_sync(
-          notice[:fingerprint], status: "approved",
-                                cal_event_id: result[:cal_event_id], sync_status: result[:sync_status]
-        )
+      with_calendar_sync(notice) do |sync_service|
+        result = sync_service.sync_event(recreate ? notice.merge(cal_event_id: nil) : notice)
+        if result[:sync_status] == "detached"
+          deps[:repo].update_notice_sync(notice[:fingerprint], sync_status: "detached")
+        else
+          deps[:repo].update_notice_sync(
+            notice[:fingerprint], status: "approved",
+                                  cal_event_id: result[:cal_event_id], sync_status: result[:sync_status]
+          )
+        end
       end
+    end
+
+    def with_calendar_sync(record)
+      yield build_sync_service_for(current_sub)
     rescue Calendar::InvalidEventError => e
-      calendar_sync_error(notice, 422, e.message)
+      calendar_sync_error(record, 422, e.message)
     rescue Auth::InvalidGrantError, Auth::InsufficientScopeError
-      calendar_sync_error(notice, 401, "Google Calendar authorization expired. Please reconnect.")
+      calendar_sync_error(record, 401, "Google Calendar authorization expired. Please reconnect.")
     rescue Calendar::SyncError => e
       deps[:logger].warn(event: "calendar_sync_failed", message: e.message, error_class: e.class.name)
-      calendar_sync_error(notice, 502, "Could not sync to Google Calendar. Please try again.")
+      calendar_sync_error(record, 502, "Could not sync to Google Calendar. Please try again.")
     end
 
     def calendar_sync_error(notice, status, message)
@@ -224,11 +228,16 @@ module SchoolBell
       notice.merge(sync_error: message, sync_reconsent: status == 401)
     end
 
-    def respond_notice(req, notice)
-      return render("_notice_card", locals: { notice: notice, demo_mode: false }) if htmx_request?
-      return req.redirect "/auth/login?reconsent=1" if notice[:sync_reconsent]
+    def respond_card(req, record, template:, locals:, redirect_to:)
+      return render(template, locals: locals) if htmx_request?
+      return req.redirect "/auth/login?reconsent=1" if record[:sync_reconsent]
 
-      req.redirect "/events"
+      req.redirect redirect_to
+    end
+
+    def respond_notice(req, notice)
+      respond_card(req, notice, template: "_notice_card", locals: { notice: notice, demo_mode: false },
+                                redirect_to: "/events")
     end
   end
 end

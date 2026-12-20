@@ -9,7 +9,7 @@ module SchoolBell
 
       MAX_LIST_LIMIT = 100
       TTL_DAYS = 365
-      SECONDS_PER_DAY = 86_400
+      SECONDS_PER_DAY = CollectionHelpers::SECONDS_PER_DAY
 
       def initialize(client:, prefix:)
         @client = client

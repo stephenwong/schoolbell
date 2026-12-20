@@ -289,7 +289,7 @@ RSpec.describe SchoolBell::App do
   describe ".build_default_deps" do
     it "wires default production dependencies including GeminiClient and SyncService factory" do
       allow(Google::Cloud::Firestore).to receive(:new).and_return(double("firestore"))
-      built_deps = described_class.build_default_deps(deps[:config])
+      built_deps = SchoolBell::Container.build_default_deps(deps[:config])
 
       expect(built_deps[:gemini_client]).to be_a(SchoolBell::Extraction::GeminiClient)
       cal_sync = built_deps[:sync_service_factory].call("ya29.tok")

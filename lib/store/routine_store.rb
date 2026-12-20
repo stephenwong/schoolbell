@@ -9,7 +9,7 @@ module SchoolBell
       include CollectionHelpers
 
       TTL_DAYS = 180
-      SECONDS_PER_DAY = 86_400
+      SECONDS_PER_DAY = CollectionHelpers::SECONDS_PER_DAY
       MAX_LIST_LIMIT = 500
       DEFAULT_REMINDER_TIME = "07:00"
 
@@ -131,23 +131,16 @@ module SchoolBell
       def preserve_blank_enrichable_fields!(write_payload, existing_data)
         ENRICHABLE_FIELDS.each do |field|
           incoming = write_payload[field]
-          if (incoming.nil? || (incoming.is_a?(String) && incoming.strip.empty?)) && existing_data.key?(field)
-            write_payload[field] = existing_data[field]
-          end
+          write_payload[field] = existing_data[field] if blank_value?(incoming) && existing_data.key?(field)
         end
       end
 
       def update_existing(fingerprint, updates, now:)
         doc_ref = col("routines").doc(fingerprint.to_s)
-        @client.transaction do |tx|
-          snap = tx.get(doc_ref)
-          raise NotFoundError, "Routine #{fingerprint} not found" unless snap.exists?
-
-          existing_data = symbolize_keys(snap.data)
-          payload = updates.merge(updated_at: now)
-          tx.update(doc_ref, payload)
-          normalize(snap.document_id, existing_data.merge(payload))
-        end
+        doc_id, merged = transactional_update(
+          doc_ref, updates, now: now, not_found_message: "Routine #{fingerprint} not found"
+        )
+        normalize(doc_id, merged)
       end
     end
   end

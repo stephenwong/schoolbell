@@ -35,7 +35,7 @@ module SchoolBell
     end
 
     def handle_newsletter_reingest(req, sha256, action:)
-      req.halt 404, "Newsletter not found" unless /\A[a-f0-9]{64}\z/.match?(sha256)
+      req.halt 404, "Newsletter not found" unless AppHelpers::FINGERPRINT_REGEX.match?(sha256)
 
       newsletter = deps[:repo].get_newsletter(sha256)
       req.halt 404, "Newsletter not found" unless newsletter

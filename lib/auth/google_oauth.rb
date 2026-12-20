@@ -36,8 +36,6 @@ module SchoolBell
         @client_secret = client_secret
         @redirect_uri = redirect_uri
         @allowlist_gate = allowlist_gate
-        @token_cipher = token_cipher
-        @repo = repo
         @http = http_client || Faraday.new { |f| f.options.timeout = DEFAULT_HTTP_TIMEOUT }
         @id_token_verifier = id_token_verifier || IdTokenVerifier.new(client_id: client_id, http_client: @http)
         @token_store = token_store || OAuthTokenStore.new(repo: repo, token_cipher: token_cipher)
@@ -116,11 +114,7 @@ module SchoolBell
       def revoke(token)
         return false if token.nil? || token.to_s.strip.empty?
 
-        response = @http.post(
-          REVOKE_ENDPOINT,
-          URI.encode_www_form(token: token),
-          { "Content-Type" => "application/x-www-form-urlencoded" }
-        )
+        response = post_form(REVOKE_ENDPOINT, token: token)
         response.status == 200
       rescue StandardError
         false
@@ -141,13 +135,16 @@ module SchoolBell
         raise InsufficientScopeError, "Missing required scope: #{CALENDAR_SCOPE}"
       end
 
-      def request_tokens(params)
-        body = URI.encode_www_form(params.merge(client_id: @client_id, client_secret: @client_secret))
-        response = @http.post(
-          TOKEN_ENDPOINT,
-          body,
+      def post_form(url, params)
+        @http.post(
+          url,
+          URI.encode_www_form(params),
           { "Content-Type" => "application/x-www-form-urlencoded" }
         )
+      end
+
+      def request_tokens(params)
+        response = post_form(TOKEN_ENDPOINT, params.merge(client_id: @client_id, client_secret: @client_secret))
         parsed = JSON.parse(response.body)
         return parsed if response.status == 200
 

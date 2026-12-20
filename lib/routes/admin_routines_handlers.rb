@@ -5,7 +5,7 @@ module SchoolBell
     VALID_WEEKDAYS = %w[MO TU WE TH FR].freeze
     MAX_EFFECTIVE_LABEL_LENGTH = 80
     DEFAULT_REMINDER_TIME = "07:00"
-    FINGERPRINT_REGEX = /\A[a-f0-9]{64}\z/
+    FINGERPRINT_REGEX = AppHelpers::FINGERPRINT_REGEX
 
     private
 
@@ -55,33 +55,23 @@ module SchoolBell
     end
 
     def sync_routine_to_calendar(routine)
-      sync_service = build_sync_service_for(current_sub)
-      result = sync_service.sync_routine(routine)
-
-      if result[:sync_status] == "detached"
-        deps[:repo].update_routine_sync(routine[:fingerprint], sync_status: "detached")
-      else
-        deps[:repo].update_routine_sync(
-          routine[:fingerprint],
-          status: "synced",
-          cal_event_id: result[:cal_event_id],
-          sync_status: result[:sync_status]
-        )
+      with_calendar_sync(routine) do |sync_service|
+        result = sync_service.sync_routine(routine)
+        if result[:sync_status] == "detached"
+          deps[:repo].update_routine_sync(routine[:fingerprint], sync_status: "detached")
+        else
+          deps[:repo].update_routine_sync(
+            routine[:fingerprint],
+            status: "synced",
+            cal_event_id: result[:cal_event_id],
+            sync_status: result[:sync_status]
+          )
+        end
       end
-    rescue Calendar::InvalidEventError => e
-      calendar_sync_error(routine, 422, e.message)
-    rescue Auth::InvalidGrantError, Auth::InsufficientScopeError
-      calendar_sync_error(routine, 401, "Google Calendar authorization expired. Please reconnect.")
-    rescue Calendar::SyncError => e
-      deps[:logger].warn(event: "calendar_sync_failed", message: e.message, error_class: e.class.name)
-      calendar_sync_error(routine, 502, "Could not sync to Google Calendar. Please try again.")
     end
 
     def respond_routine(req, routine)
-      return render("_routine_card", locals: { routine: routine }) if htmx_request?
-      return req.redirect "/auth/login?reconsent=1" if routine[:sync_reconsent]
-
-      req.redirect "/routines"
+      respond_card(req, routine, template: "_routine_card", locals: { routine: routine }, redirect_to: "/routines")
     end
 
     def filter_routines_for_view(routines, default_year_groups, show_all:)

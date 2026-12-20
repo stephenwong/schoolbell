@@ -33,18 +33,6 @@ module SchoolBell
       @default_deps ||= Container.build_default_deps(default_config)
     end
 
-    def self.build_default_deps(cfg)
-      Container.build_default_deps(cfg)
-    end
-
-    def self.build_oauth(cfg, cipher, repo)
-      Container.build_oauth(cfg, cipher, repo)
-    end
-
-    def self.build_sync_factory(cfg)
-      Container.build_sync_factory(cfg)
-    end
-
     def self.rack_app(deps_override = nil)
       cfg = deps_override&.dig(:config) || default_config
       logger = deps_override ? (deps_override[:logger] || Security::LogRedactor.new) : default_deps[:logger]
@@ -130,7 +118,7 @@ module SchoolBell
         response.status = 204
         ""
       end
-      r.root { r.redirect(current_sub && authenticated_session? ? "/events" : "/demo") }
+      r.root { r.redirect(authenticated_session? ? "/events" : "/demo") }
       r.get("healthz") { { "status" => "ok" } }
       r.on("demo") { handle_demo_routes(r) }
       r.on("auth") { handle_auth_routes(r) }

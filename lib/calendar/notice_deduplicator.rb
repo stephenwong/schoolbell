@@ -160,7 +160,11 @@ module SchoolBell
 
       def apply_entries(entries, counts, mode, answers = nil)
         state = { merged_into: {}, skipped: Set.new, counts: counts }
-        thresholds = mode == :decisions ? [AUTO_MERGE_THRESHOLD, POSSIBLE_DUP_THRESHOLD] : [0.8, 0.5]
+        thresholds = if mode == :decisions
+                       [AUTO_MERGE_THRESHOLD, POSSIBLE_DUP_THRESHOLD]
+                     else
+                       [DuplicateMatcherFallback::HIGH_OVERLAP, DuplicateMatcherFallback::MED_OVERLAP]
+                     end
         entries.each do |entry|
           source = entry[:notice]
           next if state[:skipped].include?(source[:fingerprint])
@@ -238,13 +242,15 @@ module SchoolBell
 
       def fallback_result_to_candidate(result, shortlist)
         dropped = result[:dropped].first
-        return [find_by_fp(shortlist, :routine, dropped[:matched_fingerprint]), 0.8] if dropped
+        if dropped
+          return [find_by_fp(shortlist, :routine, dropped[:matched_fingerprint]), DuplicateMatcherFallback::HIGH_OVERLAP]
+        end
 
         ev = result[:events].first
         return [nil, 0.0] if ev.nil? || ev[:action] == :new
 
         target_fp = ev[:action] == :merge ? ev[:fingerprint] : ev[:event]["possible_duplicate_of"]
-        score = ev[:action] == :merge ? 0.8 : 0.5
+        score = ev[:action] == :merge ? DuplicateMatcherFallback::HIGH_OVERLAP : DuplicateMatcherFallback::MED_OVERLAP
         [find_by_fp(shortlist, :event, target_fp), score]
       end
 

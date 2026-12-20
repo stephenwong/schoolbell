@@ -8,7 +8,7 @@ module SchoolBell
       include CollectionHelpers
 
       COLLECTION = "session_revocations"
-      TTL_SECONDS = 7 * 86_400
+      TTL_SECONDS = 7 * CollectionHelpers::SECONDS_PER_DAY
       CACHE_TTL_SECONDS = 5
       MAX_CACHE_ENTRIES = 100
 

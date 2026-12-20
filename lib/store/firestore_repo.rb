@@ -22,7 +22,7 @@ module SchoolBell
 
       TTL_DAYS = UsageCounterStore::TTL_DAYS
       NOTICE_TTL_DAYS = NoticeStore::TTL_DAYS
-      SECONDS_PER_DAY = UsageCounterStore::SECONDS_PER_DAY
+      SECONDS_PER_DAY = CollectionHelpers::SECONDS_PER_DAY
       MUTABLE_NOTICE_FIELDS = NoticeStore::MUTABLE_NOTICE_FIELDS
       UPSERTABLE_NOTICE_FIELDS = NoticeStore::UPSERTABLE_NOTICE_FIELDS
 

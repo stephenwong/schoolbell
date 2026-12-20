@@ -10,7 +10,7 @@ module SchoolBell
 
       TTL_DAYS = 180
       MIN_TTL_DAYS = 30
-      SECONDS_PER_DAY = 86_400
+      SECONDS_PER_DAY = CollectionHelpers::SECONDS_PER_DAY
       MAX_LIST_LIMIT = 500
       MAX_MENTIONS = 5
 
@@ -333,10 +333,6 @@ module SchoolBell
         secondary.length > primary.length ? secondary_quote : primary_quote
       end
 
-      def blank_value?(val)
-        val.nil? || (val.is_a?(String) && val.strip.empty?)
-      end
-
       def compute_expires_at(date_str, now)
         return now + (TTL_DAYS * SECONDS_PER_DAY) if date_str.nil? || date_str.to_s.strip.empty?
 
@@ -350,21 +346,16 @@ module SchoolBell
 
       def update_existing(fingerprint, updates, recalculate_ttl: false)
         doc_ref = col("notices").doc(fingerprint.to_s)
-        @client.transaction do |tx|
-          snap = tx.get(doc_ref)
-          raise NotFoundError, "Notice #{fingerprint} not found" unless snap.exists?
-
-          now = Time.now.utc
-          existing_data = symbolize_keys(snap.data)
-          payload = updates.merge(updated_at: now)
+        now = Time.now.utc
+        doc_id, merged = transactional_update(
+          doc_ref, updates, now: now, not_found_message: "Notice #{fingerprint} not found"
+        ) do |existing_data, payload|
           if recalculate_ttl
-            merged = existing_data.merge(payload)
-            payload[:expires_at] = compute_expires_at(merged[:end_date] || merged[:start_date], now)
+            combined = existing_data.merge(payload)
+            payload[:expires_at] = compute_expires_at(combined[:end_date] || combined[:start_date], now)
           end
-          tx.update(doc_ref, payload)
-
-          normalize(snap.document_id, existing_data.merge(payload))
         end
+        normalize(doc_id, merged)
       end
 
       def filter_mutable_fields(params)

@@ -33,7 +33,7 @@ module SchoolBell
       }.freeze
 
       FetchProfile = Data.define(:accept, :content_type_regex, :max_bytes, :expected_label,
-                                 :total_timeout, :same_host_redirects)
+                                 :total_timeout, :same_host_redirects, :validate_image_magic)
       private_constant :FetchProfile
 
       HTML_PROFILE = FetchProfile.new(
@@ -42,7 +42,8 @@ module SchoolBell
         max_bytes: MAX_BYTES,
         expected_label: "HTML",
         total_timeout: 15,
-        same_host_redirects: false
+        same_host_redirects: false,
+        validate_image_magic: false
       ).freeze
       IMAGE_PROFILE = FetchProfile.new(
         accept: "image/webp,image/png,image/jpeg,image/gif",
@@ -50,7 +51,8 @@ module SchoolBell
         max_bytes: MAX_IMAGE_BYTES,
         expected_label: "image",
         total_timeout: 8,
-        same_host_redirects: true
+        same_host_redirects: true,
+        validate_image_magic: true
       ).freeze
       private_constant :HTML_PROFILE, :IMAGE_PROFILE
 
@@ -255,7 +257,7 @@ module SchoolBell
 
         mime_type = validate_content_type!(response, profile.content_type_regex, profile.expected_label)
         data = read_bounded_body(response, profile.max_bytes, deadline)
-        validate_image_magic!(mime_type, data) if profile.equal?(IMAGE_PROFILE)
+        validate_image_magic!(mime_type, data) if profile.validate_image_magic
         [:ok, { mime_type: mime_type, data: data }]
       end
 

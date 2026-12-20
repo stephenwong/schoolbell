@@ -8,7 +8,7 @@ module SchoolBell
       include CollectionHelpers
 
       TTL_DAYS = 90
-      SECONDS_PER_DAY = 86_400
+      SECONDS_PER_DAY = CollectionHelpers::SECONDS_PER_DAY
 
       def initialize(client:, prefix:)
         @client = client
