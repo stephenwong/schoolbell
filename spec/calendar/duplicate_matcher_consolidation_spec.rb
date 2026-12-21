@@ -1,0 +1,126 @@
+# frozen_string_literal: true
+
+require "digest"
+require "spec_helper"
+require_relative "../../lib/ingestion/quota_breaker"
+require_relative "../../lib/extraction/decisions_client"
+require_relative "../../lib/calendar/duplicate_matcher"
+require_relative "../../lib/security/log_redactor"
+
+RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
+  let(:decisions_client) { instance_double(SchoolBell::Extraction::DecisionsClient) }
+  let(:matcher) { described_class.new(decisions_client: decisions_client, enabled: true) }
+
+  describe "intra-batch consolidation" do
+    it "collapses duplicate events within the same newsletter before matching against Firestore" do
+      table_ev = {
+        "title" => "End of Year Mass – Whole School",
+        "start_date" => "2026-12-10",
+        "start_time" => nil,
+        "location" => nil,
+        "source_quote" => "End of Year Mass - 10 Dec",
+        "section_name" => "Important Dates",
+        "year_groups" => ["Year 3"]
+      }
+      body_ev = {
+        "title" => "End of Year Mass: Whole School",
+        "start_date" => "2026-12-10",
+        "start_time" => "09:30",
+        "end_time" => "10:30",
+        "location" => "School Hall",
+        "source_quote" => "Join us for the End of Year Mass on Thursday 10 December at 9:30am in the School Hall.",
+        "section_name" => "Principal's Message",
+        "year_groups" => ["Whole School"]
+      }
+
+      expect(decisions_client).to receive(:decide).once.and_return(
+        { "e0_rel" => { "score" => 0.95 } }
+      )
+
+      result = matcher.match_all(
+        events: [table_ev, body_ev],
+        routines: [],
+        existing_notices: [],
+        existing_routines: []
+      )
+
+      expect(result[:events].size).to eq(1)
+      merged = result[:events].first[:event]
+      expect(merged["start_time"]).to eq("09:30")
+      expect(merged["end_time"]).to eq("10:30")
+      expect(merged["location"]).to eq("School Hall")
+      expect(merged["year_groups"]).to contain_exactly("Year 3", "Whole School")
+      expect(merged["source_quote"]).to include("Thursday 10 December")
+      expect(merged["mentions"].size).to eq(2)
+    end
+  end
+
+  describe "intra-batch end_date merge" do
+    it "adopts a later end_date from a second mention when first lacks one" do
+      first = {
+        "title" => "School Camp", "start_date" => "2026-12-10", "end_date" => nil,
+        "source_quote" => "School Camp 10 December", "year_groups" => ["Year 3"]
+      }
+      second = first.merge("end_date" => "2026-12-12", "source_quote" => "Camp runs 10 to 12 December")
+      expect(decisions_client).to receive(:decide).once.and_return({ "e0_rel" => { "score" => 0.95 } })
+
+      result = matcher.match_all(events: [first, second], routines: [], existing_notices: [], existing_routines: [])
+      expect(result[:events].first[:event]["end_date"]).to eq("2026-12-12")
+    end
+
+    it "ignores an earlier incoming end_date than start_date" do
+      first = {
+        "title" => "School Camp", "start_date" => "2026-12-10", "end_date" => nil,
+        "source_quote" => "School Camp 10 December", "year_groups" => ["Year 3"]
+      }
+      second = first.merge("end_date" => "2026-12-09", "source_quote" => "Camp runs 9 to 10 December")
+      expect(decisions_client).to receive(:decide).once.and_return({ "e0_rel" => { "score" => 0.95 } })
+
+      result = matcher.match_all(events: [first, second], routines: [], existing_notices: [], existing_routines: [])
+      expect(result[:events].first[:event]["end_date"]).to be_nil
+    end
+  end
+
+  describe "additional merge edge cases" do
+    it "handles intra-batch events without year_groups, with existing end_date, and shorter/no quotes" do
+      first = {
+        "title" => "School Camp", "start_date" => "2026-12-10", "end_date" => "2026-12-12",
+        "source_quote" => "Longer camp quote here", "year_groups" => []
+      }
+      second = { "title" => "School Camp", "start_date" => "2026-12-10", "source_quote" => "Short" }
+      no_quote_a = { "title" => "Library Day", "start_date" => "2026-12-11", "year_groups" => [] }
+      no_quote_b = { "title" => "Library Day", "start_date" => "2026-12-11", "year_groups" => [] }
+      allow(decisions_client).to receive(:decide).and_return(
+        "e0_rel" => { "score" => 0.95 }, "e1_rel" => { "score" => 0.95 },
+        "e2_rel" => { "score" => 0.95 }
+      )
+
+      result = matcher.match_all(
+        events: [first, second, no_quote_a, no_quote_b], routines: [],
+        existing_notices: [], existing_routines: []
+      )
+      camp = result[:events].find { |entry| entry[:event]["title"] == "School Camp" }[:event]
+      expect(camp["end_date"]).to eq("2026-12-12")
+      expect(camp["source_quote"]).to eq("Longer camp quote here")
+      expect(camp["year_groups"]).to eq([])
+      expect(result[:events].size).to eq(2)
+    end
+  end
+
+  describe "mention cap" do
+    it "caps merged mentions at MAX_MENTIONS" do
+      events = (1..7).map do |i|
+        { "title" => "School Camp", "start_date" => "2026-12-10", "source_quote" => "Quote #{i}" }
+      end
+      fallback_matcher = described_class.new(decisions_client: nil, enabled: false)
+      expect(decisions_client).not_to receive(:decide)
+
+      result = fallback_matcher.match_all(
+        events: events, routines: [], existing_notices: [], existing_routines: []
+      )
+
+      expect(result[:events].size).to eq(1)
+      expect(result[:events].first[:event]["mentions"].size).to eq(described_class::MAX_MENTIONS)
+    end
+  end
+end

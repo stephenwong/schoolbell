@@ -57,6 +57,14 @@ module SchoolBell
         (2.0 * overlap) / (tokens_a.size + tokens_b.size)
       end
 
+      def possible_duplicate_entry(item, matched)
+        tagged = item.merge(
+          "possible_duplicate_of" => matched[:fingerprint],
+          "possible_duplicate_title" => matched[:title]
+        )
+        { event: tagged, fingerprint: Deduper.fingerprint(item), action: :possible_duplicate }
+      end
+
       private
 
       def match_event(event, notices, routines, result)
@@ -74,12 +82,7 @@ module SchoolBell
         end
 
         if best_notice && notice_score >= MED_OVERLAP
-          tagged = event.merge(
-            "possible_duplicate_of" => best_notice[:fingerprint],
-            "possible_duplicate_title" => best_notice[:title]
-          )
-          return result[:events] << { event: tagged, fingerprint: Deduper.fingerprint(event),
-                                      action: :possible_duplicate }
+          return result[:events] << possible_duplicate_entry(event, best_notice)
         end
 
         result[:events] << { event: event, fingerprint: Deduper.fingerprint(event), action: :new }
