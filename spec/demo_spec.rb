@@ -194,7 +194,7 @@ RSpec.describe "SchoolBell /demo" do
     post_with_csrf("/demo/routines/demo-r-1/skip", {}, csrf: csrf, htmx: true)
     expect(last_response.status).to eq(200)
     expect(last_response.body).to include("notice-card-skipped")
-    expect(last_response.body).to include("Restore")
+    expect(last_response.body).to include("Undo")
 
     post_with_csrf("/demo/routines/demo-r-1/restore", {}, csrf: csrf, htmx: true)
     expect(last_response.status).to eq(200)

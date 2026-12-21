@@ -5,6 +5,16 @@
   gap: 0.75rem;
 }
 
+.children-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.children-form .form-actions {
+  margin-top: 1rem;
+}
+
 .form-field {
   display: flex;
   flex-direction: column;

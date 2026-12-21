@@ -18,6 +18,8 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include("Australia/Sydney")
       expect(last_response.body).to include('action="/settings/children"')
+      expect(last_response.body).to include('class="settings-bullets"')
+      expect(last_response.body).to include('class="children-rows"')
       expect(last_response.body).to include('name="children[][name]"')
       expect(last_response.body).to include('name="children[][year_group]"')
       expect(last_response.body).to include("<option")

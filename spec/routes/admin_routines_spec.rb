@@ -269,7 +269,7 @@ RSpec.describe "SchoolBell /routines routes" do
       )
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include("notice-card-skipped")
-      expect(last_response.body).to include("Restore")
+      expect(last_response.body).to include("Undo")
     end
 
     it "restores a routine via POST /routines/:fp/restore" do

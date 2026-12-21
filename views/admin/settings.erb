@@ -29,34 +29,34 @@
 
 <section class="card">
   <h2>Children</h2>
-  <p class="settings-note">
-    Add each child and their school year. Events and routines for a child's year are pre-selected on the
-    Events page, and the child's name is included on calendar events created for them — including whole-school
-    events, which are named for every child. Clear a child's name and save to remove them.
-    Name or year changes apply to new and updated events; use <strong>Update Calendar</strong> on already-added
-    events to refresh their names.
-  </p>
-  <form method="post" action="/settings/children">
+  <ul class="settings-bullets">
+    <li>Pre-selects matching events and routines by school year.</li>
+    <li>Adds each child's name to calendar events (whole-school events include all children).</li>
+    <li>Clear a name and save to remove; use <strong>Update Calendar</strong> to refresh already-added events.</li>
+  </ul>
+  <form class="children-form" method="post" action="/settings/children">
     <%== csrf_tag("/settings/children") %>
-    <% child_rows = Array(@children) + [{}] %>
-    <% child_rows.each_with_index do |child, index| %>
-      <div class="form-grid">
-        <div class="form-field">
-          <label for="child-name-<%= index %>">Child name</label>
-          <input id="child-name-<%= index %>" type="text" name="children[][name]"
-                 value="<%= child[:name] || child["name"] %>" maxlength="30" placeholder="e.g. Mia">
+    <div class="children-rows">
+      <% child_rows = Array(@children) + [{}] %>
+      <% child_rows.each_with_index do |child, index| %>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="child-name-<%= index %>">Child name</label>
+            <input id="child-name-<%= index %>" type="text" name="children[][name]"
+                   value="<%= child[:name] || child["name"] %>" maxlength="30" placeholder="e.g. Mia">
+          </div>
+          <div class="form-field">
+            <label for="child-year-<%= index %>">School year</label>
+            <select id="child-year-<%= index %>" name="children[][year_group]">
+              <option value="">Select year</option>
+              <% SchoolBell::YearGroups::PRIMARY_YEAR_GROUPS.each do |group| %>
+                <option value="<%= group %>"<%= " selected" if (child[:year_group] || child["year_group"]) == group %>><%= group %></option>
+              <% end %>
+            </select>
+          </div>
         </div>
-        <div class="form-field">
-          <label for="child-year-<%= index %>">School year</label>
-          <select id="child-year-<%= index %>" name="children[][year_group]">
-            <option value="">Select year</option>
-            <% SchoolBell::YearGroups::PRIMARY_YEAR_GROUPS.each do |group| %>
-              <option value="<%= group %>"<%= " selected" if (child[:year_group] || child["year_group"]) == group %>><%= group %></option>
-            <% end %>
-          </select>
-        </div>
-      </div>
-    <% end %>
+      <% end %>
+    </div>
     <div class="form-actions">
       <button type="submit" class="btn btn-primary">Save Children</button>
     </div>
