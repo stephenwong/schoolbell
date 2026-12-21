@@ -57,7 +57,7 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(result[:events].first[:event]["needs_review"]).to be(true)
     end
 
-    it "auto-drops an event matched to an existing routine with probability >= 0.85" do
+    it "auto-drops an event matched to an existing routine with probability >= 0.75" do
       rt_fp = "d" * 64
       event = { "title" => "Year 3 Sports Uniform Reminder", "start_date" => "2026-11-10" }
       existing_routines = [{ "title" => "Sports Uniform", "days_of_week" => ["TU"], "fingerprint" => rt_fp }]
@@ -90,7 +90,7 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       )
     end
 
-    it "marks an event matched to an existing event with 0.45 <= prob < 0.85 as possible_duplicate" do
+    it "marks an event matched to an existing event with 0.45 <= prob < 0.75 as possible_duplicate" do
       existing_fp = "e" * 64
       event = { "title" => "Swim Day", "start_date" => "2026-11-10" }
       existing_notices = [
@@ -117,6 +117,53 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(entry[:fingerprint]).to eq(SchoolBell::Calendar::Deduper.fingerprint(event))
       expect(entry[:event]["possible_duplicate_of"]).to eq(existing_fp)
       expect(entry[:event]["possible_duplicate_title"]).to eq("Swimming Carnival")
+    end
+
+    it "auto-merges an event duplicate at exactly 0.75 and flags at 0.74" do
+      existing_fp = "e" * 64
+      existing_notices = [{ "title" => "Swimming Carnival", "start_date" => "2026-11-10",
+                            "fingerprint" => existing_fp }]
+
+      expect(decisions_client).to receive(:decide).once.and_return(
+        "e0_rel" => { "score" => 0.95 }, "e0_dup" => { "choice" => "n0", "confidence" => 0.75 }
+      )
+      merged = matcher.match_all(
+        events: [{ "title" => "Swim Day", "start_date" => "2026-11-10" }], routines: [],
+        existing_notices: existing_notices, existing_routines: []
+      )
+      expect(merged[:events].first[:action]).to eq(:merge)
+      expect(merged[:events].first[:fingerprint]).to eq(existing_fp)
+
+      expect(decisions_client).to receive(:decide).once.and_return(
+        "e0_rel" => { "score" => 0.95 }, "e0_dup" => { "choice" => "n0", "confidence" => 0.74 }
+      )
+      flagged = matcher.match_all(
+        events: [{ "title" => "Swim Day", "start_date" => "2026-11-10" }], routines: [],
+        existing_notices: existing_notices, existing_routines: []
+      )
+      expect(flagged[:events].first[:action]).to eq(:possible_duplicate)
+    end
+
+    it "auto-drops a routine overlap at exactly 0.75 and keeps the event as new at 0.74" do
+      existing_routines = [{ "title" => "Sports Uniform", "days_of_week" => ["TU"], "fingerprint" => "d" * 64 }]
+      event = { "title" => "Year 3 Sports Uniform Reminder", "start_date" => "2026-11-10" }
+
+      expect(decisions_client).to receive(:decide).once.and_return(
+        "e0_rel" => { "score" => 0.90 }, "e0_dup" => { "choice" => "x0", "confidence" => 0.75 }
+      )
+      dropped = matcher.match_all(events: [event], routines: [], existing_notices: [],
+                                  existing_routines: existing_routines)
+      expect(dropped[:events]).to eq([])
+      expect(dropped[:dropped].first[:reason]).to eq("routine_overlap")
+      expect(dropped[:dropped].first[:score]).to eq(0.75)
+
+      expect(decisions_client).to receive(:decide).once.and_return(
+        "e0_rel" => { "score" => 0.90 }, "e0_dup" => { "choice" => "x0", "confidence" => 0.74 }
+      )
+      kept = matcher.match_all(events: [event], routines: [], existing_notices: [],
+                               existing_routines: existing_routines)
+      expect(kept[:dropped]).to eq([])
+      expect(kept[:events].first[:action]).to eq(:new)
     end
   end
 

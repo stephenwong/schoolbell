@@ -12,6 +12,8 @@ module SchoolBell
       HIGH_OVERLAP = 0.8
       MED_OVERLAP = 0.5
       CANDIDATE_WINDOW_DAYS = 30
+      MIN_QUOTE_TOKENS = 6
+      MIN_TOKEN_COUNT = 2
 
       def resolve(unmatched_events, unmatched_routines, notices, routines, result)
         unmatched_events.each { |item| match_event(item, notices, routines, result) }
@@ -46,9 +48,28 @@ module SchoolBell
 
       def normalize_title_tokens(title)
         title.to_s.downcase.gsub(/[^a-z0-9\s]/, " ").split
-             .reject { |word| FILLER_WORDS.include?(word) }
+             .reject { |word| FILLER_WORDS.include?(word) || Deduper::STOP_WORDS.include?(word) }
              .map { |word| word.length > 3 && word.end_with?("s") && !word.end_with?("ss") ? word[0...-1] : word }
              .uniq
+      end
+
+      def normalized_quotes(item)
+        quotes = [FieldLookup.field(item, :source_quote)]
+        Array(FieldLookup.field(item, :mentions)).each do |mention|
+          quotes << FieldLookup.field(mention, :quote) if mention.is_a?(Hash)
+        end
+        quotes.map { |quote| Deduper.normalize_title(quote) }.reject(&:empty?).uniq
+      end
+
+      def deterministic_event_match(item, candidates)
+        date = FieldLookup.non_empty_str(item, :start_date)
+        return nil unless date
+
+        eligible = ordered_candidates(candidates).select { |cand| deterministic_guards?(item, cand, date) }
+        quote_match = unique_quote_match(item, eligible)
+        return [quote_match, 1.0] if quote_match
+
+        best_token_deterministic_match(item, eligible)
       end
 
       def token_similarity(tokens_a, tokens_b)
@@ -79,13 +100,15 @@ module SchoolBell
       private
 
       def event_match_outcome(event, notices, routines)
+        det_match, det_score = deterministic_event_match(event, notices)
+        if det_match
+          matched_fp = FieldLookup.field(det_match, :fingerprint)
+          return [{ action: :merge, matched_fingerprint: matched_fp, score: det_score }, det_match]
+        end
+
         tokens = normalize_title_tokens(FieldLookup.field(event, :title))
         start_date = FieldLookup.non_empty_str(event, :start_date)
         best_notice, notice_score = best_token_match(tokens, notices.select { |n| n[:start_date] == start_date })
-
-        if best_notice && notice_score >= HIGH_OVERLAP
-          return [{ action: :merge, matched_fingerprint: best_notice[:fingerprint], score: notice_score }, best_notice]
-        end
 
         rt_match, rt_score = best_routine_overlap(event, tokens, routines)
         if rt_match && rt_score >= HIGH_OVERLAP
@@ -148,6 +171,55 @@ module SchoolBell
           end
         end
         [best_cand, best_score]
+      end
+
+      def ordered_candidates(candidates)
+        candidates.each_with_index
+                  .sort_by { |cand, idx| [FieldLookup.non_empty_str(cand, :status) == "approved" ? 0 : 1, idx] }
+                  .map(&:first)
+      end
+
+      def deterministic_guards?(item, cand, date)
+        return false unless FieldLookup.non_empty_str(cand, :start_date) == date
+
+        item_years = normalize_years(FieldLookup.field(item, :year_groups))
+        cand_years = normalize_years(FieldLookup.field(cand, :year_groups))
+        return false if item_years.any? && cand_years.any? && !item_years.intersect?(cand_years)
+
+        item_time = FieldLookup.non_empty_str(item, :start_time)
+        cand_time = FieldLookup.non_empty_str(cand, :start_time)
+        !(item_time && cand_time && item_time != cand_time)
+      end
+
+      def unique_quote_match(item, eligible)
+        item_quotes = normalized_quotes(item)
+        return nil if item_quotes.empty?
+
+        matches = eligible.select { |cand| shared_long_quote?(item_quotes, normalized_quotes(cand)) }
+        matches.size == 1 ? matches.first : nil
+      end
+
+      def shared_long_quote?(quotes_a, quotes_b)
+        (quotes_a & quotes_b).any? { |quote| quote.split.size >= MIN_QUOTE_TOKENS }
+      end
+
+      def best_token_deterministic_match(item, eligible)
+        tokens = normalize_title_tokens(FieldLookup.field(item, :title))
+        return nil if tokens.size < MIN_TOKEN_COUNT
+
+        best_cand = nil
+        best_score = 0.0
+        eligible.each do |cand|
+          cand_tokens = normalize_title_tokens(FieldLookup.field(cand, :title))
+          next if cand_tokens.size < MIN_TOKEN_COUNT
+
+          score = token_similarity(tokens, cand_tokens)
+          if score > best_score
+            best_score = score
+            best_cand = cand
+          end
+        end
+        best_cand && best_score >= HIGH_OVERLAP ? [best_cand, best_score] : nil
       end
 
       def extract_item_days(item)

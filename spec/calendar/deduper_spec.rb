@@ -61,9 +61,16 @@ RSpec.describe SchoolBell::Calendar::Deduper do
   describe ".normalize_title" do
     it "lowercases, normalizes Unicode dashes/quotes/punctuation to spaces, and collapses whitespace" do
       expect(described_class.normalize_title("  End–of—Year  Mass: 'Whole School'! "))
-        .to eq("end of year mass whole school")
+        .to eq("end year mass whole school")
       expect(described_class.normalize_title("Year 3’s \"Book-Week\" Parade"))
         .to eq("year 3 s book week parade")
+    end
+
+    it "treats & and and identically and drops common stop words" do
+      expect(described_class.normalize_title("Band & Choir")).to eq("band choir")
+      expect(described_class.normalize_title("Band and Choir")).to eq("band choir")
+      expect(described_class.normalize_title("Mass for Year 6")).to eq("mass year 6")
+      expect(described_class.normalize_title("Mass at the School Hall")).to eq("mass school hall")
     end
 
     it "handles nil and blank titles" do
@@ -91,8 +98,18 @@ RSpec.describe SchoolBell::Calendar::Deduper do
       b = { "title" => "end of year mass: whole school", "start_date" => "2026-12-10",
             "location" => "School Hall", "start_time" => "09:30", "year_groups" => ["Year 6"] }
 
-      expect(described_class.canonical_key(a)).to eq(["end of year mass whole school", "2026-12-10"])
+      expect(described_class.canonical_key(a)).to eq(["end year mass whole school", "2026-12-10"])
       expect(described_class.canonical_key(b)).to eq(described_class.canonical_key(a))
+    end
+
+    it "equates & vs and and stop-word-only differences on the same date" do
+      a = { title: "Band & Choir Night", start_date: "2026-12-10" }
+      b = { title: "Band and Choir Night", start_date: "2026-12-10" }
+      c = { title: "Mass for Year 6", start_date: "2026-12-10" }
+      d = { title: "Mass Year 6", start_date: "2026-12-10" }
+
+      expect(described_class.canonical_key(a)).to eq(described_class.canonical_key(b))
+      expect(described_class.canonical_key(c)).to eq(described_class.canonical_key(d))
     end
   end
 end

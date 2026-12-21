@@ -58,6 +58,54 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       fresh = fallback.decide_event({ "title" => "Art Show", "start_date" => "2026-11-10" }, [], [])
       expect(fresh).to eq(action: :new, matched_fingerprint: nil, score: 0.0)
     end
+
+    it "merges on identical >= 6-token source_quote with score 1.0 under different titles" do
+      fallback = SchoolBell::Calendar::DuplicateMatcherFallback.new
+      quote = "Join us for the Semester 2 Band Concert on Friday in the hall"
+      notice = { title: "Concert Evening", start_date: "2026-11-10", source_quote: quote,
+                 fingerprint: "n" * 64 }
+      event = { "title" => "Band Recital", "start_date" => "2026-11-10", "source_quote" => quote }
+
+      expect(fallback.decide_event(event, [notice], []))
+        .to eq(action: :merge, matched_fingerprint: "n" * 64, score: 1.0)
+    end
+
+    it "merges stop-word-only title differences keeping the token score" do
+      fallback = SchoolBell::Calendar::DuplicateMatcherFallback.new
+      notice = { title: "Mass for Year 6", start_date: "2026-11-10", fingerprint: "n" * 64 }
+      event = { "title" => "Mass Year 6", "start_date" => "2026-11-10" }
+
+      expect(fallback.decide_event(event, [notice], []))
+        .to eq(action: :merge, matched_fingerprint: "n" * 64, score: 1.0)
+    end
+
+    it "does not merge on disjoint year_groups or conflicting start_times, flagging possible_duplicate instead" do
+      fallback = SchoolBell::Calendar::DuplicateMatcherFallback.new
+      base_notice = { title: "Swimming Carnival", start_date: "2026-11-10", fingerprint: "n" * 64 }
+
+      by_years = fallback.decide_event(
+        { "title" => "Swimming Carnivals", "start_date" => "2026-11-10", "year_groups" => ["Year 5"] },
+        [base_notice.merge(year_groups: ["Year 3"])], []
+      )
+      expect(by_years[:action]).to eq(:possible_duplicate)
+      expect(by_years[:matched_fingerprint]).to eq("n" * 64)
+
+      by_time = fallback.decide_event(
+        { "title" => "Swimming Carnivals", "start_date" => "2026-11-10", "start_time" => "10:00" },
+        [base_notice.merge(start_time: "09:00")], []
+      )
+      expect(by_time[:action]).to eq(:possible_duplicate)
+    end
+
+    it "does not merge single-token stop-word variants, flagging possible_duplicate instead" do
+      fallback = SchoolBell::Calendar::DuplicateMatcherFallback.new
+      notice = { title: "The Mass", start_date: "2026-11-10", fingerprint: "n" * 64 }
+      event = { "title" => "Mass", "start_date" => "2026-11-10" }
+
+      outcome = fallback.decide_event(event, [notice], [])
+      expect(outcome[:action]).to eq(:possible_duplicate)
+      expect(outcome[:score]).to eq(1.0)
+    end
   end
 
   describe "shared fallback within_window?" do
@@ -84,26 +132,21 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
   describe "Step 4: pure-Ruby fallback" do
     let(:fallback_matcher) { described_class.new(decisions_client: nil, enabled: false) }
 
-    it "falls back when enabled is false or when DecisionsClient raises DecisionError or QuotaError" do
+    it "merges high-overlap events deterministically without calling Decisions API" do
       existing_fp = "f" * 64
       existing_notices = [
         { "title" => "Annual School Swimming Carnival Day", "start_date" => "2026-11-10", "fingerprint" => existing_fp }
       ]
       event = { "title" => "Swimming Carnivals", "start_date" => "2026-11-10" }
 
-      [
-        SchoolBell::Extraction::DecisionError.new("timeout"),
-        SchoolBell::Ingestion::QuotaExceededError.new("quota exceeded")
-      ].each do |err|
-        expect(decisions_client).to receive(:decide).once.and_raise(err)
-        result = matcher.match_all(
-          events: [event],
-          routines: [],
-          existing_notices: existing_notices,
-          existing_routines: []
-        )
-        expect(result[:events]).to eq([{ event: event, fingerprint: existing_fp, action: :merge }])
-      end
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(
+        events: [event],
+        routines: [],
+        existing_notices: existing_notices,
+        existing_routines: []
+      )
+      expect(result[:events]).to eq([{ event: event, fingerprint: existing_fp, action: :merge }])
     end
 
     it "detects medium-overlap event on same start_date as possible_duplicate" do

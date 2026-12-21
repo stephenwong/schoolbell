@@ -6,6 +6,8 @@ require_relative "field_lookup"
 module SchoolBell
   module Calendar
     class Deduper
+      STOP_WORDS = %w[and the of for at in to].freeze
+
       def self.fingerprint(event)
         data = event
         title = FieldLookup.field(data, :title).to_s.downcase.strip
@@ -34,6 +36,7 @@ module SchoolBell
              .gsub(/[\u2010-\u2015\u2212\u2018\u2019\u201C\u201D]/, " ")
              .gsub(/[^a-z0-9\s]/, " ")
              .split
+             .reject { |word| STOP_WORDS.include?(word) }
              .join(" ")
       end
 

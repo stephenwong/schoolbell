@@ -30,7 +30,22 @@ module SchoolBell
 
           tokens_a = @fallback.normalize_title_tokens(FieldLookup.field(item_a, :title))
           tokens_b = @fallback.normalize_title_tokens(FieldLookup.field(item_b, :title))
-          @fallback.token_similarity(tokens_a, tokens_b) >= DuplicateMatcherFallback::HIGH_OVERLAP
+          return true if @fallback.token_similarity(tokens_a, tokens_b) >= DuplicateMatcherFallback::HIGH_OVERLAP
+
+          same_batch_quote?(item_a, item_b)
+        end
+
+        def same_batch_quote?(item_a, item_b)
+          shared = @fallback.normalized_quotes(item_a) & @fallback.normalized_quotes(item_b)
+          return false unless shared.any? { |q| q.split.size >= DuplicateMatcherFallback::MIN_QUOTE_TOKENS }
+
+          years_a = @fallback.normalize_years(FieldLookup.field(item_a, :year_groups))
+          years_b = @fallback.normalize_years(FieldLookup.field(item_b, :year_groups))
+          return false if years_a.any? && years_b.any? && !years_a.intersect?(years_b)
+
+          time_a = FieldLookup.non_empty_str(item_a, :start_time)
+          time_b = FieldLookup.non_empty_str(item_b, :start_time)
+          !(time_a && time_b && time_a != time_b)
         end
 
         def attach_initial_mention(item)

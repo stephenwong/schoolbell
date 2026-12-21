@@ -19,6 +19,9 @@ module SchoolBell
               status: FieldLookup.non_empty_str(item, :status),
               merged_into: FieldLookup.non_empty_str(item, :merged_into),
               start_date: FieldLookup.non_empty_str(item, :start_date),
+              start_time: FieldLookup.non_empty_str(item, :start_time),
+              source_quote: FieldLookup.non_empty_str(item, :source_quote),
+              mentions: FieldLookup.field(item, :mentions),
               days_of_week: @fallback.normalize_days(FieldLookup.field(item, :days_of_week)),
               year_groups: @fallback.normalize_years(FieldLookup.field(item, :year_groups))
             }
@@ -46,6 +49,18 @@ module SchoolBell
               matched_out << { kind => item, fingerprint: target_fp, action: :merge }
             elsif kind == :event && (canon_fp = canonical_index[Deduper.canonical_key(item)])
               matched_out << { kind => item, fingerprint: canon_fp, action: :merge }
+            else
+              unmatched << item
+            end
+          end
+        end
+
+        def partition_deterministic_events(items, notice_index, matched_out)
+          candidates = active_candidate_index(notice_index).values
+          Array(items).each_with_object([]) do |item, unmatched|
+            match, _score = @fallback.deterministic_event_match(item, candidates)
+            if match
+              matched_out << { event: item, fingerprint: match[:fingerprint], action: :merge }
             else
               unmatched << item
             end

@@ -190,7 +190,7 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       expect(repo.get_notice(notice_fp)[:status]).to eq("skipped")
     end
 
-    it "flags borderline duplicates (0.45..0.85) without auto-skipping" do
+    it "flags borderline duplicates (0.45..0.75) without auto-skipping" do
       target_fp = fp("a")
       maybe_fp = fp("b")
       repo.upsert_notice(target_fp, title: "Athletics Day", start_date: "2026-12-20", status: "approved")
@@ -223,16 +223,12 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       expect(repo.get_notice(fp("b"))[:status]).to eq("approved")
     end
 
-    it "falls back to pure-Ruby matcher when Decisions API fails" do
+    it "merges token-identical duplicates deterministically without calling Decisions API" do
       repo.upsert_notice(fp("a"), title: "Book Week Parade", start_date: "2026-12-20", status: "approved")
       repo.upsert_notice(fp("b"), title: "Book Week Parade Reminder", start_date: "2026-12-20", status: "pending")
 
-      allow(decisions_client).to receive(:decide)
-        .and_raise(SchoolBell::Extraction::DecisionError, "Decisions API error (HTTP 500)")
-
-      deduper = build_deduper
-      expect(logger).to receive(:warn).with(hash_including(event: "dedup_sweep_fallback"))
-      result = deduper.run
+      expect(decisions_client).not_to receive(:decide)
+      result = build_deduper.run
 
       expect(result).to eq(expected_counts(merged: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
@@ -321,14 +317,13 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
         .to eq(expected_counts)
     end
 
-    it "ignores new_item answers and skips duplicate detection when target is already skipped" do
+    it "merges token-overlap duplicates at exactly 0.8 deterministically without calling Decisions API" do
       repo.upsert_notice(fp("a"), title: "Cross Country", start_date: "2026-12-20", status: "pending")
       repo.upsert_notice(fp("b"), title: "Cross Country Run", start_date: "2026-12-20", status: "pending")
-      allow(decisions_client).to receive(:decide) do |questions:, **|
-        { questions.keys.first => { "choice" => "new_item", "confidence" => 0.99 } }
-      end
+      expect(decisions_client).not_to receive(:decide)
       expect(build_deduper.run)
-        .to eq(expected_counts)
+        .to eq(expected_counts(merged: 1))
+      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
     end
 
     it "prefers pending notices with more populated fields as the canonical copy" do
@@ -359,6 +354,88 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       expect(result).to eq(expected_counts(merged: 1))
       expect(repo.get_notice(fp("a"))[:location]).to eq("School Hall")
       expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
+    end
+
+    it "merges reordered-title duplicates deterministically without calling Decisions API" do
+      repo.upsert_notice(fp("a"), title: "School Band Semester 2 Concert", start_date: "2026-12-20",
+                                  status: "approved")
+      repo.upsert_notice(fp("b"), title: "Semester 2 School Band Concert", start_date: "2026-12-20",
+                                  location: "Main Hall", status: "pending")
+
+      expect(decisions_client).not_to receive(:decide)
+      result = build_deduper.run
+
+      expect(result).to eq(expected_counts(merged: 1))
+      expect(repo.get_notice(fp("a"))[:location]).to eq("Main Hall")
+      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
+    end
+
+    it "merges identical-quote duplicates deterministically without calling Decisions API" do
+      quote = "Join us for the Semester 2 Band Concert on Friday in the hall"
+      repo.upsert_notice(fp("a"), title: "Semester 2 Concert", start_date: "2026-12-20",
+                                  source_quote: quote, status: "approved")
+      repo.upsert_notice(fp("b"), title: "Band Evening Recital", start_date: "2026-12-20",
+                                  source_quote: quote, status: "pending")
+
+      expect(decisions_client).not_to receive(:decide)
+      result = build_deduper.run
+
+      expect(result).to eq(expected_counts(merged: 1))
+      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
+    end
+
+    it "never merges away a calendar-linked pending source matching a reordered title variant" do
+      repo.upsert_notice(fp("a"), title: "School Band Semester 2 Concert", start_date: "2026-12-20",
+                                  status: "approved", sync_status: "synced", cal_event_id: "cal-1")
+      repo.upsert_notice(fp("b"), title: "Semester 2 School Band Concert", start_date: "2026-12-20",
+                                  status: "pending", cal_event_id: "cal-9")
+
+      expect(decisions_client).not_to receive(:decide)
+      result = build_deduper.run
+
+      expect(result).to eq(expected_counts)
+      expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
+      expect(repo.get_notice(fp("b"))[:cal_event_id]).to eq("cal-9")
+    end
+
+    it "never merges into a skipped notice" do
+      repo.upsert_notice(fp("a"), title: "School Band Semester 2 Concert", start_date: "2026-12-20",
+                                  status: "skipped")
+      repo.upsert_notice(fp("b"), title: "Semester 2 School Band Concert", start_date: "2026-12-20",
+                                  status: "pending")
+
+      expect(decisions_client).not_to receive(:decide)
+      result = build_deduper.run
+
+      expect(result).to eq(expected_counts)
+      expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
+    end
+
+    it "auto-merges Decisions picks at exactly 0.75 and flags at 0.74" do
+      repo.upsert_notice(fp("a"), title: "Athletics Carnival", start_date: "2026-12-20", status: "approved")
+      repo.upsert_notice(fp("b"), title: "Track Exhibition Gala", start_date: "2026-12-20", status: "pending")
+
+      allow(decisions_client).to receive(:decide) do |questions:, **|
+        q_key = questions.keys.first
+        target_id = questions[q_key][:criteria].keys.find { |k| k.start_with?("n") }
+        { q_key => { "choice" => target_id, "confidence" => 0.75 } }
+      end
+      expect(build_deduper.run).to eq(expected_counts(merged: 1))
+      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
+    end
+
+    it "flags Decisions picks at 0.74 instead of auto-merging" do
+      repo.upsert_notice(fp("a"), title: "Athletics Carnival", start_date: "2026-12-20", status: "approved")
+      repo.upsert_notice(fp("b"), title: "Track Exhibition Gala", start_date: "2026-12-20", status: "pending")
+
+      allow(decisions_client).to receive(:decide) do |questions:, **|
+        q_key = questions.keys.first
+        target_id = questions[q_key][:criteria].keys.find { |k| k.start_with?("n") }
+        { q_key => { "choice" => target_id, "confidence" => 0.74 } }
+      end
+      expect(build_deduper.run).to eq(expected_counts(flagged: 1))
+      expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
+      expect(repo.get_notice(fp("b"))[:possible_duplicate_of]).to eq(fp("a"))
     end
 
     it "uses extract_duplicate_choice to merge multi-copy clusters even when probability splits" do

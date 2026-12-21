@@ -139,6 +139,203 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
     end
   end
 
+  describe "deterministic pre-Decisions matching" do
+    let(:quote) { "Join us for the Semester 2 Band Concert on Friday in the hall" }
+
+    def stub_new_item
+      allow(decisions_client).to receive(:decide).and_return(
+        "e0_rel" => { "score" => 0.95 }, "e0_dup" => { "choice" => "new_item", "confidence" => 0.9 }
+      )
+    end
+
+    it "merges reordered titles with token overlap >= 0.8 without calling Decisions" do
+      existing_fp = "a" * 64
+      existing_notices = [
+        { "title" => "School Band Semester 2 Concert", "start_date" => "2026-11-10",
+          "fingerprint" => existing_fp, "status" => "pending" }
+      ]
+      incoming = { "title" => "Semester 2 School Band Concert", "start_date" => "2026-11-10" }
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events]).to eq([{ event: incoming, fingerprint: existing_fp, action: :merge }])
+    end
+
+    it "merges & vs and title variants without calling Decisions" do
+      existing_fp = "b" * 64
+      existing_notices = [
+        { "title" => "Band & Choir Night", "start_date" => "2026-11-10",
+          "fingerprint" => existing_fp, "status" => "pending" }
+      ]
+      incoming = { "title" => "Band and Choir Night", "start_date" => "2026-11-10" }
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].first[:action]).to eq(:merge)
+      expect(result[:events].first[:fingerprint]).to eq(existing_fp)
+    end
+
+    it "merges events sharing an identical >= 6-token source_quote under different titles without calling Decisions" do
+      existing_fp = "c" * 64
+      existing_notices = [
+        { "title" => "Semester 2 Concert", "start_date" => "2026-11-10", "source_quote" => quote,
+          "fingerprint" => existing_fp, "status" => "pending" }
+      ]
+      incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10", "source_quote" => quote }
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].size).to eq(1)
+      expect(result[:events].first[:action]).to eq(:merge)
+      expect(result[:events].first[:fingerprint]).to eq(existing_fp)
+      expect(result[:events].first[:event]["title"]).to eq("Band Evening Recital")
+    end
+
+    it "prefers the approved candidate on an equal token-score tie regardless of notice order" do
+      pending_fp = "a" * 64
+      approved_fp = "b" * 64
+      existing_notices = [
+        { "title" => "Band Concert Semester 2", "start_date" => "2026-11-10",
+          "fingerprint" => pending_fp, "status" => "pending" },
+        { "title" => "Concert Band Semester 2", "start_date" => "2026-11-10",
+          "fingerprint" => approved_fp, "status" => "approved" }
+      ]
+      incoming = { "title" => "Semester 2 Band Concert", "start_date" => "2026-11-10" }
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].first[:fingerprint]).to eq(approved_fp)
+    end
+
+    it "counts quote claimants only among guard-passing candidates" do
+      kept_fp = "a" * 64
+      rejected_fp = "b" * 64
+      existing_notices = [
+        { "title" => "Semester 2 Concert", "start_date" => "2026-11-10", "source_quote" => quote,
+          "year_groups" => ["Year 5"], "fingerprint" => rejected_fp, "status" => "pending" },
+        { "title" => "Evening Concert", "start_date" => "2026-11-10", "source_quote" => quote,
+          "year_groups" => ["Year 3"], "fingerprint" => kept_fp, "status" => "pending" }
+      ]
+      incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10",
+                   "source_quote" => quote, "year_groups" => ["Year 3"] }
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].first[:fingerprint]).to eq(kept_fp)
+      expect(result[:events].first[:action]).to eq(:merge)
+    end
+
+    it "does not deterministically merge reordered titles on a different date" do
+      existing_notices = [
+        { "title" => "School Band Semester 2 Concert", "start_date" => "2026-11-10",
+          "fingerprint" => "a" * 64, "status" => "pending" }
+      ]
+      incoming = { "title" => "Semester 2 School Band Concert", "start_date" => "2026-11-12" }
+
+      stub_new_item
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].first[:action]).to eq(:new)
+    end
+
+    it "does not deterministically merge into skipped or merged notices sharing the quote" do
+      existing_notices = [
+        { "title" => "Semester 2 Concert", "start_date" => "2026-11-10", "source_quote" => quote,
+          "fingerprint" => "a" * 64, "status" => "skipped" },
+        { "title" => "Band Concert", "start_date" => "2026-11-10", "source_quote" => quote,
+          "fingerprint" => "b" * 64, "status" => "merged", "merged_into" => "c" * 64 }
+      ]
+      incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10", "source_quote" => quote }
+
+      stub_new_item
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].first[:action]).to eq(:new)
+    end
+
+    it "rejects quote merges on disjoint year_groups or conflicting start_times" do
+      existing = { "title" => "Semester 2 Concert", "start_date" => "2026-11-10", "source_quote" => quote,
+                   "start_time" => "09:00", "year_groups" => ["Year 3"],
+                   "fingerprint" => "a" * 64, "status" => "pending" }
+
+      stub_new_item
+      by_years = { "title" => "Band Evening Recital", "start_date" => "2026-11-10",
+                   "source_quote" => quote, "year_groups" => ["Year 5"] }
+      result = matcher.match_all(events: [by_years], routines: [], existing_notices: [existing],
+                                 existing_routines: [])
+      expect(result[:events].first[:action]).to eq(:new)
+
+      stub_new_item
+      by_time = { "title" => "Band Evening Recital", "start_date" => "2026-11-10",
+                  "source_quote" => quote, "start_time" => "10:00", "year_groups" => ["Year 3"] }
+      result = matcher.match_all(events: [by_time], routines: [], existing_notices: [existing],
+                                 existing_routines: [])
+      expect(result[:events].first[:action]).to eq(:new)
+    end
+
+    it "rejects quotes under 6 tokens and ambiguous multi-claimant quotes" do
+      short_quote = "Band Concert Friday Night"
+      short_existing = [
+        { "title" => "Semester 2 Concert", "start_date" => "2026-11-10", "source_quote" => short_quote,
+          "fingerprint" => "a" * 64, "status" => "pending" }
+      ]
+      incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10", "source_quote" => short_quote }
+
+      stub_new_item
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: short_existing,
+                                 existing_routines: [])
+      expect(result[:events].first[:action]).to eq(:new)
+
+      ambiguous_existing = [
+        { "title" => "Semester 2 Concert", "start_date" => "2026-11-10", "source_quote" => quote,
+          "fingerprint" => "a" * 64, "status" => "pending" },
+        { "title" => "Evening Concert", "start_date" => "2026-11-10", "source_quote" => quote,
+          "fingerprint" => "b" * 64, "status" => "pending" }
+      ]
+      incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10", "source_quote" => quote }
+
+      stub_new_item
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: ambiguous_existing,
+                                 existing_routines: [])
+      expect(result[:events].first[:action]).to eq(:new)
+    end
+
+    it "rejects quote merges when different mentions match different candidates" do
+      other_quote = "Choir members should arrive at the hall by four thirty for warm up exercises"
+      existing_notices = [
+        { "title" => "Semester 2 Concert", "start_date" => "2026-11-10", "source_quote" => quote,
+          "fingerprint" => "a" * 64, "status" => "pending" },
+        { "title" => "Choir Evening", "start_date" => "2026-11-10", "source_quote" => other_quote,
+          "fingerprint" => "b" * 64, "status" => "pending" }
+      ]
+      incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10",
+                   "mentions" => [{ "quote" => quote }, { "quote" => other_quote }] }
+
+      stub_new_item
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].first[:action]).to eq(:new)
+    end
+
+    it "rejects single-token token-only matches deterministically" do
+      existing_notices = [
+        { "title" => "School Mass", "start_date" => "2026-11-10",
+          "fingerprint" => "a" * 64, "status" => "pending" }
+      ]
+      incoming = { "title" => "Mass", "start_date" => "2026-11-10" }
+
+      stub_new_item
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].first[:action]).to eq(:new)
+    end
+  end
+
   describe "merged cycle resolution" do
     it "resolves merged cycles and missing merged_into targets safely" do
       fp = SchoolBell::Calendar::Deduper.fingerprint(base_event)

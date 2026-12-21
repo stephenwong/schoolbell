@@ -22,7 +22,7 @@ module SchoolBell
       include DuplicateMatcherDecisionsBatch
       include DuplicateMatcherDecisionsAnswers
 
-      AUTO_MERGE_THRESHOLD = 0.85
+      AUTO_MERGE_THRESHOLD = 0.75
       POSSIBLE_DUP_THRESHOLD = 0.45
       DROP_RELEVANCE_THRESHOLD = 0.35
       REVIEW_RELEVANCE_THRESHOLD = 0.70
@@ -53,6 +53,7 @@ module SchoolBell
         consolidated_events = consolidate_events(events)
         unmatched_events = partition_exact(consolidated_events, notice_index, :event, result[:events])
         unmatched_routines = partition_exact(routines, routine_index, :routine, result[:routines])
+        unmatched_events = partition_deterministic_events(unmatched_events, notice_index, result[:events])
         return result if unmatched_events.empty? && unmatched_routines.empty?
 
         candidate_notices = active_candidate_index(notice_index)

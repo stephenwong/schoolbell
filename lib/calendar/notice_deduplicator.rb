@@ -36,6 +36,7 @@ module SchoolBell
         return counts if notices.size < 2 && routines.empty?
 
         notices = merge_exact_canonical!(notices, counts)
+        notices = merge_deterministic!(notices, counts)
         return counts if notices.size < 2 && routines.empty?
 
         batch = build_batch(notices, routines)
@@ -60,6 +61,19 @@ module SchoolBell
             merge_duplicate(notice, target_fp, state)
           else
             canonical_targets[key] ||= notice[:fingerprint] unless key[0].empty? || key[1].empty?
+            remaining << notice
+          end
+        end
+      end
+
+      def merge_deterministic!(notices, counts)
+        state = { merged_into: {}, skipped: Set.new, counts: counts }
+
+        notices.each_with_object([]) do |notice, remaining|
+          match = mergeable_source?(notice) ? @fallback.deterministic_event_match(notice, remaining)&.first : nil
+          if match
+            merge_duplicate(notice, match[:fingerprint], state)
+          else
             remaining << notice
           end
         end

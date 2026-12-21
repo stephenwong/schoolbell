@@ -55,6 +55,29 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
     end
   end
 
+  describe "intra-batch source_quote consolidation" do
+    it "collapses same-date events citing the identical >= 6-token quote under different headings" do
+      quote = "Join us for the Semester 2 Band Concert on Friday in the hall"
+      heading_ev = {
+        "title" => "Band Concert", "start_date" => "2026-11-10",
+        "source_quote" => quote, "year_groups" => ["Year 3"]
+      }
+      body_ev = {
+        "title" => "Evening Recital", "start_date" => "2026-11-10",
+        "source_quote" => quote, "year_groups" => ["Year 3"]
+      }
+      fallback_matcher = described_class.new(decisions_client: nil, enabled: false)
+
+      result = fallback_matcher.match_all(
+        events: [heading_ev, body_ev], routines: [], existing_notices: [], existing_routines: []
+      )
+
+      expect(result[:events].size).to eq(1)
+      expect(result[:events].first[:event]["title"]).to eq("Band Concert")
+      expect(result[:events].first[:event]["mentions"].size).to eq(1)
+    end
+  end
+
   describe "intra-batch end_date merge" do
     it "adopts a later end_date from a second mention when first lacks one" do
       first = {
