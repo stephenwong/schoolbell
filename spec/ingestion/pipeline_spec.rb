@@ -97,6 +97,64 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       .to be_between((Time.now.getlocal.to_date - 1).iso8601, (Time.now.getlocal.to_date + 1).iso8601)
   end
 
+  def expected_fixture_heading_date
+    reference = Time.now.getlocal.to_date
+    year = Date.new(reference.year, 12, 8) <= reference ? reference.year : reference.year - 1
+    Date.new(year, 12, 8).iso8601
+  end
+
+  it "persists the captured h1 heading and its parsed date on ok saves" do
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Term 4 Week 9", "events" => []
+    )
+
+    result = pipeline.ingest(sample_html, source_url: source_url)
+
+    expect(result[:newsletter][:newsletter_heading]).to eq("Newsletter 8th December, Term 4 Week 9")
+    expect(result[:newsletter][:newsletter_heading_date]).to eq(expected_fixture_heading_date)
+  end
+
+  it "persists the captured heading and parsed date on failed saves" do
+    allow(gemini_client).to receive(:extract)
+      .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+
+    expect { pipeline.ingest(sample_html, source_url: source_url) }
+      .to raise_error(SchoolBell::Extraction::ExtractionError)
+
+    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
+    record = repo.get_newsletter(sha256)
+    expect(record[:newsletter_heading]).to eq("Newsletter 8th December, Term 4 Week 9")
+    expect(record[:newsletter_heading_date]).to eq(expected_fixture_heading_date)
+  end
+
+  it "clears heading fields when the same cleaned text re-ingests without an h1" do
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Term 4 Week 9", "events" => []
+    )
+    with_h1 = "<html><body><h1>Newsletter 8th December, Term 4 Week 9</h1><p>Body text here</p></body></html>"
+    demoted = "<html><body><p>Newsletter 8th December, Term 4 Week 9</p><p>Body text here</p></body></html>"
+
+    first = pipeline.ingest(with_h1, source_url: source_url)
+    expect(first[:newsletter][:newsletter_heading]).to eq("Newsletter 8th December, Term 4 Week 9")
+
+    retried = pipeline.ingest(demoted, source_url: source_url, force_retry: true)
+    expect(retried[:newsletter][:sha256]).to eq(first[:newsletter][:sha256])
+    expect(retried[:newsletter][:newsletter_heading]).to be_nil
+    expect(retried[:newsletter][:newsletter_heading_date]).to be_nil
+  end
+
+  it "does not backfill heading fields on a paste-refetch cache hit" do
+    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
+    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Legacy Title" })
+    expect(gemini_client).not_to receive(:extract)
+
+    result = pipeline.ingest(sample_html, source_url: source_url)
+
+    expect(result[:cached]).to be(true)
+    expect(repo.get_newsletter(sha256)[:newsletter_heading]).to be_nil
+    expect(repo.get_newsletter(sha256)[:newsletter_heading_date]).to be_nil
+  end
+
   it "marks the newsletter failed and re-raises on extraction errors" do
     expect(gemini_client).to receive(:extract)
       .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")

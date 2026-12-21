@@ -3,6 +3,7 @@
 require_relative "../errors/quota_errors"
 require_relative "../extraction/gemini_client"
 require_relative "../extraction/sanitizer"
+require_relative "heading_date_parser"
 require_relative "html_extractor"
 require_relative "quota_breaker"
 require_relative "url_fetcher"
@@ -131,10 +132,15 @@ module SchoolBell
       end
 
       def save_newsletter_record(meta, source_url, status:, **extra)
+        parsed_at = Time.now.utc
         @repo.save_newsletter(
           meta[:sha256],
           source_url: source_url, char_count: meta[:char_count], byte_size: meta[:byte_size],
-          model_used: @model_name, status: status, parsed_at: Time.now.utc,
+          model_used: @model_name, status: status, parsed_at: parsed_at,
+          newsletter_heading: meta[:heading],
+          newsletter_heading_date: HeadingDateParser.parse(
+            meta[:heading], reference_date: parsed_at.getlocal.to_date
+          ),
           **extra
         )
       end

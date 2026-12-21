@@ -27,6 +27,39 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
       expect(result[:text]).not_to include("Blueprint newsletter layout")
     end
 
+    it "captures the first h1 verbatim as :heading, stripped of inner markup and entities" do
+      expect(extractor.extract!(schoolzine_html)[:heading]).to eq("Newsletter 8th December, Term 4 Week 9")
+
+      html = "<html><body><h1>Newsletter <span>24th</span> &amp; Notices</h1><p>Body text</p></body></html>"
+      expect(extractor.extract!(html)[:heading]).to eq("Newsletter 24th & Notices")
+
+      html = "<html><body><h1>First Heading</h1><h1>Second Heading</h1><p>Body text</p></body></html>"
+      expect(extractor.extract!(html)[:heading]).to eq("First Heading")
+
+      quoted = %(<html><body><h1 title="a>b">Real Heading</h1><p>Body text</p></body></html>)
+      expect(extractor.extract!(quoted)[:heading]).to eq("Real Heading")
+    end
+
+    it "returns a nil heading when there is no h1, only lower headings or a title, or an empty h1" do
+      no_h1 = "<html><body><h2>Newsletter 8th December</h2><p>Body text</p></body></html>"
+      expect(extractor.extract!(no_h1)[:heading]).to be_nil
+
+      titled = "<html><head><title>Newsletter 8th December</title></head><body><p>Body text</p></body></html>"
+      expect(extractor.extract!(titled)[:heading]).to be_nil
+
+      empty_h1 = "<html><body><h1>   </h1><p>Body text</p></body></html>"
+      expect(extractor.extract!(empty_h1)[:heading]).to be_nil
+    end
+
+    it "caps the captured heading and scrubs control and bidi characters" do
+      long_heading = "N" * 250
+      html = "<html><body><h1>#{long_heading}</h1><p>Body text</p></body></html>"
+      expect(extractor.extract!(html)[:heading].length).to eq(SchoolBell::ValidationConstants::MAX_TITLE_LENGTH)
+
+      dirty = "<html><body><h1>News\u202Eletter\u0007&nbsp;One</h1><p>Body text</p></body></html>"
+      expect(extractor.extract!(dirty)[:heading]).to eq("Newsletter One")
+    end
+
     it "produces the same sha256 when only dynamic script/meta tokens change" do
       first = extractor.extract!(schoolzine_html)
       mutated = schoolzine_html.sub("dynamic-token-abc123", "dynamic-token-xyz999")

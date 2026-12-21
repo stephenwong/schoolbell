@@ -91,14 +91,18 @@ module SchoolBell
     end
 
     def newsletter_issue_label(newsletter)
-      date = parse_iso_date(newsletter_value(newsletter, :newsletter_date))
-      return "Date TBC" unless date
+      heading = newsletter_value(newsletter, :newsletter_heading).to_s.strip
+      return heading unless heading.empty?
 
-      "#{date.strftime("%a %-d %b %Y")} · #{week_group_for(date.iso8601)[:label]}"
+      title = newsletter_value(newsletter, :newsletter_title).to_s.strip
+      return title unless title.empty?
+
+      sha = newsletter_value(newsletter, :sha256).to_s.strip
+      sha.empty? ? "Newsletter" : "Newsletter (#{sha[0, 8]})"
     end
 
     def newsletter_week_key(newsletter)
-      date = parse_iso_date(newsletter_value(newsletter, :newsletter_date))
+      date = newsletter_effective_date(newsletter)
       return nil unless date
 
       key = week_group_for(date.iso8601)[:key]
@@ -179,16 +183,21 @@ module SchoolBell
       "first scanned #{created.strftime("%-d %b")}"
     end
 
-    def newsletter_source_host(url)
+    def newsletter_source_nid(url)
       text = url.to_s.strip
       return nil if text.empty?
 
       uri = URI.parse(text)
       return nil unless uri.is_a?(URI::HTTPS)
       return nil if uri.host.to_s.empty?
+      return nil if uri.query.to_s.empty?
 
-      uri.host.downcase
-    rescue URI::InvalidURIError
+      pair = URI.decode_www_form(uri.query).find { |key, _value| key == "nid" }
+      value = pair && pair[1].to_s
+      return nil unless value && /\A\d+\z/.match?(value)
+
+      value
+    rescue URI::InvalidURIError, ArgumentError
       nil
     end
 
@@ -331,8 +340,15 @@ module SchoolBell
       newsletter[key] || newsletter[key.to_s]
     end
 
+    # Heading-parsed date names the issue; the effective newsletter_date
+    # (stored, else scanned local date) is only the fallback.
+    def newsletter_effective_date(newsletter)
+      parse_iso_date(newsletter_value(newsletter, :newsletter_heading_date)) ||
+        parse_iso_date(newsletter_value(newsletter, :newsletter_date))
+    end
+
     def newsletter_sort_key(newsletter)
-      date = parse_iso_date(newsletter_value(newsletter, :newsletter_date))
+      date = newsletter_effective_date(newsletter)
       parsed = newsletter_time(newsletter_value(newsletter, :parsed_at))
       [date ? 0 : 1, date ? -date.jd : 0, -(parsed ? parsed.to_i : 0)]
     end

@@ -175,9 +175,15 @@ textarea:focus-visible {
 }
 
 /* Tables & Settings */
+.table-wrap {
+  overflow-x: auto;
+}
+
 .table {
   width: 100%;
-  border-collapse: collapse;
+  min-width: 560px;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 0.9rem;
 }
 
@@ -195,6 +201,14 @@ textarea:focus-visible {
   color: var(--text);
   background: var(--surface-muted);
   border-bottom: 1.5px solid var(--border);
+}
+
+.table th:first-child {
+  border-top-left-radius: var(--radius-sm);
+}
+
+.table th:last-child {
+  border-top-right-radius: var(--radius-sm);
 }
 
 .error-note {

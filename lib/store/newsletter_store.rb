@@ -29,13 +29,15 @@ module SchoolBell
         now = Time.now.utc
         payload = {
           sha256: sha256.to_s, source_url: data[:source_url], newsletter_title: data[:newsletter_title],
-          newsletter_date: data[:newsletter_date],
+          newsletter_date: data[:newsletter_date], newsletter_heading: data[:newsletter_heading],
+          newsletter_heading_date: data[:newsletter_heading_date],
           char_count: data[:char_count], byte_size: data[:byte_size], model_used: data[:model_used],
           status: data[:status], error_reason: data[:error_reason], parsed_at: data[:parsed_at],
           updated_at: now, expires_at: now + (TTL_DAYS * CollectionHelpers::SECONDS_PER_DAY)
         }.compact
-        payload[:error_reason] = data[:error_reason] if data.key?(:error_reason)
-        payload[:newsletter_date] = data[:newsletter_date] if data.key?(:newsletter_date)
+        %i[error_reason newsletter_date newsletter_heading newsletter_heading_date].each do |field|
+          payload[field] = data[field] if data.key?(field)
+        end
 
         normalize(sha256.to_s, transactional_upsert(col("newsletters").doc(sha256.to_s), payload, now))
       end
@@ -47,6 +49,8 @@ module SchoolBell
           source_url: data[:source_url],
           newsletter_title: data[:newsletter_title],
           newsletter_date: effective_newsletter_date(data),
+          newsletter_heading: normalize_heading(data[:newsletter_heading]),
+          newsletter_heading_date: normalize_heading_date(data),
           char_count: data[:char_count],
           byte_size: data[:byte_size],
           model_used: data[:model_used],
@@ -63,6 +67,18 @@ module SchoolBell
       # Effective date is always an ISO8601 String or nil: the stored value
       # re-validated through the same strict gate the Sanitizer uses, else
       # the local date of parsed_at for legacy/failed rows.
+      def normalize_heading(value)
+        text = value.to_s.strip
+        text.empty? ? nil : text
+      end
+
+      # Heading dates have no scanned-date fallback of their own: a malformed
+      # stored value is simply absent, and the view falls back to the
+      # effective newsletter_date instead.
+      def normalize_heading_date(data)
+        ValidationConstants.normalize_iso_date(data[:newsletter_heading_date].to_s.strip)
+      end
+
       def effective_newsletter_date(data)
         stored = ValidationConstants.normalize_iso_date(data[:newsletter_date].to_s.strip)
         return stored if stored

@@ -21,6 +21,7 @@ This directory records the significant architectural, security, and operational 
 | [013-terraform-managed-gcp-infrastructure.md](013-terraform-managed-gcp-infrastructure.md) | Terraform-Managed GCP Infrastructure and GitHub Actions Apply | Accepted | 2026-12-21 |
 | [014-newsletter-publication-date.md](014-newsletter-publication-date.md) | Newsletter Publication Date Extraction | Accepted | 2026-12-22 |
 | [015-breaking-data-change-process.md](015-breaking-data-change-process.md) | Breaking Data Change Process for Firestore | Accepted | 2026-12-22 |
+| [016-newsletter-heading-issue-identity.md](016-newsletter-heading-issue-identity.md) | Newsletter Heading Issue Identity | Accepted | 2026-12-22 |
 
 Start new records from [000-template.md](000-template.md).
 

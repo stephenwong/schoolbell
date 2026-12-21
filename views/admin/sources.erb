@@ -24,13 +24,13 @@
   <% if @newsletters.empty? %>
     <p class="muted-text">No newsletters added yet.</p>
   <% else %>
+    <div class="table-wrap">
     <table class="table">
       <thead>
         <tr>
           <th>Issue</th>
           <th>Result</th>
           <th>Scanned</th>
-          <th>Source</th>
           <th>Action</th>
         </tr>
       </thead>
@@ -43,14 +43,16 @@
           <% yield_counts = @newsletter_yield[nl[:sha256]] %>
           <% scanned_line = newsletter_scanned_line(nl) %>
           <% first_scanned_line = newsletter_first_scanned_line(nl) %>
-          <% source_host = newsletter_source_host(nl[:source_url]) %>
+          <% source_nid = newsletter_source_nid(nl[:source_url]) %>
           <tr>
             <td>
               <strong><%= newsletter_issue_label(nl) %></strong>
               <% if duplicate_week %>
                 <span class="badge badge-warn">Duplicate week</span>
               <% end %>
-              <small class="cell-sub muted-text"><%= nl[:newsletter_title] || "Newsletter (#{nl[:sha256][0, 8]})" %></small>
+              <% if source_nid %>
+                <small class="cell-sub muted-text"><a href="<%= nl[:source_url] %>" target="_blank" rel="noopener noreferrer">nid=<%= source_nid %></a></small>
+              <% end %>
             </td>
             <td>
               <% if nl[:status] == "failed" %>
@@ -79,13 +81,6 @@
               <% end %>
             </td>
             <td>
-              <% if source_host && nl[:source_url] %>
-                <a href="<%= nl[:source_url] %>" target="_blank" rel="noopener noreferrer"><%= source_host %></a>
-              <% else %>
-                <span class="muted-text">—</span>
-              <% end %>
-            </td>
-            <td>
               <% if nl[:status] == "failed" && nl[:source_url] %>
                 <form method="post" action="/newsletters/<%= nl[:sha256] %>/retry" data-busy-form data-busy-label="Retrying…">
                   <%== csrf_tag("/newsletters/#{nl[:sha256]}/retry") %>
@@ -102,5 +97,6 @@
         <% end %>
       </tbody>
     </table>
+    </div>
   <% end %>
 </section>

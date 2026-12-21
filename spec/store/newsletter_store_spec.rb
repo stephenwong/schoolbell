@@ -99,6 +99,46 @@ RSpec.describe SchoolBell::Store::NewsletterStore do
     expect(newsletters.get("sha-no-date")[:newsletter_date]).to be_nil
   end
 
+  it "persists newsletter_heading and newsletter_heading_date and returns them" do
+    newsletters.save("sha-heading", { newsletter_title: "Week 9", status: "ok",
+                                      newsletter_heading: "Newsletter 8th December, Term 4 Week 9",
+                                      newsletter_heading_date: "2026-12-08" })
+
+    record = newsletters.get("sha-heading")
+    expect(record[:newsletter_heading]).to eq("Newsletter 8th December, Term 4 Week 9")
+    expect(record[:newsletter_heading_date]).to eq("2026-12-08")
+  end
+
+  it "returns nil heading fields for legacy documents saved without them" do
+    newsletters.save("sha-legacy-heading", { newsletter_title: "Week 9", status: "ok" })
+
+    record = newsletters.get("sha-legacy-heading")
+    expect(record[:newsletter_heading]).to be_nil
+    expect(record[:newsletter_heading_date]).to be_nil
+  end
+
+  it "re-validates a malformed heading date to nil without substituting the scanned date for it" do
+    newsletters.save("sha-bad-heading-date", { newsletter_title: "Week 1", status: "ok",
+                                               newsletter_heading_date: "not-a-date",
+                                               parsed_at: Time.utc(2026, 5, 12, 12, 0) })
+
+    record = newsletters.get("sha-bad-heading-date")
+    expect(record[:newsletter_heading_date]).to be_nil
+    expect(record[:newsletter_date]).to eq("2026-05-12")
+  end
+
+  it "clears heading fields when explicitly saved present-nil" do
+    newsletters.save("sha-clear-heading", { newsletter_title: "Week 9", status: "ok",
+                                            newsletter_heading: "Newsletter 8th December, Term 4 Week 9",
+                                            newsletter_heading_date: "2026-12-08" })
+    retried = newsletters.save("sha-clear-heading", { newsletter_title: "Week 9", status: "ok",
+                                                      newsletter_heading: nil, newsletter_heading_date: nil })
+
+    expect(retried[:newsletter_heading]).to be_nil
+    expect(retried[:newsletter_heading_date]).to be_nil
+    expect(newsletters.get("sha-clear-heading")[:newsletter_heading]).to be_nil
+  end
+
   it "wraps save in a Firestore transaction" do
     expect(fake_client).to receive(:transaction).once.and_call_original
     newsletters.save("sha-tx", status: "ok")

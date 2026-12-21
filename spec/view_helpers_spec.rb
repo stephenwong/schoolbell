@@ -250,19 +250,48 @@ RSpec.describe SchoolBell::ViewHelpers do
   end
 
   describe "newsletter table helpers" do
-    it "labels issues from the effective date across term, holiday, unmapped-year, and missing cases" do
-      expect(helper.newsletter_issue_label(newsletter_date: "2026-10-12")).to eq("Mon 12 Oct 2026 · Term 4 · Week 1")
-      expect(helper.newsletter_issue_label(newsletter_date: "2026-01-28")).to eq("Wed 28 Jan 2026 · School Holidays")
-      expect(helper.newsletter_issue_label(newsletter_date: "2035-01-15")).to eq("Mon 15 Jan 2035 · Week of 15 Jan")
-      expect(helper.newsletter_issue_label(newsletter_date: nil)).to eq("Date TBC")
-      expect(helper.newsletter_issue_label(newsletter_date: "bogus")).to eq("Date TBC")
-      expect(helper.newsletter_issue_label({})).to eq("Date TBC")
+    it "labels issues by captured heading, falling back to the stored title then the SHA placeholder" do
+      heading_row = { newsletter_heading: "Newsletter 24th November, Term 4 Week 7",
+                      newsletter_title: "Gemini Title", newsletter_date: "2026-10-12" }
+      expect(helper.newsletter_issue_label(heading_row)).to eq("Newsletter 24th November, Term 4 Week 7")
+      expect(helper.newsletter_issue_label(newsletter_heading: "  Padded Heading  ")).to eq("Padded Heading")
+      expect(helper.newsletter_issue_label(newsletter_title: "Term 4 Week 9")).to eq("Term 4 Week 9")
+      expect(helper.newsletter_issue_label(newsletter_heading: " ", newsletter_title: "Stored Title"))
+        .to eq("Stored Title")
+      expect(helper.newsletter_issue_label(sha256: "abcdef1234567890")).to eq("Newsletter (abcdef12)")
+      expect(helper.newsletter_issue_label(newsletter_date: "2026-10-12")).to eq("Newsletter")
+      expect(helper.newsletter_issue_label({})).to eq("Newsletter")
     end
 
-    it "keys weeks by Monday for dated rows and nil for dateless rows" do
+    it "keys weeks by Monday of the heading date first, then the effective date, nil for dateless rows" do
       expect(helper.newsletter_week_key(newsletter_date: "2026-10-14")).to eq("2026-10-12")
       expect(helper.newsletter_week_key(newsletter_date: "2026-01-28")).to eq("2026-01-26")
+      expect(helper.newsletter_week_key(newsletter_heading_date: "2026-10-14",
+                                        newsletter_date: "2026-01-28")).to eq("2026-10-12")
+      expect(helper.newsletter_week_key(newsletter_heading_date: "bogus",
+                                        newsletter_date: "2026-10-14")).to eq("2026-10-12")
       expect(helper.newsletter_week_key(newsletter_date: nil)).to be_nil
+      expect(helper.newsletter_week_key({})).to be_nil
+    end
+
+    it "sorts by heading date over newsletter_date when the two disagree" do
+      rows = [
+        { sha256: "gemini-newer", newsletter_heading_date: "2026-10-05", newsletter_date: "2026-10-19",
+          parsed_at: Time.utc(2026, 10, 19, 1) },
+        { sha256: "heading-newer", newsletter_heading_date: "2026-10-19", newsletter_date: "2026-10-05",
+          parsed_at: Time.utc(2026, 10, 5, 1) }
+      ]
+
+      expect(helper.sort_newsletters(rows).map { |n| n[:sha256] }).to eq(%w[heading-newer gemini-newer])
+    end
+
+    it "flags duplicate weeks by heading date even when newsletter_dates differ" do
+      rows = [
+        { sha256: "a", status: "ok", newsletter_heading_date: "2026-10-12", newsletter_date: "2026-01-05" },
+        { sha256: "b", status: "ok", newsletter_heading_date: "2026-10-14", newsletter_date: "2026-02-02" }
+      ]
+
+      expect(helper.duplicate_newsletter_weeks(rows)).to eq(["2026-10-12"])
     end
 
     it "sorts newsletters newest-first by effective date then parsed_at, nils last without raising" do
@@ -348,17 +377,26 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(helper.format_newsletter_timestamp(nil)).to eq("")
     end
 
-    it "extracts a source host and returns nil for blank, malformed, or hostless URLs" do
-      expect(helper.newsletter_source_host("https://school.example.edu.au/enews?nid=1"))
-        .to eq("school.example.edu.au")
-      expect(helper.newsletter_source_host("")).to be_nil
-      expect(helper.newsletter_source_host(nil)).to be_nil
-      expect(helper.newsletter_source_host("not a url")).to be_nil
-      expect(helper.newsletter_source_host("/relative/path")).to be_nil
-      expect(helper.newsletter_source_host("http://school.example.edu.au/enews")).to be_nil
-      expect(helper.newsletter_source_host("javascript://example.com/%0aalert(1)")).to be_nil
-      expect(helper.newsletter_source_host("//school.example.edu.au/enews")).to be_nil
-      expect(helper.newsletter_source_host("https:///path")).to be_nil
+    it "extracts a digits-only nid and returns nil for blank, malformed, hostless, or nid-less URLs" do
+      expect(helper.newsletter_source_nid("https://school.example.edu.au/enews?nid=1")).to eq("1")
+      expect(helper.newsletter_source_nid("https://school.example.edu.au/enews?nid=12345&x=1")).to eq("12345")
+      expect(helper.newsletter_source_nid("https://school.example.edu.au/enews?nid=%31%32")).to eq("12")
+      expect(helper.newsletter_source_nid("https://school.example.edu.au/enews?nid=abc&nid=123")).to be_nil
+      expect(helper.newsletter_source_nid("https://school.example.edu.au/enews?xnid=123")).to be_nil
+      expect(helper.newsletter_source_nid("https://school.example.edu.au/enews?nid2=123")).to be_nil
+      expect(helper.newsletter_source_nid("https://school.example.edu.au/enews?nid=")).to be_nil
+      expect(helper.newsletter_source_nid("https://school.example.edu.au/enews?nid=12a")).to be_nil
+      expect(helper.newsletter_source_nid("https://school.example.edu.au/enews")).to be_nil
+      expect(helper.newsletter_source_nid("https://school.example.edu.au/enews#nid=123")).to be_nil
+      expect(helper.newsletter_source_nid("https://school.example.edu.au/enews?nid=%zz")).to be_nil
+      expect(helper.newsletter_source_nid("")).to be_nil
+      expect(helper.newsletter_source_nid(nil)).to be_nil
+      expect(helper.newsletter_source_nid("not a url")).to be_nil
+      expect(helper.newsletter_source_nid("/relative/path?nid=1")).to be_nil
+      expect(helper.newsletter_source_nid("http://school.example.edu.au/enews?nid=1")).to be_nil
+      expect(helper.newsletter_source_nid("javascript://example.com/%0aalert(1)?nid=1")).to be_nil
+      expect(helper.newsletter_source_nid("//school.example.edu.au/enews?nid=1")).to be_nil
+      expect(helper.newsletter_source_nid("https:///path?nid=1")).to be_nil
     end
   end
 

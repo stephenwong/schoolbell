@@ -3,6 +3,7 @@
 require "cgi"
 require "digest"
 require "uri"
+require_relative "../validation_constants"
 
 module SchoolBell
   module Ingestion
@@ -26,6 +27,9 @@ module SchoolBell
         <div\b[^>]*class=["'][^"']*(?:ug-gallery|unitegallery|swiper|sponsor|advert)[^"']*["'][^>]*>.*?</div>
       }imx
       IMG_TAG_REGEX = /<img\b[^>]*>/i
+      H1_REGEX = %r{<h1\b(?:[^>"']|"[^"]*"|'[^']*')*>(.*?)</h1\s*>}im
+      BIDI_CONTROL_REGEX = /[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/
+      CONTROL_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/
       ATTR_REGEX = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/
       ATTR_NAMES = %w[src width height].freeze
 
@@ -41,6 +45,7 @@ module SchoolBell
           byte_size: data.bytesize,
           char_count: text.length,
           text: text,
+          heading: extract_heading(stripped),
           image_urls: extract_candidate_images(stripped, source_url)
         }
       rescue Regexp::TimeoutError
@@ -72,6 +77,21 @@ module SchoolBell
                                .gsub(TAG_REGEX, " ")
         decoded = CGI.unescapeHTML(cleaned)
         normalize_whitespace(decoded).slice(0, MAX_TEXT_CHARS)
+      end
+
+      # First <h1> from the post-noise document (head/script/style already
+      # stripped), cleaned like body text and scrubbed of control/bidi
+      # characters since it bypasses the extraction Sanitizer.
+      def extract_heading(stripped_html)
+        match = H1_REGEX.match(stripped_html)
+        return nil unless match
+
+        cleaned = CGI.unescapeHTML(match[1].gsub(TAG_REGEX, " ").gsub("&nbsp;", " "))
+        cleaned = cleaned.gsub(BIDI_CONTROL_REGEX, "").gsub(CONTROL_REGEX, "")
+        text = cleaned.gsub(/[\s ]+/, " ").strip
+        return nil if text.empty?
+
+        text.slice(0, ValidationConstants::MAX_TITLE_LENGTH)
       end
 
       def normalize_whitespace(text)
