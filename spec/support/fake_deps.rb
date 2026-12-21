@@ -57,7 +57,11 @@ module FakeDepsHelper
 
   def csrf_token_for(path)
     get path
-    extract_csrf_token(last_response.body)
+    token = extract_csrf_token(last_response.body)
+    return token if last_response.status == 200 && token
+
+    snippet = last_response.body.to_s[0, 200].inspect
+    raise "Could not obtain CSRF token for GET #{path}: status=#{last_response.status} body=#{snippet}"
   end
 
   def seed_notice(fingerprint = "a" * 64, **overrides)

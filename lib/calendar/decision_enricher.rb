@@ -41,7 +41,7 @@ module SchoolBell
 
       def apply_routine_check(item, answer)
         score = extract_noul_score(answer)
-        return item unless !score.nil? && score >= LIKELY_ROUTINE_THRESHOLD
+        return item unless score && score >= LIKELY_ROUTINE_THRESHOLD
 
         item.merge("likely_routine" => true, "needs_review" => true)
       end

@@ -63,8 +63,7 @@ module SchoolBell
       end
 
       def sanitize_value(key, value)
-        normalized_key = normalize_string(key)
-        return "[REDACTED]" if REDACTED_KEYS.include?(normalized_key.downcase)
+        return "[REDACTED]" if REDACTED_KEYS.include?(key.downcase)
 
         case value
         when Hash
@@ -73,7 +72,7 @@ module SchoolBell
             acc[nested_key] = sanitize_value(nested_key, v)
           end
         when Array
-          value.map { |item| sanitize_value(normalized_key, item) }
+          value.map { |item| sanitize_value(key, item) }
         when String
           redact_string(value)
         when Numeric

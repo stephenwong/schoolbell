@@ -3,23 +3,27 @@
 module SchoolBell
   module Extraction
     module Schema
+      STRING_FIELD = { "type" => "STRING" }.freeze
+      NULLABLE_STRING_FIELD = { "type" => "STRING", "nullable" => true }.freeze
+      STRING_ARRAY_FIELD = {
+        "type" => "ARRAY",
+        "items" => STRING_FIELD
+      }.freeze
+
       EVENT_PROPERTIES = {
-        "title" => { "type" => "STRING" }.freeze,
-        "start_date" => { "type" => "STRING" }.freeze,
-        "end_date" => { "type" => "STRING", "nullable" => true }.freeze,
-        "start_time" => { "type" => "STRING", "nullable" => true }.freeze,
-        "end_time" => { "type" => "STRING", "nullable" => true }.freeze,
+        "title" => STRING_FIELD,
+        "start_date" => STRING_FIELD,
+        "end_date" => NULLABLE_STRING_FIELD,
+        "start_time" => NULLABLE_STRING_FIELD,
+        "end_time" => NULLABLE_STRING_FIELD,
         "all_day" => { "type" => "BOOLEAN" }.freeze,
-        "year_groups" => {
-          "type" => "ARRAY",
-          "items" => { "type" => "STRING" }.freeze
-        }.freeze,
-        "location" => { "type" => "STRING", "nullable" => true }.freeze,
-        "action_required" => { "type" => "STRING", "nullable" => true }.freeze,
-        "deadline" => { "type" => "STRING", "nullable" => true }.freeze,
+        "year_groups" => STRING_ARRAY_FIELD,
+        "location" => NULLABLE_STRING_FIELD,
+        "action_required" => NULLABLE_STRING_FIELD,
+        "deadline" => NULLABLE_STRING_FIELD,
         "confidence" => { "type" => "NUMBER" }.freeze,
-        "source_quote" => { "type" => "STRING" }.freeze,
-        "section_name" => { "type" => "STRING", "nullable" => true }.freeze
+        "source_quote" => STRING_FIELD,
+        "section_name" => NULLABLE_STRING_FIELD
       }.freeze
 
       EVENT_REQUIRED = %w[
@@ -32,20 +36,14 @@ module SchoolBell
       ].freeze
 
       ROUTINE_PROPERTIES = {
-        "title" => { "type" => "STRING" }.freeze,
-        "year_groups" => {
-          "type" => "ARRAY",
-          "items" => { "type" => "STRING" }.freeze
-        }.freeze,
-        "days_of_week" => {
-          "type" => "ARRAY",
-          "items" => { "type" => "STRING" }.freeze
-        }.freeze,
-        "effective_label" => { "type" => "STRING", "nullable" => true }.freeze,
-        "start_date" => { "type" => "STRING", "nullable" => true }.freeze,
-        "end_date" => { "type" => "STRING", "nullable" => true }.freeze,
-        "source_quote" => { "type" => "STRING" }.freeze,
-        "section_name" => { "type" => "STRING", "nullable" => true }.freeze,
+        "title" => STRING_FIELD,
+        "year_groups" => STRING_ARRAY_FIELD,
+        "days_of_week" => STRING_ARRAY_FIELD,
+        "effective_label" => NULLABLE_STRING_FIELD,
+        "start_date" => NULLABLE_STRING_FIELD,
+        "end_date" => NULLABLE_STRING_FIELD,
+        "source_quote" => STRING_FIELD,
+        "section_name" => NULLABLE_STRING_FIELD,
         "confidence" => { "type" => "NUMBER" }.freeze
       }.freeze
 
@@ -61,7 +59,7 @@ module SchoolBell
         "type" => "OBJECT",
         "required" => %w[newsletter_title events].freeze,
         "properties" => {
-          "newsletter_title" => { "type" => "STRING" }.freeze,
+          "newsletter_title" => STRING_FIELD,
           "events" => {
             "type" => "ARRAY",
             "items" => {

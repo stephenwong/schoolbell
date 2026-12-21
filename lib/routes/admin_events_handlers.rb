@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../app_helpers"
 require_relative "../term_calendar"
 require_relative "../validation_constants"
 require_relative "admin_events/merge_handlers"
@@ -117,7 +118,7 @@ module SchoolBell
     def handle_clear_skipped(req)
       count = deps[:repo].delete_skipped_notices
       msg = if count.positive?
-              "Cleared #{count} skipped #{count == 1 ? "event" : "events"}."
+              "Cleared #{count} skipped #{pluralize(count, "event")}."
             else
               "No skipped events to clear."
             end

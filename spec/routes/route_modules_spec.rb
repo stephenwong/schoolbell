@@ -19,5 +19,6 @@ RSpec.describe "Shared route support modules" do
     expect(SchoolBell::AdminRoutinesHandlers.ancestors).not_to include(SchoolBell::AdminEventsHandlers)
     expect(SchoolBell::AdminEventsHandlers.ancestors).not_to include(SchoolBell::AdminRoutinesHandlers)
     expect(SchoolBell::AdminEventsHandlers.ancestors).not_to include(SchoolBell::AdminNewslettersHandlers)
+    expect(SchoolBell::AdminRoutinesHandlers.const_defined?(:FINGERPRINT_REGEX, false)).to be(false)
   end
 end

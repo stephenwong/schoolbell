@@ -93,6 +93,16 @@ RSpec.describe SchoolBell::ViewHelpers do
     end
   end
 
+  describe "#notice_action_required?" do
+    it "treats truthy nonblank values as required and nil/false/blank as not required" do
+      expect(helper.notice_action_required?(action_required: true)).to be(true)
+      expect(helper.notice_action_required?(action_required: "Return slip")).to be(true)
+      expect(helper.notice_action_required?(action_required: "  ")).to be(false)
+      expect(helper.notice_action_required?(action_required: false)).to be(false)
+      expect(helper.notice_action_required?(action_required: nil)).to be(false)
+    end
+  end
+
   describe "#sort_notices_by_date" do
     it "sorts notices latest-first by start_date, then start_time and title, placing missing dates last" do
       notices = [

@@ -7,20 +7,14 @@ SimpleCov.start do
   skip "/spec/"
 end
 
+require_relative "support/test_env"
+
 ENV["RACK_ENV"] = "test"
-ENV["GEMINI_MODEL"] ||= "gemini-3.5-flash-lite"
-ENV["GEMINI_API_KEY"] ||= "test-gemini-api-key"
-ENV["ALLOWED_EMAILS"] ||= "parent1@household.test,parent2@household.test"
-ENV["TOKEN_ENCRYPTION_KEY"] ||= "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
-ENV["SESSION_SECRET"] ||= "a" * 64
-ENV["GOOGLE_CLIENT_ID"] ||= "test-client-id.apps.googleusercontent.com"
-ENV["GOOGLE_CLIENT_SECRET"] ||= "test-client-secret"
-ENV["OAUTH_REDIRECT_URI"] ||= "http://localhost:8080/auth/callback"
-ENV["FIRESTORE_PROJECT_ID"] ||= "schoolbell-test"
-ENV["FIRESTORE_PREFIX"] ||= "test_"
-ENV["CALENDAR_TIMEZONE"] ||= "Australia/Sydney"
-ENV["DEFAULT_CALENDAR_ID"] ||= "primary"
-ENV["MAX_DAILY_GEMINI_CALLS"] ||= "20"
+TEST_ENV.each do |key, value|
+  next if key == "RACK_ENV"
+
+  ENV[key] ||= value
+end
 
 require "rspec"
 require "rack/test"

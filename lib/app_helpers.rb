@@ -22,9 +22,13 @@ module SchoolBell
     TIME_REGEX = ValidationConstants::TIME_REGEX
     FINGERPRINT_REGEX = /\A[a-f0-9]{64}\z/
 
+    def self.sample_json
+      @sample_json ||= JSON.parse(File.read(SAMPLE_JSON_PATH)).freeze
+    end
+
     def self.demo_events_template
       @demo_events_template ||= begin
-        raw = JSON.parse(File.read(SAMPLE_JSON_PATH))
+        raw = AppHelpers.sample_json
         Array(raw["events"]).each_with_index.map do |ev, idx|
           {
             id: "demo-#{idx + 1}", title: ev["title"], start_date: ev["start_date"], end_date: ev["end_date"],

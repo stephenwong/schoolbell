@@ -19,6 +19,8 @@ module SchoolBell
       OPEN_TIMEOUT = 10
       READ_TIMEOUT = 30
       DNS_TIMEOUT = 5
+      HTML_TOTAL_TIMEOUT = 15
+      IMAGE_TOTAL_TIMEOUT = 8
       ALLOWED_CONTENT_TYPES = %r{\A(?:text/html|application/xhtml\+xml)\b}i
       ALLOWED_IMAGE_TYPES = %r{\Aimage/(?:webp|png|jpeg|gif)\b}i
       USER_AGENT = "SchoolBell/1.0 (+https://github.com/schoolbell)"
@@ -42,7 +44,7 @@ module SchoolBell
         content_type_regex: ALLOWED_CONTENT_TYPES,
         max_bytes: MAX_BYTES,
         expected_label: "HTML",
-        total_timeout: 15,
+        total_timeout: HTML_TOTAL_TIMEOUT,
         same_host_redirects: false,
         validate_image_magic: false
       ).freeze
@@ -51,7 +53,7 @@ module SchoolBell
         content_type_regex: ALLOWED_IMAGE_TYPES,
         max_bytes: MAX_IMAGE_BYTES,
         expected_label: "image",
-        total_timeout: 8,
+        total_timeout: IMAGE_TOTAL_TIMEOUT,
         same_host_redirects: true,
         validate_image_magic: true
       ).freeze
@@ -108,7 +110,7 @@ module SchoolBell
 
       def fetch_resource(url, redirects_remaining:, profile:, deadline: nil)
         current_url = url
-        remaining = redirects_remaining
+        redirects_left = redirects_remaining
         profile_deadline = @clock.call + profile.total_timeout
         deadline = deadline ? [deadline, profile_deadline].min : profile_deadline
         initial_host = nil
@@ -124,11 +126,11 @@ module SchoolBell
           pinned_ip = resolve_and_validate_ip(uri.host)
           remaining_time = check_deadline!(deadline)
           http = build_http(uri, pinned_ip, remaining_time)
-          status, payload = perform_request(http, uri, remaining, profile, deadline)
+          status, payload = perform_request(http, uri, redirects_left, profile, deadline)
           return payload if status == :ok
 
           current_url = payload
-          remaining -= 1
+          redirects_left -= 1
         end
       rescue UrlFetchError
         raise
@@ -158,8 +160,10 @@ module SchoolBell
 
       def validate_host!(host)
         normalized = host.downcase
-        log_ssrf_block!("trailing_dot_host", host: normalized) if normalized.end_with?(".")
-        raise UrlFetchError, "Trailing-dot hosts are not permitted" if normalized.end_with?(".")
+        if normalized.end_with?(".")
+          log_ssrf_block!("trailing_dot_host", host: normalized)
+          raise UrlFetchError, "Trailing-dot hosts are not permitted"
+        end
 
         if blocked_host_literal?(normalized)
           log_ssrf_block!("blocked_host", host: normalized)

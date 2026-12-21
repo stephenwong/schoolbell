@@ -16,13 +16,22 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
     char * 64
   end
 
+  def build_deduper(**overrides)
+    defaults = { repo: repo, decisions_client: decisions_client, logger: logger }
+    described_class.new(**defaults, **overrides)
+  end
+
+  def expected_counts(merged: 0, routine_overlaps: 0, flagged: 0)
+    { merged: merged, routine_overlaps: routine_overlaps, flagged: flagged }
+  end
+
   describe "#run" do
     it "returns zero counts without calling Decisions API when fewer than 2 items exist" do
       repo.upsert_notice(fp("a"), title: "Swimming Carnival", start_date: "2026-12-20", status: "pending")
-      deduper = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger)
+      deduper = build_deduper
 
       expect(decisions_client).not_to receive(:decide)
-      expect(deduper.run).to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+      expect(deduper.run).to eq(expected_counts)
     end
 
     it "keeps approved events over pending duplicates, merges details, and skips the duplicate" do
@@ -56,10 +65,10 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
         { q_key => { "choice" => target_id, "confidence" => 0.95 } }
       end
 
-      deduper = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger)
+      deduper = build_deduper
       result = deduper.run
 
-      expect(result).to eq({ merged: 1, routine_overlaps: 0, flagged: 0 })
+      expect(result).to eq(expected_counts(merged: 1))
       kept = repo.get_notice(approved_fp)
       dup = repo.get_notice(dup_fp)
       expect(kept[:status]).to eq("approved")
@@ -82,13 +91,13 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
                    year_groups: ["Year 2"], status: "skipped" }
       )
 
-      deduper = described_class.new(repo: repo, decisions_client: nil, enabled: false, logger: logger)
-      expect(deduper.run).to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+      deduper = build_deduper(decisions_client: nil, enabled: false)
+      expect(deduper.run).to eq(expected_counts)
       expect(repo.get_notice(notice_fp)[:status]).to eq("pending")
     end
 
     it "treats missing or non-Time created_at as lowest priority in priority_key" do
-      deduper = described_class.new(repo: repo, decisions_client: nil, enabled: false, logger: logger)
+      deduper = build_deduper(decisions_client: nil, enabled: false)
       nil_key = deduper.send(:priority_key, { status: "pending", created_at: nil, fingerprint: "a" })
       string_key = deduper.send(:priority_key, { status: "pending", created_at: "2026-12-20", fingerprint: "b" })
       time_key = deduper.send(:priority_key,
@@ -113,9 +122,9 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       repo.upsert_notice(target_fp, title: "Zone Swimming Carnival", start_date: "2026-12-20",
                                     status: "approved")
 
-      deduper = described_class.new(repo: repo, decisions_client: nil, enabled: false, logger: nil)
+      deduper = build_deduper(decisions_client: nil, enabled: false, logger: nil)
       result = deduper.run
-      expect(result).to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+      expect(result).to eq(expected_counts)
       restored = repo.get_notice(linked_fp)
       expect(restored[:status]).to eq("pending")
       expect(restored[:cal_event_id]).to eq("cal-1")
@@ -131,7 +140,7 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       repo.upsert_notice(source_fp, title: "Zone Swimming Carnival", start_date: "2026-12-20",
                                     status: "pending")
 
-      deduper = described_class.new(repo: repo, decisions_client: nil, enabled: false, logger: nil)
+      deduper = build_deduper(decisions_client: nil, enabled: false, logger: nil)
       result = deduper.run
       expect(result[:merged]).to eq(1)
       kept = repo.get_notice(target_fp)
@@ -145,7 +154,7 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       repo.upsert_notice(fp("b"), title: "Sports Day", start_date: "2026-12-20", status: "pending")
       allow(decisions_client).to receive(:decide)
         .and_raise(SchoolBell::Extraction::DecisionError, "timeout")
-      deduper = described_class.new(repo: repo, decisions_client: decisions_client, enabled: true, logger: nil)
+      deduper = build_deduper(enabled: true, logger: nil)
       expect { deduper.run }.not_to raise_error
     end
 
@@ -174,10 +183,10 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
         { q_key => { "choice" => target_id, "confidence" => 0.92 } }
       end
 
-      deduper = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger)
+      deduper = build_deduper
       result = deduper.run
 
-      expect(result).to eq({ merged: 0, routine_overlaps: 1, flagged: 0 })
+      expect(result).to eq(expected_counts(routine_overlaps: 1))
       expect(repo.get_notice(notice_fp)[:status]).to eq("skipped")
     end
 
@@ -193,10 +202,10 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
         { q_key => { "choice" => target_id, "confidence" => 0.62 } }
       end
 
-      deduper = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger)
+      deduper = build_deduper
       result = deduper.run
 
-      expect(result).to eq({ merged: 0, routine_overlaps: 0, flagged: 1 })
+      expect(result).to eq(expected_counts(flagged: 1))
       flagged = repo.get_notice(maybe_fp)
       expect(flagged[:status]).to eq("pending")
       expect(flagged[:possible_duplicate_of]).to eq(target_fp)
@@ -207,9 +216,9 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       repo.upsert_notice(fp("a"), title: "Book Week Parade", start_date: "2026-12-20", status: "approved")
       repo.upsert_notice(fp("b"), title: "Book Week Parade 2026", start_date: "2026-12-20", status: "approved")
 
-      deduper = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger)
+      deduper = build_deduper
       expect(decisions_client).not_to receive(:decide)
-      expect(deduper.run).to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+      expect(deduper.run).to eq(expected_counts)
       expect(repo.get_notice(fp("a"))[:status]).to eq("approved")
       expect(repo.get_notice(fp("b"))[:status]).to eq("approved")
     end
@@ -221,11 +230,11 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       allow(decisions_client).to receive(:decide)
         .and_raise(SchoolBell::Extraction::DecisionError, "Decisions API error (HTTP 500)")
 
-      deduper = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger)
+      deduper = build_deduper
       expect(logger).to receive(:warn).with(hash_including(event: "dedup_sweep_fallback"))
       result = deduper.run
 
-      expect(result).to eq({ merged: 1, routine_overlaps: 0, flagged: 0 })
+      expect(result).to eq(expected_counts(merged: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
     end
 
@@ -238,11 +247,11 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       repo.upsert_routine(fp("r"), { title: "Sport Uniform", days_of_week: ["MO"],
                                      year_groups: ["Year 2"], status: "pending" })
 
-      deduper = described_class.new(repo: repo, decisions_client: decisions_client, enabled: false, logger: logger)
+      deduper = build_deduper(enabled: false)
       expect(decisions_client).not_to receive(:decide)
       result = deduper.run
 
-      expect(result).to eq({ merged: 0, routine_overlaps: 1, flagged: 1 })
+      expect(result).to eq(expected_counts(routine_overlaps: 1, flagged: 1))
       expect(repo.get_notice(fp("c"))[:status]).to eq("skipped")
       expect(repo.get_notice(fp("b"))[:possible_duplicate_of]).to eq(fp("a"))
       expect(repo.get_notice(fp("d"))[:status]).to eq("pending")
@@ -264,10 +273,10 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
         answers
       end
 
-      deduper = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger)
+      deduper = build_deduper
       result = deduper.run
 
-      expect(result).to eq({ merged: 2, routine_overlaps: 0, flagged: 0 })
+      expect(result).to eq(expected_counts(merged: 2))
       expect(repo.get_notice(fp("a"))[:location]).to eq("Library")
       expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
       expect(repo.get_notice(fp("c"))[:status]).to eq("merged")
@@ -277,8 +286,8 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       repo.upsert_notice(fp("a"), title: "Term 1 Welcome", start_date: "2026-02-01", status: "pending")
       repo.upsert_notice(fp("b"), title: "Term 4 Concert", start_date: "2026-12-01", status: "pending")
       expect(decisions_client).not_to receive(:decide)
-      expect(described_class.new(repo: repo, decisions_client: decisions_client, logger: logger).run)
-        .to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+      expect(build_deduper.run)
+        .to eq(expected_counts)
     end
 
     it "ignores low-confidence routine picks" do
@@ -289,15 +298,15 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
         routine_id = questions[q_key][:criteria].keys.find { |k| k.start_with?("x") }
         { q_key => { "choice" => routine_id, "confidence" => 0.30 } }
       end
-      expect(described_class.new(repo: repo, decisions_client: decisions_client, logger: logger).run)
-        .to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+      expect(build_deduper.run)
+        .to eq(expected_counts)
     end
 
     it "handles nil logger and missing dates gracefully in fallback mode" do
       repo.upsert_notice(fp("a"), title: "School Fair", start_date: nil, status: "pending")
       repo.upsert_notice(fp("b"), title: "Book Sale", start_date: "", status: "pending")
-      deduper = described_class.new(repo: repo, decisions_client: nil, logger: nil)
-      expect(deduper.run).to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+      deduper = build_deduper(decisions_client: nil, logger: nil)
+      expect(deduper.run).to eq(expected_counts)
     end
 
     it "ignores low-confidence event picks and handles missing created_at timestamps" do
@@ -308,8 +317,8 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
         target_id = questions[q_key][:criteria].keys.find { |k| k != "new_item" }
         { q_key => { "choice" => target_id, "confidence" => 0.20 } }
       end
-      expect(described_class.new(repo: repo, decisions_client: decisions_client, logger: nil).run)
-        .to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+      expect(build_deduper(logger: nil).run)
+        .to eq(expected_counts)
     end
 
     it "ignores new_item answers and skips duplicate detection when target is already skipped" do
@@ -318,8 +327,8 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       allow(decisions_client).to receive(:decide) do |questions:, **|
         { questions.keys.first => { "choice" => "new_item", "confidence" => 0.99 } }
       end
-      expect(described_class.new(repo: repo, decisions_client: decisions_client, logger: logger).run)
-        .to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+      expect(build_deduper.run)
+        .to eq(expected_counts)
     end
 
     it "prefers pending notices with more populated fields as the canonical copy" do
@@ -332,8 +341,8 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
         target_id = questions[q_key][:criteria].keys.find { |k| k != "new_item" }
         { q_key => { "choice" => target_id, "confidence" => 0.95 } }
       end
-      result = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger).run
-      expect(result).to eq({ merged: 1, routine_overlaps: 0, flagged: 0 })
+      result = build_deduper.run
+      expect(result).to eq(expected_counts(merged: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(repo.get_notice(fp("a"))[:status]).to eq("merged")
     end
@@ -345,9 +354,9 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
                                   location: "School Hall", status: "pending")
 
       expect(decisions_client).not_to receive(:decide)
-      result = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger).run
+      result = build_deduper.run
 
-      expect(result).to eq({ merged: 1, routine_overlaps: 0, flagged: 0 })
+      expect(result).to eq(expected_counts(merged: 1))
       expect(repo.get_notice(fp("a"))[:location]).to eq("School Hall")
       expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
     end
@@ -368,8 +377,8 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
         answers
       end
 
-      result = described_class.new(repo: repo, decisions_client: decisions_client, logger: logger).run
-      expect(result).to eq({ merged: 2, routine_overlaps: 0, flagged: 0 })
+      result = build_deduper.run
+      expect(result).to eq(expected_counts(merged: 2))
       expect(repo.get_notice(fp("a"))[:location]).to eq("Oval")
       expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
       expect(repo.get_notice(fp("c"))[:status]).to eq("merged")

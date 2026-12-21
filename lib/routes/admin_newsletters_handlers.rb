@@ -1,13 +1,16 @@
 # frozen_string_literal: true
 
+require_relative "../app_helpers"
+
 module SchoolBell
   module AdminNewslettersHandlers
+    DEFAULT_ACTION_ERROR_PREFIX = "Couldn't scan newsletter"
     INGESTION_ERRORS = [
       Ingestion::UrlFetchError, Ingestion::HtmlExtractionError, *Ingestion::Pipeline::PERSIST_FAILURE_ERRORS
     ].freeze
 
     ACTION_ERROR_PREFIXES = {
-      "fetch" => "Couldn't scan newsletter",
+      "fetch" => DEFAULT_ACTION_ERROR_PREFIX,
       "retry" => "Retry failed",
       "rescan" => "Rescan failed"
     }.freeze
@@ -51,7 +54,7 @@ module SchoolBell
       deps[:ingestion_pipeline].ingest(html_bytes, source_url: url, force_retry: force_retry, deadline: deadline)
       req.redirect "/events"
     rescue *INGESTION_ERRORS => e
-      deps[:logger]&.warn(
+      deps[:logger].warn(
         event: "newsletter_ingest_failed",
         action: action,
         error_class: e.class.name,
@@ -59,7 +62,7 @@ module SchoolBell
       )
       render_sources_error(format_action_error(action, e.message))
     rescue StandardError => e
-      deps[:logger]&.error(
+      deps[:logger].error(
         event: "newsletter_ingest_unexpected_error",
         action: action,
         error_class: e.class.name,
@@ -70,7 +73,7 @@ module SchoolBell
     end
 
     def format_action_error(action, message)
-      prefix = ACTION_ERROR_PREFIXES.fetch(action, "Couldn't scan newsletter")
+      prefix = ACTION_ERROR_PREFIXES.fetch(action, DEFAULT_ACTION_ERROR_PREFIX)
       "#{prefix}: #{message}"
     end
 

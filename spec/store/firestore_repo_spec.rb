@@ -1,12 +1,11 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require_relative "../support/fake_firestore"
+require_relative "../support/fake_firestore_context"
 require_relative "../../lib/store/firestore_repo"
 
 RSpec.describe SchoolBell::Store::FirestoreRepo do
-  let(:store) { {} }
-  let(:fake_client) { FakeFirestore::Client.new(store) }
+  include_context "fake firestore"
   let(:repo) { described_class.new(client: fake_client, prefix: "staging_") }
 
   describe "collection prefixing" do

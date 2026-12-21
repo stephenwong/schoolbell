@@ -1,12 +1,11 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require_relative "../support/fake_firestore"
+require_relative "../support/fake_firestore_context"
 require_relative "../../lib/store/settings_store"
 
 RSpec.describe SchoolBell::Store::SettingsStore do
-  let(:store) { {} }
-  let(:fake_client) { FakeFirestore::Client.new(store) }
+  include_context "fake firestore"
   let(:settings) { described_class.new(client: fake_client, prefix: "test_") }
 
   describe "#get_default_year_groups" do

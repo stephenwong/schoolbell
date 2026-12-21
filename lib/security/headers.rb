@@ -19,7 +19,7 @@ module SchoolBell
         "upgrade-insecure-requests"
       ].join("; ").freeze
 
-      STATIC_HEADERS = {
+      SECURITY_HEADERS = {
         "content-security-policy" => CSP,
         "strict-transport-security" => "max-age=63072000; includeSubDomains",
         "x-frame-options" => "DENY",
@@ -30,6 +30,9 @@ module SchoolBell
         "cross-origin-opener-policy" => "same-origin",
         "cross-origin-resource-policy" => "same-origin"
       }.freeze
+      STATIC_CACHE_CONTROL = "public, max-age=3600, s-maxage=86400"
+      NO_STORE_CACHE_CONTROL = "no-store, private"
+      NO_CACHE_PRAGMA = "no-cache"
 
       def initialize(app)
         @app = app
@@ -37,15 +40,15 @@ module SchoolBell
 
       def call(env)
         status, headers, body = @app.call(env)
-        STATIC_HEADERS.each do |key, value|
+        SECURITY_HEADERS.each do |key, value|
           headers[key] = value
         end
         path = env["PATH_INFO"].to_s
         if status == 200 && StaticAssets.include?(path)
-          headers["cache-control"] = "public, max-age=3600, s-maxage=86400"
+          headers["cache-control"] = STATIC_CACHE_CONTROL
         else
-          headers["cache-control"] = "no-store, private"
-          headers["pragma"] = "no-cache"
+          headers["cache-control"] = NO_STORE_CACHE_CONTROL
+          headers["pragma"] = NO_CACHE_PRAGMA
         end
         [status, headers, body]
       end

@@ -20,7 +20,21 @@ module SchoolBell
       def allowed?(email:, email_verified:)
         return false unless email_verified == true
 
+        matches_allowlist?(normalize_email(email))
+      end
+
+      def authorize!(email:, email_verified:)
+        raise UnauthorizedEmailError, "Email is not verified" unless email_verified == true
+
         candidate = normalize_email(email)
+        raise UnauthorizedEmailError, "Email is not allowlisted" unless matches_allowlist?(candidate)
+
+        candidate
+      end
+
+      private
+
+      def matches_allowlist?(candidate)
         return false if candidate.empty?
 
         match_count = 0
@@ -29,17 +43,6 @@ module SchoolBell
         end
         match_count.positive?
       end
-
-      def authorize!(email:, email_verified:)
-        raise UnauthorizedEmailError, "Email is not verified" unless email_verified == true
-
-        candidate = normalize_email(email)
-        raise UnauthorizedEmailError, "Email is not allowlisted" unless allowed?(email: candidate, email_verified: true)
-
-        candidate
-      end
-
-      private
 
       def normalize_email(email)
         email.to_s.strip.downcase

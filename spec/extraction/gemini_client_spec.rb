@@ -5,8 +5,11 @@ require "json"
 require "spec_helper"
 require_relative "../../lib/ingestion/quota_breaker"
 require_relative "../../lib/extraction/gemini_client"
+require_relative "../support/gemini_http_client"
 
 RSpec.describe SchoolBell::Extraction::GeminiClient do
+  include GeminiHttpClientSpecHelpers
+
   let(:api_key) { "test-secret-api-key" }
   let(:model) { "gemini-3.5-flash-lite" }
   let(:endpoint) { "https://generativelanguage.googleapis.com/v1beta/models/#{model}:generateContent" }
@@ -167,34 +170,29 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
     end
 
     it "raises sanitized ExtractionError on malformed JSON response" do
-      stub_request(:post, endpoint).to_return(status: 200, body: "not-json-pii-secret")
-
-      expect { client.extract(newsletter_text) }.to raise_error(SchoolBell::Extraction::ExtractionError) do |err|
-        expect(err.message).not_to include("not-json-pii-secret")
+      expect_malformed_json_error(error_class: SchoolBell::Extraction::ExtractionError, endpoint: endpoint) do
+        client.extract(newsletter_text)
       end
     end
 
     it "raises sanitized ExtractionError when candidates text is missing" do
-      stub_request(:post, endpoint).to_return(status: 200, body: { "candidates" => [] }.to_json)
-
-      expect { client.extract(newsletter_text) }
-        .to raise_error(SchoolBell::Extraction::ExtractionError, /response/i)
+      expect_invalid_structure_errors(
+        error_class: SchoolBell::Extraction::ExtractionError, endpoint: endpoint,
+        bodies: [{ "candidates" => [] }.to_json]
+      ) { client.extract(newsletter_text) }
     end
 
     it "raises sanitized ExtractionError when HTTP 200 JSON has unexpected root or node types" do
-      ["null", "[]", '{"candidates":"bad"}', '{"candidates":[{"content":{"parts":[{"text":123}]}}]}'].each do |body|
-        stub_request(:post, endpoint).to_return(status: 200, body: body)
-
-        expect { client.extract(newsletter_text) }
-          .to raise_error(SchoolBell::Extraction::ExtractionError, /response/i)
-      end
+      expect_invalid_structure_errors(
+        error_class: SchoolBell::Extraction::ExtractionError, endpoint: endpoint,
+        bodies: ["null", "[]", '{"candidates":"bad"}', '{"candidates":[{"content":{"parts":[{"text":123}]}}]}']
+      ) { client.extract(newsletter_text) }
     end
 
     it "raises sanitized ExtractionError on non-timeout transport failure" do
-      stub_request(:post, endpoint).to_raise(Faraday::ConnectionFailed.new("connection refused"))
-
-      expect { client.extract(newsletter_text) }
-        .to raise_error(SchoolBell::Extraction::ExtractionError, /transport error/i)
+      expect_transport_failure(error_class: SchoolBell::Extraction::ExtractionError, endpoint: endpoint) do
+        client.extract(newsletter_text)
+      end
     end
 
     it "propagates QuotaExceededError without making an HTTP call" do

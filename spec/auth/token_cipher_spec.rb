@@ -9,6 +9,12 @@ RSpec.describe SchoolBell::Auth::TokenCipher do
   let(:sub) { "google-sub-123456" }
   let(:plaintext) { "1//0g_fake_refresh_token_secret" }
 
+  def tamper_field(encrypted, field)
+    raw = Base64.strict_decode64(encrypted[field])
+    raw.setbyte(0, raw.getbyte(0) ^ 0xFF)
+    encrypted.merge(field => Base64.strict_encode64(raw))
+  end
+
   describe "#initialize" do
     it "raises ArgumentError when key is not 32 bytes" do
       expect { described_class.new(key: "too-short") }.to raise_error(ArgumentError, /32 bytes/)
@@ -68,21 +74,15 @@ RSpec.describe SchoolBell::Auth::TokenCipher do
 
     it "raises DecryptionError when ciphertext is tampered" do
       encrypted = cipher.encrypt(plaintext, sub: sub)
-      raw_ct = Base64.strict_decode64(encrypted[:ciphertext])
-      raw_ct.setbyte(0, raw_ct.getbyte(0) ^ 0xFF)
-      tampered = encrypted.merge(ciphertext: Base64.strict_encode64(raw_ct))
 
-      expect { cipher.decrypt(tampered, sub: sub) }
+      expect { cipher.decrypt(tamper_field(encrypted, :ciphertext), sub: sub) }
         .to raise_error(SchoolBell::Auth::DecryptionError)
     end
 
     it "raises DecryptionError when auth_tag is tampered" do
       encrypted = cipher.encrypt(plaintext, sub: sub)
-      raw_tag = Base64.strict_decode64(encrypted[:auth_tag])
-      raw_tag.setbyte(0, raw_tag.getbyte(0) ^ 0xFF)
-      tampered = encrypted.merge(auth_tag: Base64.strict_encode64(raw_tag))
 
-      expect { cipher.decrypt(tampered, sub: sub) }
+      expect { cipher.decrypt(tamper_field(encrypted, :auth_tag), sub: sub) }
         .to raise_error(SchoolBell::Auth::DecryptionError)
     end
 

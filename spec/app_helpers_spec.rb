@@ -74,6 +74,13 @@ RSpec.describe SchoolBell::AppHelpers do
     end
   end
 
+  describe ".sample_json" do
+    it "memoizes the parsed sample fixture shared by demo event/routine templates" do
+      expect(described_class.sample_json).to be(described_class.sample_json)
+      expect(described_class.sample_json).to include("events", "routines")
+    end
+  end
+
   describe "invalid UTF-8 and array year_groups" do
     it "scrubs invalid UTF-8 bytes in form primitives without raising" do
       invalid = "\xFF".dup.force_encoding(Encoding::UTF_8)

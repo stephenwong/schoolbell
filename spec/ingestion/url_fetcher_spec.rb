@@ -4,6 +4,10 @@ require "spec_helper"
 require_relative "../../lib/security/log_redactor"
 require_relative "../../lib/ingestion/url_fetcher"
 
+URL_FETCHER_NET_HTTP_SETTERS = %i[
+  use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=
+].freeze
+
 RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   let(:public_ip) { "93.184.216.34" }
   let(:resolver) { instance_double(Resolv::DNS) }
@@ -14,15 +18,23 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     allow(resolver).to receive(:getaddresses).and_return([Resolv::IPv4.create(public_ip)])
   end
 
+  def stub_net_http_setters(http_double)
+    URL_FETCHER_NET_HTTP_SETTERS.each { |setter| allow(http_double).to receive(setter) }
+  end
+
+  def raw_http_double
+    http_double = instance_double(Net::HTTP)
+    allow(Net::HTTP).to receive(:new).and_return(http_double)
+    stub_net_http_setters(http_double)
+    http_double
+  end
+
   def stub_streaming_http(content_type:, chunks:, headers: {}, host: nil)
     http_double = instance_double(Net::HTTP)
     new_stub = allow(Net::HTTP).to receive(:new)
     new_stub = new_stub.with(host, 443) if host
     new_stub.and_return(http_double)
-
-    %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=].each do |m|
-      allow(http_double).to receive(m)
-    end
+    stub_net_http_setters(http_double)
     allow(http_double).to receive(:use_ssl=).with(true) if host
 
     response = build_streaming_response(content_type: content_type, chunks: chunks, headers: headers)
@@ -328,11 +340,7 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       clock = -> { now }
       timed_fetcher = described_class.new(resolver: resolver, clock: clock)
 
-      http_double = instance_double(Net::HTTP)
-      allow(Net::HTTP).to receive(:new).and_return(http_double)
-      %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=].each do |m|
-        allow(http_double).to receive(m)
-      end
+      http_double = raw_http_double
 
       response = Net::HTTPOK.new("1.1", "200", "OK")
       response["Content-Type"] = "text/html"
@@ -385,11 +393,7 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       timed_fetcher = described_class.new(resolver: resolver, clock: clock)
       allow(resolver).to receive(:getaddresses).and_return([Resolv::IPv4.create(public_ip)])
 
-      http_double = instance_double(Net::HTTP)
-      allow(Net::HTTP).to receive(:new).and_return(http_double)
-      %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=].each do |m|
-        allow(http_double).to receive(m)
-      end
+      http_double = raw_http_double
       response = Net::HTTPFound.new("1.1", "302", "Found")
       response["Location"] = "https://school.example.edu.au/next"
       allow(response).to receive(:read_body) do |&blk|
@@ -408,11 +412,7 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       timed_fetcher = described_class.new(resolver: resolver, clock: clock)
       allow(resolver).to receive(:getaddresses).and_return([Resolv::IPv4.create(public_ip)])
 
-      http_double = instance_double(Net::HTTP)
-      allow(Net::HTTP).to receive(:new).and_return(http_double)
-      %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=].each do |m|
-        allow(http_double).to receive(m)
-      end
+      http_double = raw_http_double
       response = Net::HTTPFound.new("1.1", "302", "Found")
       response["Location"] = "https://school.example.edu.au/next"
       allow(response).to receive(:read_body) do |&blk|

@@ -96,7 +96,7 @@ module SchoolBell
         end
       end
 
-      def sanitize_event(raw, anchor_year: Date.today.year)
+      def sanitize_event(raw, anchor_year:)
         return nil unless raw.is_a?(Hash)
 
         title = sanitize_text(raw["title"], max_len: MAX_TITLE_LENGTH)
@@ -108,20 +108,12 @@ module SchoolBell
         build_sanitized_event(raw, title, start_date, confidence, anchor_year: anchor_year)
       end
 
-      def build_sanitized_event(raw, title, start_date, confidence, anchor_year: Date.today.year)
+      def build_sanitized_event(raw, title, start_date, confidence, anchor_year:)
         source_quote = sanitize_text(raw["source_quote"], max_len: MAX_QUOTE_LENGTH)
-        orig_year = Date.iso8601(start_date).year
-        corrected_start, year_needs_review, target_year = correct_drifted_year(
-          start_date, anchor_year: anchor_year, source_quote: source_quote
+        corrected_start, end_date, deadline, year_needs_review = correct_year_drift_and_dates(
+          start_date, valid_date(raw["end_date"]),
+          anchor_year: anchor_year, source_quote: source_quote, deadline: valid_date(raw["deadline"])
         )
-
-        end_date = valid_date(raw["end_date"])
-        deadline = valid_date(raw["deadline"])
-        if target_year != orig_year
-          end_date = shift_same_drifted_year(end_date, from_year: orig_year, to_year: target_year)
-          deadline = shift_same_drifted_year(deadline, from_year: orig_year, to_year: target_year)
-        end
-        end_date = ValidationConstants.clamp_end_date(corrected_start, end_date)
         start_time, end_time = sanitize_event_times(raw, corrected_start, end_date)
 
         {
@@ -188,7 +180,7 @@ module SchoolBell
         nil
       end
 
-      def sanitize_routine(raw, newsletter_title: nil, anchor_year: Date.today.year)
+      def sanitize_routine(raw, newsletter_title:, anchor_year:)
         return nil unless raw.is_a?(Hash)
 
         title = sanitize_text(raw["title"], max_len: MAX_TITLE_LENGTH)
@@ -202,7 +194,7 @@ module SchoolBell
         ) || {}
         source_quote = sanitize_text(raw["source_quote"], max_len: MAX_QUOTE_LENGTH)
         start_date, end_date = resolve_routine_dates(raw, term_info)
-        start_date, end_date, year_needs_review = correct_routine_year_drift(
+        start_date, end_date, _, year_needs_review = correct_year_drift_and_dates(
           start_date, end_date, anchor_year: anchor_year, source_quote: source_quote
         )
         confidence = clamp_confidence(raw["confidence"])
@@ -221,8 +213,8 @@ module SchoolBell
         }
       end
 
-      def correct_routine_year_drift(start_date, end_date, anchor_year:, source_quote:)
-        return [start_date, end_date, false] if start_date.nil?
+      def correct_year_drift_and_dates(start_date, end_date, anchor_year:, source_quote:, deadline: nil)
+        return [start_date, end_date, deadline, false] if start_date.nil?
 
         orig_year = Date.iso8601(start_date).year
         corrected_start, year_needs_review, target_year = correct_drifted_year(
@@ -230,9 +222,10 @@ module SchoolBell
         )
         if target_year != orig_year
           end_date = shift_same_drifted_year(end_date, from_year: orig_year, to_year: target_year)
+          deadline = shift_same_drifted_year(deadline, from_year: orig_year, to_year: target_year)
         end
         end_date = ValidationConstants.clamp_end_date(corrected_start, end_date)
-        [corrected_start, end_date, year_needs_review]
+        [corrected_start, end_date, deadline, year_needs_review]
       end
 
       def resolve_routine_dates(raw, term_info)

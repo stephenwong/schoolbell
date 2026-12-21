@@ -1,12 +1,11 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require_relative "../support/fake_firestore"
+require_relative "../support/fake_firestore_context"
 require_relative "../../lib/store/newsletter_store"
 
 RSpec.describe SchoolBell::Store::NewsletterStore do
-  let(:store) { {} }
-  let(:fake_client) { FakeFirestore::Client.new(store) }
+  include_context "fake firestore"
   let(:newsletters) { described_class.new(client: fake_client, prefix: "staging_") }
 
   it "saves and reads a newsletter with expand-and-contract tolerance" do

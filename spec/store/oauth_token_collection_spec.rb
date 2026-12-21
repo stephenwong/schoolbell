@@ -1,12 +1,11 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require_relative "../support/fake_firestore"
+require_relative "../support/fake_firestore_context"
 require_relative "../../lib/store/oauth_token_collection"
 
 RSpec.describe SchoolBell::Store::OAuthTokenCollection do
-  let(:store) { {} }
-  let(:fake_client) { FakeFirestore::Client.new(store) }
+  include_context "fake firestore"
   let(:oauth_tokens) { described_class.new(client: fake_client, prefix: "staging_") }
   let(:encrypted_token) do
     { ciphertext: "ct1", iv: "iv1", auth_tag: "tag1", key_version: 1 }

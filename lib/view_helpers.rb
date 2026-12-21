@@ -127,7 +127,8 @@ module SchoolBell
     end
 
     def notice_action_required?(notice)
-      ![nil, false].include?(notice[:action_required]) && !notice[:action_required].to_s.strip.empty?
+      value = notice[:action_required]
+      value ? !value.to_s.strip.empty? : false
     end
 
     def week_group_for(iso_date)
@@ -172,14 +173,21 @@ module SchoolBell
     end
 
     def sort_notices_by_date(notices)
-      Array(notices).sort_by do |n|
-        d = n[:start_date].to_s.strip
-        if d.empty?
-          [1, [], n[:start_time].to_s.strip, n[:title].to_s.downcase]
-        else
-          [0, d.bytes.map(&:-@), n[:start_time].to_s.strip, n[:title].to_s.downcase]
-        end
-      end
+      Array(notices).sort_by { |notice| notice_sort_key(notice) }
+    end
+
+    # Blank dates sort last; dated notices sort descending by raw ISO bytes,
+    # then ascending by start_time and title.
+    def notice_sort_key(notice)
+      date = notice[:start_date].to_s.strip
+      tail = [notice[:start_time].to_s.strip, notice[:title].to_s.downcase]
+      return [1, [], *tail] if date.empty?
+
+      [0, descending_date_key(date), *tail]
+    end
+
+    def descending_date_key(iso_date)
+      iso_date.bytes.map(&:-@)
     end
 
     private

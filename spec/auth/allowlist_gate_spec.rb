@@ -62,5 +62,10 @@ RSpec.describe SchoolBell::Auth::AllowlistGate do
       expect { gate.authorize!(email: "stranger@other.test", email_verified: true) }
         .to raise_error(SchoolBell::Auth::UnauthorizedEmailError, /not allowlisted/i)
     end
+
+    it "raises UnauthorizedEmailError when email is blank" do
+      expect { gate.authorize!(email: "   ", email_verified: true) }
+        .to raise_error(SchoolBell::Auth::UnauthorizedEmailError, /not allowlisted/i)
+    end
   end
 end

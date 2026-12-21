@@ -37,6 +37,18 @@ RSpec.describe SchoolBell::Calendar::DecisionEnricher do
     end
   end
 
+  describe "#apply_routine_check" do
+    it "ignores nil/NaN, flags scores at or above the likely-routine threshold" do
+      item = { "title" => "Library" }
+      expect(enricher.apply_routine_check(item, { "score" => 0.95 })).to include(
+        "likely_routine" => true, "needs_review" => true
+      )
+      expect(enricher.apply_routine_check(item, nil)).to eq(item)
+      expect(enricher.apply_routine_check(item, Float::NAN)).to eq(item)
+      expect(enricher.apply_routine_check(item, { "score" => 0.2 })).to eq(item)
+    end
+  end
+
   describe "#apply_whole_school_check" do
     it "leaves item unchanged when score is between missing and whole-school thresholds" do
       item = { "title" => "Assembly", "year_groups" => [] }

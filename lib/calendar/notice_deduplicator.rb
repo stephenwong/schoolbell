@@ -74,15 +74,17 @@ module SchoolBell
       def priority_key(notice)
         status_rank = notice[:status] == "approved" ? 0 : 1
         detail_count = DETAIL_FIELDS.count { |field| populated?(notice[field]) }
-        created = notice[:created_at]
-        created_ts = if created.is_a?(Time) || created.is_a?(Numeric)
-                       created.to_f
-                     elsif created.respond_to?(:to_time)
-                       created.to_time.to_f
-                     else
-                       Float::INFINITY
-                     end
-        [status_rank, -detail_count, created_ts, notice[:fingerprint].to_s]
+        [status_rank, -detail_count, created_at_timestamp(notice[:created_at]), notice[:fingerprint].to_s]
+      end
+
+      def created_at_timestamp(created)
+        if created.is_a?(Time) || created.is_a?(Numeric)
+          created.to_f
+        elsif created.respond_to?(:to_time)
+          created.to_time.to_f
+        else
+          Float::INFINITY
+        end
       end
 
       def populated?(value)

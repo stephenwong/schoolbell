@@ -41,7 +41,7 @@ module SchoolBell
       def upsert(fingerprint, attrs, now: Time.now.utc)
         data = symbolize_keys(attrs)
         id = fingerprint.to_s
-        payload = { fingerprint: id }.merge(data.slice(*UPSERTABLE_ROUTINE_FIELDS)).merge(updated_at: now)
+        payload = build_routine_payload(data, id: id, now: now, source: "extracted", force_state: false)
         doc_ref = col("routines").doc(id)
         stored = transactional_upsert(doc_ref, payload, now) do |existing_data, base_payload, exists|
           merge_upsert_payload(existing_data, base_payload, now, existing: exists)
@@ -52,16 +52,8 @@ module SchoolBell
       def create(attrs, now: Time.now.utc)
         data = symbolize_keys(attrs)
         id = SecureRandom.hex(32)
-        payload = data.slice(*UPSERTABLE_ROUTINE_FIELDS).merge(
-          fingerprint: id,
-          source: "manual",
-          status: "pending",
-          sync_status: "unsynced",
-          reminder_time: data[:reminder_time] || DEFAULT_REMINDER_TIME,
-          created_at: now,
-          updated_at: now,
-          expires_at: compute_expires_at(data[:end_date], now, calendar_linked: false)
-        )
+        payload = build_routine_payload(data, id: id, now: now, source: "manual", force_state: true)
+        payload[:expires_at] = compute_expires_at(data[:end_date], now, calendar_linked: false)
         col("routines").doc(id).set(payload)
         normalize(id, payload)
       end
@@ -118,6 +110,19 @@ module SchoolBell
       end
 
       private
+
+      def build_routine_payload(data, id:, now:, source:, force_state:)
+        payload = { fingerprint: id }.merge(data.slice(*UPSERTABLE_ROUTINE_FIELDS)).merge(updated_at: now)
+        return payload unless force_state
+
+        payload.merge(
+          source: source,
+          status: "pending",
+          sync_status: "unsynced",
+          reminder_time: data[:reminder_time] || DEFAULT_REMINDER_TIME,
+          created_at: now
+        )
+      end
 
       def merge_upsert_payload(existing_data, write_payload, now, existing:)
         if existing

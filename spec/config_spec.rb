@@ -2,26 +2,30 @@
 
 require "spec_helper"
 require_relative "../lib/config"
+require_relative "support/test_env"
 require_relative "../lib/security/request_guard"
 
 RSpec.describe SchoolBell::Config do
   let(:valid_env) do
-    {
+    TEST_ENV.merge(
       "RACK_ENV" => "development",
-      "GEMINI_MODEL" => "gemini-3.5-flash-lite",
       "GEMINI_API_KEY" => "key-123",
       "ALLOWED_EMAILS" => " Parent1@Household.Test , parent2@household.test ",
       "TOKEN_ENCRYPTION_KEY" => Base64.strict_encode64("a" * 32),
       "SESSION_SECRET" => "s" * 64,
       "GOOGLE_CLIENT_ID" => "client-id",
       "GOOGLE_CLIENT_SECRET" => "client-secret",
-      "OAUTH_REDIRECT_URI" => "http://localhost:8080/auth/callback",
       "FIRESTORE_PROJECT_ID" => "schoolbell-dev",
-      "FIRESTORE_PREFIX" => "staging_",
-      "CALENDAR_TIMEZONE" => "Australia/Sydney",
-      "DEFAULT_CALENDAR_ID" => "primary",
-      "MAX_DAILY_GEMINI_CALLS" => "20"
-    }
+      "FIRESTORE_PREFIX" => "staging_"
+    )
+  end
+
+  def prod_env(overrides = {})
+    valid_env.merge(
+      "RACK_ENV" => "production",
+      "OAUTH_REDIRECT_URI" => "https://schoolbell.example.com/auth/callback",
+      "ALLOWED_NEWSLETTER_HOSTS" => "school.example.edu.au"
+    ).merge(overrides)
   end
 
   it "loads valid configuration and normalizes allowed_emails" do
@@ -66,11 +70,7 @@ RSpec.describe SchoolBell::Config do
     expect { described_class.new(valid_env.merge("ALLOWED_NEWSLETTER_HOSTS" => "https://bad.example.com")) }
       .to raise_error(SchoolBell::ConfigError, /ALLOWED_NEWSLETTER_HOSTS/)
 
-    prod_env = valid_env.merge(
-      "RACK_ENV" => "production",
-      "OAUTH_REDIRECT_URI" => "https://schoolbell.example.com/auth/callback"
-    )
-    expect { described_class.new(prod_env) }
+    expect { described_class.new(prod_env.except("ALLOWED_NEWSLETTER_HOSTS")) }
       .to raise_error(SchoolBell::ConfigError, /ALLOWED_NEWSLETTER_HOSTS/)
   end
 
@@ -78,12 +78,8 @@ RSpec.describe SchoolBell::Config do
     cfg = described_class.new(valid_env.merge("ALLOWED_HOSTS" => " App.Example.COM , alt.example.com "))
     expect(cfg.allowed_hosts).to eq(["app.example.com", "alt.example.com"])
 
-    prod_env = valid_env.merge(
-      "RACK_ENV" => "production",
-      "OAUTH_REDIRECT_URI" => "https://SchoolBell.Example.COM/auth/callback",
-      "ALLOWED_NEWSLETTER_HOSTS" => "school.example.edu.au"
-    )
-    expect(described_class.new(prod_env).allowed_hosts).to eq(["schoolbell.example.com"])
+    prod = prod_env("OAUTH_REDIRECT_URI" => "https://SchoolBell.Example.COM/auth/callback")
+    expect(described_class.new(prod).allowed_hosts).to eq(["schoolbell.example.com"])
   end
 
   it "parses SCANNER_BAN_ENABLED with default true" do
@@ -103,15 +99,11 @@ RSpec.describe SchoolBell::Config do
   end
 
   it "requires TRUSTED_PROXY_CIDRS for multi-hop production proxy trust and validates timezones" do
-    prod_env = valid_env.merge(
-      "RACK_ENV" => "production",
-      "OAUTH_REDIRECT_URI" => "https://schoolbell.example.com/auth/callback",
-      "ALLOWED_NEWSLETTER_HOSTS" => "school.example.edu.au"
-    )
-    expect { described_class.new(prod_env.merge("TRUSTED_PROXY_HOPS" => "2")) }
+    prod = prod_env
+    expect { described_class.new(prod.merge("TRUSTED_PROXY_HOPS" => "2")) }
       .to raise_error(SchoolBell::ConfigError, /TRUSTED_PROXY_CIDRS/)
-    cfg = described_class.new(prod_env.merge("TRUSTED_PROXY_HOPS" => "2",
-                                             "TRUSTED_PROXY_CIDRS" => "203.0.113.0/24"))
+    cfg = described_class.new(prod.merge("TRUSTED_PROXY_HOPS" => "2",
+                                         "TRUSTED_PROXY_CIDRS" => "203.0.113.0/24"))
     expect(cfg.trusted_proxy_cidrs).to eq(["203.0.113.0/24"])
     expect { described_class.new(valid_env.merge("CALENDAR_TIMEZONE" => "Not/AZone")) }
       .to raise_error(SchoolBell::ConfigError, /CALENDAR_TIMEZONE/)
@@ -166,18 +158,13 @@ RSpec.describe SchoolBell::Config do
   end
 
   it "enforces production bounds on MAX_DAILY_GEMINI_CALLS and OAUTH_REDIRECT_URI" do
-    prod_env = valid_env.merge(
-      "RACK_ENV" => "production",
-      "OAUTH_REDIRECT_URI" => "https://schoolbell.example.com/auth/callback",
-      "ALLOWED_NEWSLETTER_HOSTS" => "school.example.edu.au",
-      "MAX_DAILY_GEMINI_CALLS" => "50"
-    )
-    expect(described_class.new(prod_env).production?).to be(true)
+    prod = prod_env("MAX_DAILY_GEMINI_CALLS" => "50")
+    expect(described_class.new(prod).production?).to be(true)
 
-    expect { described_class.new(prod_env.merge("MAX_DAILY_GEMINI_CALLS" => "51")) }
+    expect { described_class.new(prod.merge("MAX_DAILY_GEMINI_CALLS" => "51")) }
       .to raise_error(SchoolBell::ConfigError, /cannot exceed 50/)
 
-    expect { described_class.new(prod_env.merge("OAUTH_REDIRECT_URI" => "http://schoolbell.example.com/auth/callback")) }
+    expect { described_class.new(prod.merge("OAUTH_REDIRECT_URI" => "http://schoolbell.example.com/auth/callback")) }
       .to raise_error(SchoolBell::ConfigError, %r{https://})
   end
 

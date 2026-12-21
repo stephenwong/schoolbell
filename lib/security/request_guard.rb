@@ -10,6 +10,8 @@ module SchoolBell
       MAX_QUERY_BYTES = 4096
       MAX_PATH_BYTES = 1024
       HEALTHZ_PATH = "/healthz"
+      INTERNAL_PROXY_HOSTS = %w[localhost internal].freeze
+      CLOUD_RUN_HOST_SUFFIX = ".run.app"
 
       METHOD_NOT_ALLOWED = [
         405,
@@ -67,7 +69,7 @@ module SchoolBell
       end
 
       def internal_proxy_host?(host)
-        host == "localhost" || host == "internal" || host.end_with?(".run.app")
+        INTERNAL_PROXY_HOSTS.include?(host) || host.end_with?(CLOUD_RUN_HOST_SUFFIX)
       end
 
       def normalize_host(value)

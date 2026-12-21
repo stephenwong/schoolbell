@@ -1,12 +1,11 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require_relative "../support/fake_firestore"
+require_relative "../support/fake_firestore_context"
 require_relative "../../lib/store/notice_store"
 
 RSpec.describe SchoolBell::Store::NoticeStore do
-  let(:store) { {} }
-  let(:fake_client) { FakeFirestore::Client.new(store) }
+  include_context "fake firestore"
   let(:notices) { described_class.new(client: fake_client, prefix: "staging_") }
 
   def seed_immutable_notice(fingerprint = "fp-immutable-1", **overrides)

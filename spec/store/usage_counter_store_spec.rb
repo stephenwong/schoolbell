@@ -1,12 +1,11 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require_relative "../support/fake_firestore"
+require_relative "../support/fake_firestore_context"
 require_relative "../../lib/store/usage_counter_store"
 
 RSpec.describe SchoolBell::Store::UsageCounterStore do
-  let(:store) { {} }
-  let(:fake_client) { FakeFirestore::Client.new(store) }
+  include_context "fake firestore"
   let(:usage_counters) { described_class.new(client: fake_client, prefix: "staging_") }
   let(:now) { Time.utc(2026, 5, 1, 10, 0, 0) }
 

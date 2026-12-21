@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../app_helpers"
 require_relative "../term_calendar"
 require_relative "../validation_constants"
 require_relative "route_params"
@@ -22,7 +23,7 @@ module SchoolBell
 
     def self.demo_routines_template
       @demo_routines_template ||= begin
-        raw = JSON.parse(File.read(AppHelpers::SAMPLE_JSON_PATH))
+        raw = AppHelpers.sample_json
         Array(raw["routines"]).each_with_index.map do |entry, idx|
           build_demo_routine(entry, idx, raw["newsletter_title"])
         end.freeze

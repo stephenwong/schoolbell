@@ -17,18 +17,29 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   let(:sample_html) { File.read(File.expand_path("../fixtures/schoolzine_sample.html", __dir__)) }
   let(:source_url) { "https://school.example.edu.au/enews?nid=1" }
   let(:duplicate_matcher) { SchoolBell::Calendar::DuplicateMatcher.new(decisions_client: nil, enabled: false) }
-
-  subject(:pipeline) do
-    described_class.new(
-      html_extractor: html_extractor,
-      url_fetcher: url_fetcher,
-      gemini_client: gemini_client,
-      sanitizer: sanitizer,
-      repo: repo,
-      model_name: "gemini-2.5-flash",
-      duplicate_matcher: duplicate_matcher
-    )
+  let(:book_week_event) do
+    {
+      "title" => "Book Week Parade",
+      "start_date" => "2026-08-21",
+      "all_day" => false,
+      "start_time" => "09:15",
+      "year_groups" => ["K-6"],
+      "action_required" => false,
+      "confidence" => 0.92,
+      "source_quote" => "Book Week Parade 9:15am",
+      "section_name" => "Important Dates"
+    }
   end
+
+  def build_pipeline(**overrides)
+    defaults = {
+      html_extractor: html_extractor, url_fetcher: url_fetcher, gemini_client: gemini_client,
+      sanitizer: sanitizer, repo: repo, model_name: "gemini-2.5-flash", duplicate_matcher: duplicate_matcher
+    }
+    described_class.new(**defaults, **overrides)
+  end
+
+  subject(:pipeline) { build_pipeline }
 
   before do
     allow(url_fetcher).to receive(:fetch_image).and_return(mime_type: "image/webp", data: "img".b)
@@ -38,17 +49,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(gemini_client).to receive(:extract).once.and_return(
       "newsletter_title" => "Term 4 Week 9",
       "events" => [
-        {
-          "title" => "Book Week Parade",
-          "start_date" => "2026-08-21",
-          "all_day" => false,
-          "start_time" => "09:15",
-          "year_groups" => ["K-6"],
-          "action_required" => false,
-          "confidence" => 0.92,
-          "source_quote" => "Book Week Parade 9:15am",
-          "section_name" => "Important Dates"
-        }
+        book_week_event
       ],
       "routines" => [
         {
@@ -116,17 +117,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     event_payload = {
       "newsletter_title" => "Term 4 Week 9",
       "events" => [
-        {
-          "title" => "Book Week Parade",
-          "start_date" => "2026-08-21",
-          "all_day" => false,
-          "start_time" => "09:15",
-          "year_groups" => ["K-6"],
-          "action_required" => false,
-          "confidence" => 0.92,
-          "source_quote" => "Book Week Parade 9:15am",
-          "section_name" => "Important Dates"
-        }
+        book_week_event
       ]
     }
     allow(gemini_client).to receive(:extract).and_return(event_payload)
@@ -158,15 +149,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   it "logs auto-dropped items and skips persisting them" do
     logger = instance_double(SchoolBell::Security::LogRedactor)
     matcher = instance_double(SchoolBell::Calendar::DuplicateMatcher)
-    logged_pipeline = described_class.new(
-      html_extractor: html_extractor,
-      url_fetcher: url_fetcher,
-      gemini_client: gemini_client,
-      sanitizer: sanitizer,
-      repo: repo,
-      model_name: "gemini-3.5-flash-lite",
-      duplicate_matcher: matcher,
-      logger: logger
+    logged_pipeline = build_pipeline(
+      model_name: "gemini-3.5-flash-lite", duplicate_matcher: matcher, logger: logger
     )
     allow(gemini_client).to receive(:extract).and_return(
       "newsletter_title" => "Term 4 Week 10",

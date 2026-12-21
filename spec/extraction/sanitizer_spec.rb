@@ -38,9 +38,17 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
     }
   end
 
+  def sanitize_events(events, title: "News", client: sanitizer)
+    client.sanitize("newsletter_title" => title, "events" => events)
+  end
+
+  def sanitize_routines(routines, title: "News", client: sanitizer)
+    client.sanitize("newsletter_title" => title, "events" => [], "routines" => routines)
+  end
+
   describe "#sanitize" do
     it "sanitizes a valid extraction payload" do
-      result = sanitizer.sanitize("newsletter_title" => "Term 3 Week 5", "events" => [valid_event])
+      result = sanitize_events([valid_event], title: "Term 3 Week 5", client: sanitizer)
 
       expect(result["newsletter_title"]).to eq("Term 3 Week 5")
       expect(result["events"].size).to eq(1)
@@ -56,7 +64,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         "location" => "Oval <img src=x onerror=alert(1)> http://bad.example/a",
         "source_quote" => "Click javascript:alert(1) or https://tracker.test/x for info"
       )
-      result = sanitizer.sanitize("newsletter_title" => "<h1>News</h1>", "events" => [dirty])
+      result = sanitize_events([dirty], title: "<h1>News</h1>", client: sanitizer)
 
       expect(result["newsletter_title"]).to eq("News")
       event = result["events"].first
@@ -68,7 +76,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
     it "repeatedly strips nested HTML tags" do
       dirty = valid_event.merge("title" => "<scr<script>ipt>Sports Day")
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [dirty])
+      result = sanitize_events([dirty], title: "News", client: sanitizer)
 
       expect(result["events"].first["title"]).not_to include("<", ">", "<script")
       expect(result["events"].first["title"]).to eq("iptSports Day")
@@ -78,7 +86,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       custom_sanitizer = described_class.new(allowed_url_hosts: ["school.edu.au"])
       ev = valid_event.merge("action_required" => "Pay at https://school.edu.au/pay not https://evil.test/pay")
 
-      result = custom_sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+      result = sanitize_events([ev], title: "News", client: custom_sanitizer)
       action = result["events"].first["action_required"]
       expect(action).to include("https://school.edu.au/pay")
       expect(action).not_to include("https://evil.test")
@@ -91,7 +99,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         "end_time" => "9:00",
         "deadline" => "next friday"
       )
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+      result = sanitize_events([ev], title: "News", client: sanitizer)
       event = result["events"].first
 
       expect(event["end_date"]).to be_nil
@@ -105,7 +113,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       blank_title = valid_event.merge("title" => "   ")
       non_hash = "not-a-hash"
 
-      result = sanitizer.sanitize("newsletter_title" => "", "events" => [bad_date, blank_title, non_hash])
+      result = sanitize_events([bad_date, blank_title, non_hash], title: "", client: sanitizer)
       expect(result["newsletter_title"]).to eq("Untitled Newsletter")
       expect(result["events"]).to be_empty
     end
@@ -115,7 +123,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         "title" => "A" * 500,
         "source_quote" => "Q" * 1000
       )
-      result = sanitizer.sanitize("newsletter_title" => "T" * 500, "events" => [ev])
+      result = sanitize_events([ev], title: "T" * 500, client: sanitizer)
 
       expect(result["newsletter_title"].length).to eq(200)
       expect(result["events"].first["title"].length).to eq(200)
@@ -128,7 +136,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       above_one = valid_event.merge("confidence" => 1.8)
       invalid = valid_event.merge("confidence" => "high")
 
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [low, negative, above_one, invalid])
+      result = sanitize_events([low, negative, above_one, invalid], title: "News", client: sanitizer)
       events = result["events"]
 
       expect(events[0]["confidence"]).to eq(0.69)
@@ -149,7 +157,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       blank_section = valid_event.merge("section_name" => "   ")
       long_section = valid_event.merge("section_name" => "S" * 150)
 
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [html_section, blank_section, long_section])
+      result = sanitize_events([html_section, blank_section, long_section], title: "News", client: sanitizer)
       expect(result["events"][0]["section_name"]).to eq("Important Dates")
       expect(result["events"][1]["section_name"]).to be_nil
       expect(result["events"][2]["section_name"].length).to eq(100)
@@ -159,7 +167,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(SchoolBell::Extraction::Sanitizer.strip_html_tags("<b>Hi</b>".b)).to eq("Hi")
       custom = described_class.new(allowed_url_hosts: ["school.edu.au"])
       ev = valid_event.merge("action_required" => "Pay at https://school.edu.au/pay or http://school.edu.au/plain")
-      result = custom.sanitize("newsletter_title" => "News", "events" => [ev])
+      result = sanitize_events([ev], title: "News", client: custom)
       action = result["events"].first["action_required"]
       expect(action).to include("https://school.edu.au/pay")
       expect(action).not_to include("http://school.edu.au/plain")
@@ -172,7 +180,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         "location" => "   "
       )
 
-      result = custom_sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+      result = sanitize_events([ev], title: "News", client: custom_sanitizer)
       event = result["events"].first
       expect(event["action_required"]).to eq("See and")
       expect(event["location"]).to be_nil
@@ -199,7 +207,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       nan_ev = valid_event.merge("confidence" => Float::NAN)
       inf_ev = valid_event.merge("confidence" => Float::INFINITY)
 
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [nan_ev, inf_ev])
+      result = sanitize_events([nan_ev, inf_ev], title: "News", client: sanitizer)
       expect(result["events"][0]["confidence"]).to eq(0.0)
       expect(result["events"][1]["confidence"]).to eq(0.0)
     end
@@ -211,7 +219,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
     it "clears inverted end_date when end_date is earlier than start_date" do
       ev = valid_event.merge("start_date" => "2026-05-10", "end_date" => "2026-05-08")
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+      result = sanitize_events([ev], title: "News", client: sanitizer)
 
       expect(result["events"].first["end_date"]).to be_nil
     end
@@ -224,7 +232,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       multi_day = valid_event.merge("start_date" => "2026-08-20", "end_date" => "2026-08-21",
                                     "start_time" => "14:00", "end_time" => "09:00")
 
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [same_day, equal, multi_day])
+      result = sanitize_events([same_day, equal, multi_day], title: "News", client: sanitizer)
       expect(result["events"][0]["end_time"]).to be_nil
       expect(result["events"][1]["end_time"]).to be_nil
       expect(result["events"][2]["end_time"]).to eq("09:00")
@@ -232,7 +240,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
     it "strips javascript: and data: schemes even when whitespace follows the colon" do
       ev = valid_event.merge("action_required" => "Click javascript: alert(1) or data: text/html,foo")
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+      result = sanitize_events([ev], title: "News", client: sanitizer)
 
       expect(result["events"].first["action_required"]).not_to include("javascript:")
       expect(result["events"].first["action_required"]).not_to include("data:")
@@ -240,7 +248,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
     it "strips bare www. URLs" do
       ev = valid_event.merge("action_required" => "Visit www.evil.example/phish for forms")
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
+      result = sanitize_events([ev], title: "News", client: sanitizer)
 
       expect(result["events"].first["action_required"]).to eq("Visit for forms")
     end
@@ -258,7 +266,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         "title" => "Sports\u0000\u0007\u202A Day\u202E\u2066\u2069!",
         "location" => "Hall\u001F\u202B A"
       )
-      result = sanitizer.sanitize("newsletter_title" => "News\u0008\u202D", "events" => [ev])
+      result = sanitize_events([ev], title: "News\u0008\u202D", client: sanitizer)
 
       expect(result["newsletter_title"]).to eq("News")
       expect(result["events"].first["title"]).to eq("Sports Day!")
@@ -266,7 +274,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
     end
 
     it "defaults routines to an empty array when omitted" do
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [])
+      result = sanitize_events([], title: "News", client: sanitizer)
 
       expect(result["routines"]).to eq([])
     end
@@ -294,7 +302,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
     it "filters, uppercases, strips, and dedupes days_of_week preserving order" do
       routine = valid_routine.merge("days_of_week" => [" fr ", "SA", "tu", "FR", "SU", "invalid", "mo"])
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [], "routines" => [routine])
+      result = sanitize_routines([routine], title: "News", client: sanitizer)
 
       expect(result["routines"].first["days_of_week"]).to eq(%w[FR TU MO])
     end
@@ -314,7 +322,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
     it "clears inverted end_date on routines when end_date is earlier than start_date" do
       routine = valid_routine.merge("start_date" => "2026-11-10", "end_date" => "2026-11-08")
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [], "routines" => [routine])
+      result = sanitize_routines([routine], title: "News", client: sanitizer)
 
       expect(result["routines"].first["end_date"]).to be_nil
     end
@@ -327,7 +335,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         "source_quote" => "Q" * 700,
         "confidence" => 0.5
       )
-      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [], "routines" => [routine])
+      result = sanitize_routines([routine], title: "News", client: sanitizer)
       r = result["routines"].first
 
       expect(r["title"].length).to eq(200)
@@ -380,7 +388,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
           "deadline" => nil,
           "source_quote" => "End of Year Mass on 10 December."
         )
-        result = sanitizer.sanitize("newsletter_title" => "Term 4 Week 8 (2026)", "events" => [ev])
+        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)", client: sanitizer)
         event = result["events"].first
 
         expect(event["start_date"]).to eq("2026-12-10")
@@ -394,7 +402,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
           "deadline" => "2025-12-05",
           "source_quote" => "Photos from the 2025 Presentation Night."
         )
-        result = sanitizer.sanitize("newsletter_title" => "Term 1 Week 2 (2026)", "events" => [ev])
+        result = sanitize_events([ev], title: "Term 1 Week 2 (2026)", client: sanitizer)
         event = result["events"].first
 
         expect(event["start_date"]).to eq("2025-12-10")
@@ -410,7 +418,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
           "deadline" => nil,
           "source_quote" => "End of Year Mass on Thursday 10 December."
         )
-        result = sanitizer.sanitize("newsletter_title" => "Term 4 Week 8 (2026)", "events" => [ev])
+        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)", client: sanitizer)
         event = result["events"].first
 
         expect(event["start_date"]).to eq("2026-12-10")
@@ -424,7 +432,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
           "deadline" => nil,
           "source_quote" => "End of Year Mass on Friday 10 December."
         )
-        result = sanitizer.sanitize("newsletter_title" => "Term 4 Week 8 (2026)", "events" => [ev])
+        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)", client: sanitizer)
         event = result["events"].first
 
         expect(event["start_date"]).to eq("2027-12-10")
@@ -438,7 +446,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
           "deadline" => nil,
           "source_quote" => "End of Year Mass on Monday 10 December."
         )
-        result = sanitizer.sanitize("newsletter_title" => "Term 4 Week 8 (2026)", "events" => [ev])
+        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)", client: sanitizer)
         event = result["events"].first
 
         expect(event["start_date"]).to eq("2026-12-10")
@@ -452,7 +460,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
           "deadline" => "2025-12-03",
           "source_quote" => "School Camp from 10 to 12 December."
         )
-        result = sanitizer.sanitize("newsletter_title" => "Term 4 Week 5 (2026)", "events" => [ev])
+        result = sanitize_events([ev], title: "Term 4 Week 5 (2026)", client: sanitizer)
         event = result["events"].first
 
         expect(event["start_date"]).to eq("2026-12-10")
@@ -468,7 +476,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
           "deadline" => nil,
           "source_quote" => "Leap Day fun on 29 February."
         )
-        result = sanitizer.sanitize("newsletter_title" => "Term 1 Week 5 (2026)", "events" => [ev])
+        result = sanitize_events([ev], title: "Term 1 Week 5 (2026)", client: sanitizer)
         event = result["events"].first
 
         expect(event["start_date"]).to eq("2024-02-29")
@@ -482,7 +490,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
           "deadline" => nil,
           "source_quote" => "Leap Day fun on Monday 29 February."
         )
-        result = sanitizer.sanitize("newsletter_title" => "Term 1 Week 5 (2026)", "events" => [ev])
+        result = sanitize_events([ev], title: "Term 1 Week 5 (2026)", client: sanitizer)
         event = result["events"].first
 
         expect(event["start_date"]).to eq("2024-02-29")
@@ -496,7 +504,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
           "deadline" => nil,
           "source_quote" => "Summer Program from 10 December."
         )
-        result = sanitizer.sanitize("newsletter_title" => "Term 4 Week 5 (2026)", "events" => [ev])
+        result = sanitize_events([ev], title: "Term 4 Week 5 (2026)", client: sanitizer)
         event = result["events"].first
 
         expect(event["start_date"]).to eq("2026-12-10")

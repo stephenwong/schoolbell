@@ -1,12 +1,11 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require_relative "../support/fake_firestore"
+require_relative "../support/fake_firestore_context"
 require_relative "../../lib/store/session_revocation_store"
 
 RSpec.describe SchoolBell::Store::SessionRevocationStore do
-  let(:store) { {} }
-  let(:fake_client) { FakeFirestore::Client.new(store) }
+  include_context "fake firestore"
   let(:revocations) { described_class.new(client: fake_client, prefix: "test_") }
   let(:now) { Time.utc(2026, 5, 1, 12, 0, 0) }
   let(:future) { now + described_class::CACHE_TTL_SECONDS + 1 }

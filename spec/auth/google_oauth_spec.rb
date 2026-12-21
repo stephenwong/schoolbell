@@ -1,19 +1,20 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "jwt"
-require "openssl"
 require_relative "../../lib/auth/token_cipher"
 require_relative "../../lib/auth/allowlist_gate"
 require_relative "../../lib/auth/google_oauth"
+require_relative "../support/auth_test_helpers"
 
 RSpec.describe SchoolBell::Auth::GoogleOAuth do
   let(:client_id) { "test-client-id.apps.googleusercontent.com" }
   let(:client_secret) { "test-client-secret" }
   let(:redirect_uri) { "https://schoolbell.example.test/auth/callback" }
   let(:allowlist_gate) { SchoolBell::Auth::AllowlistGate.new(%w[parent1@household.test parent2@household.test]) }
-  let(:token_cipher) { SchoolBell::Auth::TokenCipher.new(key: OpenSSL::Random.random_bytes(32)) }
-  let(:repo) { instance_double("FirestoreRepo", upsert_oauth_token: {}, get_oauth_token: nil) }
+  include AuthTestHelpers
+
+  let(:token_cipher) { build_token_cipher }
+  let(:repo) { build_oauth_repo_double }
 
   let(:oauth) do
     described_class.new(
@@ -27,36 +28,11 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
   end
 
   let(:token_url) { "https://oauth2.googleapis.com/token" }
-  let(:jwks_url) { "https://www.googleapis.com/oauth2/v3/certs" }
   let(:revoke_url) { "https://oauth2.googleapis.com/revoke" }
 
-  before(:context) do
-    @rsa_key = OpenSSL::PKey::RSA.generate(2048)
-  end
-
-  let(:rsa_key) { @rsa_key }
-  let(:jwk) { JWT::JWK.new(rsa_key, { use: "sig", alg: "RS256", kid: "test-key-1" }) }
-  let(:jwks_payload) { { keys: [jwk.export] }.to_json }
-
-  let(:valid_nonce) { "nonce-abc-123" }
   let(:valid_state) { "state-xyz-789" }
   let(:code_verifier) { "verifier-1234567890" }
   let(:required_scope) { "openid email profile https://www.googleapis.com/auth/calendar.events" }
-
-  def build_id_token(overrides = {}, key: rsa_key, kid: "test-key-1")
-    now = Time.now.to_i
-    claims = {
-      iss: "https://accounts.google.com",
-      aud: client_id,
-      sub: "google-sub-1",
-      email: "parent1@household.test",
-      email_verified: true,
-      nonce: valid_nonce,
-      iat: now - 10,
-      exp: now + 3600
-    }.merge(overrides)
-    JWT.encode(claims, key, "RS256", { kid: kid })
-  end
 
   def exchange_code_with(client: oauth, **overrides)
     client.exchange_code(
@@ -70,8 +46,7 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
   end
 
   before do
-    stub_request(:get, jwks_url)
-      .to_return(status: 200, body: jwks_payload, headers: { "Content-Type" => "application/json" })
+    stub_jwks
   end
 
   describe "#authorization_url" do
@@ -122,8 +97,7 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     end
 
     before do
-      stub_request(:post, token_url)
-        .to_return(status: 200, body: token_response.to_json, headers: { "Content-Type" => "application/json" })
+      stub_token_response(body: token_response)
     end
 
     it "exchanges code, verifies ID token & allowlist, encrypts refresh token, and persists to repo" do
@@ -152,13 +126,8 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     end
 
     it "raises InsufficientScopeError when calendar.events scope is missing" do
-      stub_request(:post, token_url)
-        .to_return(
-          status: 200,
-          body: token_response.merge(scope: "openid email profile").to_json,
-          headers: { "Content-Type" => "application/json" }
-        )
-      revoke_stub = stub_request(:post, revoke_url).to_return(status: 200)
+      stub_token_response(body: token_response.merge(scope: "openid email profile"))
+      revoke_stub = stub_revoke
 
       expect { exchange_code_with }
         .to raise_error(SchoolBell::Auth::InsufficientScopeError, /calendar\.events/)
@@ -168,12 +137,7 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     end
 
     it "raises InvalidIdTokenError on nonce mismatch and does not touch Firestore" do
-      stub_request(:post, token_url)
-        .to_return(
-          status: 200,
-          body: token_response.merge(id_token: build_id_token({ nonce: "other-nonce" })).to_json,
-          headers: { "Content-Type" => "application/json" }
-        )
+      stub_token_response(body: token_response.merge(id_token: build_id_token({ nonce: "other-nonce" })))
 
       expect { exchange_code_with }
         .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /nonce/i)
@@ -182,15 +146,8 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     end
 
     it "raises UnauthorizedEmailError for non-allowlisted email, revokes token, and skips Firestore" do
-      stub_request(:post, token_url)
-        .to_return(
-          status: 200,
-          body: token_response.merge(id_token: build_id_token({ email: "intruder@other.test" })).to_json,
-          headers: { "Content-Type" => "application/json" }
-        )
-      revoke_stub = stub_request(:post, revoke_url)
-                    .with(body: { token: "1//refresh-secret" })
-                    .to_return(status: 200, body: "")
+      stub_token_response(body: token_response.merge(id_token: build_id_token({ email: "intruder@other.test" })))
+      revoke_stub = stub_revoke(with: { body: { token: "1//refresh-secret" } })
 
       expect { exchange_code_with }
         .to raise_error(SchoolBell::Auth::UnauthorizedEmailError)
@@ -200,18 +157,11 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     end
 
     it "checks ID token and allowlist before scope so unauthorized emails get UnauthorizedEmailError" do
-      stub_request(:post, token_url)
-        .to_return(
-          status: 200,
-          body: token_response.merge(
-            scope: "openid email profile",
-            id_token: build_id_token({ email: "intruder@other.test" })
-          ).to_json,
-          headers: { "Content-Type" => "application/json" }
-        )
-      revoke_stub = stub_request(:post, revoke_url)
-                    .with(body: { token: "1//refresh-secret" })
-                    .to_return(status: 200, body: "")
+      stub_token_response(body: token_response.merge(
+        scope: "openid email profile",
+        id_token: build_id_token({ email: "intruder@other.test" })
+      ))
+      revoke_stub = stub_revoke(with: { body: { token: "1//refresh-secret" } })
 
       expect { exchange_code_with }
         .to raise_error(SchoolBell::Auth::UnauthorizedEmailError)
@@ -221,16 +171,14 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     end
 
     it "raises OAuthError when token endpoint returns non-200" do
-      stub_request(:post, token_url)
-        .to_return(status: 400, body: { error: "invalid_request" }.to_json)
+      stub_token_response(status: 400, body: { error: "invalid_request" })
 
       expect { exchange_code_with(code: "bad-code") }
         .to raise_error(SchoolBell::Auth::OAuthError)
     end
 
     it "raises OAuthError when token endpoint returns invalid JSON" do
-      stub_request(:post, token_url)
-        .to_return(status: 502, body: "not-json")
+      stub_token_response(status: 502, body: "not-json")
 
       expect { exchange_code_with(code: "bad-code") }
         .to raise_error(SchoolBell::Auth::OAuthError, /invalid JSON/i)
@@ -243,8 +191,7 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
         redirect_uri: redirect_uri,
         allowlist_gate: allowlist_gate
       )
-      stub_request(:post, token_url)
-        .to_return(status: 200, body: token_response.except(:expires_in).to_json)
+      stub_token_response(body: token_response.except(:expires_in))
 
       result = exchange_code_with(client: stateless_oauth)
       expect(result[:email]).to eq("parent1@household.test")
@@ -270,13 +217,10 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
     end
 
     it "decrypts stored refresh_token, refreshes access_token, and updates repo" do
-      stub_request(:post, token_url)
-        .with(body: hash_including(grant_type: "refresh_token", refresh_token: "1//stored-refresh"))
-        .to_return(
-          status: 200,
-          body: { access_token: "ya29.refreshed", expires_in: 3600, scope: required_scope }.to_json,
-          headers: { "Content-Type" => "application/json" }
-        )
+      stub_token_response(
+        body: { access_token: "ya29.refreshed", expires_in: 3600, scope: required_scope },
+        body_match: hash_including(grant_type: "refresh_token", refresh_token: "1//stored-refresh")
+      )
 
       result = oauth.refresh_access_token(sub: "google-sub-1")
 
@@ -291,40 +235,28 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
 
     it "raises InsufficientScopeError before overwriting stored scope when refresh token grant loses calendar scope" do
       expect(repo).not_to receive(:upsert_oauth_token)
-      stub_request(:post, token_url)
-        .to_return(
-          status: 200,
-          body: { access_token: "ya29.refreshed", expires_in: 3600, scope: "openid email profile" }.to_json,
-          headers: { "Content-Type" => "application/json" }
-        )
+      stub_token_response(body: { access_token: "ya29.refreshed", expires_in: 3600, scope: "openid email profile" })
 
       expect { oauth.refresh_access_token(sub: "google-sub-1") }
         .to raise_error(SchoolBell::Auth::InsufficientScopeError, /calendar\.events/)
     end
 
     it "allows refresh responses that omit scope (RFC-safe)" do
-      stub_request(:post, token_url)
-        .to_return(
-          status: 200,
-          body: { access_token: "ya29.refreshed", expires_in: 3600 }.to_json,
-          headers: { "Content-Type" => "application/json" }
-        )
+      stub_token_response(body: { access_token: "ya29.refreshed", expires_in: 3600 })
 
       result = oauth.refresh_access_token(sub: "google-sub-1")
       expect(result[:access_token]).to eq("ya29.refreshed")
     end
 
     it "raises InvalidGrantError when Google returns invalid_grant" do
-      stub_request(:post, token_url)
-        .to_return(status: 400, body: { error: "invalid_grant", error_description: "Token has been revoked" }.to_json)
+      stub_token_response(status: 400, body: { error: "invalid_grant", error_description: "Token has been revoked" })
 
       expect { oauth.refresh_access_token(sub: "google-sub-1") }
         .to raise_error(SchoolBell::Auth::InvalidGrantError, /invalid_grant/i)
     end
 
     it "raises OAuthError on other HTTP errors during refresh" do
-      stub_request(:post, token_url)
-        .to_return(status: 500, body: { error: "server_error" }.to_json)
+      stub_token_response(status: 500, body: { error: "server_error" })
 
       expect { oauth.refresh_access_token(sub: "google-sub-1") }
         .to raise_error(SchoolBell::Auth::OAuthError)
@@ -333,18 +265,16 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
 
   describe "#revoke" do
     it "posts to Google revoke endpoint with form Content-Type and returns true on 200" do
-      stub_request(:post, revoke_url)
-        .with(
-          body: { token: "1//token-to-revoke" },
-          headers: { "Content-Type" => "application/x-www-form-urlencoded" }
-        )
-        .to_return(status: 200, body: "")
+      stub_revoke(with: {
+                    body: { token: "1//token-to-revoke" },
+                    headers: { "Content-Type" => "application/x-www-form-urlencoded" }
+                  })
 
       expect(oauth.revoke("1//token-to-revoke")).to be(true)
     end
 
     it "returns false on HTTP failure (best-effort)" do
-      stub_request(:post, revoke_url).to_return(status: 400, body: "")
+      stub_revoke(status: 400)
 
       expect(oauth.revoke("bad-token")).to be(false)
     end

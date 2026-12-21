@@ -6,42 +6,18 @@ require "openssl"
 require "faraday"
 require_relative "../../lib/auth/errors"
 require_relative "../../lib/auth/id_token_verifier"
+require_relative "../support/auth_test_helpers"
 
 RSpec.describe SchoolBell::Auth::IdTokenVerifier do
   let(:client_id) { "test-client-id.apps.googleusercontent.com" }
   let(:http_client) { Faraday.new { |f| f.options.timeout = 5 } }
   let(:verifier) { described_class.new(client_id: client_id, http_client: http_client) }
+  include AuthTestHelpers
+
   let(:jwks_url) { described_class::JWKS_ENDPOINT }
-  let(:valid_nonce) { "nonce-abc-123" }
-
-  before(:context) do
-    @rsa_key = OpenSSL::PKey::RSA.generate(2048)
-    @other_rsa_key = OpenSSL::PKey::RSA.generate(2048)
-  end
-
-  let(:rsa_key) { @rsa_key }
-  let(:other_rsa_key) { @other_rsa_key }
-  let(:jwk) { JWT::JWK.new(rsa_key, { use: "sig", alg: "RS256", kid: "test-key-1" }) }
-  let(:jwks_payload) { { keys: [jwk.export] }.to_json }
-
-  def build_id_token(overrides = {}, key: rsa_key, kid: "test-key-1")
-    now = Time.now.to_i
-    claims = {
-      iss: "https://accounts.google.com",
-      aud: client_id,
-      sub: "google-sub-1",
-      email: "parent1@household.test",
-      email_verified: true,
-      nonce: valid_nonce,
-      iat: now - 10,
-      exp: now + 3600
-    }.merge(overrides)
-    JWT.encode(claims, key, "RS256", { kid: kid })
-  end
 
   before do
-    stub_request(:get, jwks_url)
-      .to_return(status: 200, body: jwks_payload, headers: { "Content-Type" => "application/json" })
+    stub_jwks(url: jwks_url)
   end
 
   describe "#verify!" do
@@ -131,9 +107,9 @@ RSpec.describe SchoolBell::Auth::IdTokenVerifier do
       rotated_payload = { keys: [rotated_jwk.export] }.to_json
 
       stub_request(:get, jwks_url)
-        .to_return(status: 200, body: jwks_payload, headers: { "Content-Type" => "application/json" })
+        .to_return(status: 200, body: jwks_payload, headers: AuthTestHelpers::JSON_HEADERS)
         .then
-        .to_return(status: 200, body: rotated_payload, headers: { "Content-Type" => "application/json" })
+        .to_return(status: 200, body: rotated_payload, headers: AuthTestHelpers::JSON_HEADERS)
 
       # Prime cache with original key
       verifier.verify!(build_id_token, expected_nonce: valid_nonce)

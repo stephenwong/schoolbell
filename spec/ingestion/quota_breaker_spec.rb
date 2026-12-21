@@ -19,6 +19,10 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
     )
   end
 
+  def stub_usage_doc(date_key: "2026-12-18", gemini_calls: nil)
+    store["test_usage_counters"] = { date_key => { gemini_calls: gemini_calls } }
+  end
+
   describe "#consume!" do
     it "initializes counter at 1 with 90-day expires_at TTL" do
       expected_ttl = fixed_now + (90 * 86_400)
@@ -33,21 +37,21 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
     end
 
     it "increments counter when below max_daily_calls" do
-      store["test_usage_counters"] = { "2026-12-18" => { gemini_calls: 19 } }
+      stub_usage_doc(gemini_calls: 19)
 
       expect(breaker.consume!).to eq(20)
       expect(store.dig("test_usage_counters", "2026-12-18", :gemini_calls)).to eq(20)
     end
 
     it "handles existing document with nil gemini_calls" do
-      store["test_usage_counters"] = { "2026-12-18" => { gemini_calls: nil } }
+      stub_usage_doc(gemini_calls: nil)
 
       expect(breaker.consume!).to eq(1)
       expect(store.dig("test_usage_counters", "2026-12-18", :gemini_calls)).to eq(1)
     end
 
     it "raises QuotaExceededError when gemini_calls >= max_daily_calls without writing" do
-      store["test_usage_counters"] = { "2026-12-18" => { gemini_calls: 20 } }
+      stub_usage_doc(gemini_calls: 20)
 
       expect { breaker.consume! }
         .to raise_error(SchoolBell::Ingestion::QuotaExceededError, /exceeded/i)

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../app_helpers"
 require_relative "../year_groups"
 require_relative "calendar_sync_action"
 require_relative "route_params"
@@ -10,8 +11,6 @@ module SchoolBell
     include CalendarSyncAction
     include RouteParams
     include RouteResponses
-
-    FINGERPRINT_REGEX = AppHelpers::FINGERPRINT_REGEX
 
     private
 
@@ -34,20 +33,20 @@ module SchoolBell
 
     def handle_create_routine(req)
       attrs = sanitize_routine_params(req.params)
-      req.halt 422, "Select at least one weekday for the routine" if attrs["days_of_week"].empty?
+      ensure_routine_weekdays!(req, attrs)
       deps[:repo].create_routine(attrs)
       req.redirect "/routines"
     end
 
-    def handle_admin_routine_action(req, fingerprint) # rubocop:disable Metrics/AbcSize
-      req.halt 404, "Routine not found" unless FINGERPRINT_REGEX.match?(fingerprint)
+    def handle_admin_routine_action(req, fingerprint)
+      req.halt 404, "Routine not found" unless AppHelpers::FINGERPRINT_REGEX.match?(fingerprint)
 
       routine = deps[:repo].get_routine(fingerprint)
       req.halt 404, "Routine not found" unless routine
 
       req.post("edit") do
         attrs = sanitize_routine_params(req.params)
-        req.halt 422, "Select at least one weekday for the routine" if attrs["days_of_week"].empty?
+        ensure_routine_weekdays!(req, attrs)
         respond_routine(req, deps[:repo].update_routine_fields(fingerprint, attrs))
       end
       req.post("sync") { respond_routine(req, sync_routine_to_calendar(routine)) }
@@ -85,6 +84,12 @@ module SchoolBell
       routines.select do |routine|
         YearGroups.matches_selected_year_groups?(routine[:year_groups], selected)
       end
+    end
+
+    def ensure_routine_weekdays!(req, attrs)
+      return unless attrs["days_of_week"].empty?
+
+      req.halt 422, "Select at least one weekday for the routine"
     end
   end
 end

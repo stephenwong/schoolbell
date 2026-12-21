@@ -1,13 +1,12 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require_relative "../support/fake_firestore"
+require_relative "../support/fake_firestore_context"
 require_relative "../../lib/store/firestore_repo"
 require_relative "../../lib/store/routine_store"
 
 RSpec.describe SchoolBell::Store::RoutineStore do
-  let(:store) { {} }
-  let(:fake_client) { FakeFirestore::Client.new(store) }
+  include_context "fake firestore"
   let(:routines) { described_class.new(client: fake_client, prefix: "test_") }
   let(:now) { Time.utc(2026, 5, 1, 10, 0, 0) }
 
@@ -80,6 +79,17 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     it "returns nil when missing" do
       expect(routines.get("missing")).to be_nil
     end
+
+    it "preserves explicit status/sync/source for a brand-new upsert" do
+      created = routines.upsert("fp-explicit", {
+                                  title: "Band", days_of_week: ["MO"], status: "approved",
+                                  sync_status: "synced", source: "manual"
+                                }, now: now)
+
+      expect(created[:status]).to eq("approved")
+      expect(created[:sync_status]).to eq("synced")
+      expect(created[:source]).to eq("manual")
+    end
   end
 
   describe "#create" do
@@ -100,6 +110,18 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     it "defaults reminder_time to 07:00" do
       created = routines.create({ title: "Library Book", days_of_week: ["MO"] }, now: now)
       expect(created[:reminder_time]).to eq("07:00")
+    end
+
+    it "forces manual/pending/unsynced state even when attrs supply other values" do
+      created = routines.create({
+                                  title: "Band", days_of_week: ["MO"], status: "approved",
+                                  sync_status: "synced", source: "extracted", reminder_time: "06:45"
+                                }, now: now)
+
+      expect(created[:source]).to eq("manual")
+      expect(created[:status]).to eq("pending")
+      expect(created[:sync_status]).to eq("unsynced")
+      expect(created[:reminder_time]).to eq("06:45")
     end
   end
 

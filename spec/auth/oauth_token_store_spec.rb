@@ -5,10 +5,13 @@ require "openssl"
 require_relative "../../lib/auth/token_cipher"
 require_relative "../../lib/auth/errors"
 require_relative "../../lib/auth/oauth_token_store"
+require_relative "../support/auth_test_helpers"
 
 RSpec.describe SchoolBell::Auth::OAuthTokenStore do
-  let(:token_cipher) { SchoolBell::Auth::TokenCipher.new(key: OpenSSL::Random.random_bytes(32)) }
-  let(:repo) { instance_double("FirestoreRepo", upsert_oauth_token: {}, get_oauth_token: nil) }
+  include AuthTestHelpers
+
+  let(:token_cipher) { build_token_cipher }
+  let(:repo) { build_oauth_repo_double }
   let(:store) { described_class.new(repo: repo, token_cipher: token_cipher) }
   let(:sub) { "google-sub-1" }
   let(:email) { "parent1@household.test" }

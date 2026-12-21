@@ -2,6 +2,7 @@
 
 require "json"
 require "spec_helper"
+require_relative "../../lib/extraction/sanitizer"
 require_relative "../../lib/extraction/schema"
 
 RSpec.describe SchoolBell::Extraction::Schema do
@@ -73,6 +74,22 @@ RSpec.describe SchoolBell::Extraction::Schema do
 
       required = item["required"]
       expect(required).to contain_exactly("title", "year_groups", "days_of_week", "source_quote", "confidence")
+    end
+
+    it "keeps sanitized event and routine keys in parity with schema properties plus needs_review" do
+      sanitizer = SchoolBell::Extraction::Sanitizer.new
+      result = sanitizer.sanitize(
+        "newsletter_title" => "Term 1 2026",
+        "events" => [{ "title" => "Assembly", "start_date" => "2026-05-01" }],
+        "routines" => [{ "title" => "Library", "days_of_week" => ["WE"] }]
+      )
+
+      event = result["events"].first
+      routine = result["routines"].first
+      expect(event.keys - ["needs_review"]).to match_array(described_class::EVENT_PROPERTIES.keys)
+      expect(event).to have_key("needs_review")
+      expect(routine.keys - ["needs_review"]).to match_array(described_class::ROUTINE_PROPERTIES.keys)
+      expect(routine).to have_key("needs_review")
     end
   end
 end

@@ -4,8 +4,11 @@ require "json"
 require "spec_helper"
 require_relative "../../lib/ingestion/quota_breaker"
 require_relative "../../lib/extraction/decisions_client"
+require_relative "../support/gemini_http_client"
 
 RSpec.describe SchoolBell::Extraction::DecisionsClient do
+  include GeminiHttpClientSpecHelpers
+
   let(:api_key) { "test-secret-api-key" }
   let(:model) { "gemini-3.5-flash-lite" }
   let(:endpoint) { "https://generativelanguage.googleapis.com/v1beta/decisions" }
@@ -189,28 +192,22 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
     end
 
     it "raises sanitized DecisionError on non-timeout transport failure" do
-      stub_request(:post, endpoint).to_raise(Faraday::ConnectionFailed.new("connection refused"))
-
-      expect { client.decide(input: input, questions: questions) }
-        .to raise_error(SchoolBell::Extraction::DecisionError, /transport error/i)
+      expect_transport_failure(error_class: SchoolBell::Extraction::DecisionError, endpoint: endpoint) do
+        client.decide(input: input, questions: questions)
+      end
     end
 
     it "raises sanitized DecisionError on malformed JSON response" do
-      stub_request(:post, endpoint).to_return(status: 200, body: "not-json-pii-secret")
-
-      expect { client.decide(input: input, questions: questions) }
-        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
-          expect(err.message).not_to include("not-json-pii-secret")
-        end
+      expect_malformed_json_error(error_class: SchoolBell::Extraction::DecisionError, endpoint: endpoint) do
+        client.decide(input: input, questions: questions)
+      end
     end
 
     it "raises sanitized DecisionError when response structure is invalid" do
-      ["null", "[]", "{}", '{"answers":"bad"}', '{"answers":[]}'].each do |bad_body|
-        stub_request(:post, endpoint).to_return(status: 200, body: bad_body)
-
-        expect { client.decide(input: input, questions: questions) }
-          .to raise_error(SchoolBell::Extraction::DecisionError, /response/i)
-      end
+      expect_invalid_structure_errors(
+        error_class: SchoolBell::Extraction::DecisionError, endpoint: endpoint,
+        bodies: ["null", "[]", "{}", '{"answers":"bad"}', '{"answers":[]}']
+      ) { client.decide(input: input, questions: questions) }
     end
 
     it "propagates QuotaExceededError without making an HTTP call" do
