@@ -1,39 +1,50 @@
-# SchoolBell Google Cloud Infrastructure (Terraform)
+# SchoolBell on Google Cloud (Terraform)
 
-`terraform/` is the single source of truth for SchoolBell's Google Cloud resources and production deploy configuration:
+Everything about SchoolBell's Google Cloud setup is defined in `terraform/`. This is the one place to change things: if a setting in Google Cloud needs to change, change it here.
 
-- Google Cloud APIs required by the app
-- Artifact Registry repository and deploy service account access
-- Firestore database and `expires_at` TTL policies
-- Runtime, deploy, and Terraform service accounts, project IAM, and Workload Identity Federation
-- Secret Manager secret shells and runtime access (secret values are not stored in Git or Terraform state)
-- Cloud Run service image, env vars, secret mappings, scaling, timeout, concurrency, and public invoker binding
-- Firebase Hosting rewrite to Cloud Run, Firestore rules release, and Firebase project/site
-- Non-secret production settings in `terraform/prod.tfvars`
+Terraform manages:
 
-GitHub Actions applies Terraform on every push to `main` after tests and the container image push. Normal operations do not require locally running `terraform apply`.
+- Turning on the Google Cloud features the app needs (called APIs)
+- Artifact Registry, where built copies of the app are stored, and what the deploy account is allowed to do there
+- The Firestore database (where the app stores its data), plus the `expires_at` expiry rules that automatically clean up old records
+- The special Google accounts used by the app, by the deploy step, and by Terraform, and who is allowed to do what (called IAM). It also sets up Workload Identity Federation: the sign-in that lets GitHub Actions act in Google Cloud without storing a password or key
+- The entries in Secret Manager that will hold secrets. Terraform creates the entries and gives the app permission to read them, but the secret values themselves are never stored in Git or in Terraform's state file (its record of what it manages)
+- How the app runs on Cloud Run: which built copy it uses, its settings, which secrets it can read, how it scales up and down, its timeout and concurrency limits, and who is allowed to call it
+- Firebase Hosting, which sends web traffic to Cloud Run, the Firestore security rules, and the Firebase project and site
+- Production settings that are safe to share, in `terraform/prod.tfvars`
 
-## Normal deployment flow
+After the tests pass and the built copy of the app has been uploaded, GitHub Actions runs Terraform for you on every push to `main`. You normally do not need to run `terraform apply` yourself.
 
-1. CI runs lint, security, specs, `terraform fmt -check -recursive`, `terraform init -backend=false`, and `terraform validate`.
-2. `publish-image` loads the project, region, and Artifact Registry repository from `terraform/prod.tfvars`, then builds, scans, and pushes the commit-SHA image to Artifact Registry as `schoolbell-deploy`.
-3. `terraform-apply` authenticates as `schoolbell-terraform` through Workload Identity Federation, runs `terraform plan -var-file=prod.tfvars -var="image_tag=${GITHUB_SHA}"`, and applies the saved plan. Cloud Run is updated with the new image and any Terraform configuration changes together.
+## How a deployment happens
 
-To roll back application code, revert the offending commit on `main`; the workflow rebuilds the prior SHA image and Terraform points Cloud Run back to it.
+```mermaid
+flowchart LR
+    Push["Push to main"] --> CI["Automatic checks<br/>code style, security, tests<br/>Terraform format + validity"]
+    CI --> Publish["Build the app<br/>scan it and upload<br/>this push's copy"]
+    Publish --> Apply["GitHub Actions signs in<br/>to Google Cloud and<br/>runs Terraform"]
+    Apply --> Live["App + Google Cloud<br/>settings updated together"]
+    Live -.->|"undo: revert the<br/>push on main"| Push
+```
 
-## One-time bootstrap (before the first push)
+1. The automatic checks run first: code style (lint), a security scan, and the tests, followed by checks that the Terraform files are neatly formatted and valid (`terraform fmt -check -recursive`, `terraform init -backend=false`, and `terraform validate`).
+2. `publish-image` reads the project, region, and Artifact Registry location from `terraform/prod.tfvars`. It then builds the app, scans it for problems, and uploads it to Artifact Registry as `schoolbell-deploy`, labelled with this push's commit SHA (a label naming the exact code in this push) so the copy can be identified later.
+3. `terraform-apply` signs in to Google Cloud as `schoolbell-terraform` using Workload Identity Federation — GitHub Actions proves who it is, with no stored password or key. It works out the changes with `terraform plan -var-file=prod.tfvars -var="image_tag=${GITHUB_SHA}"`, then applies that saved plan. The app's new copy and any settings changes go live together.
 
-These resources cannot be created by Terraform while Terraform has no state or identity yet, so create them once with `gcloud` as a project owner/admin.
+To undo a deployment, revert (undo) the offending commit on `main`. GitHub Actions then rebuilds the earlier copy of the app, and Terraform points Cloud Run back to it.
 
-Replace the placeholders `<project-id>`, `<project-number>`, `<region>`, and `<owner>/<repo>` with the production values from `terraform/prod.tfvars`/`terraform/versions.tf` and your GitHub repository. Get the project number with:
+## One-time setup (before the first push)
+
+Terraform cannot create these first pieces itself. At the very start, Terraform has no Google identity to sign in with and nowhere to store its state file. So a person with project owner or admin rights creates them once beforehand, using the `gcloud` tool.
+
+In the commands below, replace `<project-id>`, `<project-number>`, `<region>`, and `<owner>/<repo>` with the real values from `terraform/prod.tfvars` and `terraform/versions.tf`, and from your GitHub repository. If you do not know the project number, find it like this:
 
 ```bash
 gcloud projects describe <project-id> --format='value(projectNumber)'
 ```
 
-### 1. Create the GCS state bucket
+### 1. Create the storage bucket for Terraform's state file
 
-The bucket name is configured in `terraform/versions.tf`. Keep versioning and public access prevention enabled:
+A bucket is simply storage in Google Cloud. The bucket name comes from `terraform/versions.tf`. Turn on versioning (keep old copies, so a mistake can be undone) and public access prevention (keep the bucket private):
 
 ```bash
 gcloud storage buckets create gs://<project-id>-schoolbell-tfstate \
@@ -44,7 +55,9 @@ gcloud storage buckets update gs://<project-id>-schoolbell-tfstate --versioning
 gcloud storage buckets update gs://<project-id>-schoolbell-tfstate --public-access-prevention
 ```
 
-### 2. Create the Terraform service account and its baseline permissions
+### 2. Create Terraform's special account and give it its starting permissions
+
+Run all of the following in one go. Together they create Terraform's account (`schoolbell-terraform`), give it the starting permissions Terraform needs, let it act as the app's own account (`schoolbell-run`) when Terraform needs to, and allow only this GitHub repository to sign in as it.
 
 ```bash
 gcloud iam service-accounts create schoolbell-terraform \
@@ -85,31 +98,31 @@ gcloud iam service-accounts add-iam-policy-binding schoolbell-terraform@<project
   --role="roles/iam.workloadIdentityUser"
 ```
 
-### 3. Configure GitHub repository variables
+### 3. Tell GitHub Actions which Google accounts to use
 
-The workflow uses these repository variables:
+GitHub Actions reads these settings from the repository's variables. Set each one to the value shown:
 
 - `GCP_WIF_PROVIDER` = `projects/<project-number>/locations/global/workloadIdentityPools/github-pool/providers/github-provider`
 - `GCP_DEPLOY_SA` = `schoolbell-deploy@<project-id>.iam.gserviceaccount.com`
 - `GCP_TERRAFORM_SA` = `schoolbell-terraform@<project-id>.iam.gserviceaccount.com`
 
-Project, region, and Artifact Registry repository values for image builds come from `terraform/prod.tfvars`; Terraform uses the same file for apply.
+The project, region, and Artifact Registry location used when building the app come from `terraform/prod.tfvars`. Terraform reads that same file when it applies changes, so the build and the deploy always use the same settings.
 
-Set the Terraform service account variable with:
+For example, set the Terraform account like this:
 
 ```bash
 gh variable set GCP_TERRAFORM_SA --repo <owner>/<repo> \
   --body "schoolbell-terraform@<project-id>.iam.gserviceaccount.com"
 ```
 
-`PROD_OAUTH_REDIRECT_URI`, `GCP_RUNTIME_SA`, `GCP_PROJECT_ID`, `GCP_REGION`, `AR_REPO`, and `TRUSTED_PROXY_CIDRS` are no longer read by the workflow and can be removed if present. Proxy CIDR overrides now use the Terraform variable `trusted_proxy_cidrs`.
+These older variables are no longer used by the workflow, so you can delete them if they are still there: `PROD_OAUTH_REDIRECT_URI`, `GCP_RUNTIME_SA`, `GCP_PROJECT_ID`, `GCP_REGION`, `AR_REPO`, and `TRUSTED_PROXY_CIDRS`. To change the list of trusted proxy addresses, use the Terraform variable `trusted_proxy_cidrs` instead.
 
-## Existing production resources
+## Production resources that already exist
 
-- Initial adoption used one-time `terraform/imports.tf` blocks for the existing Artifact Registry repository, Firestore database, service accounts, WIF pool/provider, Secret Manager secrets, Cloud Run service, Firebase project/site, Firestore rules release, and existing production TTL fields. The blocks were removed after the first successful apply; remote state now tracks those resources.
-- If a resource is missing from state, import it explicitly before applying; do not let Terraform create a duplicate.
-- The first apply created missing TTL field policies and reconciled IAM to match Terraform (including ensuring `schoolbell-deploy` has `roles/run.admin` per ADR 011). Existing unmanaged IAM bindings are not deleted automatically.
-- Secret Manager secret versions are untouched by Terraform. Fetch current values or add/rotate versions manually:
+- When Terraform first took over the live setup, one-off import instructions in `terraform/imports.tf` pointed it at everything that already existed: the Artifact Registry storage location, the Firestore database, the special accounts, the GitHub sign-in setup (the Workload Identity Federation pool and provider), the Secret Manager secrets, the Cloud Run service, the Firebase project and site, the Firestore rules, and the existing expiry rules. Those one-off instructions were deleted after the first successful run. The state file now keeps track of all of them.
+- If something exists in Google Cloud but is missing from the state file, tell Terraform about it explicitly (this is called importing it) before applying. Otherwise Terraform may create a second copy next to the one that already exists.
+- The first apply added any missing expiry rules and adjusted permissions so they match what Terraform says, including giving `schoolbell-deploy` permission to update Cloud Run (`roles/run.admin`, see ADR 011, the security and reliability hardening decision). Permissions that Terraform does not manage are left alone — applying changes does not delete them automatically.
+- Terraform never changes the secret values themselves. To look at a current value, or to add or replace one, do it manually like this:
 
   ```bash
   printf '%s' '<new-value>' | gcloud secrets versions add <SECRET_NAME> \
@@ -117,19 +130,26 @@ gh variable set GCP_TERRAFORM_SA --repo <owner>/<repo> \
     --data-file=-
   ```
 
-## Secret values and Terraform state
+## Secret values and the state file
 
-Terraform creates Secret Manager secret shells and runtime access bindings, and Cloud Run references each secret with `version = "latest"`. Secret payloads are never passed through Terraform variables, configuration, or state. Populate or rotate values with `gcloud secrets versions add` as above.
+Terraform creates the Secret Manager entries and gives the app permission to read them. Cloud Run is told to always use the latest version of each secret (`version = "latest"`). The real secret values never pass through Terraform's settings, its files, or its state file. To add or change a secret, use `gcloud secrets versions add` as shown above.
 
-Remote state lives in `gs://<project-id>-schoolbell-tfstate` with GCS locking and versioning.
+```mermaid
+flowchart LR
+    TF["Terraform runs<br/>(from GitHub Actions)"] -->|"creates the entries<br/>and permissions only"| SM["Secret Manager<br/>holds the real values"]
+    Operator["You, by hand<br/>gcloud secrets versions add"] --> SM
+    SM -->|"the app reads<br/>the latest version"| CR["Cloud Run<br/>the running app"]
+```
 
-## Optional local validation
+Terraform's state file is stored remotely in `gs://<project-id>-schoolbell-tfstate`, with locking (so two runs cannot change things at the same time) and versioning (old copies are kept).
 
-CI runs these on every pull request, but they can be run locally with Terraform 1.17.3+:
+## Checking your changes locally (optional)
+
+GitHub Actions runs these checks on every pull request. You can also run them on your own machine first, if you have Terraform 1.17.3 or newer:
 
 ```bash
 terraform fmt -check -recursive terraform
 (cd terraform && terraform init -backend=false -input=false && terraform validate)
 ```
 
-Do not run `terraform apply` locally; production applies are owned by the GitHub Actions workflow.
+Please do not run `terraform apply` on your own machine. GitHub Actions is in charge of applying changes to production.
