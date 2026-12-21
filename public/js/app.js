@@ -246,6 +246,82 @@
       var status = cards[j].getAttribute("data-routine-status");
       cards[j].hidden = filter !== "all" && status !== filter;
     }
+    var list = document.querySelector("[data-routine-list]");
+    if (list) syncRoutineList(list);
+  }
+
+  function routineCardTitle(card) {
+    var el = card.querySelector(".notice-title") || card.querySelector(".skipped-title");
+    return el ? el.textContent.trim().toLowerCase() : "";
+  }
+
+  function parseTermSortKey(key) {
+    var first = key.indexOf("|");
+    var last = key.lastIndexOf("|");
+    if (first < 0 || last <= first) return { bucket: 9, middle: key, tail: 0 };
+    return {
+      bucket: parseInt(key.slice(0, first), 10) || 0,
+      middle: key.slice(first + 1, last),
+      tail: parseInt(key.slice(last + 1), 10) || 0
+    };
+  }
+
+  function compareTermSortKeys(a, b) {
+    var pa = parseTermSortKey(a.getAttribute("data-term-sort-key") || "");
+    var pb = parseTermSortKey(b.getAttribute("data-term-sort-key") || "");
+    if (pa.bucket !== pb.bucket) return pa.bucket - pb.bucket;
+    if (pa.middle !== pb.middle) return pa.middle < pb.middle ? -1 : 1;
+    if (pa.tail !== pb.tail) return pa.tail - pb.tail;
+    var ta = routineCardTitle(a);
+    var tb = routineCardTitle(b);
+    return ta < tb ? -1 : ta > tb ? 1 : 0;
+  }
+
+  function syncRoutineList(list) {
+    var dividers = list.querySelectorAll("[data-term-divider]");
+    for (var d = 0; d < dividers.length; d += 1) {
+      dividers[d].parentNode.removeChild(dividers[d]);
+    }
+
+    var cards = Array.prototype.slice.call(list.querySelectorAll("[data-routine-status]"));
+    cards.sort(compareTermSortKeys);
+    for (var i = 0; i < cards.length; i += 1) {
+      list.appendChild(cards[i]);
+    }
+
+    var lastKey = null;
+    for (var j = 0; j < cards.length; j += 1) {
+      var card = cards[j];
+      if (card.hidden) continue;
+      var key = card.getAttribute("data-term-key") || "no-term";
+      if (key === lastKey) continue;
+      lastKey = key;
+      list.insertBefore(buildTermDivider(card, key), card);
+    }
+  }
+
+  function buildTermDivider(card, key) {
+    var label = card.getAttribute("data-term-label") || "No term set";
+    var divider = document.createElement("div");
+    divider.className =
+      "week-divider" + (card.getAttribute("data-term-current") === "true" ? " is-current-week" : "");
+    divider.setAttribute("role", "separator");
+    divider.setAttribute("aria-label", label);
+    divider.setAttribute("data-term-divider", key);
+
+    var labelEl = document.createElement("span");
+    labelEl.className = "week-divider-label";
+    labelEl.textContent = label;
+    divider.appendChild(labelEl);
+
+    var range = card.getAttribute("data-term-range") || "";
+    if (range) {
+      var rangeEl = document.createElement("span");
+      rangeEl.className = "week-divider-range";
+      rangeEl.textContent = range;
+      divider.appendChild(rangeEl);
+    }
+    return divider;
   }
 
   var ROUTINE_STATUS_KEYS = ["all", "pending", "synced", "skipped"];

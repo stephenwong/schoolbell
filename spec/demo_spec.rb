@@ -30,6 +30,15 @@ RSpec.describe "SchoolBell /demo" do
     expect(last_response.body).not_to include("stateless HTMX")
   end
 
+  it "groups demo events under term-week dividers including the 2030 sample dates" do
+    get "/demo"
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("Term 3 · Week 9")
+    expect(last_response.body).to include("Term 3 · Week 10")
+    expect(last_response.body).to include("Term 4 · Week 1")
+  end
+
   it "shows For badges for the hardcoded demo children on demo events" do
     get "/demo"
 
@@ -174,6 +183,37 @@ RSpec.describe "SchoolBell /demo" do
     expect(last_response.body).to include("Term 4")
     expect(last_response.body).to include("12 Oct")
     expect(last_response.body).to include("18 Dec")
+  end
+
+  it "groups demo routines under the pinned Term 4 2026 divider" do
+    get "/demo/routines"
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include('data-term-divider="term-2026-4"')
+    expect(last_response.body).to include("Term 4 · 2026")
+    expect(last_response.body).to include("12 Oct – 18 Dec 2026")
+    expect(last_response.body).to include('data-term-key="term-2026-4"')
+  end
+
+  it "highlights the demo routines divider as current inside Term 4 2026" do
+    allow(Date).to receive(:today).and_return(Date.new(2026, 11, 2))
+
+    get "/demo/routines"
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.body)
+      .to match(/class="week-divider is-current-week"[^>]*data-term-divider="term-2026-4"/)
+  end
+
+  it "keeps term data attrs on the demo routine card returned by HTMX skip" do
+    csrf = csrf_token_for("/demo/routines")
+
+    post_with_csrf("/demo/routines/demo-r-1/skip", {}, csrf: csrf, htmx: true)
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("notice-card-skipped")
+    expect(last_response.body).to include('data-term-key="term-2026-4"')
+    expect(last_response.body).to include('data-term-label="Term 4 · 2026"')
   end
 
   it "shows For badges for the hardcoded demo children on demo routines" do

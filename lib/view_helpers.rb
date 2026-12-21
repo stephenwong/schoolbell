@@ -139,6 +139,28 @@ module SchoolBell
       TermCalendar.week_group_for(iso_date)
     end
 
+    def term_group_for(routine, today: Date.today)
+      TermCalendar.term_group_for(routine, today: today)
+    end
+
+    def sort_routines_by_term(routines, today: Date.today)
+      Array(routines).sort_by do |routine|
+        [term_group_for(routine, today: today)[:sort_key], routine[:title].to_s.downcase]
+      end
+    end
+
+    def routine_card_data_attrs(routine, today: Date.today)
+      group = term_group_for(routine, today: today)
+      {
+        "data-routine-status" => (routine[:status] || routine["status"] || "pending").to_s,
+        "data-term-key" => group[:key],
+        "data-term-label" => group[:label],
+        "data-term-range" => group[:date_range],
+        "data-term-current" => group[:current].to_s,
+        "data-term-sort-key" => group[:sort_key].join("|")
+      }
+    end
+
     def notice_past?(notice, today: Date.today)
       end_str = notice[:end_date].to_s.strip
       start_str = notice[:start_date].to_s.strip

@@ -181,6 +181,66 @@ RSpec.describe SchoolBell::ViewHelpers do
     end
   end
 
+  describe "#week_group_for" do
+    it "delegates to the NSW term calendar" do
+      expect(helper.week_group_for("2026-01-28")[:label]).to eq("School Holidays")
+      expect(helper.week_group_for("2026-10-19")[:label]).to eq("Term 4 · Week 2")
+    end
+  end
+
+  describe "#sort_routines_by_term" do
+    it "sorts chronologically by term group, then title, placing undated/custom/no-term last" do
+      routines = [
+        { title: "Zulu", effective_label: "Term 4", start_date: "2026-10-12", end_date: "2026-12-18" },
+        { title: "Last", start_date: "2026-07-06", end_date: "2026-07-10" },
+        { title: "Mid", effective_label: "Term 2" },
+        { title: "Alpha", effective_label: "Term 1 2026" },
+        { title: "Beta", effective_label: "Weekly swimming" },
+        { title: "Next", effective_label: "Term 1 2027" }
+      ]
+
+      expect(helper.sort_routines_by_term(routines).map { |r| r[:title] })
+        .to eq(%w[Alpha Zulu Next Mid Beta Last])
+    end
+
+    it "breaks ties within a term group by title" do
+      routines = [
+        { title: "Band", effective_label: "Term 2 2026" },
+        { title: "Art", effective_label: "Term 2 2026" }
+      ]
+
+      expect(helper.sort_routines_by_term(routines).map { |r| r[:title] }).to eq(%w[Art Band])
+    end
+  end
+
+  describe "#routine_card_data_attrs" do
+    it "exposes the term group for divider rebuilding" do
+      routine = { status: "pending", effective_label: "Term 4",
+                  start_date: "2026-10-12", end_date: "2026-12-18" }
+
+      expect(helper.routine_card_data_attrs(routine, today: Date.new(2026, 11, 2))).to eq(
+        "data-routine-status" => "pending",
+        "data-term-key" => "term-2026-4",
+        "data-term-label" => "Term 4 · 2026",
+        "data-term-range" => "12 Oct – 18 Dec 2026",
+        "data-term-current" => "true",
+        "data-term-sort-key" => "0|2026-10-12|4"
+      )
+    end
+
+    it "normalizes routines with no term information" do
+      attrs = helper.routine_card_data_attrs({}, today: Date.new(2026, 11, 2))
+
+      expect(attrs).to include(
+        "data-routine-status" => "pending",
+        "data-term-key" => "no-term",
+        "data-term-label" => "No term set",
+        "data-term-current" => "false",
+        "data-term-sort-key" => "3||0"
+      )
+    end
+  end
+
   describe "#notice_tab_counts" do
     let(:today) { Date.new(2026, 9, 15) }
 

@@ -8,9 +8,10 @@
 <% time_display = format_clock_time(reminder_time) || reminder_time %>
 <% sync_label = friendly_sync_status(routine[:sync_status]) %>
 <% is_skipped = routine[:status] == "skipped" %>
+<% term_attrs = routine_card_data_attrs(routine) %>
 
 <% if is_skipped %>
-  <article id="routine-<%= card_id %>" class="notice-card notice-card-skipped status-skipped" data-routine-status="skipped">
+  <article id="routine-<%= card_id %>" class="notice-card notice-card-skipped status-skipped" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>">
     <div class="skipped-row">
       <div class="skipped-info">
         <span class="badge badge-neutral">Skipped</span>
@@ -28,7 +29,7 @@
     </div>
   </article>
 <% else %>
-  <article id="routine-<%= card_id %>" class="notice-card status-<%= routine[:status] || "pending" %>" data-routine-status="<%= routine[:status] || "pending" %>">
+  <article id="routine-<%= card_id %>" class="notice-card status-<%= routine[:status] || "pending" %>" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>">
     <div class="notice-row">
       <div class="notice-media">
         <div class="date-tile date-tile-<%= date_tile_tone(routine) %>" aria-hidden="true">
@@ -59,7 +60,8 @@
               <%= format_short_date(routine[:start_date]) %><%= " – #{format_short_date(routine[:end_date])}" if routine[:end_date] && !routine[:end_date].to_s.empty? %>
             </span>
           <% end %>
-          <% if routine[:effective_label] && !routine[:effective_label].to_s.empty? %>
+          <% effective_label_text = routine[:effective_label].to_s.strip %>
+          <% if !effective_label_text.empty? && !effective_label_text.match?(/\ATerm\s*[1-4]\z/i) %>
             <span class="section-tag"><%= routine[:effective_label] %></span>
           <% end %>
         </div>

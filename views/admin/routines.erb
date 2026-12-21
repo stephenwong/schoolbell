@@ -11,9 +11,5 @@
     <p>No routines yet. Use <strong>+ Add Routine</strong> above to add a weekly reminder.</p>
   </section>
 <% else %>
-  <section class="notice-list" aria-label="Routines" data-routine-list>
-    <% @routines.each do |routine| %>
-      <%== render("_routine_card", locals: { routine: routine, children: @children }) %>
-    <% end %>
-  </section>
+  <%== render("_routine_list", locals: { routines: @routines, demo_mode: false, children: @children }) %>
 <% end %>

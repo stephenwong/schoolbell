@@ -96,6 +96,83 @@ RSpec.describe "SchoolBell /routines routes" do
       expect(last_response.body).to include('href="/routines"')
     end
 
+    it "groups routines under chronological term dividers" do
+      term4_routine = sample_routine.merge(
+        fingerprint: "c" * 64, title: "Term Four Sport",
+        effective_label: "Term 4, Weeks 5 to 10",
+        start_date: "2026-10-12", end_date: "2026-12-18"
+      )
+      no_term_routine = sample_routine.merge(
+        fingerprint: "d" * 64, title: "No Term Club",
+        effective_label: nil, start_date: nil, end_date: nil
+      )
+      allow(deps[:repo]).to receive(:list_routines)
+        .and_return([term4_routine, sample_routine, no_term_routine])
+
+      get "/routines"
+      expect(last_response.status).to eq(200)
+      body = last_response.body
+      expect(body).to include('data-term-divider="term-2026-2"')
+      expect(body).to include('data-term-divider="term-2026-4"')
+      expect(body).to include('data-term-divider="no-term"')
+      expect(body).to include("Term 2 · 2026")
+      expect(body).to include("20 Apr – 3 Jul 2026")
+      expect(body).to include("Term 4 · 2026")
+      expect(body).to include("12 Oct – 18 Dec 2026")
+      expect(body).to include("No term set")
+      divider2 = body.index('data-term-divider="term-2026-2"')
+      article2 = body.index(%(id="routine-#{"a" * 64}"))
+      divider4 = body.index('data-term-divider="term-2026-4"')
+      article4 = body.index(%(id="routine-#{"c" * 64}"))
+      divider_none = body.index('data-term-divider="no-term"')
+      article_none = body.index(%(id="routine-#{"d" * 64}"))
+      expect([divider2, article2, divider4, article4, divider_none, article_none])
+        .to eq([divider2, article2, divider4, article4, divider_none, article_none].sort)
+      expect(body).not_to include('id="notice-list"')
+      expect(body).not_to include('<span class="section-tag">Term 2</span>')
+      expect(body).to include('<span class="section-tag">Term 4, Weeks 5 to 10</span>')
+    end
+
+    it "marks the current term divider and card attrs when today is in term" do
+      allow(Date).to receive(:today).and_return(Date.new(2026, 11, 2))
+      term4_routine = sample_routine.merge(
+        effective_label: "Term 4", start_date: "2026-10-12", end_date: "2026-12-18"
+      )
+      allow(deps[:repo]).to receive(:list_routines).and_return([term4_routine])
+
+      get "/routines?all=1"
+
+      expect(last_response.status).to eq(200)
+      expect(last_response.body)
+        .to match(/class="week-divider is-current-week"[^>]*data-term-divider="term-2026-4"/)
+      expect(last_response.body).to include('data-term-current="true"')
+    end
+
+    it "carries term data attrs on the skipped card returned by HTMX skip" do
+      skipped = sample_routine.merge(status: "skipped")
+      allow(deps[:repo]).to receive(:update_routine_sync).with(routine_fp, status: "skipped").and_return(skipped)
+
+      post_with_csrf("/routines/#{routine_fp}/skip", {}, csrf: csrf, htmx: true)
+
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("notice-card-skipped")
+      expect(last_response.body).to include('data-term-key="term-2026-2"')
+      expect(last_response.body).to include('data-term-label="Term 2 · 2026"')
+      expect(last_response.body).to include('data-term-range="20 Apr – 3 Jul 2026"')
+      expect(last_response.body).to include('data-term-sort-key="0|2026-04-20|2"')
+    end
+
+    it "carries term data attrs on the active card returned by HTMX restore" do
+      restored = sample_routine.merge(status: "pending")
+      allow(deps[:repo]).to receive(:update_routine_sync).with(routine_fp, status: "pending").and_return(restored)
+
+      post_with_csrf("/routines/#{routine_fp}/restore", {}, csrf: csrf, htmx: true)
+
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('data-term-key="term-2026-2"')
+      expect(last_response.body).to include('data-term-sort-key="0|2026-04-20|2"')
+    end
+
     it "does not contain inline script or style attributes" do
       get "/routines"
       expect(last_response.status).to eq(200)

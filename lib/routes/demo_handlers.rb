@@ -36,9 +36,11 @@ module SchoolBell
       end
     end
 
+    # Fallback year pinned to 2026 so demo term dates stay deterministic.
     def self.build_demo_routine(entry, idx, newsletter_title)
       term_info = TermCalendar.resolve_term_dates(
-        effective_label: entry["effective_label"], newsletter_title: newsletter_title
+        effective_label: entry["effective_label"], newsletter_title: newsletter_title,
+        fallback_year: 2026
       ) || {}
       {
         id: "demo-r-#{idx + 1}", fingerprint: "demo-r-#{idx + 1}", title: entry["title"],
@@ -77,7 +79,7 @@ module SchoolBell
 
     def handle_demo_routines(req)
       req.is do
-        req.get { @routines = load_demo_routines and view("demo_routines") }
+        req.get { @routines = sort_routines_by_term(load_demo_routines) and view("demo_routines") }
         req.post do
           check_csrf!
           req.redirect "/demo/routines"

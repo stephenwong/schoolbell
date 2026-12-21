@@ -1,0 +1,16 @@
+<section class="notice-list" aria-label="Routines" data-routine-list>
+  <% last_term_key = nil %>
+  <% routines.each do |routine| %>
+    <% grp = term_group_for(routine) %>
+    <% if grp[:key] != last_term_key %>
+      <% last_term_key = grp[:key] %>
+      <div class="week-divider<%= " is-current-week" if grp[:current] %>" role="separator" aria-label="<%= grp[:label] %>" data-term-divider="<%= grp[:key] %>">
+        <span class="week-divider-label"><%= grp[:label] %></span>
+        <% unless grp[:date_range].empty? %>
+          <span class="week-divider-range"><%= grp[:date_range] %></span>
+        <% end %>
+      </div>
+    <% end %>
+    <%== render("_routine_card", locals: { routine: routine, demo_mode: demo_mode, children: children }) %>
+  <% end %>
+</section>

@@ -28,7 +28,9 @@ module SchoolBell
       @default_year_groups = Array(deps[:repo].get_default_year_groups)
       @show_all = req.params["all"] == "1"
       all_routines = Array(deps[:repo].list_routines)
-      @routines = filter_routines_for_view(all_routines, @default_year_groups, show_all: @show_all)
+      @routines = sort_routines_by_term(
+        filter_routines_for_view(all_routines, @default_year_groups, show_all: @show_all)
+      )
       view("admin/routines")
     end
 

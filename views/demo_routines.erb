@@ -9,8 +9,4 @@
 
 <%== render("_routine_toolbar", locals: { routines: @routines, demo_mode: true, default_year_groups: [], show_all: false }) %>
 
-<section class="notice-list" aria-label="Routines" data-routine-list>
-  <% @routines.each do |routine| %>
-    <%== render("_routine_card", locals: { routine: routine, demo_mode: true, children: @children }) %>
-  <% end %>
-</section>
+<%== render("_routine_list", locals: { routines: @routines, demo_mode: true, children: @children }) %>
