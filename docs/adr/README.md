@@ -20,6 +20,7 @@ This directory records the significant architectural, security, and operational 
 | [012-modular-refactor-boundaries-and-shared-helpers.md](012-modular-refactor-boundaries-and-shared-helpers.md) | Modular Refactor Boundaries and Shared Helpers | Accepted | 2026-12-21 |
 | [013-terraform-managed-gcp-infrastructure.md](013-terraform-managed-gcp-infrastructure.md) | Terraform-Managed GCP Infrastructure and GitHub Actions Apply | Accepted | 2026-12-21 |
 | [014-newsletter-publication-date.md](014-newsletter-publication-date.md) | Newsletter Publication Date Extraction | Accepted | 2026-12-22 |
+| [015-breaking-data-change-process.md](015-breaking-data-change-process.md) | Breaking Data Change Process for Firestore | Accepted | 2026-12-22 |
 
 Start new records from [000-template.md](000-template.md).
 
@@ -30,6 +31,7 @@ Create a new ADR (or supersede an existing one) whenever a change:
 - Adds, replaces, or removes a framework, runtime, build step, datastore, or external API/service.
 - Changes an authentication, authorization, encryption, CSP, SSRF, or secret-management invariant.
 - Alters the ingestion/extraction pipeline, AI model/schema contract, or quota/cost-cap policy.
+- Changes the persisted shape, document identity, or queried fields of Firestore documents (see [`../runbooks/breaking-data-change.md`](../runbooks/breaking-data-change.md)); purely additive/defaulted fields handled by store `normalize` do not require one.
 - Introduces a major structural reorganization (new composition layer, module split, or repository layout convention).
 - Changes deployment topology, CI/CD authentication (e.g., WIF), or scaling/budget constraints.
 
