@@ -4,6 +4,7 @@ locals {
     FIRESTORE_PROJECT_ID   = var.project_id
     FIRESTORE_PREFIX       = var.firestore_prefix
     GEMINI_MODEL           = var.gemini_model
+    GEMINI_DECISION_MODEL  = "gemini-decision-2"
     CALENDAR_TIMEZONE      = var.calendar_timezone
     MAX_DAILY_GEMINI_CALLS = tostring(var.max_daily_gemini_calls)
     OAUTH_REDIRECT_URI     = var.oauth_redirect_uri
@@ -21,7 +22,15 @@ resource "google_cloud_run_v2_service" "app" {
   location = var.region
   ingress  = "INGRESS_TRAFFIC_ALL"
 
-  depends_on = [google_project_service.this]
+  depends_on = [
+    google_project_service.this,
+    google_secret_manager_secret_iam_member.runtime_accessor,
+  ]
+
+  scaling {
+    min_instance_count = 0
+    max_instance_count = 2
+  }
 
   template {
     service_account                  = google_service_account.runtime.email

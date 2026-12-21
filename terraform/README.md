@@ -16,8 +16,10 @@ GitHub Actions applies Terraform on every push to `main` after tests and the con
 ## Normal deployment flow
 
 1. CI runs lint, security, specs, `terraform fmt -check -recursive`, `terraform init -backend=false`, and `terraform validate`.
-2. `publish-image` builds, scans, and pushes the commit-SHA image to Artifact Registry as `schoolbell-deploy`.
+2. `publish-image` loads the project, region, and Artifact Registry repository from `terraform/prod.tfvars`, then builds, scans, and pushes the commit-SHA image to Artifact Registry as `schoolbell-deploy`.
 3. `terraform-apply` authenticates as `schoolbell-terraform` through Workload Identity Federation, runs `terraform plan -var-file=prod.tfvars -var="image_tag=${GITHUB_SHA}"`, and applies the saved plan. Cloud Run is updated with the new image and any Terraform configuration changes together.
+
+To roll back application code, revert the offending commit on `main`; the workflow rebuilds the prior SHA image and Terraform points Cloud Run back to it.
 
 ## One-time bootstrap (before the first push)
 
@@ -85,29 +87,28 @@ gcloud iam service-accounts add-iam-policy-binding schoolbell-terraform@<project
 
 ### 3. Configure GitHub repository variables
 
-The workflow uses these repository variables. The existing project already has the first four from the previous bootstrap output:
+The workflow uses these repository variables:
 
-- `GCP_PROJECT_ID` = `<project-id>`
-- `GCP_REGION` = `<region>`
 - `GCP_WIF_PROVIDER` = `projects/<project-number>/locations/global/workloadIdentityPools/github-pool/providers/github-provider`
 - `GCP_DEPLOY_SA` = `schoolbell-deploy@<project-id>.iam.gserviceaccount.com`
-- `GCP_TERRAFORM_SA` = `schoolbell-terraform@<project-id>.iam.gserviceaccount.com` (add this one)
-- Optional: `AR_REPO` if you need to override the default `schoolbell`
+- `GCP_TERRAFORM_SA` = `schoolbell-terraform@<project-id>.iam.gserviceaccount.com`
 
-Set the new variable with:
+Project, region, and Artifact Registry repository values for image builds come from `terraform/prod.tfvars`; Terraform uses the same file for apply.
+
+Set the Terraform service account variable with:
 
 ```bash
 gh variable set GCP_TERRAFORM_SA --repo <owner>/<repo> \
   --body "schoolbell-terraform@<project-id>.iam.gserviceaccount.com"
 ```
 
-`PROD_OAUTH_REDIRECT_URI` and `GCP_RUNTIME_SA` are now managed/emitted by Terraform and are no longer read by the workflow; they can be removed if desired.
+`PROD_OAUTH_REDIRECT_URI`, `GCP_RUNTIME_SA`, `GCP_PROJECT_ID`, `GCP_REGION`, `AR_REPO`, and `TRUSTED_PROXY_CIDRS` are no longer read by the workflow and can be removed if present. Proxy CIDR overrides now use the Terraform variable `trusted_proxy_cidrs`.
 
-## Adopting the existing production project
+## Existing production resources
 
-- `terraform/imports.tf` has import blocks for the existing Artifact Registry repository, Firestore database, service accounts, WIF pool/provider, Secret Manager secrets, Cloud Run service, Firebase project/site, Firestore rules release, and existing production TTL fields. The first push to `main` adopts them in place rather than recreating them.
-- If a resource is missing, the first plan fails on that import with a clear error; finish the one-time bootstrap above or adjust that import block before retrying.
-- The first apply may also create missing TTL field policies and reconcile IAM to match Terraform (including ensuring `schoolbell-deploy` has `roles/run.admin` per ADR 011). Existing unmanaged IAM bindings are not deleted automatically.
+- Initial adoption used one-time `terraform/imports.tf` blocks for the existing Artifact Registry repository, Firestore database, service accounts, WIF pool/provider, Secret Manager secrets, Cloud Run service, Firebase project/site, Firestore rules release, and existing production TTL fields. The blocks were removed after the first successful apply; remote state now tracks those resources.
+- If a resource is missing from state, import it explicitly before applying; do not let Terraform create a duplicate.
+- The first apply created missing TTL field policies and reconciled IAM to match Terraform (including ensuring `schoolbell-deploy` has `roles/run.admin` per ADR 011). Existing unmanaged IAM bindings are not deleted automatically.
 - Secret Manager secret versions are untouched by Terraform. Fetch current values or add/rotate versions manually:
 
   ```bash
@@ -115,8 +116,6 @@ gh variable set GCP_TERRAFORM_SA --repo <owner>/<repo> \
     --project=<project-id> \
     --data-file=-
   ```
-
-- After the first successful apply, `imports.tf` can be removed in a follow-up commit if you want Terraform to purely manage the state from then on.
 
 ## Secret values and Terraform state
 

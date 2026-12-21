@@ -1,6 +1,6 @@
 # Default trusted fronting-proxy ranges for production Firebase Hosting -> Google Front End.
 # Snapshot of Google's published service ranges (https://www.gstatic.com/ipranges/goog.json).
-# Read by terraform/cloud_run.tf as the default production TRUSTED_PROXY_CIDRS value;
+# Read by terraform/locals.tf as the default production TRUSTED_PROXY_CIDRS value;
 # override with the Terraform variable trusted_proxy_cidrs if needed.
 104.154.0.0/15
 104.196.0.0/14

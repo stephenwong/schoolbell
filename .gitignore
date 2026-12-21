@@ -12,4 +12,5 @@ graphify-out/
 *.tfstate
 *.tfstate.*
 *.tfplan
+tfplan
 crash.*.log

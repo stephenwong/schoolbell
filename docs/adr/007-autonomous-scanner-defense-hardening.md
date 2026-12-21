@@ -31,6 +31,8 @@ We adopt a layered, application-level scanner defense and operational hardening 
 7. **Puma hardening (`config/puma.rb`)**: Align Puma thread limits (`PUMA_MIN_THREADS=2`, `PUMA_MAX_THREADS=10`) with Cloud Run `--concurrency=10`, enforce `first_data_timeout 10` and `persistent_timeout 15` against slowloris attacks, and configure a `lowlevel_error_handler` that returns a generic `500 Internal Server Error` without stack traces.
 8. **Structured security telemetry & CI image scanning**: Emit structured JSON log events (`scanner_banned`, `ssrf_blocked`, `quota_exceeded`, `auth_rejected`) for Cloud Monitoring alerts, tighten `.dockerignore` to exclude build/config metadata, and run Trivy in CI/CD before pushing container images (failing on fixable `HIGH,CRITICAL` vulnerabilities).
 
+> **Operational note (ADR-013):** `config/secrets.txt` is retired; the authoritative secret list is `secret_names` in `terraform/locals.tf`. The `<FIRESTORE_PREFIX>newsletters` TTL policy is managed in `terraform/firestore.tf` rather than enabled manually.
+
 ## Rationale
 
 - **Zero recurring cost**: All mitigations run inside the existing Ruby/Roda/Puma process and free-tier GCP/GitHub tooling, avoiding Cloud Armor or dedicated proxy infrastructure.

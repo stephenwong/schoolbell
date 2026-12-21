@@ -60,18 +60,29 @@ jobs:
     name: Build and Push Container Image
     needs: ci
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment: production
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     env:
-      PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-      REGION: ${{ vars.GCP_REGION }}
-      AR_REPO: ${{ vars.AR_REPO || 'schoolbell' }}
       IMAGE_TAG: ${{ github.sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Load production settings from Terraform
+        run: |
+          set -euo pipefail
+          PROJECT_ID="$(sed -nE 's/^[[:space:]]*project_id[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' terraform/prod.tfvars)"
+          REGION="$(sed -nE 's/^[[:space:]]*region[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' terraform/prod.tfvars)"
+          AR_REPO="$(sed -nE 's/^[[:space:]]*artifact_registry_repo[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' terraform/prod.tfvars)"
+          test -n "${PROJECT_ID}" && test -n "${REGION}" && test -n "${AR_REPO}"
+          {
+            echo "PROJECT_ID=${PROJECT_ID}"
+            echo "REGION=${REGION}"
+            echo "AR_REPO=${AR_REPO}"
+          } >> "$GITHUB_ENV"
 
       - name: Authenticate to Google Cloud (WIF)
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
@@ -90,7 +101,7 @@ jobs:
           docker build -t "${IMAGE}" .
 
       - name: Scan container image (Trivy)
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}
           format: table
