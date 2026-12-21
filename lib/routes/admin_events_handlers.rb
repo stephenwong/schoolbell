@@ -19,13 +19,7 @@ module SchoolBell
 
     def handle_admin_routes(req)
       @demo_mode = false
-      req.get("events") do
-        @notices = sort_notices_by_date(deps[:repo].list_notices)
-        @default_year_groups = deps[:repo].get_default_year_groups
-        @children = deps[:repo].get_children || []
-        @dedup_summary = parse_dedup_summary(req.params)
-        view("admin/queue")
-      end
+      req.get("events") { handle_events_index(req) }
       req.on "notices" do
         req.post("skip_remaining") { handle_skip_remaining(req) }
         req.post("deduplicate") { handle_deduplicate(req) }
@@ -35,6 +29,15 @@ module SchoolBell
       end
       req.on("newsletters") { handle_admin_sources(req) }
       req.on("settings") { handle_admin_settings(req) }
+    end
+
+    def handle_events_index(req)
+      @notices = sort_notices_by_date(deps[:repo].list_notices)
+      @default_year_groups = deps[:repo].get_default_year_groups
+      @show_all = req.params["all"] == "1"
+      @children = deps[:repo].get_children || []
+      @dedup_summary = parse_dedup_summary(req.params)
+      view("admin/queue")
     end
 
     def handle_admin_settings(req)

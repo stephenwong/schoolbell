@@ -69,25 +69,13 @@
       return;
     }
 
-    var yearChip = event.target.closest("[data-year-chip]");
-    if (yearChip) {
-      var pressed = yearChip.getAttribute("aria-pressed") === "true";
-      yearChip.setAttribute("aria-pressed", pressed ? "false" : "true");
-      filters.saveYears(filters.getSelectedYears());
-      filters.applyFilters();
-      return;
-    }
-
-    if (event.target.closest("[data-year-reset]")) {
-      filters.clearYearFilters();
-      filters.applyFilters();
-      return;
-    }
-
     if (event.target.closest("[data-clear-all-filters]")) {
       filters.setStatusFilter("upcoming");
-      filters.clearYearFilters();
       filters.applyFilters();
+      var anyVisible = document.querySelector("#notice-list .notice-card:not([hidden])");
+      if (!anyVisible && filters.getSelectedYears().length > 0) {
+        window.location.href = window.location.pathname + "?all=1";
+      }
       return;
     }
 

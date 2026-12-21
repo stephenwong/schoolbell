@@ -1,24 +1,16 @@
 "use strict";
 
 (function (global) {
-  var STORAGE_KEY = "schoolbell:yearGroups";
-  var DEFAULT_SIG_KEY = "schoolbell:defaultYearsSig";
   var statusFilter = "upcoming";
   var sortDir = "desc";
   var hidePastSkipped = false;
+  var selectedYears = [];
 
   function readDefaultYears(row) {
     if (!row) return [];
     var raw = row.getAttribute("data-default-years") || "";
     if (!raw) return [];
     return raw.split("|").filter(function (v) { return v.length > 0; });
-  }
-
-  function storedYears(defaults) {
-    var raw = global.localStorage.getItem(STORAGE_KEY);
-    if (raw === null) return defaults.slice();
-    var parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : defaults.slice();
   }
 
   function sortCards(list) {
@@ -52,46 +44,22 @@
     }
   }
 
-  function loadSavedYears() {
-    var defaultsRow = document.querySelector("[data-default-years]");
-    var defaults = readDefaultYears(defaultsRow);
-    var sig = defaults.join("|");
-    try {
-      var savedSig = global.localStorage.getItem(DEFAULT_SIG_KEY);
-      if (!defaultsRow) return storedYears(defaults);
-      if (savedSig !== sig) {
-        if (!sig && savedSig) {
-          var rawWithEmptyRow = global.localStorage.getItem(STORAGE_KEY);
-          if (rawWithEmptyRow !== null) {
-            var parsedWithEmptyRow = JSON.parse(rawWithEmptyRow);
-            if (Array.isArray(parsedWithEmptyRow)) return parsedWithEmptyRow;
-          }
-        }
-        global.localStorage.setItem(DEFAULT_SIG_KEY, sig);
-        global.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
-        return defaults.slice();
-      }
-      return storedYears(defaults);
-    } catch (_err) {
-      return defaults.slice();
-    }
+  function serverSelectedYears(row) {
+    if (!row || row.getAttribute("data-show-all-years") === "true") return [];
+    return readDefaultYears(row);
   }
 
-  function saveYears(years) {
+  function purgeStoredYears() {
     try {
-      global.localStorage.setItem(STORAGE_KEY, JSON.stringify(years));
+      global.localStorage.removeItem("schoolbell:yearGroups");
+      global.localStorage.removeItem("schoolbell:defaultYearsSig");
     } catch (_err) {
       // Ignore storage errors in restricted environments
     }
   }
 
   function getSelectedYears() {
-    var chips = document.querySelectorAll('[data-year-chip][aria-pressed="true"]');
-    var selected = [];
-    for (var i = 0; i < chips.length; i += 1) {
-      selected.push(chips[i].getAttribute("data-year-chip"));
-    }
-    return selected;
+    return selectedYears.slice();
   }
 
   function cardMatchesYears(card, selectedYears) {
@@ -126,14 +94,6 @@
     return hidePastSkipped;
   }
 
-  function clearYearFilters() {
-    var chips = document.querySelectorAll("[data-year-chip]");
-    for (var i = 0; i < chips.length; i += 1) {
-      chips[i].setAttribute("aria-pressed", "false");
-    }
-    saveYears([]);
-  }
-
   function updateToolbarSummary(summary) {
     var countKeys = ["upcoming", "pending", "approved", "skipped", "past"];
     for (var i = 0; i < countKeys.length; i += 1) {
@@ -166,20 +126,6 @@
       hidePastSkippedBtn.setAttribute("aria-pressed", hidePastSkipped ? "true" : "false");
       hidePastSkippedBtn.textContent = hidePastSkipped ? "Show skipped" : "Hide skipped";
     }
-
-    var resetBtn = document.querySelector("[data-year-reset]");
-    if (resetBtn) resetBtn.hidden = summary.selectedYearsCount === 0;
-
-    var hintEl = document.querySelector("[data-year-hint]");
-    if (hintEl) {
-      if (summary.selectedYearsCount > 0 && summary.hiddenByYear > 0) {
-        hintEl.textContent =
-          "Hiding " + summary.hiddenByYear + " other-year " + (summary.hiddenByYear === 1 ? "event" : "events");
-        hintEl.hidden = false;
-      } else {
-        hintEl.hidden = true;
-      }
-    }
   }
 
   function matchesStatusFilter(status, sessionSkipped, isPast, filter, hidePastSkipped) {
@@ -197,11 +143,10 @@
 
     sortCards(list);
     var cards = list.querySelectorAll(".notice-card");
-    var selectedYears = getSelectedYears();
+    var years = getSelectedYears();
     var today = formatTodayInfo();
     var todayIso = today.iso;
     var visibleCount = 0;
-    var hiddenByYear = 0;
     var upcomingCount = 0;
     var pendingCount = 0;
     var approvedCount = 0;
@@ -234,8 +179,7 @@
         status, sessionSkipped, isPast, statusFilter, hidePastSkipped
       );
 
-      var matchesYear = cardMatchesYears(card, selectedYears);
-      if (matchesStatus && !matchesYear) hiddenByYear += 1;
+      var matchesYear = cardMatchesYears(card, years);
 
       var visible = matchesStatus && matchesYear;
       card.hidden = !visible;
@@ -250,8 +194,6 @@
       pastCount: pastCount,
       actionCount: actionCount,
       reviewCount: reviewCount,
-      selectedYearsCount: selectedYears.length,
-      hiddenByYear: hiddenByYear,
     });
 
     var emptyState = list.querySelector("[data-empty-filter]");
@@ -402,23 +344,15 @@
   }
 
   function initFilters() {
-    var savedYears = loadSavedYears();
-    var chips = document.querySelectorAll("[data-year-chip]");
-    for (var i = 0; i < chips.length; i += 1) {
-      var year = chips[i].getAttribute("data-year-chip");
-      if (savedYears.indexOf(year) !== -1) {
-        chips[i].setAttribute("aria-pressed", "true");
-      }
-    }
+    purgeStoredYears();
+    selectedYears = serverSelectedYears(document.querySelector("[data-default-years]"));
     applyFilters();
   }
 
   global.SchoolBellFilters = {
     applyFilters: applyFilters,
-    clearYearFilters: clearYearFilters,
     getSelectedYears: getSelectedYears,
     initFilters: initFilters,
-    saveYears: saveYears,
     setStatusFilter: setStatusFilter,
     toggleHidePastSkipped: toggleHidePastSkipped,
     toggleSortDir: toggleSortDir,

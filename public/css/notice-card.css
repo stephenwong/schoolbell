@@ -549,11 +549,6 @@
     border-top: 1px dashed var(--border-soft);
   }
 
-  .year-filter-hint {
-    margin-left: 0;
-    width: 100%;
-  }
-
   .settings-list {
     grid-template-columns: 1fr;
   }

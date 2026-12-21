@@ -123,30 +123,6 @@
   gap: 0.38rem;
 }
 
-.year-chip {
-  padding: 0.24rem 0.65rem;
-  border-radius: 999px;
-  border: 1.5px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 0.8rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
-}
-
-.year-chip:hover {
-  background: var(--marigold-soft);
-  transform: translate(-1px, -1px);
-  box-shadow: 1px 1px 0 var(--border);
-}
-
-.year-chip[aria-pressed="true"] {
-  background: var(--primary);
-  color: #ffffff;
-  box-shadow: var(--shadow-riso-sm);
-}
-
 .year-reset {
   border: 0;
   background: none;
@@ -156,13 +132,6 @@
   cursor: pointer;
   padding: 0.2rem 0.4rem;
   text-decoration: underline;
-}
-
-.year-filter-hint {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--text-muted);
-  margin-left: auto;
 }
 
 .sort-btn {

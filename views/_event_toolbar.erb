@@ -1,4 +1,3 @@
-<% year_groups = collect_year_groups(notices) %>
 <% counts = notice_tab_counts(notices) %>
 <% upcoming_active = notices.reject { |n| notice_past?(n) || n[:status] == "skipped" } %>
 <% action_count = upcoming_active.count { |n| notice_action_required?(n) } %>
@@ -63,18 +62,21 @@
     </div>
   </div>
 
-  <% unless year_groups.empty? %>
-    <div class="year-filter-row" role="group" aria-label="Filter by my kids' year groups" data-default-years="<%= Array(default_year_groups).join("|") %>">
-      <span class="year-filter-label">My kids' years:</span>
-      <div class="year-chips">
-        <% year_groups.each do |group| %>
-          <button type="button" class="year-chip" data-year-chip="<%= group %>" aria-pressed="false">
-            <%= group %>
-          </button>
-        <% end %>
-        <button type="button" class="year-reset" data-year-reset hidden>Show all years</button>
-      </div>
-      <span class="year-filter-hint" data-year-hint hidden></span>
+  <% show_all_years = defined?(show_all) && show_all %>
+  <% if show_all_years || !Array(default_year_groups).empty? %>
+    <div class="year-filter-row" data-default-years="<%= Array(default_year_groups).join("|") %>" data-show-all-years="<%= show_all_years %>">
+      <% if show_all_years %>
+        <span class="year-filter-label">Showing all year groups</span>
+        <a class="year-reset" href="/events">Show family year groups</a>
+      <% else %>
+        <span class="year-filter-label">My kids' years:</span>
+        <div class="year-chips">
+          <% Array(default_year_groups).each do |yg| %>
+            <span class="year-tag"><%= yg %></span>
+          <% end %>
+          <a class="year-reset" href="/events?all=1">Show all year groups</a>
+        </div>
+      <% end %>
     </div>
   <% end %>
   <% unless demo_mode %>

@@ -49,6 +49,11 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       get "/events"
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include('data-default-years="Year 2|Year 5"')
+      expect(last_response.body).to include('data-show-all-years="false"')
+      expect(last_response.body).to include("My kids' years:")
+      expect(last_response.body).to include('href="/events?all=1"')
+      expect(last_response.body).not_to include("data-year-chip")
+      expect(last_response.body).not_to include("Kindergarten")
     end
 
     it "falls back to legacy default year groups on /events until children are configured" do
@@ -58,12 +63,42 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       get "/events"
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include('data-default-years="Year 4"')
+      expect(last_response.body).to include("My kids' years:")
+      expect(last_response.body).to include('href="/events?all=1"')
+      expect(last_response.body).not_to include("data-year-chip")
     end
 
-    it "emits empty data-default-years on /demo" do
+    it "shows all year groups on /events?all=1 with a link back to family years" do
+      seed_notice("a" * 64, title: "Sports Day", start_date: "2099-06-10", year_groups: ["Year 2"])
+      deps[:repo].save_children([{ name: "Mia", year_group: "Year 2" }])
+
+      get "/events?all=1"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("Showing all year groups")
+      expect(last_response.body).to include('href="/events">Show family year groups')
+      expect(last_response.body).to include('data-show-all-years="true"')
+      expect(last_response.body).to include('data-default-years="Year 2"')
+      expect(last_response.body).not_to include("data-year-chip")
+    end
+
+    it "renders no kids years bar on /events when the saved children list is empty" do
+      seed_notice("a" * 64, title: "Sports Day", start_date: "2099-06-10", year_groups: ["Year 4"])
+      deps[:repo].save_default_year_groups(["Year 6"])
+      deps[:repo].save_children([])
+
+      get "/events"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).not_to include("My kids' years:")
+      expect(last_response.body).not_to include("data-default-years")
+      expect(last_response.body).not_to include("year-filter-row")
+    end
+
+    it "renders no kids years bar on /demo" do
       get "/demo"
       expect(last_response.status).to eq(200)
-      expect(last_response.body).to include('data-default-years=""')
+      expect(last_response.body).not_to include("data-default-years")
+      expect(last_response.body).not_to include("year-filter-row")
+      expect(last_response.body).not_to include("data-year-chip")
     end
 
     it "redirects legacy /admin/* paths to /events" do
