@@ -1,11 +1,13 @@
 # frozen_string_literal: true
 
+require "base64"
+
 TEST_ENV = {
   "RACK_ENV" => "test",
   "GEMINI_MODEL" => "gemini-3.5-flash-lite",
   "GEMINI_API_KEY" => "test-gemini-api-key",
   "ALLOWED_EMAILS" => "parent1@household.test,parent2@household.test",
-  "TOKEN_ENCRYPTION_KEY" => "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+  "TOKEN_ENCRYPTION_KEY" => Base64.strict_encode64("0123456789abcdef" * 2),
   "SESSION_SECRET" => "a" * 64,
   "GOOGLE_CLIENT_ID" => "test-client-id.apps.googleusercontent.com",
   "GOOGLE_CLIENT_SECRET" => "test-client-secret",

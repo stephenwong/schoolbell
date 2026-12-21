@@ -1,2 +1,4 @@
 # Synthetic dummy API key used to test log redaction in spec/security/log_redactor_spec.rb
 bdf23899575095c1a49132b951c26205ff80031c:spec/security/log_redactor_spec.rb:generic-api-key:61
+# Synthetic test-only encryption key from the shared test env fixture (historical commit)
+c412a27116037273c9e0c75e013ab81207a2f272:spec/support/test_env.rb:generic-api-key:8
