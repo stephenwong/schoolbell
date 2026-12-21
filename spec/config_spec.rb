@@ -80,6 +80,38 @@ RSpec.describe SchoolBell::Config do
     expect(described_class.new(valid_env.merge("SCANNER_BAN_ENABLED" => "true")).scanner_ban_enabled).to be(true)
   end
 
+  it "parses optional TRUSTED_PROXY_CIDRS and rejects invalid CIDRs" do
+    cfg = described_class.new(valid_env.merge("TRUSTED_PROXY_CIDRS" => "10.0.0.0/8, 203.0.113.0/24"))
+    expect(cfg.trusted_proxy_cidrs).to eq(["10.0.0.0/8", "203.0.113.0/24"])
+    expect(described_class.new(valid_env).trusted_proxy_cidrs).to eq([])
+    expect { described_class.new(valid_env.merge("TRUSTED_PROXY_CIDRS" => "not-a-cidr")) }
+      .to raise_error(SchoolBell::ConfigError, /TRUSTED_PROXY_CIDRS/)
+    expect { described_class.new(valid_env.merge("TRUSTED_PROXY_CIDRS" => "10.0.0.0/33")) }
+      .to raise_error(SchoolBell::ConfigError, /TRUSTED_PROXY_CIDRS/)
+  end
+
+  it "requires TRUSTED_PROXY_CIDRS for multi-hop production proxy trust and validates timezones" do
+    prod_env = valid_env.merge(
+      "RACK_ENV" => "production",
+      "OAUTH_REDIRECT_URI" => "https://schoolbell.example.com/auth/callback",
+      "ALLOWED_NEWSLETTER_HOSTS" => "school.example.edu.au"
+    )
+    expect { described_class.new(prod_env.merge("TRUSTED_PROXY_HOPS" => "2")) }
+      .to raise_error(SchoolBell::ConfigError, /TRUSTED_PROXY_CIDRS/)
+    cfg = described_class.new(prod_env.merge("TRUSTED_PROXY_HOPS" => "2",
+                                             "TRUSTED_PROXY_CIDRS" => "203.0.113.0/24"))
+    expect(cfg.trusted_proxy_cidrs).to eq(["203.0.113.0/24"])
+    expect { described_class.new(valid_env.merge("CALENDAR_TIMEZONE" => "Not/AZone")) }
+      .to raise_error(SchoolBell::ConfigError, /CALENDAR_TIMEZONE/)
+  end
+
+  it "rejects malformed ALLOWED_HOSTS entries" do
+    ["https://foo", "bad host", "*.example.com"].each do |bad|
+      expect { described_class.new(valid_env.merge("ALLOWED_HOSTS" => bad)) }
+        .to raise_error(SchoolBell::ConfigError, /ALLOWED_HOSTS/)
+    end
+  end
+
   it "parses TRUSTED_PROXY_HOPS and validates range 1..5" do
     expect(described_class.new(valid_env.merge("TRUSTED_PROXY_HOPS" => "2")).trusted_proxy_hops).to eq(2)
     expect(described_class.new(valid_env.merge("TRUSTED_PROXY_HOPS" => "5")).trusted_proxy_hops).to eq(5)

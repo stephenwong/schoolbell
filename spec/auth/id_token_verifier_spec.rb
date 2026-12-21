@@ -118,6 +118,14 @@ RSpec.describe SchoolBell::Auth::IdTokenVerifier do
       expect(a_request(:get, jwks_url)).to have_been_made.once
     end
 
+    it "does not force a JWKS refresh for an expired token with a valid signature" do
+      verifier.verify!(build_id_token, expected_nonce: valid_nonce)
+
+      expect { verifier.verify!(build_id_token({ exp: Time.now.to_i - 60 }), expected_nonce: valid_nonce) }
+        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /expired/i)
+      expect(a_request(:get, jwks_url)).to have_been_made.once
+    end
+
     it "refreshes JWKS once when verification fails with a signature/key error" do
       rotated_jwk = JWT::JWK.new(other_rsa_key, { use: "sig", alg: "RS256", kid: "test-key-2" })
       rotated_payload = { keys: [rotated_jwk.export] }.to_json

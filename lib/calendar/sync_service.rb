@@ -53,7 +53,7 @@ module SchoolBell
           cal_event_id: result.id,
           html_link: result.html_link
         }
-      rescue Google::Apis::ClientError, Google::Apis::ServerError, Google::Apis::TransmissionError => e
+      rescue Google::Apis::Error => e
         raise SyncError, "Calendar sync failed: #{e.class}"
       end
 
@@ -68,7 +68,7 @@ module SchoolBell
         return { sync_status: "detached", cal_event_id: cal_event_id } if DETACHED_STATUS_CODES.include?(e.status_code)
 
         raise SyncError, "Calendar sync failed: #{e.class}"
-      rescue Google::Apis::ServerError, Google::Apis::TransmissionError => e
+      rescue Google::Apis::Error => e
         raise SyncError, "Calendar sync failed: #{e.class}"
       end
     end

@@ -14,7 +14,8 @@
               hx-swap="outerHTML">
         Undo
       </button>
-      <% unless base_path.start_with?("/demo/") %>
+      <% linked_to_calendar = notice[:cal_event_id].to_s.strip != "" && notice[:sync_status] != "detached" %>
+      <% unless base_path.start_with?("/demo/") || linked_to_calendar %>
         <button type="button" class="btn btn-ghost btn-sm btn-delete-subtle"
                 hx-post="<%= base_path %>/delete"
                 hx-target="#notice-<%= card_id %>"

@@ -20,10 +20,14 @@ module SchoolBell
         @mutex = Mutex.new
       end
 
-      def min_version(sub, now: Time.now.utc)
+      def min_version(sub, now: Time.now.utc, fresh: false)
         key = sub.to_s
-        cached, expected_epoch = read_cache_with_epoch(key, now)
-        return cached unless cached.nil?
+        if fresh
+          expected_epoch = @mutex.synchronize { @epochs[key] }
+        else
+          cached, expected_epoch = read_cache_with_epoch(key, now)
+          return cached unless cached.nil?
+        end
 
         version = fetch_record(COLLECTION, key) { |_id, data| symbolize_keys(data)[:min_version].to_i } || 0
         write_cache(key, version, now, expected_epoch)

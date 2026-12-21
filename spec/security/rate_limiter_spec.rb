@@ -71,6 +71,18 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       expect(store.read("k1")).to be_nil
       expect(store.read("k4")).to eq(4)
     end
+
+    it "does not scan all entries on every write once at cap within the prune interval" do
+      stub_const("#{described_class}::MAX_ENTRIES", 3)
+      store.write("k1", 1)
+      store.write("k2", 2)
+      store.write("k3", 3)
+      store.instance_variable_set(:@last_prune_at, Time.now.to_f)
+      expect(store).not_to receive(:expired?)
+
+      store.write("k4", 4)
+      expect(store.instance_variable_get(:@data).keys).to eq(%w[k2 k3 k4])
+    end
   end
 
   describe ".client_ip" do
@@ -89,15 +101,69 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       expect(described_class.client_ip(req_without_xff)).to eq("10.0.0.1")
     end
 
-    it "extracts the IP at trusted_hops from the right or falls back to the first IP" do
+    it "ignores untrusted leftward hops and uses the rightmost appended IP" do
       req = instance_double(
         Rack::Request,
         env: { "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 203.0.113.9, 10.0.0.1" },
         ip: "127.0.0.1"
       )
       expect(described_class.client_ip(req, trusted_hops: 1)).to eq("10.0.0.1")
-      expect(described_class.client_ip(req, trusted_hops: 2)).to eq("203.0.113.9")
-      expect(described_class.client_ip(req, trusted_hops: 5)).to eq("198.51.100.1")
+      expect(described_class.client_ip(req, trusted_hops: 2)).to eq("10.0.0.1")
+      expect(described_class.client_ip(req, trusted_hops: 5)).to eq("10.0.0.1")
+    end
+
+    it "returns the trustworthy rightmost IP for direct run.app requests with spoofed XFF" do
+      req = instance_double(
+        Rack::Request,
+        env: { "HTTP_X_FORWARDED_FOR" => "198.51.100.77, 203.0.113.10" },
+        ip: "203.0.113.10"
+      )
+      expect(described_class.client_ip(req, trusted_hops: 2)).to eq("203.0.113.10")
+    end
+
+    it "steps back one hop only when the rightmost entry is in configured trusted proxy CIDRs" do
+      req = instance_double(
+        Rack::Request,
+        env: { "HTTP_X_FORWARDED_FOR" => "198.51.100.77, 203.0.113.10, 10.0.0.5" },
+        ip: "10.0.0.5"
+      )
+      expect(
+        described_class.client_ip(req, trusted_hops: 2, trusted_proxy_cidrs: ["10.0.0.0/8"])
+      ).to eq("203.0.113.10")
+      expect(
+        described_class.client_ip(req, trusted_hops: 2, trusted_proxy_cidrs: ["192.0.2.0/24"])
+      ).to eq("10.0.0.5")
+    end
+
+    it "normalizes IPv4-mapped IPv6 entries and ignores blank/invalid trusted proxy CIDRs" do
+      mapped = instance_double(
+        Rack::Request,
+        env: { "HTTP_X_FORWARDED_FOR" => "::ffff:203.0.113.10" },
+        ip: "127.0.0.1"
+      )
+      expect(described_class.client_ip(mapped)).to eq("203.0.113.10")
+
+      req = instance_double(
+        Rack::Request,
+        env: { "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 10.0.0.5" },
+        ip: "10.0.0.5"
+      )
+      expect(
+        described_class.client_ip(req, trusted_hops: 2,
+                                       trusted_proxy_cidrs: ["", "not-a-cidr", "10.0.0.0/8"])
+      ).to eq("198.51.100.1")
+    end
+
+    it "validates IP entries and falls back to req.ip when no valid XFF entries exist" do
+      req = instance_double(
+        Rack::Request,
+        env: { "HTTP_X_FORWARDED_FOR" => "not-an-ip, 203.0.113.10" },
+        ip: "203.0.113.10"
+      )
+      expect(described_class.client_ip(req, trusted_hops: 2)).to eq("203.0.113.10")
+
+      bad = instance_double(Rack::Request, env: { "HTTP_X_FORWARDED_FOR" => "garbage" }, ip: "192.0.2.5")
+      expect(described_class.client_ip(bad)).to eq("192.0.2.5")
     end
   end
 
@@ -191,6 +257,30 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       end
       post "/settings", {}, { "REMOTE_ADDR" => "203.0.113.11" }
       expect(last_response.status).to eq(429)
+    end
+
+    it "allows disabling scanner ban, logs throttled responders, and tolerates nil logger" do
+      logger = instance_double(Logger, warn: nil)
+      described_class.configure!(logger: logger, scanner_ban_enabled: false)
+      expect(Rack::Attack.blocklists).to be_empty
+
+      req = instance_double(
+        Rack::Request,
+        env: { "rack.attack.match_data" => { period: 60 }, "rack.attack.matched" => "global/ip" },
+        request_method: "GET", path: "/demo"
+      )
+      expect(logger).to receive(:warn).with(hash_including(event: "rate_limit_triggered"))
+      status, = Rack::Attack.throttled_responder.call(req)
+      expect(status).to eq(429)
+
+      described_class.configure!(logger: nil, scanner_ban_enabled: false)
+      status, = Rack::Attack.blocklisted_responder.call(req)
+      expect(status).to eq(403)
+    end
+
+    it "detects scanner path traversal probes" do
+      req = instance_double(Rack::Request, path: "/a/../b", env: { "QUERY_STRING" => "" })
+      expect(described_class.scanner_probe?(req)).to be(true)
     end
 
     it "bans scanner IPs after 3 recon probes and logs redacted events" do

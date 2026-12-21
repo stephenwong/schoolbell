@@ -71,6 +71,84 @@ RSpec.describe SchoolBell::Calendar::NoticeDeduplicator do
       expect(dup[:status]).to eq("merged")
     end
 
+    it "ignores skipped routines as routine-overlap candidates" do
+      notice_fp = fp("c")
+      repo.upsert_notice(
+        notice_fp, title: "Weekly Sport Uniform", start_date: "2026-12-21",
+                   year_groups: ["Year 2"], status: "pending"
+      )
+      repo.upsert_routine(
+        fp("r"), { title: "Sport Uniform", days_of_week: ["MO"],
+                   year_groups: ["Year 2"], status: "skipped" }
+      )
+
+      deduper = described_class.new(repo: repo, decisions_client: nil, enabled: false, logger: logger)
+      expect(deduper.run).to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+      expect(repo.get_notice(notice_fp)[:status]).to eq("pending")
+    end
+
+    it "treats missing or non-Time created_at as lowest priority in priority_key" do
+      deduper = described_class.new(repo: repo, decisions_client: nil, enabled: false, logger: logger)
+      nil_key = deduper.send(:priority_key, { status: "pending", created_at: nil, fingerprint: "a" })
+      string_key = deduper.send(:priority_key, { status: "pending", created_at: "2026-12-20", fingerprint: "b" })
+      time_key = deduper.send(:priority_key,
+                              { status: "pending", created_at: Time.utc(2026, 12, 20), fingerprint: "c" })
+      expect(nil_key[2]).to eq(Float::INFINITY)
+      expect(string_key[2]).to eq(Float::INFINITY)
+      expect(time_key[2]).to eq(Time.utc(2026, 12, 20).to_f)
+
+      time_like = Object.new
+      time_like.define_singleton_method(:to_time) { Time.utc(2026, 12, 20) }
+      to_time_key = deduper.send(:priority_key,
+                                 { status: "pending", created_at: time_like, fingerprint: "d" })
+      expect(to_time_key[2]).to eq(Time.utc(2026, 12, 20).to_f)
+    end
+
+    it "skips merging a restored calendar-linked pending notice as a source without raising" do
+      linked_fp = fp("a")
+      target_fp = fp("b")
+      repo.upsert_notice(linked_fp, title: "Zone Swimming Carnival", start_date: "2026-12-20",
+                                    status: "approved", sync_status: "synced", cal_event_id: "cal-1")
+      repo.update_notice_sync(linked_fp, status: "pending")
+      repo.upsert_notice(target_fp, title: "Zone Swimming Carnival", start_date: "2026-12-20",
+                                    status: "approved")
+
+      deduper = described_class.new(repo: repo, decisions_client: nil, enabled: false, logger: nil)
+      result = deduper.run
+      expect(result).to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+      restored = repo.get_notice(linked_fp)
+      expect(restored[:status]).to eq("pending")
+      expect(restored[:cal_event_id]).to eq("cal-1")
+    end
+
+    it "allows a calendar-linked pending notice to remain the merge target" do
+      target_fp = fp("a")
+      source_fp = fp("b")
+      repo.upsert_notice(target_fp, title: "Zone Swimming Carnival", start_date: "2026-12-20",
+                                    location: "Aquatic Centre", start_time: "09:00",
+                                    status: "approved", sync_status: "synced", cal_event_id: "cal-1")
+      repo.update_notice_sync(target_fp, status: "pending")
+      repo.upsert_notice(source_fp, title: "Zone Swimming Carnival", start_date: "2026-12-20",
+                                    status: "pending")
+
+      deduper = described_class.new(repo: repo, decisions_client: nil, enabled: false, logger: nil)
+      result = deduper.run
+      expect(result[:merged]).to eq(1)
+      kept = repo.get_notice(target_fp)
+      expect(kept[:status]).to eq("pending")
+      expect(kept[:cal_event_id]).to eq("cal-1")
+      expect(repo.get_notice(source_fp)[:status]).to eq("merged")
+    end
+
+    it "tolerates nil logger when logging a Decisions fallback" do
+      repo.upsert_notice(fp("a"), title: "Cross Country", start_date: "2026-12-20", status: "pending")
+      repo.upsert_notice(fp("b"), title: "Sports Day", start_date: "2026-12-20", status: "pending")
+      allow(decisions_client).to receive(:decide)
+        .and_raise(SchoolBell::Extraction::DecisionError, "timeout")
+      deduper = described_class.new(repo: repo, decisions_client: decisions_client, enabled: true, logger: nil)
+      expect { deduper.run }.not_to raise_error
+    end
+
     it "skips pending notices that overlap with existing routines" do
       notice_fp = fp("c")
       repo.upsert_notice(

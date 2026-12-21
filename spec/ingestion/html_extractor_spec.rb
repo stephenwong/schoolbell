@@ -100,6 +100,36 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
       expect(result[:image_urls]).not_to include(match(/ads\.thirdparty\.test/))
     end
 
+    it "ignores data-width/data-height attributes and preserves flyers, and ignores src= inside quoted attributes" do
+      html = <<~HTML
+        <html><body>
+          <img src="/flyers/term4.webp" data-width="200" data-height="200">
+          <img src="/flyers/real.png" alt='src="https://evil.example/x.png"'>
+          <img src="/flyers/data-src.png" data-src="https://evil.example/y.png">
+          <p>Upcoming events</p>
+        </body></html>
+      HTML
+
+      result = extractor.extract!(html, source_url: "https://school.example.edu.au/enews?nid=1")
+      expect(result[:image_urls]).to include("https://school.example.edu.au/flyers/term4.webp")
+      expect(result[:image_urls]).to include("https://school.example.edu.au/flyers/real.png")
+      expect(result[:image_urls]).to include("https://school.example.edu.au/flyers/data-src.png")
+      expect(result[:image_urls]).not_to include(match(/evil\.example/))
+    end
+
+    it "returns no candidate images for non-HTTPS source URLs and skips non-443 image URLs" do
+      html = <<~HTML
+        <html><body>
+          <img src="/flyers/term4.webp" width="600" height="400">
+          <img src="https://school.example.edu.au:8443/flyer.png" width="600" height="400">
+          <p>Upcoming events</p>
+        </body></html>
+      HTML
+      expect(extractor.extract!(html, source_url: "http://school.example.edu.au/enews")[:image_urls]).to eq([])
+      expect(extractor.extract!(html, source_url: "https://school.example.edu.au/enews")[:image_urls])
+        .to eq(["https://school.example.edu.au/flyers/term4.webp"])
+    end
+
     it "scrubs invalid UTF-8 bytes from binary HTML payloads instead of raising ArgumentError" do
       raw_html = "<html><body><p>Parent\x92s Night &amp; Caf\xE9</p></body></html>".b
       result = extractor.extract!(raw_html)

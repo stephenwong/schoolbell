@@ -90,6 +90,19 @@ RSpec.describe "SchoolBell /demo" do
     expect(last_response.status).not_to eq(200)
   end
 
+  it "scrubs invalid UTF-8 form values and array year_groups on edit without 500" do
+    csrf = csrf_token_for("/demo")
+    post_with_csrf(
+      "/demo/notices/demo-1/edit",
+      { "title" => "Book\xFF Week".b, "start_date" => "2026-08-14", "year_groups" => ["Year 1", "Year 2"] },
+      csrf: csrf, htmx: true
+    )
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("Year 1")
+    expect(last_response.body).to include("Year 2")
+    expect(last_response.body).not_to include("[\"Year 1\"")
+  end
+
   it "bounds oversized titles and comma-heavy year_groups on demo edit" do
     csrf = csrf_token_for("/demo")
     huge_title = "A" * 5000

@@ -6,6 +6,31 @@ require_relative "support/fake_deps"
 RSpec.describe SchoolBell::App do
   include_context "rack app with fake deps"
 
+  describe "HEAD request support" do
+    it "handles HEAD like GET with an empty body across public, static, and auth routes" do
+      head "/healthz"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to eq("")
+
+      head "/favicon.ico"
+      expect(last_response.status).to eq(204)
+      expect(last_response.body).to eq("")
+
+      head "/css/base.css"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to eq("")
+
+      head "/events"
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
+
+      sign_in_via_callback(mocks[:oauth])
+      head "/events"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to eq("")
+    end
+  end
+
   describe "GET /healthz" do
     it "returns 200 JSON without touching Firestore or Gemini" do
       get "/healthz"
@@ -13,6 +38,19 @@ RSpec.describe SchoolBell::App do
       expect(JSON.parse(last_response.body)).to eq({ "status" => "ok" })
       expect(last_response.headers["x-frame-options"]).to eq("DENY")
       expect(last_response.headers["content-security-policy"]).to include("script-src 'self'")
+    end
+  end
+
+  describe "Process timezone boot configuration" do
+    it "sets ENV['TZ'] from the configured calendar timezone when building the rack app" do
+      original = ENV.fetch("TZ", nil)
+      ENV["TZ"] = "UTC"
+      allow(deps[:config]).to receive(:calendar_timezone).and_return("Australia/Sydney")
+
+      SchoolBell::App.rack_app(deps)
+      expect(ENV.fetch("TZ", nil)).to eq("Australia/Sydney")
+    ensure
+      ENV["TZ"] = original
     end
   end
 
@@ -48,6 +86,11 @@ RSpec.describe SchoolBell::App do
 
       get "/auth/login"
       get "/auth/callback", code: "c1", state: state
+    end
+
+    it "uses a fresh session revocation read when establishing a new login session" do
+      expect(deps[:repo]).to receive(:session_min_version).with("sub-parent-1", fresh: true).and_call_original
+      sign_in_via_callback(mocks[:oauth])
     end
 
     it "redirects to Google OAuth and exchanges code on callback" do
@@ -171,6 +214,28 @@ RSpec.describe SchoolBell::App do
       expect(last_response.status).to eq(500)
     end
 
+    it "preserves in-progress OAuth state when an unauthenticated request hits the auth gate" do
+      allow(mocks[:oauth]).to receive(:authorization_url).and_return(
+        url: "https://accounts.google.com/o/oauth2/v2/auth", state: "s1", nonce: "n1", code_verifier: "cv1"
+      )
+      expect(mocks[:oauth]).to receive(:exchange_code).with(
+        code: "c1", state: "s1", expected_state: "s1", expected_nonce: "n1", code_verifier: "cv1"
+      ).and_return(
+        sub: "sub-parent-1", email: "parent1@household.test", access_token: "ya29.test",
+        expires_in: 3600, scope: "openid email profile https://www.googleapis.com/auth/calendar.events",
+        refresh_token_present: true
+      )
+
+      get "/auth/login"
+      get "/events"
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
+
+      get "/auth/callback", code: "c1", state: "s1"
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/events")
+    end
+
     it "rejects replayed session cookie after logout and allows fresh login" do
       sign_in_via_callback(mocks[:oauth])
       old_cookie = last_response.headers["set-cookie"].split(";").first
@@ -225,6 +290,23 @@ RSpec.describe SchoolBell::App do
       csrf = csrf_token_for("/demo")
       post_with_csrf("/auth/disconnect", csrf: csrf)
       expect(last_response.status).to eq(401)
+    end
+
+    it "does not log out an authenticated session on a rejected or stale OAuth callback" do
+      sign_in_via_callback(mocks[:oauth])
+      expect(last_response.status).to eq(302)
+
+      get "/auth/callback", error: "access_denied", state: "s1"
+      expect(last_response.status).to eq(403)
+
+      get "/events"
+      expect(last_response.status).to eq(200)
+
+      get "/auth/callback", code: "c1", state: "s1"
+      expect(last_response.status).to eq(403)
+
+      get "/events"
+      expect(last_response.status).to eq(200)
     end
 
     it "rejects OAuth callback with error param or blank code before exchanging code" do
@@ -284,6 +366,13 @@ RSpec.describe SchoolBell::App do
       get "/auth/callback?a[]=1&a[b]=2"
       expect(last_response.status).to eq(400)
     end
+
+    it "returns 400 and logs invalid_request_params for invalid UTF-8 query parameter names" do
+      expect(deps[:logger]).to receive(:warn)
+        .with(hash_including(event: "invalid_request_params")).and_call_original
+      expect { get "/auth/login?x%FF=1&x%FF[]=2" }.not_to raise_error
+      expect(last_response.status).to eq(400)
+    end
   end
 
   describe ".build_default_deps" do
@@ -292,6 +381,7 @@ RSpec.describe SchoolBell::App do
       built_deps = SchoolBell::Container.build_default_deps(deps[:config])
 
       expect(built_deps[:gemini_client]).to be_a(SchoolBell::Extraction::GeminiClient)
+      expect(built_deps[:url_fetcher].instance_variable_get(:@logger)).to eq(built_deps[:logger])
       cal_sync = built_deps[:sync_service_factory].call("ya29.tok")
       expect(cal_sync).to be_a(SchoolBell::Calendar::SyncService)
     end

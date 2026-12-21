@@ -28,35 +28,46 @@ module SchoolBell
 
     def handle_create_routine(req)
       attrs = sanitize_routine_params(req.params)
+      req.halt 422, "Select at least one weekday for the routine" if attrs["days_of_week"].empty?
       deps[:repo].create_routine(attrs)
       req.redirect "/routines"
     end
 
-    def handle_admin_routine_action(req, fingerprint)
+    def handle_admin_routine_action(req, fingerprint) # rubocop:disable Metrics/AbcSize
       req.halt 404, "Routine not found" unless FINGERPRINT_REGEX.match?(fingerprint)
 
       routine = deps[:repo].get_routine(fingerprint)
       req.halt 404, "Routine not found" unless routine
 
       req.post("edit") do
-        respond_routine(req, deps[:repo].update_routine_fields(fingerprint, sanitize_routine_params(req.params)))
+        attrs = sanitize_routine_params(req.params)
+        req.halt 422, "Select at least one weekday for the routine" if attrs["days_of_week"].empty?
+        respond_routine(req, deps[:repo].update_routine_fields(fingerprint, attrs))
       end
       req.post("sync") { respond_routine(req, sync_routine_to_calendar(routine)) }
       req.post("skip") { respond_routine(req, deps[:repo].update_routine_sync(fingerprint, status: "skipped")) }
       req.post("restore") { respond_routine(req, deps[:repo].update_routine_sync(fingerprint, status: "pending")) }
-      req.post("delete") { handle_delete_routine(req, fingerprint) }
+      req.post("delete") { handle_delete_routine(req, routine) }
     end
 
-    def handle_delete_routine(req, fingerprint)
-      deps[:repo].delete_routine(fingerprint)
+    def handle_delete_routine(req, routine)
+      if routine[:cal_event_id].to_s.strip != "" && routine[:sync_status] != "detached"
+        req.halt 422, "Remove this routine from Google Calendar before deleting it"
+      end
+      deps[:repo].delete_routine(routine[:fingerprint])
       return "" if htmx_request?
 
       req.redirect "/routines"
+    rescue ArgumentError => e
+      req.halt 422, e.message
+    rescue Store::NotFoundError
+      req.halt 404, "Routine not found"
     end
 
     def sync_routine_to_calendar(routine)
       with_calendar_sync(routine) do |sync_service|
-        result = sync_service.sync_routine(routine)
+        payload = routine[:sync_status] == "detached" ? routine.merge(cal_event_id: nil) : routine
+        result = sync_service.sync_routine(payload)
         if result[:sync_status] == "detached"
           deps[:repo].update_routine_sync(routine[:fingerprint], sync_status: "detached")
         else
@@ -80,7 +91,7 @@ module SchoolBell
       selected = default_year_groups.map(&:downcase)
       routines.select do |routine|
         groups = Array(routine[:year_groups]).map { |g| g.to_s.downcase }
-        groups.empty? || groups.any? { |g| selected.include?(g) || g.include?("whole") || g.include?("all") }
+        groups.empty? || groups.any? { |g| selected.include?(g) || whole_school_label?(g) }
       end
     end
 
@@ -101,7 +112,7 @@ module SchoolBell
     end
 
     def sanitize_days_of_week(raw)
-      Array(raw).map { |day| day.to_s.strip.upcase }
+      Array(raw).map { |day| safe_utf8(day).strip.upcase }
                 .select { |day| VALID_WEEKDAYS.include?(day) }
                 .uniq
     end

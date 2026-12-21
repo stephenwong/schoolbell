@@ -54,4 +54,27 @@ RSpec.describe SchoolBell::AppHelpers do
       expect(result["location"]).to eq("Hall img src=x")
     end
   end
+
+  describe "invalid UTF-8 and array year_groups" do
+    it "scrubs invalid UTF-8 bytes in form primitives without raising" do
+      invalid = "\xFF".dup.force_encoding(Encoding::UTF_8)
+      result = helper.sanitize_notice_params(
+        "title" => "Book#{invalid} Week",
+        "start_date" => "2026-09-20#{invalid}",
+        "location" => "Hall#{invalid}",
+        "year_groups" => "Year 1#{invalid}, Year 2"
+      )
+
+      expect(result["title"]).to eq("Book Week")
+      expect(result["start_date"]).to eq("2026-09-20")
+      expect(result["location"]).to eq("Hall")
+      expect(result["year_groups"]).to eq(["Year 1", "Year 2"])
+    end
+
+    it "joins array year_groups with commas instead of Ruby inspect strings" do
+      expect(helper.sanitize_year_groups(["Year 1", "Year 2"])).to eq(["Year 1", "Year 2"])
+      expect(helper.sanitize_year_groups([" Year 3 ", "Year 4, Year 5"])).to eq(["Year 3", "Year 4", "Year 5"])
+      expect(helper.sanitize_year_groups({ "0" => "Year 1" })).to eq([])
+    end
+  end
 end

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require_relative "../../lib/security/log_redactor"
 require_relative "../../lib/ingestion/url_fetcher"
 
 RSpec.describe SchoolBell::Ingestion::UrlFetcher do
@@ -19,7 +20,7 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     new_stub = new_stub.with(host, 443) if host
     new_stub.and_return(http_double)
 
-    %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr=].each do |m|
+    %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=].each do |m|
       allow(http_double).to receive(m)
     end
     allow(http_double).to receive(:use_ssl=).with(true) if host
@@ -329,7 +330,7 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
       http_double = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http_double)
-      %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr=].each do |m|
+      %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=].each do |m|
         allow(http_double).to receive(m)
       end
 
@@ -361,15 +362,69 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Request exceeded total timeout")
     end
 
-    it "clamps http.read_timeout to remaining deadline time" do
-      ticks = [0.0, 10.0, 10.0].each
-      clock = -> { ticks.next }
+    it "recomputes remaining time after DNS and clamps timeouts to the deadline" do
+      now = 0.0
+      clock = -> { now }
       timed_fetcher = described_class.new(resolver: resolver, clock: clock)
+      allow(resolver).to receive(:getaddresses) do
+        now = 10.0
+        [Resolv::IPv4.create(public_ip)]
+      end
 
       http_double = stub_streaming_http(content_type: "text/html", chunks: ["ok"])
+      expect(http_double).to receive(:open_timeout=).with(5.0)
       expect(http_double).to receive(:read_timeout=).with(5.0)
+      expect(http_double).to receive(:max_retries=).with(0)
 
       timed_fetcher.fetch("https://school.example.edu.au/enews")
+    end
+
+    it "bounds redirect response draining to the deadline and a small byte limit" do
+      now = 0.0
+      clock = -> { now }
+      timed_fetcher = described_class.new(resolver: resolver, clock: clock)
+      allow(resolver).to receive(:getaddresses).and_return([Resolv::IPv4.create(public_ip)])
+
+      http_double = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http_double)
+      %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=].each do |m|
+        allow(http_double).to receive(m)
+      end
+      response = Net::HTTPFound.new("1.1", "302", "Found")
+      response["Location"] = "https://school.example.edu.au/next"
+      allow(response).to receive(:read_body) do |&blk|
+        blk.call("A" * 70_000)
+      end
+      allow(http_double).to receive(:start).and_yield(http_double)
+      allow(http_double).to receive(:request).and_yield(response)
+
+      expect { timed_fetcher.fetch("https://school.example.edu.au/start") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /limit/i)
+    end
+
+    it "raises when the deadline expires while draining a redirect response body" do
+      now = 0.0
+      clock = -> { now }
+      timed_fetcher = described_class.new(resolver: resolver, clock: clock)
+      allow(resolver).to receive(:getaddresses).and_return([Resolv::IPv4.create(public_ip)])
+
+      http_double = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http_double)
+      %i[use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=].each do |m|
+        allow(http_double).to receive(m)
+      end
+      response = Net::HTTPFound.new("1.1", "302", "Found")
+      response["Location"] = "https://school.example.edu.au/next"
+      allow(response).to receive(:read_body) do |&blk|
+        blk.call("chunk1")
+        now += 20.0
+        blk.call("chunk2")
+      end
+      allow(http_double).to receive(:start).and_yield(http_double)
+      allow(http_double).to receive(:request).and_yield(response)
+
+      expect { timed_fetcher.fetch("https://school.example.edu.au/start") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Request exceeded total timeout")
     end
   end
 
@@ -412,6 +467,21 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
       expect { fetcher.fetch_image("https://school.example.edu.au/fake.png") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /does not match/i)
+    end
+
+    it "logs ssrf_blocked through LogRedactor with an event keyword" do
+      require "stringio"
+      require "json"
+      io = StringIO.new
+      real_logger = SchoolBell::Security::LogRedactor.new(io: io)
+      strict = described_class.new(resolver: resolver, logger: real_logger)
+
+      expect { strict.fetch("https://localhost/enews") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError)
+      payload = JSON.parse(io.string)
+      expect(payload["event"]).to eq("ssrf_blocked")
+      expect(payload["reason"]).to eq("blocked_host")
+      expect(payload["host"]).to eq("localhost")
     end
   end
 end

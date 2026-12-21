@@ -12,6 +12,7 @@ module SchoolBell
     class Pipeline
       MAX_ERROR_REASON_LENGTH = 200
       IMAGE_FETCH_BUDGET_SECONDS = 15
+      INGESTION_BUDGET_SECONDS = 50
 
       # rubocop:disable-next Metrics/ParameterLists
       def initialize(html_extractor:, url_fetcher:, gemini_client:, sanitizer:, repo:, model_name:,
@@ -26,7 +27,7 @@ module SchoolBell
         @logger = logger
       end
 
-      def ingest(html_bytes, source_url: nil, force_retry: false)
+      def ingest(html_bytes, source_url: nil, force_retry: false, deadline: nil)
         meta = @html_extractor.extract!(html_bytes, source_url: source_url)
         sha256 = meta[:sha256]
         existing = @repo.get_newsletter(sha256)
@@ -39,44 +40,46 @@ module SchoolBell
           }
         end
 
-        extract_and_persist(meta, source_url: source_url)
+        deadline ||= Process.clock_gettime(Process::CLOCK_MONOTONIC) + INGESTION_BUDGET_SECONDS
+        extract_and_persist(meta, source_url: source_url, deadline: deadline)
       end
 
       private
 
-      def extract_and_persist(meta, source_url: nil)
-        images = fetch_candidate_images(meta[:image_urls])
-        raw = @gemini_client.extract(meta[:text], images: images)
+      def extract_and_persist(meta, deadline:, source_url: nil)
+        images = fetch_candidate_images(meta[:image_urls], deadline)
+        raw = @gemini_client.extract(meta[:text], images: images, deadline: deadline)
         sanitized = @sanitizer.sanitize(raw)
-        persist_extracted(meta, sanitized, source_url)
+        persist_extracted(meta, sanitized, source_url, deadline)
       rescue QuotaError, Extraction::ExtractionError, Extraction::SanitizationError => e
         mark_newsletter_failed(meta, source_url, e)
         raise
       end
 
-      def fetch_candidate_images(image_urls)
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + IMAGE_FETCH_BUDGET_SECONDS
+      def fetch_candidate_images(image_urls, deadline)
+        image_deadline = [deadline, Process.clock_gettime(Process::CLOCK_MONOTONIC) + IMAGE_FETCH_BUDGET_SECONDS].min
         Array(image_urls).each_with_object([]) do |img_url, images|
-          break images if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          break images if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= image_deadline
 
-          img = fetch_single_image(img_url)
+          img = fetch_single_image(img_url, image_deadline)
           images << img if img
         end
       end
 
-      def fetch_single_image(img_url)
-        @url_fetcher.fetch_image(img_url)
+      def fetch_single_image(img_url, deadline)
+        @url_fetcher.fetch_image(img_url, deadline: deadline)
       rescue UrlFetchError
         nil
       end
 
-      def persist_extracted(meta, sanitized, source_url)
+      def persist_extracted(meta, sanitized, source_url, deadline)
         sha256 = meta[:sha256]
         matched = @duplicate_matcher.match_all(
           events: sanitized["events"],
           routines: Array(sanitized["routines"]),
           existing_notices: @repo.list_notices(include_merged: true),
-          existing_routines: @repo.list_routines
+          existing_routines: @repo.list_routines,
+          deadline: deadline
         )
         log_dropped_items(matched[:dropped], sha256)
         notices = Array(matched[:events]).map do |entry|

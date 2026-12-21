@@ -26,7 +26,8 @@ module SchoolBell
         <div\b[^>]*class=["'][^"']*(?:ug-gallery|unitegallery|swiper|sponsor|advert)[^"']*["'][^>]*>.*?</div>
       }imx
       IMG_TAG_REGEX = /<img\b[^>]*>/i
-      ATTR_REGEX = /\b(src|width|height)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i
+      ATTR_REGEX = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/
+      ATTR_NAMES = %w[src width height].freeze
 
       def extract!(raw_html, source_url: nil)
         data = normalize_and_check_bounds(raw_html)
@@ -114,7 +115,10 @@ module SchoolBell
 
       def parse_img_attrs(tag)
         tag.scan(ATTR_REGEX).each_with_object({}) do |(key, dq, sq, bare), acc|
-          acc[key.downcase] = dq || sq || bare
+          name = key.downcase
+          next unless ATTR_NAMES.include?(name)
+
+          acc[name] = dq || sq || bare
         end
       end
 

@@ -128,6 +128,20 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       end
     end
 
+    it "wraps Google authorization/rate-limit API errors in SyncError on insert and patch" do
+      [Google::Apis::RateLimitError, Google::Apis::AuthorizationError].each do |error_class|
+        expect(calendar_service).to receive(:insert_event).and_raise(error_class.new("api error"))
+        expect { sync_service.sync_event(title: "New", start_date: "2026-10-12", all_day: true) }
+          .to raise_error(SchoolBell::Calendar::SyncError, /Calendar sync failed/)
+      end
+
+      existing = { cal_event_id: "gcal-existing-99", title: "Existing", start_date: "2026-08-21", all_day: true }
+      expect(calendar_service).to receive(:patch_event)
+        .and_raise(Google::Apis::RateLimitError.new("rate limited"))
+      expect { sync_service.sync_event(existing) }
+        .to raise_error(SchoolBell::Calendar::SyncError, /Calendar sync failed/)
+    end
+
     it "instantiates a default CalendarService when service is not injected" do
       expect { described_class.new }.not_to raise_error
     end

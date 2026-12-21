@@ -85,4 +85,28 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
         .to raise_error(SchoolBell::Ingestion::QuotaError, /Firestore/i)
     end
   end
+
+  describe "#consume! with calendar timezone" do
+    it "buckets usage by the configured local calendar day instead of UTC" do
+      sydney_now = Time.utc(2026, 12, 20, 14, 30, 0) # 2026-12-21 01:30 AEDT
+      sydney_doc = double("DocumentReference")
+      sydney_tx = double("Transaction")
+      sydney_snapshot = double("DocumentSnapshot")
+      sydney = described_class.new(
+        firestore: firestore, max_daily_calls: 20, prefix: "test_",
+        clock: -> { sydney_now }, timezone: "Australia/Sydney"
+      )
+      allow(firestore).to receive(:doc).with("test_usage_counters/2026-12-21").and_return(sydney_doc)
+      allow(firestore).to receive(:transaction).and_yield(sydney_tx)
+      allow(sydney_tx).to receive(:get).with(sydney_doc).and_return(sydney_snapshot)
+      allow(sydney_snapshot).to receive(:exists?).and_return(false)
+      expect(sydney_tx).to receive(:set).with(
+        sydney_doc,
+        hash_including(date: "2026-12-21", updated_at: sydney_now),
+        merge: true
+      )
+
+      expect(sydney.consume!).to eq(1)
+    end
+  end
 end

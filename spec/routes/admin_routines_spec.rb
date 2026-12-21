@@ -75,6 +75,17 @@ RSpec.describe "SchoolBell /routines routes" do
       expect(last_response.body).to include('href="/routines?all=1"')
     end
 
+    it "treats canonical whole-school labels like K-6 as matching defaults and ignores substring 'all'" do
+      k6_routine = sample_routine.merge(fingerprint: "c" * 64, title: "K6 Sport", year_groups: ["K-6"])
+      small_group = other_year_routine.merge(fingerprint: "d" * 64, title: "Small Group", year_groups: ["Small Group"])
+      allow(deps[:repo]).to receive(:list_routines).and_return([k6_routine, small_group])
+
+      get "/routines"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("K6 Sport")
+      expect(last_response.body).not_to include("Small Group")
+    end
+
     it "shows all routines when ?all=1 is passed" do
       get "/routines?all=1"
       expect(last_response.status).to eq(200)
@@ -192,6 +203,27 @@ RSpec.describe "SchoolBell /routines routes" do
       expect(last_response.body).to include("Library Day")
     end
 
+    it "clears stale cal_event_id when syncing a detached routine so it inserts a new event" do
+      detached_routine = sample_routine.merge(sync_status: "detached", cal_event_id: "cal-old")
+      allow(deps[:repo]).to receive(:get_routine).with(routine_fp).and_return(detached_routine)
+      allow(mocks[:oauth]).to receive(:refresh_access_token).and_return({ access_token: "tok" })
+      sync_service = instance_double(SchoolBell::Calendar::SyncService)
+      allow(deps[:sync_service_factory]).to receive(:call).and_return(sync_service)
+      expect(sync_service).to receive(:sync_routine) do |payload|
+        expect(payload[:cal_event_id]).to be_nil
+        { sync_status: "synced", cal_event_id: "cal-new", html_link: nil }
+      end
+      synced = detached_routine.merge(status: "synced", cal_event_id: "cal-new", sync_status: "synced")
+      expect(deps[:repo]).to receive(:update_routine_sync).with(
+        routine_fp, status: "synced", cal_event_id: "cal-new", sync_status: "synced"
+      ).and_return(synced)
+
+      csrf = csrf_token_for("/routines")
+      post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("Library Day")
+    end
+
     it "handles detached sync status via POST /routines/:fp/sync" do
       allow(mocks[:oauth]).to receive(:refresh_access_token).and_return({ access_token: "tok" })
       sync_service = instance_double(SchoolBell::Calendar::SyncService)
@@ -241,6 +273,38 @@ RSpec.describe "SchoolBell /routines routes" do
       expect(last_response.body).to include("Add to Calendar")
     end
 
+    it "refuses to delete a routine linked to Google Calendar and hides its delete form" do
+      synced_routine = sample_routine.merge(status: "synced", sync_status: "created", cal_event_id: "cal-r-1")
+      allow(deps[:repo]).to receive(:get_routine).with(routine_fp).and_return(synced_routine)
+      allow(deps[:repo]).to receive(:list_routines).and_return([synced_routine])
+      expect(deps[:repo]).not_to receive(:delete_routine)
+
+      get "/routines?all=1"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).not_to include("action=\"/routines/#{routine_fp}/delete\"")
+
+      csrf = csrf_token_for("/routines")
+      post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("Google Calendar")
+      expect(deps[:repo].get_routine(routine_fp)).not_to be_nil
+    end
+
+    it "maps a delete-race calendar-link error to 422 and missing routine to 404" do
+      csrf = csrf_token_for("/routines")
+      allow(deps[:repo]).to receive(:delete_routine).with(routine_fp)
+                                                    .and_raise(ArgumentError,
+                                                               "Cannot delete a routine linked to Google Calendar")
+      post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("Google Calendar")
+
+      allow(deps[:repo]).to receive(:delete_routine).with(routine_fp)
+                                                    .and_raise(SchoolBell::Store::NotFoundError)
+      post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(404)
+    end
+
     it "deletes a routine via POST /routines/:fp/delete" do
       expect(deps[:repo]).to receive(:delete_routine).with(routine_fp)
 
@@ -257,6 +321,29 @@ RSpec.describe "SchoolBell /routines routes" do
       post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf, htmx: true)
       expect(last_response.status).to eq(200)
       expect(last_response.body).to eq("")
+    end
+
+    it "rejects creating or editing a routine with no selected weekdays" do
+      expect(deps[:repo]).not_to receive(:create_routine)
+      csrf = csrf_token_for("/routines")
+
+      post_with_csrf(
+        "/routines",
+        { "title" => "No Days", "year_groups" => "Year 2", "days_of_week" => [],
+          "start_date" => "2026-04-20" },
+        csrf: csrf, htmx: true
+      )
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("weekday")
+
+      expect(deps[:repo]).not_to receive(:update_routine_fields)
+      post_with_csrf(
+        "/routines/#{routine_fp}/edit",
+        { "title" => "No Days", "year_groups" => "Year 2", "days_of_week" => [],
+          "start_date" => "2026-04-20" },
+        csrf: csrf, htmx: true
+      )
+      expect(last_response.status).to eq(422)
     end
 
     it "clears inverted end_date when creating a routine" do

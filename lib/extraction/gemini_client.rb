@@ -16,6 +16,7 @@ module SchoolBell
       MAX_RETRIES = 1
       OPEN_TIMEOUT = 10
       READ_TIMEOUT = 60
+      MIN_RETRY_BUDGET_SECONDS = 1
       TEMPERATURE = 0.1
 
       EXTRACTION_PROMPT = <<~PROMPT.strip
@@ -38,24 +39,29 @@ module SchoolBell
         confidence (0.0-1.0), a short verbatim source_quote, and the newsletter section_name (e.g., "Important Dates").
       PROMPT
 
-      def initialize(api_key:, model:, quota_breaker:, connection: nil)
+      def initialize(api_key:, model:, quota_breaker:, connection: nil,
+                     clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
         @api_key = api_key
         @model = model
         @quota_breaker = quota_breaker
         @connection = connection || build_connection
+        @clock = clock
       end
 
-      def extract(newsletter_text, images: [])
+      def extract(newsletter_text, images: [], deadline: nil)
         payload = build_payload(newsletter_text, images: images)
         attempt = 0
 
         loop do
+          remaining = remaining_budget(deadline)
+          raise ExtractionError, "Gemini API request timed out" if remaining && remaining <= 0
+
           @quota_breaker.consume!
-          response = post_generate_content(payload)
+          response = post_generate_content(payload, remaining)
           return handle_response(response)
         rescue RetryableError => e
           attempt += 1
-          raise ExtractionError, e.message if attempt > MAX_RETRIES
+          raise ExtractionError, e.message if attempt > MAX_RETRIES || !retry_allowed?(deadline)
         end
       end
 
@@ -71,8 +77,23 @@ module SchoolBell
         end
       end
 
-      def post_generate_content(payload)
+      def remaining_budget(deadline)
+        return nil unless deadline
+
+        deadline - @clock.call
+      end
+
+      def retry_allowed?(deadline)
+        remaining = remaining_budget(deadline)
+        remaining.nil? || remaining >= MIN_RETRY_BUDGET_SECONDS
+      end
+
+      def post_generate_content(payload, remaining_budget = nil)
         @connection.post("/v1beta/models/#{@model}:generateContent") do |req|
+          if remaining_budget
+            req.options.open_timeout = [OPEN_TIMEOUT, remaining_budget].min
+            req.options.timeout = [READ_TIMEOUT, remaining_budget].min
+          end
           req.headers["Content-Type"] = "application/json"
           req.headers["x-goog-api-key"] = @api_key
           req.body = JSON.generate(payload)

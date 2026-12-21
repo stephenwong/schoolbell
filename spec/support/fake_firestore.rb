@@ -70,9 +70,49 @@ module FakeFirestore
     def delete(doc_ref) = doc_ref.delete
   end
 
+  class Batch
+    def initialize(store)
+      @store = store
+      @ops = []
+    end
+
+    def set(doc_ref, attrs, merge: false)
+      @ops << [:set, doc_ref, attrs, merge]
+      self
+    end
+
+    def update(doc_ref, attrs, **_opts)
+      @ops << [:update, doc_ref, attrs]
+      self
+    end
+
+    def delete(doc_ref, **_opts)
+      @ops << [:delete, doc_ref]
+      self
+    end
+
+    def commit
+      @ops.each do |op|
+        case op[0]
+        when :set then op[1].set(op[2], merge: op[3])
+        when :update then op[1].update(op[2])
+        when :delete then op[1].delete
+        end
+      end
+      self
+    end
+  end
+
   class Client
     def initialize(mem) = @mem = mem
     def col(name) = Col.new(@mem, name)
     def transaction = yield Tx.new
+    def get_all(*docs) = docs.map(&:get)
+
+    def batch
+      batch = Batch.new(@mem)
+      yield batch
+      batch.commit
+    end
   end
 end

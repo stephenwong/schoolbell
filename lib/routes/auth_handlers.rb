@@ -2,6 +2,8 @@
 
 module SchoolBell
   module AuthHandlers
+    OAUTH_SESSION_KEYS = %w[oauth_state oauth_nonce oauth_code_verifier oauth_started_at].freeze
+
     private
 
     def handle_auth_routes(req)
@@ -70,11 +72,11 @@ module SchoolBell
       clear_session
       session["sub"] = result[:sub]
       session["email"] = result[:email]
-      session["sv"] = deps[:repo].session_min_version(result[:sub])
+      session["sv"] = deps[:repo].session_min_version(result[:sub], fresh: true)
     end
 
     def redirect_to_reconsent(req)
-      clear_session
+      clear_oauth_flow
       req.redirect "/auth/login?reconsent=1"
     end
 
@@ -90,8 +92,12 @@ module SchoolBell
 
     def reject_auth(req, event, log_msg, body)
       deps[:logger].warn(event: event, message: log_msg, authorized: false)
-      clear_session
+      clear_oauth_flow
       req.halt 403, body
+    end
+
+    def clear_oauth_flow
+      OAUTH_SESSION_KEYS.each { |key| session.delete(key) }
     end
 
     def disconnect_user(sub)

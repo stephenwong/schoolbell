@@ -83,6 +83,22 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
         expect(gcal_event.end.date_time).to eq("2026-09-23T00:30:00")
       end
 
+      it "falls back to the 1-hour default when same-day end_time <= start_time, preserving multi-day end times" do
+        inverted = timed_event.merge(start_time: "14:30", end_time: "14:00")
+        gcal_inverted = builder.build(inverted)
+        expect(gcal_inverted.start.date_time).to eq("2026-09-22T14:30:00")
+        expect(gcal_inverted.end.date_time).to eq("2026-09-22T15:30:00")
+
+        equal = timed_event.merge(start_time: "14:30", end_time: "14:30")
+        expect(builder.build(equal).end.date_time).to eq("2026-09-22T15:30:00")
+
+        multi_day = timed_event.merge(start_date: "2026-09-22", end_date: "2026-09-23",
+                                      start_time: "14:30", end_time: "12:00")
+        gcal_multi = builder.build(multi_day)
+        expect(gcal_multi.start.date_time).to eq("2026-09-22T14:30:00")
+        expect(gcal_multi.end.date_time).to eq("2026-09-23T12:00:00")
+      end
+
       it "falls back to all-day semantics when all_day is false and start_time is nil" do
         missing_time = timed_event.merge(start_time: nil, end_time: nil, all_day: false)
         gcal_event = builder.build(missing_time)

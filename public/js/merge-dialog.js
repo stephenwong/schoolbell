@@ -69,6 +69,7 @@
     targetLegend.textContent = "Event to keep";
     targetFieldset.appendChild(targetLegend);
 
+    var hasApproved = items.some(function (item) { return item.status === "approved"; });
     var defaultTargetIdx = 0;
     for (var t = 0; t < items.length; t += 1) {
       if (items[t].status === "approved") {
@@ -78,30 +79,44 @@
     }
 
     items.forEach(function (item, idx) {
-      var label = document.createElement("label");
-      label.className = "merge-option";
-      var radio = document.createElement("input");
-      radio.type = "radio";
-      radio.name = "target_fingerprint";
-      radio.value = item.fp;
-      radio.checked = idx === defaultTargetIdx;
-      label.appendChild(radio);
-      var text = document.createElement("span");
-      text.textContent = item.title + (item.date ? " (" + item.date + ")" : "");
-      label.appendChild(text);
-      targetFieldset.appendChild(label);
+      if (!hasApproved || item.status === "approved") {
+        var label = document.createElement("label");
+        label.className = "merge-option";
+        var radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "target_fingerprint";
+        radio.value = item.fp;
+        radio.checked = idx === defaultTargetIdx;
+        label.appendChild(radio);
+        var text = document.createElement("span");
+        text.textContent = item.title + (item.date ? " (" + item.date + ")" : "");
+        label.appendChild(text);
+        targetFieldset.appendChild(label);
+      }
 
-      var srcInput = document.createElement("input");
-      srcInput.type = "hidden";
-      srcInput.name = "source_fingerprints[]";
-      srcInput.value = item.fp;
-      hidden.appendChild(srcInput);
+      if (!hasApproved || item.status !== "approved") {
+        var srcInput = document.createElement("input");
+        srcInput.type = "hidden";
+        srcInput.name = "source_fingerprints[]";
+        srcInput.value = item.fp;
+        hidden.appendChild(srcInput);
+      }
     });
     body.appendChild(targetFieldset);
 
-    appendMergePicker(body, "title", "Title", items);
-    appendMergePicker(body, "start_date", "Date", items, "date");
-    appendMergePicker(body, "location", "Location", items);
+    var approvedCount = items.filter(function (item) { return item.status === "approved"; }).length;
+    var submitBtn = document.querySelector("#merge-dialog button[type='submit']");
+    if (submitBtn) submitBtn.disabled = approvedCount > 1;
+    if (approvedCount > 1) {
+      var warning = document.createElement("p");
+      warning.className = "alert alert-warn";
+      warning.textContent = "Select only one added event to keep before merging.";
+      body.appendChild(warning);
+    }
+
+    appendMergePicker(body, "title", "Title", items, undefined, defaultTargetIdx);
+    appendMergePicker(body, "start_date", "Date", items, "date", defaultTargetIdx);
+    appendMergePicker(body, "location", "Location", items, undefined, defaultTargetIdx);
 
     if (typeof dialog.showModal === "function") {
       dialog.showModal();
@@ -110,7 +125,7 @@
     }
   }
 
-  function appendMergePicker(container, field, heading, items, itemKey) {
+  function appendMergePicker(container, field, heading, items, itemKey, defaultTargetIdx) {
     var key = itemKey || field;
     var values = [];
     items.forEach(function (item) {
@@ -118,6 +133,10 @@
       if (val && values.indexOf(val) === -1) values.push(val);
     });
     if (values.length <= 1) return;
+
+    var targetItem = items[defaultTargetIdx || 0];
+    var targetValue = ((targetItem && targetItem[key]) || "").trim();
+    var selectedIdx = targetValue && values.indexOf(targetValue) !== -1 ? values.indexOf(targetValue) : 0;
 
     var fs = document.createElement("fieldset");
     fs.className = "merge-fieldset";
@@ -132,7 +151,7 @@
       radio.type = "radio";
       radio.name = field;
       radio.value = val;
-      radio.checked = idx === 0;
+      radio.checked = idx === selectedIdx;
       label.appendChild(radio);
       var span = document.createElement("span");
       span.textContent = val;

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "tzinfo"
+
 module SchoolBell
   module Ingestion
     class QuotaError < StandardError; end
@@ -8,16 +10,17 @@ module SchoolBell
     class QuotaBreaker
       TTL_SECONDS = 90 * 86_400
 
-      def initialize(firestore:, max_daily_calls:, prefix: "", clock: -> { Time.now.utc })
+      def initialize(firestore:, max_daily_calls:, prefix: "", clock: -> { Time.now.utc }, timezone: nil)
         @firestore = firestore
         @max_daily_calls = Integer(max_daily_calls)
         @prefix = prefix.to_s
         @clock = clock
+        @timezone = timezone
       end
 
       def consume!
         now = @clock.call.utc
-        date_key = now.strftime("%Y-%m-%d")
+        date_key = local_date_key(now)
         doc_ref = @firestore.doc("#{@prefix}usage_counters/#{date_key}")
 
         @firestore.transaction do |tx|
@@ -39,6 +42,12 @@ module SchoolBell
       end
 
       private
+
+      def local_date_key(now)
+        return now.strftime("%Y-%m-%d") if @timezone.to_s.strip.empty?
+
+        TZInfo::Timezone.get(@timezone).to_local(now).strftime("%Y-%m-%d")
+      end
 
       def counter_payload(next_calls, date_key, now)
         {

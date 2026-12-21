@@ -26,7 +26,7 @@ module SchoolBell
       def run
         counts = { merged: 0, routine_overlaps: 0, flagged: 0 }
         notices = active_notices_by_priority
-        routines = @repo.list_routines
+        routines = @repo.list_routines.reject { |r| r[:status] == "skipped" }
         return counts if notices.size < 2 && routines.empty?
 
         notices = merge_exact_canonical!(notices, counts)
@@ -50,7 +50,7 @@ module SchoolBell
           key = Deduper.canonical_key(notice)
           target_fp = key[0].empty? || key[1].empty? ? nil : canonical_targets[key]
 
-          if target_fp && notice[:status] == "pending"
+          if target_fp && mergeable_source?(notice)
             merge_duplicate(notice, target_fp, state)
           else
             canonical_targets[key] ||= notice[:fingerprint] unless key[0].empty? || key[1].empty?
@@ -68,7 +68,14 @@ module SchoolBell
       def priority_key(notice)
         status_rank = notice[:status] == "approved" ? 0 : 1
         detail_count = DETAIL_FIELDS.count { |field| populated?(notice[field]) }
-        created_ts = notice[:created_at].respond_to?(:to_f) ? notice[:created_at].to_f : Float::INFINITY
+        created = notice[:created_at]
+        created_ts = if created.is_a?(Time) || created.is_a?(Numeric)
+                       created.to_f
+                     elsif created.respond_to?(:to_time)
+                       created.to_time.to_f
+                     else
+                       Float::INFINITY
+                     end
         [status_rank, -detail_count, created_ts, notice[:fingerprint].to_s]
       end
 
@@ -82,7 +89,7 @@ module SchoolBell
         entries = []
 
         notices.each_with_index do |notice, idx|
-          next unless notice[:status] == "pending"
+          next unless mergeable_source?(notice)
 
           shortlist = shortlist_for(notice, idx, cand_map)
           next if shortlist.empty?
@@ -201,7 +208,13 @@ module SchoolBell
         end
       end
 
+      def mergeable_source?(notice)
+        notice[:status] == "pending" && notice[:cal_event_id].to_s.strip.empty?
+      end
+
       def merge_duplicate(source, target_fp, state)
+        return unless mergeable_source?(source)
+
         @repo.merge_notice_into(source[:fingerprint], target_fp)
         state[:merged_into][source[:fingerprint]] = target_fp
         state[:skipped] << source[:fingerprint]

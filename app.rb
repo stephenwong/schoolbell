@@ -35,9 +35,11 @@ module SchoolBell
 
     def self.rack_app(deps_override = nil)
       cfg = deps_override&.dig(:config) || default_config
+      ENV["TZ"] = cfg.calendar_timezone
       logger = deps_override ? (deps_override[:logger] || Security::LogRedactor.new) : default_deps[:logger]
       Security::RateLimiter.configure!(
         trusted_hops: cfg.trusted_proxy_hops,
+        trusted_proxy_cidrs: cfg.trusted_proxy_cidrs,
         scanner_ban_enabled: cfg.scanner_ban_enabled,
         logger: logger
       )
@@ -85,6 +87,7 @@ module SchoolBell
     plugin :public, root: File.expand_path("public", __dir__)
     plugin :json
     plugin :halt
+    plugin :head
 
     def deps
       env["schoolbell.deps"] || self.class.default_deps
@@ -123,8 +126,8 @@ module SchoolBell
       r.on("demo") { handle_demo_routes(r) }
       r.on("auth") { handle_auth_routes(r) }
       unless authenticated_session?
-        session.clear
-        unless r.get?
+        %w[sub email sv].each { |key| session.delete(key) }
+        unless r.get? || r.head?
           deps[:logger].warn(event: "unauthorized_mutation", message: "Unauthenticated mutation rejected",
                              method: r.request_method, path: r.path)
           r.halt 401, "Unauthorized"

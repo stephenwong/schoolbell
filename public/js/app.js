@@ -3,6 +3,18 @@
 (function () {
   var filters = window.SchoolBellFilters;
 
+  document.addEventListener("htmx:beforeSwap", function (event) {
+    var detail = event && event.detail;
+    var xhr = detail && detail.xhr;
+    if (!detail || !xhr || xhr.status < 400) return;
+    var response = typeof detail.serverResponse === "string" ? detail.serverResponse : (xhr.responseText || "");
+    var trimmed = response.trim();
+    var lower = trimmed.toLowerCase();
+    if (trimmed.charAt(0) !== "<" || lower.indexOf("<!doctype") === 0 || lower.indexOf("<html") === 0) return;
+    detail.shouldSwap = true;
+    detail.isError = false;
+  });
+
   document.addEventListener("htmx:configRequest", function (event) {
     var meta = document.querySelector('meta[name="csrf-token"]');
     if (meta && meta.content) {
@@ -170,7 +182,7 @@
   });
 
   document.addEventListener("htmx:afterSwap", function (event) {
-    var target = event && event.detail && event.detail.target;
+    var target = event && event.detail && (event.detail.elt || event.target);
     var swapped = target && target.classList && target.classList.contains("notice-card-skipped") ? target : null;
     if (!swapped && target && target.querySelectorAll) {
       var cards = target.querySelectorAll(".notice-card");
@@ -183,6 +195,14 @@
     }
     filters.applyFilters();
     syncRoutineCounts();
+    var activeRoutinePill = document.querySelector('[data-routine-status-filter][aria-pressed="true"]');
+    if (activeRoutinePill && document.querySelector("[data-routine-list]")) {
+      applyRoutineStatusFilter(activeRoutinePill.getAttribute("data-routine-status-filter"));
+    }
+    if (window.SchoolBellMerge) {
+      var mergeToggle = document.querySelector("[data-merge-mode-toggle]");
+      window.SchoolBellMerge.setMode(!!mergeToggle && mergeToggle.getAttribute("aria-pressed") === "true");
+    }
     if (target && target.id === "notice-list") {
       window.SchoolBellMerge.closeDialog();
       window.SchoolBellMerge.setMode(false);

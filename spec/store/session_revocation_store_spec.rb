@@ -28,6 +28,17 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
     end
   end
 
+  describe "fresh reads across instances" do
+    it "bypasses the local cache when fresh: true while preserving the documented cached window" do
+      other = described_class.new(client: fake_client, prefix: "test_")
+      expect(revocations.min_version("sub-1")).to eq(0)
+
+      other.bump!("sub-1")
+      expect(revocations.min_version("sub-1")).to eq(0)
+      expect(revocations.min_version("sub-1", fresh: true)).to eq(1)
+    end
+  end
+
   describe "#bump!" do
     it "atomically increments min_version, sets updated_at and expires_at, and invalidates cache" do
       now = Time.utc(2026, 5, 1, 12, 0, 0)

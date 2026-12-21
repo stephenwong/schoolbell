@@ -207,6 +207,24 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
     end
   end
 
+  it "skips retry and extra quota consumption when the ingestion deadline cannot fit another attempt" do
+    now = 0.0
+    clock = -> { now }
+    stubs = Faraday::Adapter::Test::Stubs.new do |stub|
+      stub.post("/v1beta/models/#{model}:generateContent") do |_env|
+        now = 50.0
+        raise Faraday::TimeoutError, "timeout"
+      end
+    end
+    conn = Faraday.new(url: described_class::BASE_URL) { |f| f.adapter :test, stubs }
+    timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker,
+                                connection: conn, clock: clock)
+
+    expect(quota_breaker).to receive(:consume!).once
+    expect { timed.extract(newsletter_text, deadline: 50.0) }
+      .to raise_error(SchoolBell::Extraction::ExtractionError, /timed out/i)
+  end
+
   describe "EXTRACTION_PROMPT" do
     subject(:prompt) { described_class::EXTRACTION_PROMPT }
 

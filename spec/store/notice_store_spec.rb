@@ -88,12 +88,12 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       .to raise_error(SchoolBell::Store::NotFoundError)
   end
 
-  it "preserves created_at when upserting an existing notice" do
+  it "preserves created_at and canonical title when upserting an existing notice" do
     first = notices.get("fp-immutable-1")
     updated = notices.upsert("fp-immutable-1", { title: "Book Week Updated" })
 
     expect(updated[:created_at]).to eq(first[:created_at])
-    expect(updated[:title]).to eq("Book Week Updated")
+    expect(updated[:title]).to eq("Book Week")
   end
 
   it "wraps upsert in a Firestore transaction" do
@@ -155,7 +155,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
                                   cal_event_id: nil
                                 })
 
-    expect(reupserted[:title]).to eq("Book Week Re-ingested")
+    expect(reupserted[:title]).to eq("Book Week")
     expect(reupserted[:status]).to eq("approved")
     expect(reupserted[:sync_status]).to eq("synced")
     expect(reupserted[:cal_event_id]).to eq("gcal-999")
@@ -171,7 +171,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   it "handles re-upsert of a legacy notice missing status, sync_status, and cal_event_id keys" do
     store["staging_notices"]["fp-legacy"] = { title: "Legacy Notice" }
     updated = notices.upsert("fp-legacy", title: "Legacy Updated", status: "pending", sync_status: "unsynced")
-    expect(updated[:title]).to eq("Legacy Updated")
+    expect(updated[:title]).to eq("Legacy Notice")
     expect(updated[:status]).to eq("pending")
     expect(updated[:sync_status]).to eq("unsynced")
     expect(updated[:cal_event_id]).to be_nil
@@ -292,6 +292,149 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
   end
 
+  describe "canonical field preservation and action_required normalization" do
+    it "preserves string action_required values and legacy booleans" do
+      string_notice = notices.upsert("fp-action-str", { title: "Excursion", action_required: "Bring costume" })
+      expect(string_notice[:action_required]).to eq("Bring costume")
+      expect(notices.get("fp-action-str")[:action_required]).to eq("Bring costume")
+
+      blank_notice = notices.upsert("fp-action-blank", { title: "Assembly", action_required: "   " })
+      expect(blank_notice[:action_required]).to be(false)
+      legacy_notice = notices.upsert("fp-action-legacy", { title: "Legacy", action_required: true })
+      expect(legacy_notice[:action_required]).to be(true)
+    end
+
+    it "preserves canonical title/start_date/year_groups/end_date on sparse re-mention and marks actual changes" do
+      notices.upsert("fp-sparse", {
+                       title: "Cross Country Carnival",
+                       start_date: "2026-08-21",
+                       end_date: "2026-08-22",
+                       year_groups: ["Year 3", "Year 4"],
+                       location: "Main Oval",
+                       status: "approved",
+                       cal_event_id: "gcal-1",
+                       sync_status: "synced"
+                     })
+
+      updated = notices.upsert("fp-sparse", {
+                                 title: "Annual Cross Country Carnival",
+                                 start_date: "2026-08-21",
+                                 end_date: nil,
+                                 year_groups: []
+                               })
+      expect(updated[:title]).to eq("Cross Country Carnival")
+      expect(updated[:start_date]).to eq("2026-08-21")
+      expect(updated[:end_date]).to eq("2026-08-22")
+      expect(updated[:year_groups]).to eq(["Year 3", "Year 4"])
+      expect(updated[:location]).to eq("Main Oval")
+      expect(updated[:details_updated]).to be(false)
+
+      unioned = notices.upsert("fp-sparse", {
+                                 title: "Cross Country Carnival",
+                                 start_date: "2026-08-21",
+                                 year_groups: ["Year 4", "Year 5"]
+                               })
+      expect(unioned[:year_groups]).to eq(["Year 3", "Year 4", "Year 5"])
+      expect(unioned[:details_updated]).to be(true)
+
+      added_end = notices.upsert("fp-sparse-blank-end", {
+                                   title: "Excursion",
+                                   start_date: "2026-09-01",
+                                   status: "approved",
+                                   cal_event_id: "gcal-2",
+                                   sync_status: "synced"
+                                 })
+      expect(added_end[:end_date]).to be_nil
+      richer = notices.upsert("fp-sparse-blank-end", {
+                                title: "Excursion",
+                                start_date: "2026-09-01",
+                                end_date: "2026-09-02"
+                              })
+      expect(richer[:end_date]).to eq("2026-09-02")
+      expect(richer[:details_updated]).to be(true)
+    end
+
+    it "does not downgrade a stored action_required string when legacy true is re-upserted" do
+      notices.upsert("fp-action-downgrade", {
+                       title: "Excursion", start_date: "2026-05-01",
+                       action_required: "Return permission slip", status: "approved",
+                       cal_event_id: "gcal-1", sync_status: "synced"
+                     })
+      updated = notices.upsert("fp-action-downgrade", {
+                                 title: "Excursion", start_date: "2026-05-01", action_required: true
+                               })
+      expect(updated[:action_required]).to eq("Return permission slip")
+      expect(updated[:details_updated]).to be(false)
+    end
+
+    it "upgrades legacy action_required true to a richer string while ignoring false" do
+      notices.upsert("fp-action-up", { title: "Excursion", start_date: "2026-05-01", action_required: true })
+      notices.update_sync("fp-action-up", status: "approved", cal_event_id: "gcal-a", sync_status: "synced")
+
+      kept = notices.upsert("fp-action-up", { title: "Excursion", start_date: "2026-05-01",
+                                              action_required: false })
+      expect(kept[:action_required]).to be(true)
+      expect(kept[:details_updated]).to be(false)
+
+      upgraded = notices.upsert("fp-action-up", { title: "Excursion", start_date: "2026-05-01",
+                                                  action_required: "Return permission slip" })
+      expect(upgraded[:action_required]).to eq("Return permission slip")
+      expect(upgraded[:details_updated]).to be(true)
+    end
+
+    it "preserves the longer stored source_quote when re-upserting a shorter or blank quote" do
+      long = "Cross Country Carnival starts at 9:30am on the main oval."
+      notices.upsert("fp-quote", { title: "Cross Country Carnival", start_date: "2026-08-21", source_quote: long })
+
+      shorter = notices.upsert("fp-quote", { title: "Cross Country Carnival", start_date: "2026-08-21",
+                                             source_quote: "Carnival 9:30am" })
+      expect(shorter[:source_quote]).to eq(long)
+      blank = notices.upsert("fp-quote", { title: "Cross Country Carnival", start_date: "2026-08-21",
+                                           source_quote: "" })
+      expect(blank[:source_quote]).to eq(long)
+    end
+  end
+
+  describe "edge cases for bulk updates, self-merge, cycles, and mentions" do
+    it "handles empty bulk updates, approved bulk status details flag, and non-string action_required" do
+      expect(notices.bulk_update_sync([], status: "skipped")).to eq([])
+      notices.upsert("fp-bulk-approved", title: "Bulk", status: "pending")
+      updated = notices.bulk_update_sync(["fp-bulk-approved"], status: "approved").first
+      expect(updated[:status]).to eq("approved")
+      expect(updated[:details_updated]).to be(false)
+      expect(notices.upsert("fp-action-bad", title: "Odd", action_required: 42)[:action_required]).to be(false)
+    end
+
+    it "rejects self-merges and cycle/namespace batch preflights" do
+      notices.upsert("fp-cycle-a", title: "A")
+      notices.upsert("fp-cycle-b", title: "B", status: "merged", merged_into: "fp-cycle-a")
+      expect { notices.merge_into("fp-immutable-1", "fp-immutable-1") }
+        .to raise_error(ArgumentError, /itself/)
+      expect { notices.merge_batch(["fp-cycle-a"], "fp-cycle-b") }
+        .to raise_error(ArgumentError, /cycle/)
+    end
+
+    it "ignores non-hash/blank mentions and adopts a non-blank quote over a blank target quote" do
+      bad = notices.upsert("fp-mentions-edge", title: "Edge",
+                                               mentions: ["not-a-hash", { quote: "   " }, { quote: "Useful" }])
+      expect(bad[:mentions].map { |m| m[:quote] }).to eq(["Useful"])
+
+      notices.upsert("fp-quote-target", title: "Target", source_quote: "")
+      notices.upsert("fp-quote-source", title: "Source", source_quote: "Source quote")
+      merged = notices.merge_into("fp-quote-source", "fp-quote-target")
+      expect(merged[:source_quote]).to eq("Source quote")
+    end
+
+    it "skips missing documents during delete_skipped recheck" do
+      notices.upsert("fp-vanish", title: "Vanish", status: "skipped")
+      allow(fake_client).to receive(:transaction).and_wrap_original do |original, &block|
+        store["staging_notices"].delete("fp-vanish")
+        original.call(&block)
+      end
+      expect(notices.delete_skipped).to eq(0)
+    end
+  end
+
   describe "#merge_into" do
     it "enriches target with blank enrichable fields, unions year_groups, and skips source in a transaction" do
       notices.upsert("fp-target", {
@@ -361,6 +504,49 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
       expect(notices.list.map { |n| n[:fingerprint] }).not_to include("fp-old")
       expect(notices.list(include_merged: true).map { |n| n[:fingerprint] }).to include("fp-old")
+    end
+
+    it "copies non-blank string action_required from source when target lacks one" do
+      notices.upsert("fp-target", {
+                       title: "Excursion", start_date: "2026-08-20", status: "approved",
+                       cal_event_id: "gcal-t", sync_status: "synced"
+                     })
+      notices.upsert("fp-source", {
+                       title: "Excursion", start_date: "2026-08-20", action_required: "Return permission slip"
+                     })
+
+      merged = notices.merge_into("fp-source", "fp-target")
+      expect(merged[:action_required]).to eq("Return permission slip")
+      expect(merged[:details_updated]).to be(true)
+    end
+
+    it "refuses to merge an approved or calendar-linked source so its calendar event is not orphaned" do
+      notices.upsert("fp-target", { title: "Pending Target", status: "pending" })
+      notices.upsert("fp-approved-src", {
+                       title: "Approved Source", status: "approved", cal_event_id: "gcal-1", sync_status: "synced"
+                     })
+      notices.upsert("fp-pending-linked", {
+                       title: "Linked Pending", status: "pending", cal_event_id: "gcal-2", sync_status: "synced"
+                     })
+
+      expect { notices.merge_into("fp-approved-src", "fp-target") }
+        .to raise_error(ArgumentError, /Google Calendar/)
+      expect { notices.merge_into("fp-pending-linked", "fp-target") }
+        .to raise_error(ArgumentError, /Google Calendar/)
+      expect(notices.get("fp-approved-src")[:status]).to eq("approved")
+      expect(notices.get("fp-pending-linked")[:status]).to eq("pending")
+    end
+
+    it "allows merging pending sources into an approved target" do
+      notices.upsert("fp-approved-target", {
+                       title: "Approved Target", status: "approved", cal_event_id: "gcal-1", sync_status: "synced"
+                     })
+      notices.upsert("fp-pending-src", { title: "Pending Source", location: "Hall" })
+
+      merged = notices.merge_into("fp-pending-src", "fp-approved-target")
+      expect(merged[:location]).to eq("Hall")
+      expect(merged[:cal_event_id]).to eq("gcal-1")
+      expect(notices.get("fp-pending-src")[:status]).to eq("merged")
     end
 
     it "does not set details_updated if target is pending or no enrichable field changed" do
@@ -532,6 +718,37 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
   end
 
+  describe "#merge_batch preflight" do
+    it "names the missing source and commits no partial merges" do
+      notices.upsert("fp-target", title: "Target")
+      notices.upsert("fp-a", title: "Source A")
+
+      expect { notices.merge_batch(%w[fp-a fp-missing], "fp-target") }
+        .to raise_error(SchoolBell::Store::NotFoundError, /Source notice fp-missing not found/)
+      expect(notices.get("fp-a")[:status]).to eq("pending")
+      expect(notices.get("fp-target")[:title]).to eq("Target")
+    end
+
+    it "names a missing target before merging any source" do
+      notices.upsert("fp-a", title: "Source A")
+
+      expect { notices.merge_batch(["fp-a"], "fp-missing-target") }
+        .to raise_error(SchoolBell::Store::NotFoundError, /Target notice fp-missing-target not found/)
+      expect(notices.get("fp-a")[:status]).to eq("pending")
+    end
+
+    it "refuses a batch containing an approved or calendar-linked source before merging earlier sources" do
+      notices.upsert("fp-target", title: "Target")
+      notices.upsert("fp-a", title: "Source A")
+      notices.upsert("fp-approved", title: "Approved", status: "approved", sync_status: "synced",
+                                    cal_event_id: "gcal-1")
+
+      expect { notices.merge_batch(%w[fp-a fp-approved], "fp-target") }
+        .to raise_error(ArgumentError, /Google Calendar/)
+      expect(notices.get("fp-a")[:status]).to eq("pending")
+    end
+  end
+
   describe "#delete and #delete_skipped" do
     it "deletes a skipped notice and refuses to delete non-skipped or missing notices" do
       notices.upsert("fp-skip", title: "Bogus", status: "skipped")
@@ -554,6 +771,101 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(notices.get("fp-skip-1")).to be_nil
       expect(notices.get("fp-skip-2")).to be_nil
       expect(notices.get("fp-keep")).not_to be_nil
+    end
+
+    it "deletes skipped notices in chunked transactions rather than one transaction per document" do
+      5.times { |i| notices.upsert("fp-bulk-#{i}", title: "Skip #{i}", status: "skipped") }
+      expect(fake_client).to receive(:transaction).once.and_call_original
+
+      expect(notices.delete_skipped).to eq(5)
+      5.times { |i| expect(notices.get("fp-bulk-#{i}")).to be_nil }
+    end
+
+    it "logs bulk sync updates via Firestore batches in chunks" do
+      20.times do |i|
+        notices.upsert("fp-skipmany-#{i}", title: "Pending #{i}", status: "pending")
+      end
+      ids = (0...20).map { |i| "fp-skipmany-#{i}" }
+      expect(fake_client).to receive(:batch).once.and_call_original
+
+      updated = notices.bulk_update_sync(ids, status: "skipped")
+      expect(updated.size).to eq(20)
+      expect(updated.map { |n| n[:status] }.uniq).to eq(["skipped"])
+    end
+
+    it "uses the Firestore block batch API and raises instead of reporting false success on commit failure" do
+      2.times { |i| notices.upsert("fp-fail-#{i}", title: "Pending #{i}", status: "pending") }
+      failing_batch = FakeFirestore::Batch.new(store)
+      allow(failing_batch).to receive(:update)
+      allow(failing_batch).to receive(:commit).and_raise(StandardError, "batch failed")
+      allow(fake_client).to receive(:batch) do |&block|
+        block.call(failing_batch)
+        failing_batch.commit
+      end
+
+      expect { notices.bulk_update_sync(%w[fp-fail-0 fp-fail-1], status: "skipped") }
+        .to raise_error(StandardError, /batch failed/)
+    end
+
+    it "applies explicit details_updated true/false in bulk_update_sync" do
+      notices.upsert("fp-bulk-details", title: "Bulk", status: "approved", details_updated: false)
+      kept = notices.bulk_update_sync(["fp-bulk-details"], status: "approved", details_updated: true).first
+      expect(kept[:details_updated]).to be(true)
+
+      cleared = notices.bulk_update_sync(["fp-bulk-details"], status: "approved",
+                                                              details_updated: false).first
+      expect(cleared[:details_updated]).to be(false)
+    end
+
+    it "does not double-count deleted docs when the transaction block is retried" do
+      2.times { |i| notices.upsert("fp-retry-#{i}", title: "Retry #{i}", status: "skipped") }
+      attempts = 0
+      allow(fake_client).to receive(:transaction).and_wrap_original do |original, &block|
+        attempts += 1
+        if attempts == 1
+          discarded_tx = FakeFirestore::Tx.new
+          allow(discarded_tx).to receive(:delete)
+          block.call(discarded_tx)
+        end
+        original.call(&block)
+      end
+
+      expect(notices.delete_skipped).to eq(2)
+    end
+
+    it "skips deletion when a skipped notice is restored between query snapshot and transaction recheck" do
+      notices.upsert("fp-race", title: "Race", status: "skipped")
+      allow(fake_client).to receive(:transaction).and_wrap_original do |original, &block|
+        current = store.dig("staging_notices", "fp-race")
+        current[:status] = "pending" if current
+        original.call(&block)
+      end
+
+      expect(notices.delete_skipped).to eq(0)
+      expect(notices.get("fp-race")[:status]).to eq("pending")
+    end
+
+    it "refuses to delete a skipped notice still linked to Google Calendar" do
+      notices.upsert("fp-linked", title: "Synced", status: "skipped", sync_status: "synced", cal_event_id: "gcal-1")
+      notices.upsert("fp-detached", title: "Detached", status: "skipped", sync_status: "detached",
+                                    cal_event_id: "gcal-old")
+
+      expect { notices.delete("fp-linked") }.to raise_error(ArgumentError, /Google Calendar/)
+      expect(notices.get("fp-linked")).not_to be_nil
+      expect(notices.delete("fp-detached")).to be(true)
+      expect(notices.get("fp-detached")).to be_nil
+    end
+
+    it "preserves calendar-linked skipped notices in delete_skipped and returns actual deleted count" do
+      notices.upsert("fp-plain", title: "Plain", status: "skipped")
+      notices.upsert("fp-linked", title: "Linked", status: "skipped", sync_status: "synced", cal_event_id: "gcal-1")
+      notices.upsert("fp-detached", title: "Detached", status: "skipped", sync_status: "detached",
+                                    cal_event_id: "gcal-old")
+
+      expect(notices.delete_skipped).to eq(2)
+      expect(notices.get("fp-plain")).to be_nil
+      expect(notices.get("fp-detached")).to be_nil
+      expect(notices.get("fp-linked")).not_to be_nil
     end
   end
 

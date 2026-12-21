@@ -45,7 +45,7 @@ module SchoolBell
       cipher = Auth::TokenCipher.new(key: cfg.token_encryption_key, key_version: 1)
       oauth = build_oauth(cfg, cipher, repo)
       quota = Ingestion::QuotaBreaker.new(firestore: firestore, max_daily_calls: cfg.max_daily_gemini_calls,
-                                          prefix: cfg.firestore_prefix)
+                                          prefix: cfg.firestore_prefix, timezone: cfg.calendar_timezone)
       logger = Security::LogRedactor.new
       gemini = Extraction::GeminiClient.new(api_key: cfg.gemini_api_key, model: cfg.gemini_model, quota_breaker: quota)
       decisions = Extraction::DecisionsClient.new(
@@ -53,7 +53,7 @@ module SchoolBell
       )
       duplicate_matcher = Calendar::DuplicateMatcher.new(decisions_client: decisions, logger: logger)
       dedup = Calendar::NoticeDeduplicator.new(repo: repo, decisions_client: decisions, logger: logger)
-      url_fetcher = Ingestion::UrlFetcher.new(allowed_hosts: cfg.allowed_newsletter_hosts)
+      url_fetcher = build_url_fetcher(cfg, logger)
       html_extractor = Ingestion::HtmlExtractor.new
       sanitizer = Extraction::Sanitizer.new
       pipeline = Ingestion::Pipeline.new(
@@ -68,6 +68,10 @@ module SchoolBell
         decisions_client: decisions, duplicate_matcher: duplicate_matcher, notice_deduplicator: dedup,
         sanitizer: sanitizer, ingestion_pipeline: pipeline, sync_service_factory: build_sync_factory(cfg)
       }
+    end
+
+    def self.build_url_fetcher(cfg, logger)
+      Ingestion::UrlFetcher.new(allowed_hosts: cfg.allowed_newsletter_hosts, logger: logger)
     end
 
     def self.build_oauth(cfg, cipher, repo)

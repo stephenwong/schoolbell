@@ -24,7 +24,7 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     expect(event.start.time_zone).to eq("Australia/Sydney")
     expect(event.end.date_time).to eq("2026-05-05T07:15:00")
     expect(event.end.time_zone).to eq("Australia/Sydney")
-    expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=TU,FR;UNTIL=20260626T235959Z"])
+    expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=TU,FR;UNTIL=20260626T135959Z"])
     expect(event.transparency).to eq("transparent")
     expect(event.color_id).to eq("2")
     expect(event.reminders.use_default).to be(false)
@@ -49,11 +49,34 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=WE"])
   end
 
-  it "raises InvalidEventError when start_date is missing or invalid" do
-    expect { builder.build(title: "X", days_of_week: ["MO"]) }
-      .to raise_error(SchoolBell::Calendar::InvalidEventError)
+  it "raises InvalidEventError when start_date is malformed" do
     expect { builder.build(title: "X", days_of_week: ["MO"], start_date: "not-a-date") }
       .to raise_error(SchoolBell::Calendar::InvalidEventError)
+  end
+
+  it "defaults a blank or nil start_date to today in the calendar timezone, snapped to a selected weekday" do
+    # 2026-05-03 15:00 UTC is Monday 2026-05-04 in Australia/Sydney.
+    timed = described_class.new(calendar_timezone: "Australia/Sydney", clock: -> { Time.utc(2026, 5, 3, 15, 0, 0) })
+    event = timed.build(title: "X", days_of_week: ["FR"], start_date: nil)
+    expect(event.start.date_time).to eq("2026-05-08T07:00:00")
+
+    blank_event = timed.build(title: "X", days_of_week: ["MO"], start_date: "")
+    expect(blank_event.start.date_time).to eq("2026-05-04T07:00:00")
+  end
+
+  it "converts local end-of-day UNTIL in the calendar timezone to UTC (AEDT)" do
+    event = builder.build(
+      title: "Sport", days_of_week: ["FR"], start_date: "2026-02-02", end_date: "2026-04-02"
+    )
+    expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20260402T125959Z"])
+  end
+
+  it "raises InvalidEventError for an invalid calendar timezone with or without an explicit start_date" do
+    bad = described_class.new(calendar_timezone: "Not/AZone", clock: -> { Time.utc(2026, 5, 4) })
+    expect { bad.build(title: "X", days_of_week: ["MO"], start_date: nil) }
+      .to raise_error(SchoolBell::Calendar::InvalidEventError, /timezone/)
+    expect { bad.build(title: "X", days_of_week: ["MO"], start_date: "2026-05-04", end_date: "2026-06-01") }
+      .to raise_error(SchoolBell::Calendar::InvalidEventError, /timezone/)
   end
 
   it "raises InvalidEventError when days_of_week is empty or invalid" do

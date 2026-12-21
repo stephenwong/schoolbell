@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 require "base64"
+require "ipaddr"
 require "uri"
+require "tzinfo"
 
 module SchoolBell
   class ConfigError < StandardError; end
@@ -21,7 +23,7 @@ module SchoolBell
                 :token_encryption_key, :session_secret, :google_client_id,
                 :google_client_secret, :oauth_redirect_uri, :firestore_project_id,
                 :firestore_prefix, :calendar_timezone, :default_calendar_id,
-                :max_daily_gemini_calls, :trusted_proxy_hops,
+                :max_daily_gemini_calls, :trusted_proxy_hops, :trusted_proxy_cidrs,
                 :allowed_newsletter_hosts, :allowed_hosts, :scanner_ban_enabled
 
     def initialize(env = ENV)
@@ -38,7 +40,7 @@ module SchoolBell
       @firestore_project_id = fetch_non_empty(env, "FIRESTORE_PROJECT_ID")
       @firestore_prefix = validate_pattern(env.fetch("FIRESTORE_PREFIX", ""), FIRESTORE_PREFIX_REGEX,
                                            "FIRESTORE_PREFIX")
-      @calendar_timezone = env.fetch("CALENDAR_TIMEZONE", "Australia/Sydney")
+      @calendar_timezone = validate_timezone!(env.fetch("CALENDAR_TIMEZONE", "Australia/Sydney"))
       @default_calendar_id = fetch_non_empty(env, "DEFAULT_CALENDAR_ID")
       @max_daily_gemini_calls = validate_max_daily_calls(fetch_non_empty(env, "MAX_DAILY_GEMINI_CALLS"))
       init_security_settings(env)
@@ -135,8 +137,30 @@ module SchoolBell
       val
     end
 
+    def parse_trusted_proxy_cidrs(raw)
+      cidrs = parse_csv_list(raw)
+      cidrs.each do |cidr|
+        IPAddr.new(cidr)
+      rescue ArgumentError
+        raise ConfigError, "TRUSTED_PROXY_CIDRS contains invalid CIDR: #{cidr}"
+      end
+      cidrs.freeze
+    end
+
+    def validate_timezone!(zone)
+      TZInfo::Timezone.get(zone)
+      zone
+    rescue TZInfo::InvalidTimezoneIdentifier
+      raise ConfigError, "CALENDAR_TIMEZONE is not a valid timezone: #{zone}"
+    end
+
     def init_security_settings(env)
       @trusted_proxy_hops = validate_trusted_proxy_hops(env.fetch("TRUSTED_PROXY_HOPS", "1"))
+      @trusted_proxy_cidrs = parse_trusted_proxy_cidrs(env["TRUSTED_PROXY_CIDRS"])
+      if production? && @trusted_proxy_hops > 1 && @trusted_proxy_cidrs.empty?
+        raise ConfigError, "TRUSTED_PROXY_CIDRS must be configured when TRUSTED_PROXY_HOPS > 1 in production"
+      end
+
       @allowed_newsletter_hosts = parse_allowed_newsletter_hosts(env["ALLOWED_NEWSLETTER_HOSTS"])
       @allowed_hosts = parse_allowed_hosts(env["ALLOWED_HOSTS"])
       @scanner_ban_enabled = bool_default_true?(env["SCANNER_BAN_ENABLED"])
@@ -158,6 +182,9 @@ module SchoolBell
 
     def parse_allowed_hosts(raw)
       hosts = parse_csv_list(raw)
+      invalid = hosts.grep_v(HOST_REGEX)
+      raise ConfigError, "ALLOWED_HOSTS contains invalid host format" unless invalid.empty?
+
       return hosts.freeze unless hosts.empty?
 
       return [URI.parse(@oauth_redirect_uri).host.downcase].freeze if production?

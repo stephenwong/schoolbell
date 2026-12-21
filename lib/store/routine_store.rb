@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "date"
 require "securerandom"
 require_relative "collection_helpers"
 
@@ -9,6 +10,7 @@ module SchoolBell
       include CollectionHelpers
 
       TTL_DAYS = 180
+      MIN_TTL_DAYS = 30
       SECONDS_PER_DAY = CollectionHelpers::SECONDS_PER_DAY
       MAX_LIST_LIMIT = 500
       DEFAULT_REMINDER_TIME = "07:00"
@@ -62,7 +64,7 @@ module SchoolBell
           reminder_time: data[:reminder_time] || DEFAULT_REMINDER_TIME,
           created_at: now,
           updated_at: now,
-          expires_at: now + (TTL_DAYS * SECONDS_PER_DAY)
+          expires_at: compute_expires_at(data[:end_date], now, calendar_linked: false)
         )
         col("routines").doc(id).set(payload)
         normalize(id, payload)
@@ -78,8 +80,20 @@ module SchoolBell
         update_existing(fingerprint, updates, now: now)
       end
 
-      def delete(fingerprint)
-        col("routines").doc(fingerprint.to_s).delete
+      def delete(fingerprint) # rubocop:disable Naming/PredicateMethod
+        doc_ref = col("routines").doc(fingerprint.to_s)
+        @client.transaction do |tx|
+          snap = tx.get(doc_ref)
+          raise NotFoundError, "Routine #{fingerprint} not found" unless snap.exists?
+
+          record = normalize(snap.document_id, snap.data)
+          if calendar_linked?(record)
+            raise ArgumentError, "Cannot delete a routine linked to Google Calendar; remove it from Calendar first"
+          end
+
+          tx.delete(doc_ref)
+        end
+        true
       end
 
       def normalize(id, raw)
@@ -110,10 +124,7 @@ module SchoolBell
       private
 
       def merge_upsert_payload(existing_data, payload, now, existing:)
-        write_payload = payload.merge(
-          created_at: existing_data.fetch(:created_at, now),
-          expires_at: now + (TTL_DAYS * SECONDS_PER_DAY)
-        )
+        write_payload = payload.merge(created_at: existing_data.fetch(:created_at, now))
         if existing
           write_payload[:status] = existing_data[:status] if existing_data.key?(:status)
           write_payload[:sync_status] = existing_data[:sync_status] if existing_data.key?(:sync_status)
@@ -125,6 +136,9 @@ module SchoolBell
           write_payload[:reminder_time] ||= DEFAULT_REMINDER_TIME
           write_payload[:source] ||= "extracted"
         end
+        write_payload[:expires_at] = compute_expires_at(
+          write_payload[:end_date], now, calendar_linked: calendar_linked?(write_payload)
+        )
         write_payload
       end
 
@@ -139,8 +153,33 @@ module SchoolBell
         doc_ref = col("routines").doc(fingerprint.to_s)
         doc_id, merged = transactional_update(
           doc_ref, updates, now: now, not_found_message: "Routine #{fingerprint} not found"
-        )
+        ) do |existing_data, payload|
+          combined = existing_data.merge(payload)
+          payload[:expires_at] = compute_expires_at(
+            combined[:end_date], now, calendar_linked: calendar_linked?(combined)
+          )
+        end
         normalize(doc_id, merged)
+      end
+
+      def calendar_linked?(data)
+        data[:cal_event_id].to_s.strip != "" && data[:sync_status].to_s != "detached"
+      end
+
+      def compute_expires_at(end_date_str, now, calendar_linked:)
+        end_str = end_date_str.to_s.strip
+        if end_str.empty?
+          return nil if calendar_linked
+
+          return now + (TTL_DAYS * SECONDS_PER_DAY)
+        end
+
+        parsed = Date.iso8601(end_str)
+        anchor = Time.utc(parsed.year, parsed.month, parsed.day) + (TTL_DAYS * SECONDS_PER_DAY)
+        floor = now + (MIN_TTL_DAYS * SECONDS_PER_DAY)
+        [anchor, floor].max
+      rescue Date::Error, TypeError
+        calendar_linked ? nil : now + (TTL_DAYS * SECONDS_PER_DAY)
       end
     end
   end

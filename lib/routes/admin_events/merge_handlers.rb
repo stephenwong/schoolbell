@@ -11,11 +11,13 @@ module SchoolBell
       return render_notice_list_htmx(merge_message: "Merged duplicate into #{target_title}.") if htmx_request?
 
       req.redirect "/events"
-    rescue Store::NotFoundError
-      req.halt 404, "Target notice not found"
+    rescue Store::NotFoundError => e
+      req.halt 404, e.message
+    rescue ArgumentError => e
+      req.halt 422, e.message
     end
 
-    def handle_merge_batch(req)
+    def handle_merge_batch(req) # rubocop:disable Metrics/AbcSize
       target_fp = req.params["target_fingerprint"].to_s.strip
       req.halt 422, "Invalid merge target" unless AppHelpers::FINGERPRINT_REGEX.match?(target_fp)
 
@@ -31,8 +33,10 @@ module SchoolBell
       return render_notice_list_htmx(merge_message: msg) if htmx_request?
 
       req.redirect "/events"
-    rescue Store::NotFoundError
-      req.halt 404, "Target notice not found"
+    rescue Store::NotFoundError => e
+      req.halt 404, e.message
+    rescue ArgumentError => e
+      req.halt 422, e.message
     end
 
     def parse_merge_sources(raw_sources, target_fp)
@@ -53,6 +57,9 @@ module SchoolBell
               "&dedup_routines=#{result[:routine_overlaps].to_i}" \
               "&dedup_flagged=#{result[:flagged].to_i}"
       req.redirect "/events?#{query}"
+    rescue ArgumentError, Store::NotFoundError => e
+      deps[:logger].warn(event: "dedup_sweep_rejected", message: e.message, error_class: e.class.name)
+      req.halt 422, e.message
     end
 
     def parse_dedup_summary(params)

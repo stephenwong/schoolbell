@@ -97,8 +97,35 @@ RSpec.describe SchoolBell::Security::RequestGuard do
       get "/", {}, { "HTTP_HOST" => "SchoolBell.Example.Com:443" }
       expect(last_response.status).to eq(200)
 
-      get "/", {}, { "HTTP_HOST" => "internal:8080", "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com, proxy.local" }
+      get "/", {}, { "HTTP_HOST" => "internal:8080", "HTTP_X_FORWARDED_HOST" => "proxy.local, schoolbell.example.com" }
       expect(last_response.status).to eq(200)
+    end
+
+    it "rejects disallowed Host even when X-Forwarded-Host is allowlisted" do
+      get "/", {}, { "HTTP_HOST" => "evil.example.com", "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com" }
+
+      expect(last_response.status).to eq(403)
+      expect(logger).to have_received(:warn).with(hash_including(event: "request_rejected", reason: "invalid_host"))
+
+      get "/", {}, { "HTTP_HOST" => "evil", "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com" }
+      expect(last_response.status).to eq(403)
+    end
+
+    it "allows production Cloud Run Host with allowlisted last X-Forwarded-Host and rejects disallowed XFH" do
+      get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
+                     "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com" }
+      expect(last_response.status).to eq(200)
+
+      get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
+                     "HTTP_X_FORWARDED_HOST" => "other.example.com, evil.example.com" }
+      expect(last_response.status).to eq(403)
+    end
+
+    it "tolerates malformed programmatic allowlist entries without crashing" do
+      silent = described_class.new(inner_app, allowed_hosts: ["bad host", "schoolbell.example.com"])
+      status, = silent.call("REQUEST_METHOD" => "GET", "PATH_INFO" => "/", "QUERY_STRING" => "",
+                            "HTTP_HOST" => "schoolbell.example.com")
+      expect(status).to eq(200)
     end
 
     it "rejects disallowed Host with 403" do
@@ -106,6 +133,19 @@ RSpec.describe SchoolBell::Security::RequestGuard do
 
       expect(last_response.status).to eq(403)
       expect(logger).to have_received(:warn).with(hash_including(event: "request_rejected", reason: "invalid_host"))
+    end
+
+    it "rejects malformed Host syntax, supports internal localhost, and tolerates nil logger on rejection" do
+      status, = app.call("REQUEST_METHOD" => "GET", "PATH_INFO" => "/", "QUERY_STRING" => "",
+                         "HTTP_HOST" => "bad host")
+      expect(status).to eq(403)
+
+      get "/", {}, { "HTTP_HOST" => "localhost:8080", "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com" }
+      expect(last_response.status).to eq(200)
+
+      silent_app = described_class.new(inner_app, allowed_hosts: ["schoolbell.example.com"])
+      status, = silent_app.call("REQUEST_METHOD" => "DELETE", "PATH_INFO" => "/", "QUERY_STRING" => "")
+      expect(status).to eq(405)
     end
 
     it "exempts /healthz from host validation" do

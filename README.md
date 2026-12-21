@@ -43,7 +43,7 @@ flowchart LR
 - 🔁 **Recurring Routines**: Automatically extracts weekly schedules (e.g., sports, library, band) in the same Gemini call—or add them manually—auto-filtered to your saved Family Year Groups and synced as `RRULE` morning reminders (`07:00–07:15`, transparent, night-before + morning-of popups).
 - 📅 **Idempotent Google Calendar Sync**: Approve events to sync them straight to your shared family Google Calendar—no duplicates, even if you re-ingest a newsletter.
 - 🛡️ **Defense-in-Depth Security**: Built with strict CSP, SSRF-pinned HTTPS fetching, AES-256-GCM encrypted OAuth tokens, server-side session revocation, and daily Gemini cost caps. See [SECURITY.md](SECURITY.md) for details.
-- 🧹 **Tidy Auto-Retention**: Old notices and routines automatically expire via Firestore TTLs, while re-ingesting a newsletter preserves your existing approved/skipped statuses.
+- 🧹 **Tidy Auto-Retention**: Old notices and routines automatically expire via Firestore TTLs (routine TTLs anchor to term end dates, and calendar-linked unbounded routines are retained), while re-ingesting a newsletter preserves your existing approved/skipped statuses and calendar links.
 
 ---
 
@@ -68,7 +68,7 @@ flowchart TB
 ```
 
 - **Server-rendered web app**: Firebase Hosting sits in front of a single Ruby (Roda) service on Cloud Run. Pages are rendered on the server and updated in place with HTMX, so there's no JavaScript build pipeline to maintain.
-- **Safe ingestion & AI extraction**: Paste a school eNewsletter link on `/newsletters`, and SchoolBell safely fetches the page and flyer images, sends them to Gemini in one call to extract dates, times, year groups, deadlines, and weekly routines, and cleans/validates everything before saving.
+- **Safe ingestion & AI extraction**: Paste a school eNewsletter link on `/newsletters`, and SchoolBell safely fetches the page and flyer images within one bounded wall-clock budget (below the 60s Firebase Hosting request limit), sends them to Gemini in one call to extract dates, times, year groups, deadlines, and weekly routines, and cleans/validates everything before saving.
 - **Review queue & calendar sync**: Firestore stores your review queue, routines, and household settings. Filter by your kids' year groups, tweak or skip anything that doesn't apply, and hit **Add to Calendar** to sync approved items to your shared Google Calendar without creating duplicates.
 - **Architecture decisions**: For the reasoning behind key technical and security choices, see the [Architecture Decision Records](docs/adr/README.md).
 

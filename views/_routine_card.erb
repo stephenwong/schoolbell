@@ -134,15 +134,18 @@
 
         <div class="form-actions edit-drawer-actions">
           <button type="submit" form="routine-form-<%= card_id %>" class="btn btn-primary btn-sm">Save changes</button>
-          <form class="delete-inline-form"
-                method="post"
-                action="<%= base_path %>/delete"
-                hx-post="<%= base_path %>/delete"
-                hx-target="#routine-<%= card_id %>"
-                hx-swap="outerHTML">
-            <input type="hidden" name="_csrf" value="<%= csrf_token %>">
-            <button type="submit" class="btn btn-ghost-danger btn-sm">Delete</button>
-          </form>
+          <% linked_to_calendar = routine[:cal_event_id].to_s.strip != "" && routine[:sync_status] != "detached" %>
+          <% unless linked_to_calendar %>
+            <form class="delete-inline-form"
+                  method="post"
+                  action="<%= base_path %>/delete"
+                  hx-post="<%= base_path %>/delete"
+                  hx-target="#routine-<%= card_id %>"
+                  hx-swap="outerHTML">
+              <input type="hidden" name="_csrf" value="<%= csrf_token %>">
+              <button type="submit" class="btn btn-ghost-danger btn-sm">Delete</button>
+            </form>
+          <% end %>
         </div>
       </div>
     </div>

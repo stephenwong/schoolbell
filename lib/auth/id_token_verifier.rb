@@ -60,7 +60,7 @@ module SchoolBell
       end
 
       def key_or_signature_error?(error)
-        error.is_a?(JWT::VerificationError) || error.message.to_s.match?(/kid|jwk|signature|key/i)
+        error.is_a?(JWT::SignatureError)
       end
 
       def verify_nonce!(actual_nonce, expected_nonce)

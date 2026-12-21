@@ -20,10 +20,12 @@ module SchoolBell
       CANDIDATE_WINDOW_DAYS = 30
       MAX_CHOICE_OPTIONS = 250
 
-      def initialize(decisions_client: nil, enabled: true, logger: nil)
+      def initialize(decisions_client: nil, enabled: true, logger: nil,
+                     clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
         @decisions_client = decisions_client
         @enabled = enabled
         @logger = logger
+        @clock = clock
         @matcher_logger = DuplicateMatcherLogger.new(logger)
         @fallback = DuplicateMatcherFallback.new
         @enricher = DecisionEnricher.new
@@ -39,7 +41,7 @@ module SchoolBell
         Digest::SHA256.hexdigest("routine:#{title}:#{year_groups}:#{days_of_week}")
       end
 
-      def match_all(events:, routines:, existing_notices:, existing_routines:)
+      def match_all(events:, routines:, existing_notices:, existing_routines:, deadline: nil)
         notice_index = index_items(existing_notices, :event)
         routine_index = index_items(existing_routines, :routine)
         result = { events: [], routines: [], dropped: [] }
@@ -50,11 +52,13 @@ module SchoolBell
         return result if unmatched_events.empty? && unmatched_routines.empty?
 
         candidate_notices = active_candidate_index(notice_index)
+        candidate_routines = active_routine_index(routine_index)
         if @enabled && @decisions_client
-          resolve_with_decisions(unmatched_events, unmatched_routines, candidate_notices, routine_index, result)
+          resolve_with_decisions(unmatched_events, unmatched_routines, candidate_notices, candidate_routines, result,
+                                 deadline: deadline)
         else
-          @fallback.resolve(unmatched_events, unmatched_routines, candidate_notices.values, routine_index.values,
-                            result)
+          @fallback.resolve(unmatched_events, unmatched_routines, candidate_notices.values,
+                            candidate_routines.values, result)
         end
         result
       end
@@ -69,6 +73,7 @@ module SchoolBell
             fingerprint: fp,
             title: FieldLookup.field(item, :title).to_s,
             status: FieldLookup.non_empty_str(item, :status),
+            merged_into: FieldLookup.non_empty_str(item, :merged_into),
             start_date: FieldLookup.non_empty_str(item, :start_date),
             days_of_week: @fallback.normalize_days(FieldLookup.field(item, :days_of_week)),
             year_groups: @fallback.normalize_years(FieldLookup.field(item, :year_groups))
@@ -78,6 +83,10 @@ module SchoolBell
 
       def active_candidate_index(notice_index)
         notice_index.reject { |_fp, cand| %w[merged skipped].include?(cand[:status]) }
+      end
+
+      def active_routine_index(routine_index)
+        routine_index.reject { |_fp, cand| cand[:status] == "skipped" }
       end
 
       def compute_fingerprint(item, kind)
@@ -130,6 +139,17 @@ module SchoolBell
           inc = FieldLookup.non_empty_str(incoming, field)
           merged[field] = inc if FieldLookup.non_empty_str(merged, field).nil? && inc
         end
+        merge_end_date!(merged, incoming)
+      end
+
+      def merge_end_date!(merged, incoming)
+        return unless FieldLookup.non_empty_str(merged, "end_date").nil?
+
+        start_date = FieldLookup.non_empty_str(merged, "start_date")
+        inc = FieldLookup.non_empty_str(incoming, "end_date")
+        return unless start_date && inc && inc >= start_date
+
+        merged["end_date"] = inc
       end
 
       def richer_quote(merged, incoming)
@@ -165,12 +185,29 @@ module SchoolBell
         Array(items).each_with_object([]) do |item, unmatched|
           fp = compute_fingerprint(item, kind)
           if index.key?(fp)
-            matched_out << { kind => item, fingerprint: fp, action: :merge }
+            target_fp = resolve_exact_target(index[fp], index)
+            matched_out << { kind => item, fingerprint: target_fp, action: :merge }
           elsif kind == :event && (canon_fp = canonical_index[Deduper.canonical_key(item)])
             matched_out << { kind => item, fingerprint: canon_fp, action: :merge }
           else
             unmatched << item
           end
+        end
+      end
+
+      def resolve_exact_target(entry, index)
+        visited = {}
+        current = entry
+        loop do
+          return current[:fingerprint] unless current[:status] == "merged"
+          return current[:fingerprint] if visited[current[:fingerprint]]
+
+          visited[current[:fingerprint]] = true
+          next_fp = current[:merged_into]
+          return current[:fingerprint] if next_fp.nil?
+          return next_fp unless index.key?(next_fp)
+
+          current = index[next_fp]
         end
       end
 
@@ -184,9 +221,19 @@ module SchoolBell
         end
       end
 
-      def resolve_with_decisions(unmatched_events, unmatched_routines, notice_index, routine_index, result)
+      # rubocop:disable-next Metrics/ParameterLists
+      def resolve_with_decisions(unmatched_events, unmatched_routines, notice_index, routine_index, result,
+                                 deadline: nil)
+        if deadline && (@clock.call >= deadline)
+          raise Extraction::DecisionError, "Decisions API skipped due to deadline"
+        end
+
         batch = build_batch(unmatched_events, unmatched_routines, notice_index, routine_index)
-        answers = @decisions_client.decide(input: batch[:input], questions: batch[:questions])
+        answers = if deadline
+                    @decisions_client.decide(input: batch[:input], questions: batch[:questions], deadline: deadline)
+                  else
+                    @decisions_client.decide(input: batch[:input], questions: batch[:questions])
+                  end
         apply_answers(batch[:event_entries], :event, answers, result)
         apply_answers(batch[:routine_entries], :routine, answers, result)
         @matcher_logger.log_match(unmatched_events, unmatched_routines, batch, result)
@@ -200,12 +247,15 @@ module SchoolBell
         questions = {}
         event_entries = build_item_entries(unmatched_events, :event, "e", cand_map, questions)
         routine_entries = build_item_entries(unmatched_routines, :routine, "r", cand_map, questions)
+        referenced_ids = (event_entries + routine_entries)
+                         .flat_map { |entry| entry[:shortlist].map { |cand| cand[:id] } }
+        candidates = cand_map[:summaries].select { |summary| referenced_ids.include?(summary[:id]) }
 
         {
           input: {
             new_events: event_entries.map { |entry| summarize_item(entry[:id], entry[:item], :event) },
             new_routines: routine_entries.map { |entry| summarize_item(entry[:id], entry[:item], :routine) },
-            candidates: cand_map[:summaries]
+            candidates: candidates
           },
           questions: questions, event_entries: event_entries, routine_entries: routine_entries
         }

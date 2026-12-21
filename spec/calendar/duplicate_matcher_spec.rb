@@ -82,11 +82,32 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         existing_routines: []
       )
 
-      expect(result[:events].first).to eq({ event: base_event, fingerprint: merged_ev_fp, action: :merge })
+      expect(result[:events].first).to eq({ event: base_event, fingerprint: active_ev_fp, action: :merge })
       criteria_titles = captured_questions["e0_dup"][:criteria].values
       expect(criteria_titles).to include("Active Carnival")
       expect(criteria_titles).not_to include("Swimming Carnival")
       expect(criteria_titles).not_to include("Skipped Carnival")
+    end
+  end
+
+  describe "merged notice exact-match resolution" do
+    it "follows merged_into chain to the active root fingerprint" do
+      merged_fp = SchoolBell::Calendar::Deduper.fingerprint(base_event)
+      mid_fp = "c" * 64
+      root_fp = "d" * 64
+      existing_notices = [
+        base_event.merge(fingerprint: merged_fp, status: "merged", merged_into: mid_fp),
+        { "title" => "Mid", "fingerprint" => mid_fp, "status" => "merged", "merged_into" => root_fp },
+        { "title" => "Root", "fingerprint" => root_fp, "status" => "pending" }
+      ]
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(
+        events: [base_event], routines: [],
+        existing_notices: existing_notices, existing_routines: []
+      )
+
+      expect(result[:events]).to eq([{ event: base_event, fingerprint: root_fp, action: :merge }])
     end
   end
 
@@ -146,6 +167,25 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(result[:events]).to eq([{ event: new_ev, fingerprint: existing_ev_fp, action: :merge }])
       expect(result[:routines]).to eq([{ routine: new_rt, fingerprint: existing_rt_fp, action: :merge }])
       expect(result[:dropped]).to eq([])
+    end
+
+    it "sends only shortlisted candidate summaries in the Decisions input" do
+      existing_notices = [
+        { "title" => "Term 1 Picnic", "start_date" => "2026-02-01", "fingerprint" => "a" * 64 },
+        { "title" => "Swimming Carnival", "start_date" => "2026-11-12", "fingerprint" => "b" * 64 }
+      ]
+      captured = nil
+      allow(decisions_client).to receive(:decide) do |input:, **|
+        captured = input
+        { "e0_rel" => { "score" => 0.95 }, "e0_dup" => { "choice" => "new_item", "confidence" => 0.9 } }
+      end
+
+      matcher.match_all(
+        events: [base_event], routines: [],
+        existing_notices: existing_notices, existing_routines: []
+      )
+
+      expect(captured[:candidates].map { |c| c[:title] }).to eq(["Swimming Carnival"])
     end
 
     it "auto-drops items with relevance score < 0.35" do
@@ -323,6 +363,22 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(result[:events]).to eq([])
       expect(result[:dropped].first[:reason]).to eq("routine_overlap")
       expect(result[:dropped].first[:matched_fingerprint]).to eq(rt_fp)
+    end
+
+    it "excludes skipped routines from routine-overlap candidates" do
+      skipped_rt_fp = "8" * 64
+      event = { "title" => "Sports Uniform Reminder", "start_date" => "2026-11-10", "year_groups" => ["Year 3"] }
+      existing_routines = [
+        { "title" => "Sports Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"],
+          "status" => "skipped", "fingerprint" => skipped_rt_fp }
+      ]
+
+      result = fallback_matcher.match_all(
+        events: [event], routines: [], existing_notices: [], existing_routines: existing_routines
+      )
+
+      expect(result[:dropped]).to eq([])
+      expect(result[:events].first[:action]).to eq(:new)
     end
 
     it "merges routine matching existing routine on same weekday and year_groups" do
@@ -649,6 +705,102 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       )
 
       expect(result[:events]).to eq([{ event: incoming, fingerprint: "2" * 64, action: :merge }])
+    end
+  end
+
+  describe "intra-batch end_date merge" do
+    it "adopts a later end_date from a second mention when first lacks one" do
+      first = {
+        "title" => "School Camp", "start_date" => "2026-12-10", "end_date" => nil,
+        "source_quote" => "School Camp 10 December", "year_groups" => ["Year 3"]
+      }
+      second = first.merge("end_date" => "2026-12-12", "source_quote" => "Camp runs 10 to 12 December")
+      expect(decisions_client).to receive(:decide).once.and_return({ "e0_rel" => { "score" => 0.95 } })
+
+      result = matcher.match_all(events: [first, second], routines: [], existing_notices: [], existing_routines: [])
+      expect(result[:events].first[:event]["end_date"]).to eq("2026-12-12")
+    end
+
+    it "ignores an earlier incoming end_date than start_date" do
+      first = {
+        "title" => "School Camp", "start_date" => "2026-12-10", "end_date" => nil,
+        "source_quote" => "School Camp 10 December", "year_groups" => ["Year 3"]
+      }
+      second = first.merge("end_date" => "2026-12-09", "source_quote" => "Camp runs 9 to 10 December")
+      expect(decisions_client).to receive(:decide).once.and_return({ "e0_rel" => { "score" => 0.95 } })
+
+      result = matcher.match_all(events: [first, second], routines: [], existing_notices: [], existing_routines: [])
+      expect(result[:events].first[:event]["end_date"]).to be_nil
+    end
+  end
+
+  describe "additional merge and deadline edge cases" do
+    it "handles intra-batch events without year_groups, with existing end_date, and shorter/no quotes" do
+      first = {
+        "title" => "School Camp", "start_date" => "2026-12-10", "end_date" => "2026-12-12",
+        "source_quote" => "Longer camp quote here", "year_groups" => []
+      }
+      second = { "title" => "School Camp", "start_date" => "2026-12-10", "source_quote" => "Short" }
+      no_quote_a = { "title" => "Library Day", "start_date" => "2026-12-11", "year_groups" => [] }
+      no_quote_b = { "title" => "Library Day", "start_date" => "2026-12-11", "year_groups" => [] }
+      allow(decisions_client).to receive(:decide).and_return(
+        "e0_rel" => { "score" => 0.95 }, "e1_rel" => { "score" => 0.95 },
+        "e2_rel" => { "score" => 0.95 }
+      )
+
+      result = matcher.match_all(
+        events: [first, second, no_quote_a, no_quote_b], routines: [],
+        existing_notices: [], existing_routines: []
+      )
+      camp = result[:events].find { |entry| entry[:event]["title"] == "School Camp" }[:event]
+      expect(camp["end_date"]).to eq("2026-12-12")
+      expect(camp["source_quote"]).to eq("Longer camp quote here")
+      expect(camp["year_groups"]).to eq([])
+      expect(result[:events].size).to eq(2)
+    end
+
+    it "resolves merged cycles and missing merged_into targets safely" do
+      fp = SchoolBell::Calendar::Deduper.fingerprint(base_event)
+      cycle = [
+        base_event.merge(fingerprint: fp, status: "merged", merged_into: "b" * 64),
+        base_event.merge(fingerprint: "b" * 64, status: "merged", merged_into: fp)
+      ]
+      result = matcher.match_all(events: [base_event], routines: [], existing_notices: cycle, existing_routines: [])
+      expect(result[:events].first[:fingerprint]).to eq(fp)
+
+      dangling = [base_event.merge(fingerprint: fp, status: "merged", merged_into: "c" * 64)]
+      result2 = matcher.match_all(events: [base_event], routines: [],
+                                  existing_notices: dangling, existing_routines: [])
+      expect(result2[:events].first[:fingerprint]).to eq("c" * 64)
+    end
+
+    it "passes a future deadline through to DecisionsClient" do
+      timed = described_class.new(decisions_client: decisions_client, enabled: true, clock: -> { 1.0 })
+      expect(decisions_client).to receive(:decide).once
+                                                  .with(hash_including(deadline: 100.0))
+                                                  .and_return("e0_rel" => { "score" => 0.95 },
+                                                              "e0_dup" => {
+                                                                "choice" => "new_item", "confidence" => 0.9
+                                                              })
+      result = timed.match_all(
+        events: [base_event], routines: [], existing_notices: [], existing_routines: [], deadline: 100.0
+      )
+      expect(result[:events].first[:action]).to eq(:new)
+    end
+  end
+
+  describe "ingestion deadline handling" do
+    it "skips the Decisions API and uses Ruby fallback when the deadline has elapsed" do
+      timed = described_class.new(decisions_client: decisions_client, enabled: true, clock: -> { 100.0 })
+      expect(decisions_client).not_to receive(:decide)
+
+      result = timed.match_all(
+        events: [base_event], routines: [],
+        existing_notices: [], existing_routines: [], deadline: 50.0
+      )
+
+      expect(result[:events]).to eq([{ event: base_event, fingerprint: SchoolBell::Calendar::Deduper.fingerprint(base_event),
+                                       action: :new }])
     end
   end
 end

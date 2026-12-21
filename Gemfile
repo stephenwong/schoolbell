@@ -16,6 +16,7 @@ gem "puma"
 gem "rack-attack"
 gem "roda"
 gem "tilt"
+gem "tzinfo", "~> 2.0"
 
 group :development, :test do
   gem "brakeman"

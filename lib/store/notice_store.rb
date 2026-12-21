@@ -12,6 +12,7 @@ module SchoolBell
       MIN_TTL_DAYS = 30
       SECONDS_PER_DAY = CollectionHelpers::SECONDS_PER_DAY
       MAX_LIST_LIMIT = 500
+      FIREWRITE_BATCH_LIMIT = 500
       MAX_MENTIONS = 5
 
       MUTABLE_NOTICE_FIELDS = %i[
@@ -71,6 +72,25 @@ module SchoolBell
         update_existing(fingerprint, updates)
       end
 
+      def bulk_update_sync(fingerprints, status:, details_updated: :omit, now: Time.now.utc)
+        ids = Array(fingerprints).map(&:to_s).uniq.reject(&:empty?)
+        return [] if ids.empty?
+
+        updates = { status: status, updated_at: now }
+        if details_updated == :omit
+          updates[:details_updated] = false if status == "approved"
+        else
+          updates[:details_updated] = details_updated
+        end
+        refs = ids.map { |id| col("notices").doc(id) }
+        refs.each_slice(FIREWRITE_BATCH_LIMIT) do |slice|
+          @client.batch do |batch|
+            slice.each { |ref| batch.update(ref, updates) }
+          end
+        end
+        @client.get_all(*refs).select(&:exists?).map { |snap| normalize(snap.document_id, snap.data) }
+      end
+
       def flag_possible_duplicate(fingerprint, target_fingerprint:, target_title:)
         update_existing(
           fingerprint,
@@ -81,7 +101,7 @@ module SchoolBell
         )
       end
 
-      def merge_into(source_fingerprint, target_fingerprint)
+      def merge_into(source_fingerprint, target_fingerprint) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
         source_id = source_fingerprint.to_s
         target_id = target_fingerprint.to_s
         raise ArgumentError, "Cannot merge notice into itself" if source_id == target_id
@@ -92,10 +112,14 @@ module SchoolBell
 
         merged = @client.transaction do |tx|
           source_snap = tx.get(source_ref)
-          raise NotFoundError, "Notice #{source_id} not found" unless source_snap.exists?
+          raise NotFoundError, "Source notice #{source_id} not found" unless source_snap.exists?
 
-          resolved_target_id, target_ref, target_data = resolve_merge_target(tx, target_id, source_id)
           source_data = symbolize_keys(source_snap.data)
+          if source_data[:status] == "approved" || !source_data[:cal_event_id].to_s.strip.empty?
+            raise ArgumentError, "Cannot merge an event linked to Google Calendar; " \
+                                 "keep it as the target or remove it from Google Calendar first"
+          end
+          resolved_target_id, target_ref, target_data = resolve_merge_target(tx, target_id, source_id)
           target_updates = build_merge_target_updates(source_data, target_data, now)
           if target_data[:possible_duplicate_of].to_s == source_id
             target_updates[:possible_duplicate_of] = nil
@@ -120,6 +144,7 @@ module SchoolBell
       def merge_batch(source_fingerprints, target_fingerprint, field_overrides: {})
         target_id = target_fingerprint.to_s
         source_ids = Array(source_fingerprints).map(&:to_s).uniq.reject { |id| id.empty? || id == target_id }
+        preflight_merge_batch!(source_ids, target_id)
 
         source_ids.each do |source_id|
           result = merge_into(source_id, target_id)
@@ -132,6 +157,36 @@ module SchoolBell
         get(target_id)
       end
 
+      def preflight_merge_batch!(source_ids, target_id) # rubocop:disable Metrics/AbcSize
+        source_ids.each do |source_id|
+          snap = col("notices").doc(source_id).get
+          raise NotFoundError, "Source notice #{source_id} not found" unless snap.exists?
+
+          data = symbolize_keys(snap.data)
+          next unless data[:status] == "approved" || !data[:cal_event_id].to_s.strip.empty?
+
+          raise ArgumentError, "Cannot merge an event linked to Google Calendar; " \
+                               "keep it as the target or remove it from Google Calendar first"
+        end
+
+        visited = source_ids.to_h { |id| [id, true] }
+        current_id = target_id
+        loop do
+          raise ArgumentError, "Cannot merge notice into a cycle" if visited[current_id]
+
+          visited[current_id] = true
+          snap = col("notices").doc(current_id).get
+          raise NotFoundError, "Target notice #{target_id} not found" unless snap.exists?
+
+          data = symbolize_keys(snap.data)
+          next_id = data[:merged_into].to_s
+          break unless data[:status] == "merged" && !next_id.empty?
+
+          current_id = next_id
+        end
+      end
+      private :preflight_merge_batch!
+
       def delete(fingerprint) # rubocop:disable Naming/PredicateMethod
         doc_ref = col("notices").doc(fingerprint.to_s)
         @client.transaction do |tx|
@@ -140,6 +195,9 @@ module SchoolBell
 
           data = symbolize_keys(snap.data)
           raise ArgumentError, "Only skipped notices can be deleted" unless data[:status] == "skipped"
+          if calendar_linked?(data)
+            raise ArgumentError, "Cannot delete an event linked to Google Calendar; remove it from Calendar first"
+          end
 
           tx.delete(doc_ref)
         end
@@ -148,8 +206,27 @@ module SchoolBell
 
       def delete_skipped
         snaps = col("notices").where(:status, :==, "skipped").limit(MAX_LIST_LIMIT).get.to_a
-        snaps.each { |snap| col("notices").doc(snap.document_id).delete }
-        snaps.size
+        deleted = 0
+        snaps.map(&:document_id).uniq.each_slice(FIREWRITE_BATCH_LIMIT) do |ids|
+          chunk_deleted = @client.transaction do |tx|
+            entries = ids.map do |id|
+              doc_ref = col("notices").doc(id)
+              [doc_ref, tx.get(doc_ref)]
+            end
+            entries.count do |doc_ref, current|
+              next false unless current.exists?
+
+              data = symbolize_keys(current.data)
+              next false unless data[:status] == "skipped"
+              next false if calendar_linked?(data)
+
+              tx.delete(doc_ref)
+              true
+            end
+          end
+          deleted += chunk_deleted.to_i
+        end
+        deleted
       end
 
       def normalize(id, raw)
@@ -158,7 +235,7 @@ module SchoolBell
           fingerprint: id, title: data[:title], start_date: data[:start_date], end_date: data[:end_date],
           start_time: data[:start_time], end_time: data[:end_time],
           all_day: data.fetch(:all_day, false) == true, year_groups: Array(data[:year_groups]),
-          location: data[:location], action_required: data.fetch(:action_required, false) == true,
+          location: data[:location], action_required: normalize_action_required(data.fetch(:action_required, false)),
           deadline: data[:deadline], status: data[:status] || "pending", cal_event_id: data[:cal_event_id],
           newsletter_sha256: data[:newsletter_sha256], sync_status: data[:sync_status] || "unsynced",
           confidence: data[:confidence], source_quote: data[:source_quote], section_name: data[:section_name],
@@ -170,17 +247,16 @@ module SchoolBell
       private
 
       def merge_upsert_payload(existing_data, payload, now, existing:)
-        merged = existing_data.merge(payload)
-        write_payload = payload.merge(
-          created_at: existing_data.fetch(:created_at, now),
-          expires_at: compute_expires_at(merged[:end_date] || merged[:start_date], now)
-        )
+        write_payload = payload.merge(created_at: existing_data.fetch(:created_at, now))
         if existing
           merge_existing_notice_fields!(write_payload, existing_data)
         else
           write_payload[:status] ||= "pending"
           write_payload[:sync_status] ||= "unsynced"
         end
+        write_payload[:expires_at] = compute_expires_at(
+          write_payload[:end_date] || write_payload[:start_date], now
+        )
         write_payload
       end
 
@@ -192,19 +268,38 @@ module SchoolBell
           write_payload[:category] = existing_data[:category]
         end
 
-        changed = preserve_blank_enrichable_fields!(write_payload, existing_data)
+        changed = preserve_canonical_fields!(write_payload, existing_data)
+        changed = true if preserve_blank_enrichable_fields!(write_payload, existing_data)
         changed = true if apply_merge_context!(write_payload, existing_data, write_payload)
         return unless (existing_data[:status] == "approved" && changed) || existing_data[:details_updated] == true
 
         write_payload[:details_updated] = true
       end
 
+      def preserve_canonical_fields!(write_payload, existing_data)
+        changed = false
+        %i[title start_date end_date].each do |field|
+          if !blank_value?(existing_data[field])
+            write_payload[field] = existing_data[field]
+          elsif !blank_value?(write_payload[field])
+            changed = true
+          end
+        end
+        existing_years = Array(existing_data[:year_groups])
+        incoming_years = Array(write_payload[:year_groups])
+        merged_years = (existing_years + incoming_years).uniq
+        write_payload[:year_groups] = merged_years
+        changed = true if merged_years != existing_years
+        changed
+      end
+
       def preserve_blank_enrichable_fields!(write_payload, existing_data)
         changed = false
         ENRICHABLE_FIELDS.each do |field|
           incoming = write_payload[field]
-          if field == :action_required && existing_data[field] == true && incoming != true
-            write_payload[field] = true
+          if field == :action_required
+            preserve_action_required!(write_payload, existing_data, incoming)
+            changed = true if action_required_changed?(existing_data, incoming)
           elsif blank_value?(incoming)
             write_payload[field] = existing_data[field] if existing_data.key?(field)
           elsif incoming != existing_data[field]
@@ -212,6 +307,30 @@ module SchoolBell
           end
         end
         changed
+      end
+
+      def preserve_action_required!(write_payload, existing_data, incoming)
+        existing = existing_data[:action_required]
+        if action_required_present?(incoming)
+          if incoming == true && existing.is_a?(String) && !existing.strip.empty?
+            write_payload[:action_required] = existing
+          end
+          return
+        end
+
+        return unless existing_data.key?(:action_required) && action_required_present?(existing)
+
+        write_payload[:action_required] = existing
+      end
+
+      def action_required_changed?(existing_data, incoming)
+        return false unless action_required_present?(incoming)
+
+        existing = existing_data[:action_required]
+        return false if incoming == true && existing.is_a?(String) && !existing.strip.empty?
+        return true if existing == true && incoming.is_a?(String)
+
+        incoming != existing
       end
 
       def resolve_merge_target(transaction, target_id, source_id)
@@ -223,7 +342,7 @@ module SchoolBell
           visited[current_id] = true
           ref = col("notices").doc(current_id)
           snap = transaction.get(ref)
-          raise NotFoundError, "Notice #{current_id} not found" unless snap.exists?
+          raise NotFoundError, "Target notice #{current_id} not found" unless snap.exists?
 
           data = symbolize_keys(snap.data)
           next_id = data[:merged_into].to_s
@@ -247,9 +366,9 @@ module SchoolBell
         ENRICHABLE_FIELDS.each do |field|
           source_val = source_data[field]
           if field == :action_required
-            next unless target_data[field] != true && source_val == true
-          else
-            next unless blank_value?(target_data[field]) && !blank_value?(source_val)
+            next unless !action_required_present?(target_data[field]) && action_required_present?(source_val)
+          elsif !blank_value?(target_data[field]) || blank_value?(source_val)
+            next
           end
 
           updates[field] = source_val
@@ -265,7 +384,7 @@ module SchoolBell
           all_day_cleared = true
         end
         best_quote = preferred_source_quote(primary_data[:source_quote], secondary_data[:source_quote])
-        updates[:source_quote] = best_quote if best_quote && best_quote != primary_data[:source_quote]
+        updates[:source_quote] = best_quote if best_quote && !best_quote.to_s.strip.empty?
         mentions = collect_mentions(primary_data, secondary_data)
         updates[:mentions] = mentions unless mentions.empty?
         all_day_cleared
@@ -356,6 +475,23 @@ module SchoolBell
           end
         end
         normalize(doc_id, merged)
+      end
+
+      def normalize_action_required(value)
+        return true if value == true
+        return false if value.nil? || value == false
+        return false unless value.is_a?(String)
+
+        stripped = value.strip
+        stripped.empty? ? false : stripped
+      end
+
+      def action_required_present?(value)
+        value == true || (value.is_a?(String) && !value.strip.empty?)
+      end
+
+      def calendar_linked?(data)
+        data[:cal_event_id].to_s.strip != "" && data[:sync_status].to_s != "detached"
       end
 
       def filter_mutable_fields(params)

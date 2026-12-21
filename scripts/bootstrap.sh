@@ -83,7 +83,7 @@ ensure_service_account "${DEPLOY_SA_NAME}" "${DEPLOY_SA}" "SchoolBell GitHub Act
 
 echo "==> Binding least-privilege IAM roles"
 bind_project_roles "${RUNTIME_SA}" roles/datastore.user
-bind_project_roles "${DEPLOY_SA}" roles/run.developer
+bind_project_roles "${DEPLOY_SA}" roles/run.admin
 
 gcloud artifacts repositories add-iam-policy-binding "${AR_REPO}" \
   --location="${REGION}" \

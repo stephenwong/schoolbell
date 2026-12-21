@@ -155,6 +155,16 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(result["events"][2]["section_name"].length).to eq(100)
     end
 
+    it "scrubs binary-encoded markup and strips non-HTTPS allowlisted-host URLs" do
+      expect(SchoolBell::Extraction::Sanitizer.strip_html_tags("<b>Hi</b>".b)).to eq("Hi")
+      custom = described_class.new(allowed_url_hosts: ["school.edu.au"])
+      ev = valid_event.merge("action_required" => "Pay at https://school.edu.au/pay or http://school.edu.au/plain")
+      result = custom.sanitize("newsletter_title" => "News", "events" => [ev])
+      action = result["events"].first["action_required"]
+      expect(action).to include("https://school.edu.au/pay")
+      expect(action).not_to include("http://school.edu.au/plain")
+    end
+
     it "strips malformed or hostless URLs even when allowlist is configured" do
       custom_sanitizer = described_class.new(allowed_url_hosts: ["school.edu.au"])
       ev = valid_event.merge(
@@ -166,6 +176,23 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       event = result["events"].first
       expect(event["action_required"]).to eq("See and")
       expect(event["location"]).to be_nil
+    end
+
+    it "scrubs invalid UTF-8 bytes in nested payload strings and keys without raising" do
+      bad = "Bad\xFF".dup.force_encoding(Encoding::UTF_8)
+      invalid = "\xFF".dup.force_encoding(Encoding::UTF_8)
+      ev = valid_event.merge("title" => "Parade#{bad}", "location" => "Hall#{bad}",
+                             "start_time" => "09:15#{invalid}", "end_time" => "10:30#{invalid}")
+      routine = valid_routine.merge("title" => "Library#{bad}")
+      raw = { "newsletter_title" => "News#{bad}", "events" => [ev], "routines" => [routine],
+              "unknown#{bad}" => bad }
+
+      result = sanitizer.sanitize(raw)
+      expect(result["newsletter_title"]).to eq("NewsBad")
+      expect(result["events"].first["title"]).to eq("ParadeBad")
+      expect(result["events"].first["location"]).to eq("HallBad")
+      expect(result["events"].first["start_time"]).to eq("09:15")
+      expect(result["routines"].first["title"]).to eq("LibraryBad")
     end
 
     it "handles non-finite confidence values safely" do
@@ -187,6 +214,20 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       result = sanitizer.sanitize("newsletter_title" => "News", "events" => [ev])
 
       expect(result["events"].first["end_date"]).to be_nil
+    end
+
+    it "clears same-day end_time when it is not after start_time but preserves multi-day earlier end_time" do
+      same_day = valid_event.merge("start_date" => "2026-08-20", "end_date" => nil,
+                                   "start_time" => "14:00", "end_time" => "09:00")
+      equal = valid_event.merge("start_date" => "2026-08-20", "end_date" => "2026-08-20",
+                                "start_time" => "14:00", "end_time" => "14:00")
+      multi_day = valid_event.merge("start_date" => "2026-08-20", "end_date" => "2026-08-21",
+                                    "start_time" => "14:00", "end_time" => "09:00")
+
+      result = sanitizer.sanitize("newsletter_title" => "News", "events" => [same_day, equal, multi_day])
+      expect(result["events"][0]["end_time"]).to be_nil
+      expect(result["events"][1]["end_time"]).to be_nil
+      expect(result["events"][2]["end_time"]).to eq("09:00")
     end
 
     it "strips javascript: and data: schemes even when whitespace follows the colon" do
@@ -303,6 +344,18 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
       expect(result["routines"].size).to eq(described_class::MAX_ROUTINES)
       expect(result["routines"].size).to eq(50)
+    end
+
+    it "falls back to the term end_date when an extracted routine end_date is non-blank but invalid" do
+      routine = valid_routine.merge(
+        "effective_label" => "Term 4 (2026)", "start_date" => nil, "end_date" => "End of Term 4"
+      )
+      result = sanitizer.sanitize(
+        "newsletter_title" => "Term 4 (2026)", "events" => [], "routines" => [routine]
+      )
+      r = result["routines"].first
+      expect(r["start_date"]).to eq("2026-10-12")
+      expect(r["end_date"]).to eq("2026-12-18")
     end
 
     it "infers routine effective_label, start_date, and end_date from newsletter title term" do
@@ -448,6 +501,48 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
         expect(event["start_date"]).to eq("2026-12-10")
         expect(event["end_date"]).to eq("2027-01-05")
+      end
+
+      it "shifts a past-year routine start_date and end_date to the newsletter anchor year" do
+        routine = valid_routine.merge(
+          "effective_label" => "Term 4", "start_date" => "2025-11-09", "end_date" => "2025-12-18",
+          "source_quote" => "Library Day is in Term 4."
+        )
+        result = sanitizer.sanitize(
+          "newsletter_title" => "Term 4 Week 5 (2026)", "events" => [], "routines" => [routine]
+        )
+        r = result["routines"].first
+        expect(r["start_date"]).to eq("2026-11-09")
+        expect(r["end_date"]).to eq("2026-12-18")
+        expect(r["needs_review"]).to be(false)
+      end
+
+      it "preserves a past-year routine date when the source_quote explicitly mentions that year" do
+        routine = valid_routine.merge(
+          "effective_label" => "Term 4", "start_date" => "2025-11-09", "end_date" => "2025-12-18",
+          "source_quote" => "Photos from the 2025 Library Day."
+        )
+        result = sanitizer.sanitize(
+          "newsletter_title" => "Term 4 Week 5 (2026)", "events" => [], "routines" => [routine]
+        )
+        r = result["routines"].first
+        expect(r["start_date"]).to eq("2025-11-09")
+        expect(r["end_date"]).to eq("2025-12-18")
+        expect(r["needs_review"]).to be(false)
+      end
+
+      it "marks a drifted routine needs_review when the quoted weekday matches neither year" do
+        routine = valid_routine.merge(
+          "effective_label" => "Term 4", "start_date" => "2025-11-09", "end_date" => "2025-12-18",
+          "source_quote" => "Library Day is every Friday in Term 4."
+        )
+        result = sanitizer.sanitize(
+          "newsletter_title" => "Term 4 Week 5 (2026)", "events" => [], "routines" => [routine]
+        )
+        r = result["routines"].first
+        expect(r["start_date"]).to eq("2026-11-09")
+        expect(r["end_date"]).to eq("2026-12-18")
+        expect(r["needs_review"]).to be(true)
       end
     end
   end

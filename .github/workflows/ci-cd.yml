@@ -93,6 +93,10 @@ jobs:
 
       - name: Deploy Cloud Run (production)
         run: |
+          TRUSTED_PROXY_CIDRS="${{ vars.TRUSTED_PROXY_CIDRS }}"
+          if [[ -z "${TRUSTED_PROXY_CIDRS}" ]]; then
+            TRUSTED_PROXY_CIDRS="$(grep -Ev '^[[:space:]]*(#|$)' config/trusted_proxy_cidrs.txt | paste -sd, -)"
+          fi
           ENV_VARS=(
             "RACK_ENV=production"
             "FIRESTORE_PROJECT_ID=${PROJECT_ID}"
@@ -102,6 +106,7 @@ jobs:
             "MAX_DAILY_GEMINI_CALLS=50"
             "OAUTH_REDIRECT_URI=${{ vars.PROD_OAUTH_REDIRECT_URI }}"
             "TRUSTED_PROXY_HOPS=2"
+            "TRUSTED_PROXY_CIDRS=${TRUSTED_PROXY_CIDRS}"
             "SCANNER_BAN_ENABLED=true"
           )
           mapfile -t SECRET_NAMES < <(grep -Ev '^[[:space:]]*(#|$)' config/secrets.txt)
@@ -125,5 +130,5 @@ jobs:
             --memory=512Mi \
             --concurrency=10 \
             --timeout=90 \
-            --set-env-vars="$(IFS=,; printf '%s' "${ENV_VARS[*]}")" \
+            --set-env-vars="^@^$(IFS=@; printf '%s' "${ENV_VARS[*]}")" \
             --set-secrets="$(IFS=,; printf '%s' "${SECRETS[*]}")"

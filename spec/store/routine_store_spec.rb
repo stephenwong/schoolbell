@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require_relative "../support/fake_firestore"
+require_relative "../../lib/store/firestore_repo"
 require_relative "../../lib/store/routine_store"
 
 RSpec.describe SchoolBell::Store::RoutineStore do
@@ -102,6 +103,64 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
   end
 
+  describe "expires_at TTL calculation" do
+    it "anchors expires_at to a future end_date UTC midnight + 180 days" do
+      saved = repo.upsert("fp-end", {
+                            title: "Band", days_of_week: ["MO"], start_date: "2026-05-04", end_date: "2026-12-20"
+                          }, now: now)
+      expect(saved[:expires_at]).to eq(Time.utc(2026, 12, 20) + (180 * 86_400))
+    end
+
+    it "recalculates expires_at on update_fields when end_date changes" do
+      created = repo.create({ title: "Band", days_of_week: ["MO"], start_date: "2026-05-04",
+                              end_date: "2026-12-20" }, now: now)
+      expect(created[:expires_at]).to eq(Time.utc(2026, 12, 20) + (180 * 86_400))
+
+      updated = repo.update_fields(created[:fingerprint], { end_date: "2027-12-20" }, now: now)
+      expect(updated[:expires_at]).to eq(Time.utc(2027, 12, 20) + (180 * 86_400))
+    end
+
+    it "disables TTL for a calendar-linked routine with no end_date" do
+      repo.upsert("fp-synced", { title: "Assembly", days_of_week: ["FR"] }, now: now)
+      synced = repo.update_sync("fp-synced", status: "synced", cal_event_id: "cal-1", sync_status: "synced", now: now)
+      expect(synced[:expires_at]).to be_nil
+      expect(store["test_routines"]["fp-synced"].key?(:expires_at)).to be(true)
+
+      reingested = repo.upsert("fp-synced", { title: "Assembly", days_of_week: ["FR"] }, now: now + 60)
+      expect(reingested[:expires_at]).to be_nil
+    end
+
+    it "keeps a finite TTL for a detached routine with no end_date" do
+      repo.upsert("fp-detached", { title: "Assembly", days_of_week: ["FR"] }, now: now)
+      detached = repo.update_sync("fp-detached", status: "synced", cal_event_id: "cal-1",
+                                                 sync_status: "detached", now: now)
+      expect(detached[:expires_at]).to eq(now + (180 * 86_400))
+    end
+
+    it "anchors linked routines with end_date and falls back for unlinked invalid dates" do
+      repo.upsert("fp-linked-end", { title: "Band", days_of_week: ["MO"], end_date: "2027-12-20" }, now: now)
+      synced = repo.update_sync("fp-linked-end", status: "synced", cal_event_id: "cal-1",
+                                                 sync_status: "synced", now: now)
+      expect(synced[:expires_at]).to eq(Time.utc(2027, 12, 20) + (180 * 86_400))
+
+      unlinked = repo.upsert("fp-bad-unlinked", { title: "Band", days_of_week: ["MO"], end_date: "not-a-date" },
+                             now: now)
+      expect(unlinked[:expires_at]).to eq(now + (180 * 86_400))
+    end
+
+    it "disables TTL for a calendar-linked routine with an unparseable end_date" do
+      repo.upsert("fp-bad-date", { title: "Band", days_of_week: ["MO"], end_date: "not-a-date" }, now: now)
+      synced = repo.update_sync("fp-bad-date", status: "synced", cal_event_id: "cal-bad",
+                                               sync_status: "synced", now: now)
+      expect(synced[:expires_at]).to be_nil
+    end
+
+    it "floors a past end_date at now + 30 days" do
+      saved = repo.upsert("fp-past", { title: "Past", days_of_week: ["MO"], end_date: "2020-01-01" }, now: now)
+      expect(saved[:expires_at]).to eq(now + (30 * 86_400))
+    end
+  end
+
   describe "#list" do
     it "lists all routines or filters by newsletter_sha256" do
       repo.upsert("fp-a", { title: "A", days_of_week: ["MO"], newsletter_sha256: "sha-1" }, now: now)
@@ -158,6 +217,20 @@ RSpec.describe SchoolBell::Store::RoutineStore do
   describe "#delete" do
     it "deletes the document" do
       repo.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
+      repo.delete("fp-1")
+      expect(repo.get("fp-1")).to be_nil
+    end
+
+    it "refuses to delete a routine still linked to Google Calendar" do
+      repo.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
+      repo.update_sync("fp-1", status: "synced", cal_event_id: "cal-r-1", sync_status: "created", now: now)
+      expect { repo.delete("fp-1") }.to raise_error(ArgumentError, /Google Calendar/)
+      expect(repo.get("fp-1")).not_to be_nil
+    end
+
+    it "allows deleting a detached routine with a stale cal_event_id" do
+      repo.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
+      repo.update_sync("fp-1", status: "synced", cal_event_id: "cal-r-1", sync_status: "detached", now: now)
       repo.delete("fp-1")
       expect(repo.get("fp-1")).to be_nil
     end

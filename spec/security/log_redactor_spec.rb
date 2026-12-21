@@ -73,4 +73,31 @@ RSpec.describe SchoolBell::Security::LogRedactor do
       expect(parsed[key]).to eq("[REDACTED]")
     end
   end
+
+  it "scrubs invalid UTF-8 strings, keys, and event names before redaction and JSON generation" do
+    invalid = "bad\xFFvalue".dup.force_encoding(Encoding::UTF_8)
+    logger.warn(event: "event\xFF#{invalid}", message: invalid, "key\xFF" => invalid)
+
+    parsed = JSON.parse(io.string)
+    expect(parsed["event"]).to include("badvalue")
+    expect(parsed["message"]).to eq("badvalue")
+    expect(parsed).to have_key("key")
+  end
+
+  it "serializes non-finite numeric fields as strings instead of raising JSON errors" do
+    logger.info(
+      event: "score",
+      message: "dropped",
+      negative: -Float::INFINITY,
+      positive: Float::INFINITY,
+      nan: Float::NAN,
+      normal: 1.5
+    )
+
+    parsed = JSON.parse(io.string)
+    expect(parsed["negative"]).to eq("-Infinity")
+    expect(parsed["positive"]).to eq("Infinity")
+    expect(parsed["nan"]).to eq("NaN")
+    expect(parsed["normal"]).to eq(1.5)
+  end
 end

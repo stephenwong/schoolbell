@@ -66,9 +66,13 @@ module SchoolBell
       end
 
       def build_timed_event_times(start_date_str, end_date_str, start_time_str, end_time_str)
-        start_iso = "#{start_date_str}T#{normalize_time(start_time_str)}"
-        end_iso = if end_time_str
-                    "#{end_date_str || start_date_str}T#{normalize_time(end_time_str)}"
+        normalized_start = normalize_time(start_time_str)
+        start_iso = "#{start_date_str}T#{normalized_start}"
+        multi_day = !end_date_str.nil? && end_date_str != start_date_str
+        normalized_end = normalize_time(end_time_str) if end_time_str
+        effective_end = (normalized_end if normalized_end && (multi_day || normalized_end > normalized_start))
+        end_iso = if effective_end
+                    "#{end_date_str || start_date_str}T#{effective_end}"
                   else
                     compute_default_end_datetime(start_date_str, start_time_str)
                   end

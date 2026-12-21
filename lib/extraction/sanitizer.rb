@@ -8,7 +8,7 @@ module SchoolBell
   module Extraction
     class SanitizationError < StandardError; end
 
-    class Sanitizer
+    class Sanitizer # rubocop:disable Metrics/ClassLength
       DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
       TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
       URL_REGEX = %r{(?:https?|ftp):\S+|(?<!\w)//\S+|(?:javascript|vbscript|data|mailto):\s*\S+|\bwww\.\S+}i
@@ -47,6 +47,7 @@ module SchoolBell
       def sanitize(raw_payload)
         raise SanitizationError, "Extraction payload must be a Hash" unless raw_payload.is_a?(Hash)
 
+        raw_payload = scrub_strings(raw_payload)
         title = sanitize_text(raw_payload["newsletter_title"], max_len: MAX_TITLE_LENGTH)
         title = "Untitled Newsletter" if title.empty?
         anchor_year = TermCalendar.extract_year(title) || Date.today.year
@@ -55,7 +56,7 @@ module SchoolBell
           sanitize_event(ev, anchor_year: anchor_year)
         end
         routines = Array(raw_payload["routines"]).first(MAX_ROUTINES).filter_map do |r|
-          sanitize_routine(r, newsletter_title: title)
+          sanitize_routine(r, newsletter_title: title, anchor_year: anchor_year)
         end
 
         {
@@ -65,13 +66,34 @@ module SchoolBell
         }
       end
 
+      def self.scrub_string(value)
+        text = value.to_s
+        text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+        text.valid_encoding? ? text : text.scrub("")
+      end
+
       def self.strip_html_tags(text)
-        cleaned = text.to_s
+        cleaned = scrub_string(text)
         cleaned = cleaned.gsub(HTML_TAG_REGEX, "") while HTML_TAG_REGEX.match?(cleaned)
         cleaned.gsub(/[<>]/, "")
       end
 
       private
+
+      def scrub_strings(value)
+        case value
+        when Hash
+          value.each_with_object({}) do |(key, item), acc|
+            acc[self.class.scrub_string(key)] = scrub_strings(item)
+          end
+        when Array
+          value.map { |item| scrub_strings(item) }
+        when String
+          self.class.scrub_string(value)
+        else
+          value
+        end
+      end
 
       def sanitize_event(raw, anchor_year: Date.today.year)
         return nil unless raw.is_a?(Hash)
@@ -99,13 +121,14 @@ module SchoolBell
           deadline = shift_same_drifted_year(deadline, from_year: orig_year, to_year: target_year)
         end
         end_date = nil if end_date && end_date < corrected_start
+        start_time, end_time = sanitize_event_times(raw, corrected_start, end_date)
 
         {
           "title" => title,
           "start_date" => corrected_start,
           "end_date" => end_date,
-          "start_time" => valid_time(raw["start_time"]),
-          "end_time" => valid_time(raw["end_time"]),
+          "start_time" => start_time,
+          "end_time" => end_time,
           "all_day" => raw["all_day"] == true,
           "year_groups" => sanitize_year_groups(raw["year_groups"]),
           "location" => optional_text(raw["location"], max_len: MAX_LOCATION_LENGTH),
@@ -116,6 +139,14 @@ module SchoolBell
           "source_quote" => source_quote,
           "section_name" => optional_text(raw["section_name"], max_len: MAX_SECTION_LENGTH)
         }
+      end
+
+      def sanitize_event_times(raw, start_date, end_date)
+        start_time = valid_time(raw["start_time"])
+        end_time = valid_time(raw["end_time"])
+        same_day = end_date.nil? || end_date == start_date
+        end_time = nil if same_day && start_time && end_time && end_time <= start_time
+        [start_time, end_time]
       end
 
       def correct_drifted_year(date_str, anchor_year:, source_quote:)
@@ -156,7 +187,7 @@ module SchoolBell
         nil
       end
 
-      def sanitize_routine(raw, newsletter_title: nil)
+      def sanitize_routine(raw, newsletter_title: nil, anchor_year: Date.today.year)
         return nil unless raw.is_a?(Hash)
 
         title = sanitize_text(raw["title"], max_len: MAX_TITLE_LENGTH)
@@ -168,7 +199,11 @@ module SchoolBell
           effective_label: effective_label,
           newsletter_title: newsletter_title
         ) || {}
+        source_quote = sanitize_text(raw["source_quote"], max_len: MAX_QUOTE_LENGTH)
         start_date, end_date = resolve_routine_dates(raw, term_info)
+        start_date, end_date, year_needs_review = correct_routine_year_drift(
+          start_date, end_date, anchor_year: anchor_year, source_quote: source_quote
+        )
         confidence = clamp_confidence(raw["confidence"])
 
         {
@@ -178,24 +213,39 @@ module SchoolBell
           "effective_label" => effective_label || term_info[:effective_label],
           "start_date" => start_date,
           "end_date" => end_date,
-          "source_quote" => sanitize_text(raw["source_quote"], max_len: MAX_QUOTE_LENGTH),
+          "source_quote" => source_quote,
           "section_name" => optional_text(raw["section_name"], max_len: MAX_SECTION_LENGTH),
           "confidence" => confidence,
-          "needs_review" => confidence < REVIEW_THRESHOLD
+          "needs_review" => confidence < REVIEW_THRESHOLD || year_needs_review
         }
+      end
+
+      def correct_routine_year_drift(start_date, end_date, anchor_year:, source_quote:)
+        return [start_date, end_date, false] if start_date.nil?
+
+        orig_year = Date.iso8601(start_date).year
+        corrected_start, year_needs_review, target_year = correct_drifted_year(
+          start_date, anchor_year: anchor_year, source_quote: source_quote
+        )
+        if target_year != orig_year
+          end_date = shift_same_drifted_year(end_date, from_year: orig_year, to_year: target_year)
+        end
+        end_date = nil if end_date && end_date < corrected_start
+        [corrected_start, end_date, year_needs_review]
       end
 
       def resolve_routine_dates(raw, term_info)
         raw_start = valid_date(raw["start_date"])
         raw_end = valid_date(raw["end_date"])
         start_date = raw_start || term_info[:start_date]
-        end_date = raw_end.nil? && raw["end_date"].to_s.strip.empty? ? term_info[:end_date] : raw_end
+        end_date = raw_end || term_info[:end_date]
         end_date = nil if start_date && end_date && end_date < start_date
         [start_date, end_date]
       end
 
       def sanitize_days_of_week(raw_days)
-        Array(raw_days).map { |d| d.to_s.strip.upcase }.select { |d| ALLOWED_DAYS.include?(d) }.uniq
+        Array(raw_days).map { |d| self.class.scrub_string(d).strip.upcase }
+                       .select { |d| ALLOWED_DAYS.include?(d) }.uniq
       end
 
       def sanitize_year_groups(raw_groups)
@@ -209,7 +259,7 @@ module SchoolBell
       end
 
       def sanitize_text(value, max_len:)
-        text = self.class.strip_html_tags(value.to_s.gsub(CONTROL_AND_BIDI_REGEX, ""))
+        text = self.class.strip_html_tags(self.class.scrub_string(value).gsub(CONTROL_AND_BIDI_REGEX, ""))
         strip_unallowlisted_urls(text).gsub(/\s+/, " ").strip.slice(0, max_len)
       end
 
@@ -229,7 +279,7 @@ module SchoolBell
       end
 
       def valid_date(value)
-        str = value.to_s.strip
+        str = self.class.scrub_string(value).strip
         return nil unless DATE_REGEX.match?(str)
 
         Date.iso8601(str).iso8601
@@ -238,7 +288,7 @@ module SchoolBell
       end
 
       def valid_time(value)
-        str = value.to_s.strip
+        str = self.class.scrub_string(value).strip
         TIME_REGEX.match?(str) ? str : nil
       end
 

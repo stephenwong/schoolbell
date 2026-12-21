@@ -30,8 +30,8 @@
       var tb = b.getAttribute("data-start-time") || "";
       var timeCmp = ta < tb ? -1 : ta > tb ? 1 : 0;
       if (timeCmp !== 0) return timeCmp;
-      var titleA = (a.querySelector(".notice-title") || {}).textContent || "";
-      var titleB = (b.querySelector(".notice-title") || {}).textContent || "";
+      var titleA = ((a.querySelector(".notice-title") || a.querySelector(".skipped-title")) || {}).textContent || "";
+      var titleB = ((b.querySelector(".notice-title") || b.querySelector(".skipped-title")) || {}).textContent || "";
       titleA = titleA.trim();
       titleB = titleB.trim();
       return titleA < titleB ? -1 : titleA > titleB ? 1 : 0;
@@ -49,9 +49,23 @@
   function loadSavedYears() {
     var defaults = readDefaultYears();
     var sig = defaults.join("|");
+    var defaultsRow = document.querySelector("[data-default-years]");
     try {
       var savedSig = global.localStorage.getItem(DEFAULT_SIG_KEY);
+      if (!defaultsRow) {
+        var rawWithoutRow = global.localStorage.getItem(STORAGE_KEY);
+        if (rawWithoutRow === null) return defaults.slice();
+        var parsedWithoutRow = JSON.parse(rawWithoutRow);
+        return Array.isArray(parsedWithoutRow) ? parsedWithoutRow : defaults.slice();
+      }
       if (savedSig !== sig) {
+        if (!sig && savedSig) {
+          var rawWithEmptyRow = global.localStorage.getItem(STORAGE_KEY);
+          if (rawWithEmptyRow !== null) {
+            var parsedWithEmptyRow = JSON.parse(rawWithEmptyRow);
+            if (Array.isArray(parsedWithEmptyRow)) return parsedWithEmptyRow;
+          }
+        }
         global.localStorage.setItem(DEFAULT_SIG_KEY, sig);
         global.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
         return defaults.slice();
@@ -299,7 +313,7 @@
     var insertBeforeEl = null;
     for (var k = 0; k < datedCards.length; k += 1) {
       var cardDate = datedCards[k].getAttribute("data-start-date");
-      if (sortDir === "desc" ? cardDate < today.iso : cardDate >= today.iso) {
+      if (sortDir === "desc" ? cardDate <= today.iso : cardDate >= today.iso) {
         insertBeforeEl = datedCards[k];
         break;
       }

@@ -2,6 +2,7 @@
 
 require "date"
 require "google/apis/calendar_v3"
+require "tzinfo"
 require_relative "event_builder"
 require_relative "field_lookup"
 
@@ -17,13 +18,14 @@ module SchoolBell
       MINUTES_PER_DAY = 24 * 60
       URL_PATTERN = EventBuilder::URL_PATTERN
 
-      def initialize(calendar_timezone:)
+      def initialize(calendar_timezone:, clock: -> { Time.now.utc })
         @calendar_timezone = calendar_timezone
+        @clock = clock
       end
 
       def build(data)
-        start_date = parse_start_date!(data)
         days = parse_days_of_week!(data)
+        start_date = parse_start_date!(data)
         first_date = snap_to_weekday(start_date, days)
         reminder_time = FieldLookup.non_empty_str(data, :reminder_time) || DEFAULT_REMINDER_TIME
         hour, minute = parse_hour_minute(reminder_time)
@@ -45,11 +47,21 @@ module SchoolBell
 
       def parse_start_date!(data)
         date_str = FieldLookup.non_empty_str(data, :start_date)
-        raise InvalidEventError, "Routine start_date is required" if date_str.nil?
+        return today_in_calendar_timezone if date_str.nil?
 
         Date.parse(date_str)
       rescue Date::Error, TypeError
         raise InvalidEventError, "Routine start_date is invalid: #{date_str}"
+      end
+
+      def calendar_timezone
+        @calendar_timezone_object ||= TZInfo::Timezone.get(@calendar_timezone)
+      rescue TZInfo::InvalidTimezoneIdentifier
+        raise InvalidEventError, "Routine calendar timezone is invalid: #{@calendar_timezone}"
+      end
+
+      def today_in_calendar_timezone
+        calendar_timezone.to_local(@clock.call).to_date
       end
 
       def parse_days_of_week!(data)
@@ -97,7 +109,8 @@ module SchoolBell
         rescue Date::Error, TypeError
           raise InvalidEventError, "Routine end_date is invalid: #{end_date_str}"
         end
-        "#{rule};UNTIL=#{parsed.strftime("%Y%m%d")}T235959Z"
+        until_utc = calendar_timezone.local_time(parsed.year, parsed.month, parsed.day, 23, 59, 59).utc
+        "#{rule};UNTIL=#{until_utc.strftime("%Y%m%dT%H%M%SZ")}"
       end
 
       def build_reminders(hour, minute)

@@ -162,13 +162,15 @@
         <button type="button" class="btn btn-primary btn-sm"
                 hx-post="<%= base_path %>/recreate"
                 hx-target="#notice-<%= card_id %>"
-                hx-swap="outerHTML">
+                hx-swap="outerHTML"
+                hx-disabled-elt="this">
           Add back to Calendar
         </button>
       </div>
     <% end %>
 
-    <% if notice[:likely_routine] %>
+    <% linked_to_calendar = notice[:cal_event_id].to_s.strip != "" && notice[:sync_status] != "detached" %>
+    <% if notice[:likely_routine] && !linked_to_calendar %>
       <div class="alert alert-warn notice-alert">
         <span>This looks like a recurring weekly routine.</span>
         <button type="button" class="btn btn-secondary btn-sm"

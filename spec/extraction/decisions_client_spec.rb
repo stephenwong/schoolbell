@@ -150,6 +150,37 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
         end
     end
 
+    it "raises DecisionError without calling the API when deadline is already exhausted" do
+      now = 100.0
+      timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker,
+                                  clock: -> { now })
+      expect(quota_breaker).not_to receive(:consume!)
+
+      expect { timed.decide(input: input, questions: questions, deadline: 50.0) }
+        .to raise_error(SchoolBell::Extraction::DecisionError, /timed out/i)
+      expect(WebMock).not_to have_requested(:post, endpoint)
+    end
+
+    it "clamps request timeouts when a future deadline is provided and ignores non-hash error bodies" do
+      timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker,
+                                  clock: -> { 0.0 })
+      stub = stub_request(:post, endpoint).to_return(status: 200, body: success_body)
+      expect(timed.decide(input: input, questions: questions, deadline: 5.0)).to eq(answers_payload)
+      expect(stub).to have_been_requested.once
+
+      stub_request(:post, endpoint).to_return(status: 500, body: { error: "bad" }.to_json)
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError, /HTTP 500/)
+    end
+
+    it "raises sanitized DecisionError (not ArgumentError) on invalid UTF-8 error status" do
+      invalid_body = "{\"error\":{\"code\":400,\"status\":\"BAD\xFF\"}}".b
+      stub_request(:post, endpoint).to_return(status: 400, body: invalid_body)
+
+      expect { client.decide(input: input, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError)
+    end
+
     it "raises sanitized DecisionError on timeout" do
       stub_request(:post, endpoint).to_timeout
 

@@ -289,6 +289,31 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
       end
     end
 
+    it "raises InsufficientScopeError before overwriting stored scope when refresh token grant loses calendar scope" do
+      expect(repo).not_to receive(:upsert_oauth_token)
+      stub_request(:post, token_url)
+        .to_return(
+          status: 200,
+          body: { access_token: "ya29.refreshed", expires_in: 3600, scope: "openid email profile" }.to_json,
+          headers: { "Content-Type" => "application/json" }
+        )
+
+      expect { oauth.refresh_access_token(sub: "google-sub-1") }
+        .to raise_error(SchoolBell::Auth::InsufficientScopeError, /calendar\.events/)
+    end
+
+    it "allows refresh responses that omit scope (RFC-safe)" do
+      stub_request(:post, token_url)
+        .to_return(
+          status: 200,
+          body: { access_token: "ya29.refreshed", expires_in: 3600 }.to_json,
+          headers: { "Content-Type" => "application/json" }
+        )
+
+      result = oauth.refresh_access_token(sub: "google-sub-1")
+      expect(result[:access_token]).to eq("ya29.refreshed")
+    end
+
     it "raises InvalidGrantError when Google returns invalid_grant" do
       stub_request(:post, token_url)
         .to_return(status: 400, body: { error: "invalid_grant", error_description: "Token has been revoked" }.to_json)

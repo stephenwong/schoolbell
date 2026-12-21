@@ -71,22 +71,31 @@ module SchoolBell
       }
     end
 
+    def safe_utf8(val)
+      val.to_s.dup.force_encoding(Encoding::UTF_8).scrub("")
+    end
+
     def clean_notice_text(val, max_length)
-      cleaned = val.to_s[0, MAX_RAW_TEXT_CHARS]
-                   .gsub(Extraction::Sanitizer::CONTROL_AND_BIDI_REGEX, "")
+      cleaned = safe_utf8(val)[0, MAX_RAW_TEXT_CHARS]
+                .gsub(Extraction::Sanitizer::CONTROL_AND_BIDI_REGEX, "")
       Extraction::Sanitizer.strip_html_tags(cleaned)
                            .gsub(/[[:cntrl:]]/, " ")
                            .strip[0, max_length].to_s.strip
     end
 
     def sanitize_year_groups(raw)
-      raw.to_s[0, MAX_RAW_TEXT_CHARS].split(",", MAX_YEAR_GROUP_SPLITS)
-         .map { |g| clean_notice_text(g, MAX_YEAR_GROUP_LENGTH) }
-         .reject(&:empty?).first(MAX_YEAR_GROUPS)
+      raw_str = case raw
+                when Array then raw.map { |g| safe_utf8(g) }.join(",")
+                when Hash then ""
+                else safe_utf8(raw)
+                end
+      raw_str[0, MAX_RAW_TEXT_CHARS].split(",", MAX_YEAR_GROUP_SPLITS)
+                                    .map { |g| clean_notice_text(g, MAX_YEAR_GROUP_LENGTH) }
+                                    .reject(&:empty?).first(MAX_YEAR_GROUPS)
     end
 
     def valid_iso_date(val)
-      str = val.to_s.strip
+      str = safe_utf8(val).strip
       return nil unless ISO_DATE_REGEX.match?(str)
 
       Date.iso8601(str)
@@ -96,12 +105,12 @@ module SchoolBell
     end
 
     def valid_time(val)
-      str = val.to_s.strip
+      str = safe_utf8(val).strip
       TIME_REGEX.match?(str) ? str : nil
     end
 
     def empty_to_nil(val)
-      str = val.to_s.strip
+      str = safe_utf8(val).strip
       str.empty? ? nil : str
     end
   end

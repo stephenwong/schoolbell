@@ -101,6 +101,7 @@ module SchoolBell
       def refresh_access_token(sub:)
         stored = @token_store.decrypt_refresh_token(sub: sub)
         token_data = request_tokens(grant_type: "refresh_token", refresh_token: stored[:refresh_token])
+        verify_scope!(token_data["scope"]) if token_data.key?("scope")
 
         @token_store.update_access_token(sub: sub, email: stored[:email], token_data: token_data)
 

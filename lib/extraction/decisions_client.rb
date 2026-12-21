@@ -13,18 +13,23 @@ module SchoolBell
       READ_TIMEOUT = 30
       SAFE_RPC_STATUS = /\A[A-Za-z][A-Za-z0-9_]{1,40}\z/
 
-      def initialize(api_key:, model:, quota_breaker:, connection: nil)
+      def initialize(api_key:, model:, quota_breaker:, connection: nil,
+                     clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
         @api_key = api_key
         @model = model
         @quota_breaker = quota_breaker
         @connection = connection || build_connection
+        @clock = clock
       end
 
-      def decide(input:, questions:)
+      def decide(input:, questions:, deadline: nil)
+        remaining = remaining_budget(deadline)
+        raise DecisionError, "Decisions API request timed out" if remaining && remaining <= 0
+
         @quota_breaker.consume!
         serialized_input = input.is_a?(String) ? input : JSON.generate(input)
         payload = { model: @model, input: serialized_input, questions: questions }
-        response = post_decisions(payload)
+        response = post_decisions(payload, remaining)
         handle_response(response)
       end
 
@@ -37,8 +42,18 @@ module SchoolBell
         end
       end
 
-      def post_decisions(payload)
+      def remaining_budget(deadline)
+        return nil unless deadline
+
+        deadline - @clock.call
+      end
+
+      def post_decisions(payload, remaining = nil)
         @connection.post("/v1beta/decisions") do |req|
+          if remaining
+            req.options.open_timeout = [OPEN_TIMEOUT, remaining].min
+            req.options.timeout = [READ_TIMEOUT, remaining].min
+          end
           req.headers["Content-Type"] = "application/json"
           req.headers["x-goog-api-key"] = @api_key
           req.body = JSON.generate(payload)
@@ -66,9 +81,9 @@ module SchoolBell
 
         err = parsed["error"]
         [err["status"], err["type"], err["code"]].find do |val|
-          val.is_a?(String) && SAFE_RPC_STATUS.match?(val)
+          val.is_a?(String) && val.valid_encoding? && SAFE_RPC_STATUS.match?(val)
         end
-      rescue JSON::ParserError
+      rescue JSON::ParserError, ArgumentError
         nil
       end
 

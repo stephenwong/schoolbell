@@ -4,6 +4,7 @@ module SchoolBell
   module Security
     class RequestGuard
       ALLOWED_METHODS = %w[GET HEAD POST].freeze
+      HOST_PATTERN = /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\z/
       MAX_QUERY_BYTES = 4096
       MAX_PATH_BYTES = 1024
       HEALTHZ_PATH = "/healthz"
@@ -19,7 +20,7 @@ module SchoolBell
 
       def initialize(app, allowed_hosts: [], logger: nil)
         @app = app
-        @allowed_hosts = Array(allowed_hosts).map { |h| normalize_host(h) }.reject(&:empty?).freeze
+        @allowed_hosts = Array(allowed_hosts).filter_map { |h| normalize_host(h) }.reject(&:empty?).freeze
         @logger = logger
       end
 
@@ -53,13 +54,23 @@ module SchoolBell
       def host_allowed?(env, path)
         return true if @allowed_hosts.empty? || path == HEALTHZ_PATH
 
-        forwarded = env["HTTP_X_FORWARDED_HOST"].to_s.split(",").first.to_s
-        raw_host = forwarded.strip.empty? ? env["HTTP_HOST"].to_s : forwarded
-        @allowed_hosts.include?(normalize_host(raw_host))
+        host = normalize_host(env["HTTP_HOST"])
+        return false if host.nil?
+        return true if @allowed_hosts.include?(host)
+        return false unless internal_proxy_host?(host)
+
+        forwarded = env["HTTP_X_FORWARDED_HOST"].to_s.split(",").last
+        forwarded_host = normalize_host(forwarded)
+        !forwarded_host.nil? && @allowed_hosts.include?(forwarded_host)
+      end
+
+      def internal_proxy_host?(host)
+        host == "localhost" || host == "internal" || host.end_with?(".run.app")
       end
 
       def normalize_host(value)
-        value.to_s.strip.sub(/:\d+\z/, "").downcase
+        normalized = value.to_s.strip.sub(/:\d+\z/, "").downcase
+        HOST_PATTERN.match?(normalized) ? normalized : nil
       end
 
       def reject(response, reason, method, path)

@@ -15,6 +15,7 @@ module SchoolBell
       MAX_BYTES = 5 * 1024 * 1024
       MAX_IMAGE_BYTES = 2 * 1024 * 1024
       MAX_REDIRECTS = 3
+      MAX_REDIRECT_BODY_BYTES = 65_536
       OPEN_TIMEOUT = 10
       READ_TIMEOUT = 30
       DNS_TIMEOUT = 5
@@ -95,24 +96,25 @@ module SchoolBell
         @logger = logger
       end
 
-      def fetch(url, redirects_remaining: MAX_REDIRECTS)
-        fetch_resource(url, redirects_remaining: redirects_remaining, profile: HTML_PROFILE)[:data]
+      def fetch(url, redirects_remaining: MAX_REDIRECTS, deadline: nil)
+        fetch_resource(url, redirects_remaining: redirects_remaining, profile: HTML_PROFILE, deadline: deadline)[:data]
       end
 
-      def fetch_image(url, redirects_remaining: MAX_REDIRECTS)
-        fetch_resource(url, redirects_remaining: redirects_remaining, profile: IMAGE_PROFILE)
+      def fetch_image(url, redirects_remaining: MAX_REDIRECTS, deadline: nil)
+        fetch_resource(url, redirects_remaining: redirects_remaining, profile: IMAGE_PROFILE, deadline: deadline)
       end
 
       private
 
-      def fetch_resource(url, redirects_remaining:, profile:)
+      def fetch_resource(url, redirects_remaining:, profile:, deadline: nil)
         current_url = url
         remaining = redirects_remaining
-        deadline = @clock.call + profile.total_timeout
+        profile_deadline = @clock.call + profile.total_timeout
+        deadline = deadline ? [deadline, profile_deadline].min : profile_deadline
         initial_host = nil
 
         loop do
-          remaining_time = check_deadline!(deadline)
+          check_deadline!(deadline)
           uri = parse_and_validate_uri(current_url)
           initial_host ||= uri.host.downcase
           if profile.same_host_redirects && uri.host.downcase != initial_host
@@ -120,6 +122,7 @@ module SchoolBell
           end
 
           pinned_ip = resolve_and_validate_ip(uri.host)
+          remaining_time = check_deadline!(deadline)
           http = build_http(uri, pinned_ip, remaining_time)
           status, payload = perform_request(http, uri, remaining, profile, deadline)
           return payload if status == :ok
@@ -191,7 +194,7 @@ module SchoolBell
       end
 
       def log_ssrf_block!(reason, **context)
-        @logger&.warn(message: "ssrf_blocked", reason: reason, **context)
+        @logger&.warn(event: "ssrf_blocked", message: "ssrf_blocked", reason: reason, **context)
       end
 
       def resolve_and_validate_ip(host)
@@ -226,6 +229,7 @@ module SchoolBell
         outcome = nil
         http.start do |conn|
           conn.request(request) do |response|
+            check_deadline!(deadline)
             outcome = handle_response(uri, response, redirects_remaining, profile, deadline)
           end
         end
@@ -240,6 +244,7 @@ module SchoolBell
         http.ipaddr = pinned_ip
         http.open_timeout = [OPEN_TIMEOUT, remaining_time].min
         http.read_timeout = [READ_TIMEOUT, remaining_time].min
+        http.max_retries = 0
         http
       end
 
@@ -250,6 +255,7 @@ module SchoolBell
           location = response["Location"]
           raise UrlFetchError, "Redirect missing Location header" if location.nil? || location.empty?
 
+          read_bounded_body(response, [profile.max_bytes, MAX_REDIRECT_BODY_BYTES].min, deadline)
           return [:redirect, URI.join(uri.to_s, location).to_s]
         end
 

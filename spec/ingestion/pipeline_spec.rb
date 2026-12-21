@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require_relative "../support/fake_firestore"
+require_relative "../../lib/security/log_redactor"
 require_relative "../../lib/ingestion/pipeline"
 require_relative "../../lib/store/firestore_repo"
 
@@ -86,7 +87,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
 
   it "ignores UrlFetchError when fetching candidate images" do
     allow(url_fetcher).to receive(:fetch_image).and_raise(SchoolBell::Ingestion::UrlFetchError, "404")
-    expect(gemini_client).to receive(:extract).with(anything, images: []).and_return(
+    expect(gemini_client).to receive(:extract).with(anything, images: [], deadline: kind_of(Numeric)).and_return(
       "newsletter_title" => "No Images",
       "events" => []
     )
@@ -139,10 +140,10 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   end
 
   it "stops fetching candidate images once the aggregate wall-clock budget is spent" do
-    ticks = [0.0, 20.0].each
+    ticks = [0.0, 0.0, 20.0].each
     allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { ticks.next }
     expect(url_fetcher).not_to receive(:fetch_image)
-    expect(gemini_client).to receive(:extract).with(anything, images: []).and_return(
+    expect(gemini_client).to receive(:extract).with(anything, images: [], deadline: kind_of(Numeric)).and_return(
       "newsletter_title" => "Budget Exceeded",
       "events" => []
     )
@@ -277,5 +278,25 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(second[:routines].first[:fingerprint]).to eq(routine_fp)
     expect(second[:routines].first[:status]).to eq("approved")
     expect(repo.list_routines.size).to eq(1)
+  end
+
+  it "shares one deadline across image fetches and Gemini extraction and records failure" do
+    now = 0.0
+    allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { now }
+    expect(url_fetcher).to receive(:fetch_image).with(anything, deadline: kind_of(Numeric)) do
+      now = 60.0
+      raise SchoolBell::Ingestion::UrlFetchError, "timeout"
+    end
+    expect(gemini_client).to receive(:extract) do |_text, images:, deadline:|
+      expect(images).to eq([])
+      expect(deadline).to be <= 50.0
+      raise SchoolBell::Extraction::ExtractionError, "Newsletter ingestion exceeded total time budget"
+    end
+
+    expect { pipeline.ingest(sample_html, source_url: source_url) }
+      .to raise_error(SchoolBell::Extraction::ExtractionError, /budget/i)
+
+    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
+    expect(repo.get_newsletter(sha256)[:status]).to eq("failed")
   end
 end

@@ -15,8 +15,9 @@ RSpec.describe "SchoolBell /newsletters" do
     end
 
     it "fetches an HTML eNewsletter, caches by cleaned-text SHA-256 on repeat fetch, and populates /events" do
+      url = "https://school.example.edu.au/enews?nid=1"
       expect(mocks[:url_fetcher]).to receive(:fetch).twice
-                                                    .with("https://school.example.edu.au/enews?nid=1")
+                                                    .with(url, deadline: kind_of(Numeric))
                                                     .and_return(sample_html)
       expect(mocks[:gemini_client]).to receive(:extract).once.and_return(
         "newsletter_title" => "Term 4 Week 9",
@@ -54,12 +55,13 @@ RSpec.describe "SchoolBell /newsletters" do
     it "rejects non-HTML content and SSRF URL fetch cleanly with 422" do
       csrf = csrf_token_for("/events")
 
-      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.example.edu.au/bad")
+      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.example.edu.au/bad",
+                                                          deadline: kind_of(Numeric))
                                                     .and_return("not valid html")
       post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/bad" }, csrf: csrf)
       expect(last_response.status).to eq(422)
 
-      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://169.254.169.254/latest")
+      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://169.254.169.254/latest", deadline: kind_of(Numeric))
                                                     .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
       post_with_csrf("/newsletters/fetch", { "url" => "https://169.254.169.254/latest" }, csrf: csrf)
       expect(last_response.status).to eq(422)
@@ -68,8 +70,9 @@ RSpec.describe "SchoolBell /newsletters" do
 
     it "persists failed extraction and allows manual Retry Extraction on /newsletters" do
       csrf = csrf_token_for("/events")
+      url = "https://school.example.edu.au/enews?nid=2"
       expect(mocks[:url_fetcher]).to receive(:fetch).twice
-                                                    .with("https://school.example.edu.au/enews?nid=2")
+                                                    .with(url, deadline: kind_of(Numeric))
                                                     .and_return(sample_html)
       expect(mocks[:gemini_client]).to receive(:extract)
         .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
@@ -114,7 +117,7 @@ RSpec.describe "SchoolBell /newsletters" do
       sha = "2" * 64
       csrf = csrf_token_for("/events")
       deps[:repo].save_newsletter(sha, { source_url: "https://school.test/bad", status: "failed" })
-      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.test/bad")
+      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.test/bad", deadline: kind_of(Numeric))
                                                     .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked")
       post_with_csrf("/newsletters/#{sha}/retry", csrf: csrf)
       expect(last_response.status).to eq(422)
@@ -131,7 +134,7 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.body).to include("action=\"/newsletters/#{sha}/rescan\"")
       expect(last_response.body).to include("Rescan")
 
-      expect(mocks[:url_fetcher]).to receive(:fetch).with(url).and_return(sample_html)
+      expect(mocks[:url_fetcher]).to receive(:fetch).with(url, deadline: kind_of(Numeric)).and_return(sample_html)
       expect(mocks[:gemini_client]).to receive(:extract).and_return(
         "newsletter_title" => "Term 4 Week 10",
         "events" => []
@@ -189,7 +192,7 @@ RSpec.describe "SchoolBell /newsletters" do
         error_class: "SchoolBell::Ingestion::UrlFetchError",
         message: "Blocked IP"
       )
-      expect(mocks[:url_fetcher]).to receive(:fetch).with(url)
+      expect(mocks[:url_fetcher]).to receive(:fetch).with(url, deadline: kind_of(Numeric))
                                                     .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
       post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
       expect(last_response.status).to eq(422)
@@ -208,7 +211,8 @@ RSpec.describe "SchoolBell /newsletters" do
         error_class: "RuntimeError",
         message: "boom"
       )
-      expect(mocks[:url_fetcher]).to receive(:fetch).with(url).and_raise(RuntimeError, "boom")
+      expect(mocks[:url_fetcher]).to receive(:fetch).with(url, deadline: kind_of(Numeric)).and_raise(RuntimeError,
+                                                                                                     "boom")
       post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include(
