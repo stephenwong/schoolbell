@@ -100,7 +100,9 @@ module SchoolBell
           @repo.upsert_routine(entry[:fingerprint], entry[:routine].merge(newsletter_sha256: sha256))
         end
         newsletter = save_newsletter_record(
-          meta, source_url, status: "ok", newsletter_title: sanitized["newsletter_title"], error_reason: nil
+          meta, source_url, status: "ok",
+                            newsletter_title: sanitized["newsletter_title"],
+                            newsletter_date: sanitized["newsletter_date"], error_reason: nil
         )
         { cached: false, newsletter: newsletter, notices: notices, routines: routines }
       end

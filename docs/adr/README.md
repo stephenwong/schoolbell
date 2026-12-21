@@ -19,6 +19,7 @@ This directory records the significant architectural, security, and operational 
 | [011-security-and-reliability-hardening.md](011-security-and-reliability-hardening.md) | Full-Repo Review Security and Reliability Hardening | Accepted | 2026-12-21 |
 | [012-modular-refactor-boundaries-and-shared-helpers.md](012-modular-refactor-boundaries-and-shared-helpers.md) | Modular Refactor Boundaries and Shared Helpers | Accepted | 2026-12-21 |
 | [013-terraform-managed-gcp-infrastructure.md](013-terraform-managed-gcp-infrastructure.md) | Terraform-Managed GCP Infrastructure and GitHub Actions Apply | Accepted | 2026-12-21 |
+| [014-newsletter-publication-date.md](014-newsletter-publication-date.md) | Newsletter Publication Date Extraction | Accepted | 2026-12-22 |
 
 Start new records from [000-template.md](000-template.md).
 

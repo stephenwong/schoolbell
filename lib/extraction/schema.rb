@@ -60,6 +60,7 @@ module SchoolBell
         "required" => %w[newsletter_title events].freeze,
         "properties" => {
           "newsletter_title" => STRING_FIELD,
+          "newsletter_date" => NULLABLE_STRING_FIELD,
           "events" => {
             "type" => "ARRAY",
             "items" => {

@@ -62,6 +62,7 @@ module SchoolBell
 
         {
           "newsletter_title" => title,
+          "newsletter_date" => sanitize_newsletter_date(raw_payload["newsletter_date"]),
           "events" => events,
           "routines" => routines
         }
@@ -273,6 +274,19 @@ module SchoolBell
 
       def valid_date(value)
         ValidationConstants.normalize_iso_date(self.class.scrub_string(value).strip)
+      end
+
+      # Publication date is identity metadata only: strict ISO and within
+      # +/-12 months of the scan date (anchored to Date.today, never the
+      # title-derived anchor_year), otherwise nil so callers fall back.
+      def sanitize_newsletter_date(value)
+        iso = valid_date(value)
+        return nil unless iso
+
+        date = Date.iso8601(iso)
+        date.iso8601 if date.between?(Date.today << 12, Date.today >> 12)
+      rescue Date::Error
+        nil
       end
 
       def valid_time(value)

@@ -183,6 +183,68 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.body).to include("data-ingest-status")
     end
 
+    it "renders canonical issue labels, yield, duplicate chip, source link, and failed-only status" do
+      url_new = "https://school.example.edu.au/enews?nid=10"
+      sha_new = "a" * 64
+      sha_dup = "b" * 64
+      sha_failed = "c" * 64
+      sha_legacy = "d" * 64
+      deps[:repo].save_newsletter(sha_new, { source_url: url_new, status: "ok", newsletter_title: "Newest Title",
+                                             newsletter_date: "2026-10-12", parsed_at: Time.utc(2026, 10, 12, 1) })
+      deps[:repo].save_newsletter(sha_dup, { source_url: url_new, status: "ok", newsletter_title: "Duplicate Title",
+                                             newsletter_date: "2026-10-14", parsed_at: Time.utc(2026, 10, 14, 1) })
+      deps[:repo].save_newsletter(sha_failed, { source_url: url_new, status: "failed", newsletter_title: "Failed Title",
+                                                newsletter_date: "2026-10-19", error_reason: "timeout",
+                                                parsed_at: Time.utc(2026, 10, 19, 1) })
+      deps[:repo].save_newsletter(sha_legacy, { source_url: url_new, status: "ok", newsletter_title: "Legacy Title",
+                                                parsed_at: Time.utc(2026, 10, 5, 12, 0) })
+      deps[:repo].upsert_notice("fp-new-1", { title: "New Event", start_date: "2026-10-20", all_day: true,
+                                              year_groups: ["Year 3"], newsletter_sha256: sha_new, status: "pending" })
+      deps[:repo].upsert_notice("fp-new-2", { title: "Added Event", start_date: "2026-10-21", all_day: true,
+                                              year_groups: ["Year 3"], newsletter_sha256: sha_new, status: "approved" })
+      deps[:repo].upsert_notice("fp-merged", { title: "Merged Event", start_date: "2026-10-22", all_day: true,
+                                               year_groups: ["Year 3"], newsletter_sha256: sha_dup, status: "merged" })
+      deps[:repo].upsert_routine("rfp-new", { title: "Library Day", days_of_week: ["WE"], year_groups: ["Year 3"],
+                                              newsletter_sha256: sha_new })
+
+      get "/newsletters"
+
+      expect(last_response.status).to eq(200)
+      body = last_response.body
+      expect(body.index("Failed Title")).to be < body.index("Duplicate Title")
+      expect(body.index("Duplicate Title")).to be < body.index("Newest Title")
+      expect(body.index("Newest Title")).to be < body.index("Legacy Title")
+      expect(body).to include("Mon 19 Oct 2026 · Term 4 · Week 2")
+      expect(body).to include("Wed 14 Oct 2026 · Term 4 · Week 1")
+      expect(body).to include("Mon 12 Oct 2026 · Term 4 · Week 1")
+      expect(body).to include("Mon 5 Oct 2026 · School Holidays")
+      expect(body).not_to include(">Ready<")
+      expect(body).to include("badge badge-danger")
+      expect(body).to include("timeout")
+      expect(body).to include("2 events · 1 routine")
+      expect(body).to include("1 to review · 1 added")
+      expect(body).to include("0 events · 0 routines")
+      expect(body.scan("Duplicate week").size).to eq(1)
+      expect(body).to include(%(href="#{url_new}"))
+      expect(body).to include("school.example.edu.au")
+      expect(body).to include(">Try Again</button>")
+      expect(body).to include(">Rescan</button>")
+    end
+
+    it "renders undated newsletters last without raising" do
+      sha_dated = "e" * 64
+      sha_undated = "f" * 64
+      deps[:repo].save_newsletter(sha_dated, { status: "ok", newsletter_title: "Dated Row",
+                                               newsletter_date: "2026-10-12" })
+      deps[:repo].save_newsletter(sha_undated, { status: "ok", newsletter_title: "Undated Row" })
+
+      get "/newsletters"
+
+      expect(last_response.status).to eq(200)
+      expect(last_response.body.index("Dated Row")).to be < last_response.body.index("Undated Row")
+      expect(last_response.body).to include("Date TBC")
+    end
+
     it "logs structured warnings with action context on known ingestion errors" do
       sha = "7" * 64
       url = "https://school.example.edu.au/enews?nid=7"

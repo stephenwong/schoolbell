@@ -204,6 +204,12 @@ textarea:focus-visible {
   font-size: 0.8rem;
 }
 
+.cell-sub {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
+}
+
 .settings-list {
   display: grid;
   grid-template-columns: auto 1fr;

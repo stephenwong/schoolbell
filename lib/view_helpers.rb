@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require "uri"
 require_relative "security/static_assets"
 require_relative "term_calendar"
 require_relative "year_groups"
@@ -13,7 +14,7 @@ module SchoolBell
     STATUS_LABELS = { "pending" => "To review", "approved" => "Added", "skipped" => "Skipped" }.freeze
     SYNC_STATUS_LABELS = { "synced" => "In Calendar", "demo_synced" => "Added (demo)",
                            "detached" => "Removed from Calendar" }.freeze
-    NEWSLETTER_STATUS_LABELS = { "ok" => "Ready", "failed" => "Couldn't read" }.freeze
+    NEWSLETTER_STATUS_LABELS = { "failed" => "Couldn't read" }.freeze
 
     EVENT_CATEGORY_ICONS = {
       "sport" => "/images/icons/sport.svg",
@@ -87,6 +88,108 @@ module SchoolBell
 
     def friendly_newsletter_status(status)
       NEWSLETTER_STATUS_LABELS.fetch(status.to_s, status.to_s.capitalize)
+    end
+
+    def newsletter_issue_label(newsletter)
+      date = parse_iso_date(newsletter_value(newsletter, :newsletter_date))
+      return "Date TBC" unless date
+
+      "#{date.strftime("%a %-d %b %Y")} · #{week_group_for(date.iso8601)[:label]}"
+    end
+
+    def newsletter_week_key(newsletter)
+      date = parse_iso_date(newsletter_value(newsletter, :newsletter_date))
+      return nil unless date
+
+      key = week_group_for(date.iso8601)[:key]
+      key == "tbd" ? nil : key
+    end
+
+    def sort_newsletters(newsletters)
+      Array(newsletters).sort_by { |newsletter| newsletter_sort_key(newsletter) }
+    end
+
+    def duplicate_newsletter_weeks(newsletters)
+      counts = Hash.new(0)
+      Array(newsletters).each do |newsletter|
+        next unless newsletter_value(newsletter, :status).to_s == "ok"
+
+        key = newsletter_week_key(newsletter)
+        counts[key] += 1 if key
+      end
+      counts.select { |_key, count| count > 1 }.keys
+    end
+
+    def group_newsletter_yield(notices, routines)
+      yield_by_sha = {}
+      Array(notices).each do |notice|
+        next if notice[:status].to_s == "merged"
+
+        entry = (yield_by_sha[notice[:newsletter_sha256]] ||= empty_newsletter_yield)
+        entry[:events] += 1
+        entry[notice[:status].to_sym] += 1 if %i[pending approved skipped].include?(notice[:status].to_sym)
+      end
+      Array(routines).each do |routine|
+        sha = routine[:newsletter_sha256]
+        next if sha.to_s.empty?
+
+        (yield_by_sha[sha] ||= empty_newsletter_yield)[:routines] += 1
+      end
+      # Notices with no newsletter link still group under nil; drop it so the
+      # view only ever looks up real newsletter SHAs.
+      yield_by_sha.delete(nil)
+      yield_by_sha.delete("")
+      yield_by_sha
+    end
+
+    def newsletter_yield_summary(counts)
+      events = counts&.dig(:events) || 0
+      routines = counts&.dig(:routines) || 0
+      event_word = events == 1 ? "event" : "events"
+      routine_word = routines == 1 ? "routine" : "routines"
+      "#{events} #{event_word} · #{routines} #{routine_word}"
+    end
+
+    def newsletter_status_split(counts)
+      return "" unless counts
+
+      parts = []
+      parts << "#{counts[:pending]} to review" if counts[:pending].to_i.positive?
+      parts << "#{counts[:approved]} added" if counts[:approved].to_i.positive?
+      parts << "#{counts[:skipped]} skipped" if counts[:skipped].to_i.positive?
+      parts.join(" · ")
+    end
+
+    def format_newsletter_timestamp(value)
+      time = newsletter_time(value)
+      return "" unless time
+
+      time.strftime("%-d %b, %-I:%M%P")
+    end
+
+    def newsletter_scanned_line(newsletter)
+      format_newsletter_timestamp(newsletter_value(newsletter, :parsed_at))
+    end
+
+    def newsletter_first_scanned_line(newsletter)
+      created = newsletter_time(newsletter_value(newsletter, :created_at))
+      parsed = newsletter_time(newsletter_value(newsletter, :parsed_at))
+      return "" unless created && parsed && created.to_date < parsed.to_date
+
+      "first scanned #{created.strftime("%-d %b")}"
+    end
+
+    def newsletter_source_host(url)
+      text = url.to_s.strip
+      return nil if text.empty?
+
+      uri = URI.parse(text)
+      return nil unless uri.is_a?(URI::HTTPS)
+      return nil if uri.host.to_s.empty?
+
+      uri.host.downcase
+    rescue URI::InvalidURIError
+      nil
     end
 
     def collect_year_groups(notices)
@@ -220,6 +323,31 @@ module SchoolBell
 
     def parse_iso_date(iso_date)
       TermCalendar.parse_iso_date(iso_date)
+    end
+
+    def newsletter_value(newsletter, key)
+      return nil unless newsletter.respond_to?(:[])
+
+      newsletter[key] || newsletter[key.to_s]
+    end
+
+    def newsletter_sort_key(newsletter)
+      date = parse_iso_date(newsletter_value(newsletter, :newsletter_date))
+      parsed = newsletter_time(newsletter_value(newsletter, :parsed_at))
+      [date ? 0 : 1, date ? -date.jd : 0, -(parsed ? parsed.to_i : 0)]
+    end
+
+    def empty_newsletter_yield
+      { events: 0, routines: 0, pending: 0, approved: 0, skipped: 0 }
+    end
+
+    def newsletter_time(value)
+      return value.getlocal if value.respond_to?(:getlocal)
+      return value.to_time.getlocal if value.respond_to?(:to_time)
+
+      nil
+    rescue StandardError
+      nil
     end
   end # rubocop:enable Metrics/ModuleLength
 end

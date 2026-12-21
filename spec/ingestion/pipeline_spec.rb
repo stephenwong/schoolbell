@@ -75,6 +75,28 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(second[:routines].size).to eq(1)
   end
 
+  it "persists a valid extracted newsletter_date and falls back to the scan date for an invalid one" do
+    printed = (Date.today - 21).iso8601
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Term 4 Week 9", "newsletter_date" => printed, "events" => []
+    )
+
+    first = pipeline.ingest(sample_html, source_url: source_url)
+    expect(first[:newsletter][:newsletter_date]).to eq(printed)
+
+    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
+    repo.save_newsletter(sha256, { source_url: source_url, status: "failed", newsletter_title: "x" })
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Term 4 Week 9", "newsletter_date" => "not-a-date", "events" => []
+    )
+
+    retried = pipeline.ingest(sample_html, source_url: source_url, force_retry: true)
+    expect(retried[:newsletter][:newsletter_date])
+      .to match(/\A\d{4}-\d{2}-\d{2}\z/)
+    expect(retried[:newsletter][:newsletter_date])
+      .to be_between((Time.now.getlocal.to_date - 1).iso8601, (Time.now.getlocal.to_date + 1).iso8601)
+  end
+
   it "marks the newsletter failed and re-raises on extraction errors" do
     expect(gemini_client).to receive(:extract)
       .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")

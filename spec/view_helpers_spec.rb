@@ -12,6 +12,14 @@ RSpec.describe SchoolBell::ViewHelpers do
     end.new
   end
 
+  around do |example|
+    original_tz = ENV.fetch("TZ", nil)
+    ENV["TZ"] = "Australia/Sydney"
+    example.run
+  ensure
+    original_tz ? ENV["TZ"] = original_tz : ENV.delete("TZ")
+  end
+
   describe "#format_date_parts and #format_short_date" do
     it "formats valid ISO dates and falls back cleanly on blank or invalid dates" do
       expect(helper.format_date_parts("2026-09-18")).to eq(month: "SEP", day: "18", weekday: "Fri", year: 2026)
@@ -42,7 +50,7 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(helper.friendly_status("custom")).to eq("Custom")
       expect(helper.friendly_sync_status("synced")).to eq("In Calendar")
       expect(helper.friendly_sync_status("unsynced")).to be_nil
-      expect(helper.friendly_newsletter_status("ok")).to eq("Ready")
+      expect(helper.friendly_newsletter_status("ok")).to eq("Ok")
       expect(helper.friendly_newsletter_status("failed")).to eq("Couldn't read")
     end
   end
@@ -238,6 +246,119 @@ RSpec.describe SchoolBell::ViewHelpers do
         "data-term-current" => "false",
         "data-term-sort-key" => "3||0"
       )
+    end
+  end
+
+  describe "newsletter table helpers" do
+    it "labels issues from the effective date across term, holiday, unmapped-year, and missing cases" do
+      expect(helper.newsletter_issue_label(newsletter_date: "2026-10-12")).to eq("Mon 12 Oct 2026 · Term 4 · Week 1")
+      expect(helper.newsletter_issue_label(newsletter_date: "2026-01-28")).to eq("Wed 28 Jan 2026 · School Holidays")
+      expect(helper.newsletter_issue_label(newsletter_date: "2035-01-15")).to eq("Mon 15 Jan 2035 · Week of 15 Jan")
+      expect(helper.newsletter_issue_label(newsletter_date: nil)).to eq("Date TBC")
+      expect(helper.newsletter_issue_label(newsletter_date: "bogus")).to eq("Date TBC")
+      expect(helper.newsletter_issue_label({})).to eq("Date TBC")
+    end
+
+    it "keys weeks by Monday for dated rows and nil for dateless rows" do
+      expect(helper.newsletter_week_key(newsletter_date: "2026-10-14")).to eq("2026-10-12")
+      expect(helper.newsletter_week_key(newsletter_date: "2026-01-28")).to eq("2026-01-26")
+      expect(helper.newsletter_week_key(newsletter_date: nil)).to be_nil
+    end
+
+    it "sorts newsletters newest-first by effective date then parsed_at, nils last without raising" do
+      rows = [
+        { sha256: "nodate", newsletter_date: nil, parsed_at: nil },
+        { sha256: "older", newsletter_date: "2026-10-05", parsed_at: Time.utc(2026, 10, 5, 1) },
+        { sha256: "newer-scan", newsletter_date: "2026-10-12", parsed_at: Time.utc(2026, 10, 13, 1) },
+        { sha256: "newer", newsletter_date: "2026-10-12", parsed_at: Time.utc(2026, 10, 12, 1) },
+        { sha256: "nodate2", newsletter_date: "bogus", parsed_at: Time.utc(2026, 12, 1, 1) }
+      ]
+
+      expect(helper.sort_newsletters(rows).map { |n| n[:sha256] })
+        .to eq(%w[newer-scan newer older nodate2 nodate])
+    end
+
+    it "flags duplicate weeks only among dated ok rows sharing a Monday" do
+      rows = [
+        { sha256: "a", status: "ok", newsletter_date: "2026-10-12" },
+        { sha256: "b", status: "ok", newsletter_date: "2026-10-14" },
+        { sha256: "c", status: "ok", newsletter_date: "2026-10-19" },
+        { sha256: "d", status: "failed", newsletter_date: "2026-10-13" },
+        { sha256: "e", status: "ok", newsletter_date: nil },
+        { sha256: "f", status: "ok", newsletter_date: nil }
+      ]
+
+      expect(helper.duplicate_newsletter_weeks(rows)).to eq(["2026-10-12"])
+    end
+
+    it "keys holiday duplicates by Monday date, not the shared School Holidays label" do
+      same_monday = [
+        { sha256: "h1", status: "ok", newsletter_date: "2026-01-27" },
+        { sha256: "h2", status: "ok", newsletter_date: "2026-01-28" }
+      ]
+      different_mondays = [
+        { sha256: "h1", status: "ok", newsletter_date: "2026-01-27" },
+        { sha256: "h3", status: "ok", newsletter_date: "2026-02-03" }
+      ]
+
+      expect(helper.duplicate_newsletter_weeks(same_monday)).to eq(["2026-01-26"])
+      expect(helper.duplicate_newsletter_weeks(different_mondays)).to eq([])
+    end
+
+    it "groups yield by newsletter_sha256 with an events status split" do
+      notices = [
+        { newsletter_sha256: "sha1", status: "pending" },
+        { newsletter_sha256: "sha1", status: "pending" },
+        { newsletter_sha256: "sha1", status: "approved" },
+        { newsletter_sha256: "sha1", status: "skipped" },
+        { newsletter_sha256: "sha1", status: "merged" },
+        { newsletter_sha256: "other", status: "pending" },
+        { newsletter_sha256: "other", status: "merged" }
+      ]
+      routines = [
+        { newsletter_sha256: "sha1", status: "pending" },
+        { newsletter_sha256: "sha1", status: "approved" },
+        { newsletter_sha256: nil, status: "pending" }
+      ]
+
+      yield_by_sha = helper.group_newsletter_yield(notices, routines)
+      expect(yield_by_sha["sha1"]).to eq(events: 4, routines: 2, pending: 2, approved: 1, skipped: 1)
+      # Cross-newsletter merge credit: the merged record linked to "other" is
+      # excluded; only current links count.
+      expect(yield_by_sha["other"]).to eq(events: 1, routines: 0, pending: 1, approved: 0, skipped: 0)
+      expect(helper.newsletter_yield_summary(yield_by_sha["sha1"])).to eq("4 events · 2 routines")
+      expect(helper.newsletter_status_split(yield_by_sha["sha1"])).to eq("2 to review · 1 added · 1 skipped")
+      expect(helper.newsletter_yield_summary({ events: 1, routines: 1 })).to eq("1 event · 1 routine")
+      expect(helper.newsletter_yield_summary(nil)).to eq("0 events · 0 routines")
+      expect(helper.newsletter_status_split(nil)).to eq("")
+      expect(helper.newsletter_status_split({ pending: 0, approved: 0, skipped: 0 })).to eq("")
+    end
+
+    it "formats scanned and first-scanned lines in local time and tolerates nil or string timestamps" do
+      parsed = Time.utc(2026, 10, 11, 14, 0)
+      nl = { parsed_at: parsed, created_at: Time.utc(2026, 10, 3, 14, 0) }
+
+      expect(helper.format_newsletter_timestamp(parsed)).to eq("12 Oct, 1:00am")
+      expect(helper.newsletter_scanned_line(nl)).to eq("12 Oct, 1:00am")
+      expect(helper.newsletter_first_scanned_line(nl)).to eq("first scanned 4 Oct")
+      same_day = { parsed_at: parsed, created_at: Time.utc(2026, 10, 11, 13, 0) }
+      expect(helper.newsletter_first_scanned_line(same_day)).to eq("")
+      expect(helper.newsletter_scanned_line({ parsed_at: nil })).to eq("")
+      expect(helper.newsletter_scanned_line({ parsed_at: "2026-10-12" })).to eq("")
+      expect(helper.format_newsletter_timestamp(nil)).to eq("")
+    end
+
+    it "extracts a source host and returns nil for blank, malformed, or hostless URLs" do
+      expect(helper.newsletter_source_host("https://school.example.edu.au/enews?nid=1"))
+        .to eq("school.example.edu.au")
+      expect(helper.newsletter_source_host("")).to be_nil
+      expect(helper.newsletter_source_host(nil)).to be_nil
+      expect(helper.newsletter_source_host("not a url")).to be_nil
+      expect(helper.newsletter_source_host("/relative/path")).to be_nil
+      expect(helper.newsletter_source_host("http://school.example.edu.au/enews")).to be_nil
+      expect(helper.newsletter_source_host("javascript://example.com/%0aalert(1)")).to be_nil
+      expect(helper.newsletter_source_host("//school.example.edu.au/enews")).to be_nil
+      expect(helper.newsletter_source_host("https:///path")).to be_nil
     end
   end
 

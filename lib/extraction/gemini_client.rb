@@ -34,6 +34,10 @@ module SchoolBell
         Resolve yearless dates (e.g., "10 Dec") using the newsletter's publication year and the provided
         Current date. Cross-check any weekday named in the text (e.g., "Thursday 10 December") against the
         calendar year. Never emit a past year for an upcoming event unless the source explicitly states that year.
+        Also set `newsletter_date` only when the newsletter explicitly prints a full
+        publication date (YYYY-MM-DD); never derive or infer `newsletter_date` from a
+        title's term/week wording, a weekday, event dates, a yearless printed date,
+        or the Current date — use null when no full printed publication date is stated.
         Return structured JSON matching the provided schema. Include exact dates (YYYY-MM-DD),
         times (HH:MM 24-hour), year groups, locations, required parent actions, deadlines,
         confidence (0.0-1.0), a short verbatim source_quote, and the newsletter section_name (e.g., "Important Dates").

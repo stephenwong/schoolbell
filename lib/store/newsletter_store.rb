@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../validation_constants"
 require_relative "collection_helpers"
 
 module SchoolBell
@@ -28,11 +29,13 @@ module SchoolBell
         now = Time.now.utc
         payload = {
           sha256: sha256.to_s, source_url: data[:source_url], newsletter_title: data[:newsletter_title],
+          newsletter_date: data[:newsletter_date],
           char_count: data[:char_count], byte_size: data[:byte_size], model_used: data[:model_used],
           status: data[:status], error_reason: data[:error_reason], parsed_at: data[:parsed_at],
           updated_at: now, expires_at: now + (TTL_DAYS * CollectionHelpers::SECONDS_PER_DAY)
         }.compact
         payload[:error_reason] = data[:error_reason] if data.key?(:error_reason)
+        payload[:newsletter_date] = data[:newsletter_date] if data.key?(:newsletter_date)
 
         normalize(sha256.to_s, transactional_upsert(col("newsletters").doc(sha256.to_s), payload, now))
       end
@@ -43,6 +46,7 @@ module SchoolBell
           sha256: id,
           source_url: data[:source_url],
           newsletter_title: data[:newsletter_title],
+          newsletter_date: effective_newsletter_date(data),
           char_count: data[:char_count],
           byte_size: data[:byte_size],
           model_used: data[:model_used],
@@ -52,6 +56,27 @@ module SchoolBell
           created_at: data[:created_at],
           updated_at: data[:updated_at]
         }
+      end
+
+      private
+
+      # Effective date is always an ISO8601 String or nil: the stored value
+      # re-validated through the same strict gate the Sanitizer uses, else
+      # the local date of parsed_at for legacy/failed rows.
+      def effective_newsletter_date(data)
+        stored = ValidationConstants.normalize_iso_date(data[:newsletter_date].to_s.strip)
+        return stored if stored
+
+        local_timestamp_date(data[:parsed_at])&.iso8601
+      end
+
+      def local_timestamp_date(value)
+        return value.getlocal.to_date if value.respond_to?(:getlocal)
+        return value.to_time.getlocal.to_date if value.respond_to?(:to_time)
+
+        nil
+      rescue StandardError
+        nil
       end
     end
   end

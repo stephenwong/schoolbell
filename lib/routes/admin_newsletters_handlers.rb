@@ -78,7 +78,9 @@ module SchoolBell
     end
 
     def render_sources_view
-      @newsletters = deps[:repo].list_newsletters
+      @newsletters = sort_newsletters(deps[:repo].list_newsletters)
+      @newsletter_yield = group_newsletter_yield(deps[:repo].list_notices, deps[:repo].list_routines)
+      @duplicate_weeks = duplicate_newsletter_weeks(@newsletters)
       view("admin/sources")
     end
 

@@ -29,10 +29,11 @@ RSpec.describe SchoolBell::Extraction::Schema do
       expect { JSON.generate(schema) }.not_to raise_error
     end
 
-    it "defines top-level OBJECT with newsletter_title, events, and optional routines" do
+    it "defines top-level OBJECT with newsletter_title, events, and optional routines and newsletter_date" do
       expect(schema["type"]).to eq("OBJECT")
       expect(schema["required"]).to contain_exactly("newsletter_title", "events")
-      expect(schema["properties"].keys).to contain_exactly("newsletter_title", "events", "routines")
+      expect(schema["properties"].keys).to contain_exactly("newsletter_title", "newsletter_date", "events", "routines")
+      expect(schema["properties"]["newsletter_date"]).to eq("type" => "STRING", "nullable" => true)
       expect(schema["properties"]["newsletter_title"]["type"]).to eq("STRING")
       expect(schema["properties"]["events"]["type"]).to eq("ARRAY")
       expect(schema["properties"]["routines"]["type"]).to eq("ARRAY")

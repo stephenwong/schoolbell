@@ -8,6 +8,14 @@ RSpec.describe SchoolBell::Store::NewsletterStore do
   include_context "fake firestore"
   let(:newsletters) { described_class.new(client: fake_client, prefix: "custom_") }
 
+  around do |example|
+    original_tz = ENV.fetch("TZ", nil)
+    ENV["TZ"] = "Australia/Sydney"
+    example.run
+  ensure
+    original_tz ? ENV["TZ"] = original_tz : ENV.delete("TZ")
+  end
+
   it "saves and reads a newsletter with expand-and-contract tolerance" do
     newsletters.save("sha256hex", { newsletter_title: "Week 3", char_count: 4200, extra_legacy: "ignored" })
     store["custom_newsletters"]["sha256hex"][:future_field] = "v8"
@@ -55,6 +63,40 @@ RSpec.describe SchoolBell::Store::NewsletterStore do
 
     expect(retried[:error_reason]).to be_nil
     expect(newsletters.get("sha-retry")[:error_reason]).to be_nil
+  end
+
+  it "persists an extracted newsletter_date and returns it as an ISO string" do
+    newsletters.save("sha-date", { newsletter_title: "Week 1", status: "ok", newsletter_date: "2026-05-11" })
+
+    expect(newsletters.get("sha-date")[:newsletter_date]).to eq("2026-05-11")
+  end
+
+  it "derives the effective date from parsed_at in local time when no date was extracted" do
+    # 2026-10-11 14:00 UTC is Mon 2026-10-12 01:00 in Australia/Sydney (AEDT).
+    newsletters.save("sha-legacy", { newsletter_title: "Week 1", status: "ok",
+                                     parsed_at: Time.utc(2026, 10, 11, 14, 0) })
+
+    expect(newsletters.get("sha-legacy")[:newsletter_date]).to eq("2026-10-12")
+  end
+
+  it "derives the fallback date from a DateTime parsed_at via to_time" do
+    newsletters.save("sha-datetime", { newsletter_title: "Week 1", status: "ok",
+                                       parsed_at: DateTime.new(2026, 5, 12, 12, 0) })
+
+    expect(newsletters.get("sha-datetime")[:newsletter_date]).to eq("2026-05-12")
+  end
+
+  it "re-validates a malformed stored newsletter_date and falls back to parsed_at" do
+    newsletters.save("sha-bad-date", { newsletter_title: "Week 1", status: "ok", newsletter_date: "not-a-date",
+                                       parsed_at: Time.utc(2026, 5, 12, 12, 0) })
+
+    expect(newsletters.get("sha-bad-date")[:newsletter_date]).to eq("2026-05-12")
+  end
+
+  it "returns a nil effective date when neither_date nor parsed_at exists" do
+    newsletters.save("sha-no-date", { newsletter_title: "Week 1", status: "ok" })
+
+    expect(newsletters.get("sha-no-date")[:newsletter_date]).to be_nil
   end
 
   it "wraps save in a Firestore transaction" do

@@ -27,21 +27,62 @@
     <table class="table">
       <thead>
         <tr>
-          <th>Newsletter</th>
-          <th>Status</th>
+          <th>Issue</th>
+          <th>Result</th>
+          <th>Scanned</th>
+          <th>Source</th>
           <th>Action</th>
         </tr>
       </thead>
       <tbody>
+        <% seen_week_keys = {} %>
         <% @newsletters.each do |nl| %>
+          <% week_key = newsletter_week_key(nl) %>
+          <% duplicate_week = nl[:status] == "ok" && week_key && @duplicate_weeks.include?(week_key) && seen_week_keys.key?(week_key) %>
+          <% seen_week_keys[week_key] = true if nl[:status] == "ok" && week_key %>
+          <% yield_counts = @newsletter_yield[nl[:sha256]] %>
+          <% scanned_line = newsletter_scanned_line(nl) %>
+          <% first_scanned_line = newsletter_first_scanned_line(nl) %>
+          <% source_host = newsletter_source_host(nl[:source_url]) %>
           <tr>
-            <td><%= nl[:newsletter_title] || "Newsletter (#{nl[:sha256][0, 8]})" %></td>
             <td>
-              <span class="badge <%= nl[:status] == "failed" ? "badge-danger" : "badge-sync" %>">
-                <%= friendly_newsletter_status(nl[:status]) %>
-              </span>
-              <% if nl[:error_reason] %>
-                <small class="error-note"><%= nl[:error_reason] %></small>
+              <strong><%= newsletter_issue_label(nl) %></strong>
+              <% if duplicate_week %>
+                <span class="badge badge-warn">Duplicate week</span>
+              <% end %>
+              <small class="cell-sub muted-text"><%= nl[:newsletter_title] || "Newsletter (#{nl[:sha256][0, 8]})" %></small>
+            </td>
+            <td>
+              <% if nl[:status] == "failed" %>
+                <span class="badge badge-danger">
+                  <%= friendly_newsletter_status(nl[:status]) %>
+                </span>
+                <% if nl[:error_reason] %>
+                  <small class="error-note"><%= nl[:error_reason] %></small>
+                <% end %>
+              <% else %>
+                <strong><%= newsletter_yield_summary(yield_counts) %></strong>
+                <% status_split = newsletter_status_split(yield_counts) %>
+                <% if !status_split.empty? %>
+                  <small class="cell-sub muted-text"><%= status_split %></small>
+                <% end %>
+              <% end %>
+            </td>
+            <td>
+              <% if scanned_line.empty? %>
+                <span class="muted-text">—</span>
+              <% else %>
+                <%= scanned_line %>
+              <% end %>
+              <% if !first_scanned_line.empty? %>
+                <small class="cell-sub muted-text"><%= first_scanned_line %></small>
+              <% end %>
+            </td>
+            <td>
+              <% if source_host && nl[:source_url] %>
+                <a href="<%= nl[:source_url] %>" target="_blank" rel="noopener noreferrer"><%= source_host %></a>
+              <% else %>
+                <span class="muted-text">—</span>
               <% end %>
             </td>
             <td>

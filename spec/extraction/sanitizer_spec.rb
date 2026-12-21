@@ -58,6 +58,26 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(event["section_name"]).to eq("Important Dates")
     end
 
+    it "keeps a valid in-window newsletter_date and nils malformed, out-of-window, or absent ones" do
+      sanitize_with_date = lambda do |value|
+        payload = { "newsletter_title" => "News", "events" => [] }
+        payload["newsletter_date"] = value unless value.equal?(:absent)
+        sanitizer.sanitize(payload)["newsletter_date"]
+      end
+      today = Date.new(2026, 6, 15)
+      allow(Date).to receive(:today).and_return(today)
+
+      expect(sanitize_with_date.call(today.iso8601)).to eq(today.iso8601)
+      expect(sanitize_with_date.call((today << 12).iso8601)).to eq((today << 12).iso8601)
+      expect(sanitize_with_date.call((today >> 12).iso8601)).to eq((today >> 12).iso8601)
+      expect(sanitize_with_date.call((today << 12) - 1)).to be_nil
+      expect(sanitize_with_date.call((today >> 12) + 1)).to be_nil
+      expect(sanitize_with_date.call("12/05/2026")).to be_nil
+      expect(sanitize_with_date.call("2026-13-01")).to be_nil
+      expect(sanitize_with_date.call(nil)).to be_nil
+      expect(sanitize_with_date.call(:absent)).to be_nil
+    end
+
     it "strips HTML tags and unallowlisted URLs from text fields" do
       dirty = valid_event.merge(
         "title" => "<script>alert(1)</script><b>Sports</b> Day https://evil.test/phish",

@@ -16,6 +16,14 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
   let(:quota_breaker) { instance_double(SchoolBell::Ingestion::QuotaBreaker) }
   let(:client) { described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker) }
   let(:newsletter_text) { "Term 4 Week 3\nSport\nSwimming Carnival 9am-2pm on 10 Nov" }
+  it "instructs the model to emit newsletter_date only for a full printed publication date" do
+    prompt = described_class::EXTRACTION_PROMPT
+    expect(prompt).to include("newsletter_date")
+    expect(prompt).to include("null")
+    expect(prompt).to match(/never (derive|infer).*newsletter_date|newsletter_date.*never (derive|infer)/i)
+    expect(prompt).to match(%r{term/week|yearless}i)
+  end
+
   let(:extracted_payload) do
     {
       "newsletter_title" => "Term 4 Week 3",
