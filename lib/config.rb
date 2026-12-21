@@ -168,8 +168,8 @@ module SchoolBell
     def init_security_settings(env)
       @trusted_proxy_hops = validate_trusted_proxy_hops(env.fetch("TRUSTED_PROXY_HOPS", "1"))
       @trusted_proxy_cidrs = parse_trusted_proxy_cidrs(env["TRUSTED_PROXY_CIDRS"])
-      if production? && @trusted_proxy_hops > 1 && @trusted_proxy_cidrs.empty?
-        raise ConfigError, "TRUSTED_PROXY_CIDRS must be configured when TRUSTED_PROXY_HOPS > 1 in production"
+      if production? && @trusted_proxy_cidrs.empty?
+        raise ConfigError, "TRUSTED_PROXY_CIDRS must be configured in production"
       end
 
       @allowed_newsletter_hosts = parse_allowed_newsletter_hosts(env["ALLOWED_NEWSLETTER_HOSTS"])

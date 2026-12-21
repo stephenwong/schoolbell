@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "host_pattern"
+require_relative "rate_limiter"
 
 module SchoolBell
   module Security
@@ -22,9 +23,10 @@ module SchoolBell
       BAD_REQUEST = [400, { "content-type" => "text/plain" }, ["Bad Request"]].freeze
       FORBIDDEN = [403, { "content-type" => "text/plain" }, ["Forbidden"]].freeze
 
-      def initialize(app, allowed_hosts: [], logger: nil)
+      def initialize(app, allowed_hosts: [], logger: nil, trusted_proxy_cidrs: [])
         @app = app
         @allowed_hosts = Array(allowed_hosts).filter_map { |h| normalize_host(h) }.reject(&:empty?).freeze
+        @trusted_networks = RateLimiter.trusted_proxy_networks(trusted_proxy_cidrs)
         @logger = logger
       end
 
@@ -61,11 +63,22 @@ module SchoolBell
         host = normalize_host(env["HTTP_HOST"])
         return false if host.nil?
         return true if @allowed_hosts.include?(host)
-        return false unless internal_proxy_host?(host)
+        # A forwarded host is only believed from a shaping proxy: the direct
+        # Cloud Run hostname is reachable by anyone, so a caller-supplied
+        # X-Forwarded-Host proves nothing without a validated chain (the
+        # rightmost forwarded entry, or the peer, in a trusted proxy CIDR).
+        return false unless internal_proxy_host?(host) && trusted_chain?(env)
 
         forwarded = env["HTTP_X_FORWARDED_HOST"].to_s.split(",").last
         forwarded_host = normalize_host(forwarded)
         !forwarded_host.nil? && @allowed_hosts.include?(forwarded_host)
+      end
+
+      def trusted_chain?(env)
+        entries = env["HTTP_X_FORWARDED_FOR"].to_s.split(",").map(&:strip).reject(&:empty?)
+        peer = entries.filter_map { |entry| RateLimiter.parse_ip(entry) }.last ||
+               RateLimiter.parse_ip(env["REMOTE_ADDR"])
+        !peer.nil? && @trusted_networks.any? { |network| network.include?(peer) }
       end
 
       def internal_proxy_host?(host)

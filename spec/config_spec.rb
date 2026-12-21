@@ -24,7 +24,8 @@ RSpec.describe SchoolBell::Config do
     valid_env.merge(
       "RACK_ENV" => "production",
       "OAUTH_REDIRECT_URI" => "https://schoolbell.example.com/auth/callback",
-      "ALLOWED_NEWSLETTER_HOSTS" => "school.example.edu.au"
+      "ALLOWED_NEWSLETTER_HOSTS" => "school.example.edu.au",
+      "TRUSTED_PROXY_CIDRS" => "203.0.113.0/24"
     ).merge(overrides)
   end
 
@@ -98,12 +99,13 @@ RSpec.describe SchoolBell::Config do
       .to raise_error(SchoolBell::ConfigError, /TRUSTED_PROXY_CIDRS/)
   end
 
-  it "requires TRUSTED_PROXY_CIDRS for multi-hop production proxy trust and validates timezones" do
+  it "requires TRUSTED_PROXY_CIDRS in production and validates timezones" do
     prod = prod_env
-    expect { described_class.new(prod.merge("TRUSTED_PROXY_HOPS" => "2")) }
+    expect { described_class.new(prod.except("TRUSTED_PROXY_CIDRS")) }
       .to raise_error(SchoolBell::ConfigError, /TRUSTED_PROXY_CIDRS/)
-    cfg = described_class.new(prod.merge("TRUSTED_PROXY_HOPS" => "2",
-                                         "TRUSTED_PROXY_CIDRS" => "203.0.113.0/24"))
+    expect { described_class.new(prod.except("TRUSTED_PROXY_CIDRS").merge("TRUSTED_PROXY_HOPS" => "2")) }
+      .to raise_error(SchoolBell::ConfigError, /TRUSTED_PROXY_CIDRS/)
+    cfg = described_class.new(prod.merge("TRUSTED_PROXY_HOPS" => "2"))
     expect(cfg.trusted_proxy_cidrs).to eq(["203.0.113.0/24"])
     expect { described_class.new(valid_env.merge("CALENDAR_TIMEZONE" => "Not/AZone")) }
       .to raise_error(SchoolBell::ConfigError, /CALENDAR_TIMEZONE/)

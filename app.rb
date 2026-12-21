@@ -49,7 +49,8 @@ module SchoolBell
       app_instance = self
       Rack::Builder.new do
         use Security::Headers
-        use Security::RequestGuard, allowed_hosts: cfg.allowed_hosts, logger: logger
+        use Security::RequestGuard, allowed_hosts: cfg.allowed_hosts,
+                                    trusted_proxy_cidrs: cfg.trusted_proxy_cidrs, logger: logger
         use Security::BodySizeLimiter, logger: logger
         use Rack::Attack
         use(DepsInjector, deps_override) if deps_override

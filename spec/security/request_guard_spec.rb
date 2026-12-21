@@ -11,8 +11,12 @@ RSpec.describe SchoolBell::Security::RequestGuard do
 
   let(:logger) { instance_double(Logger, warn: nil) }
   let(:allowed_hosts) { [] }
+  let(:trusted_proxy_cidrs) { [] }
   let(:inner_app) { pass_through_app }
-  let(:app) { described_class.new(inner_app, allowed_hosts: allowed_hosts, logger: logger) }
+  let(:app) do
+    described_class.new(inner_app, allowed_hosts: allowed_hosts,
+                                   trusted_proxy_cidrs: trusted_proxy_cidrs, logger: logger)
+  end
 
   describe "HTTP method allowlist" do
     it "allows GET, HEAD, and POST" do
@@ -94,15 +98,22 @@ RSpec.describe SchoolBell::Security::RequestGuard do
 
   describe "Host allowlist" do
     let(:allowed_hosts) { ["schoolbell.example.com"] }
+    let(:trusted_proxy_cidrs) { ["203.0.113.0/24"] }
 
     it "allows matching Host (stripping port, downcasing)" do
       get "/", {}, { "HTTP_HOST" => "SchoolBell.Example.Com:443" }
       expect(last_response.status).to eq(200)
     end
 
-    it "allows matching X-Forwarded-Host for internal proxy hosts" do
-      get "/", {}, { "HTTP_HOST" => "internal:8080", "HTTP_X_FORWARDED_HOST" => "proxy.local, schoolbell.example.com" }
+    it "allows matching X-Forwarded-Host for internal proxy hosts with a trusted chain" do
+      get "/", {}, { "HTTP_HOST" => "internal:8080", "HTTP_X_FORWARDED_HOST" => "proxy.local, schoolbell.example.com",
+                     "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 203.0.113.99" }
       expect(last_response.status).to eq(200)
+    end
+
+    it "rejects X-Forwarded-Host fallback for internal hosts without a trusted chain" do
+      get "/", {}, { "HTTP_HOST" => "localhost:8080", "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com" }
+      expect(last_response.status).to eq(403)
     end
 
     it "rejects disallowed Host even when X-Forwarded-Host is allowlisted" do
@@ -117,10 +128,65 @@ RSpec.describe SchoolBell::Security::RequestGuard do
       expect(last_response.status).to eq(403)
     end
 
-    it "allows production Cloud Run Host with allowlisted last X-Forwarded-Host" do
+    it "allows production Cloud Run Host with allowlisted last X-Forwarded-Host and a trusted chain" do
+      get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
+                     "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com",
+                     "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 203.0.113.99" }
+      expect(last_response.status).to eq(200)
+    end
+
+    it "allows the forwarded-host fallback when only REMOTE_ADDR proves the trusted chain" do
+      get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
+                     "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com",
+                     "REMOTE_ADDR" => "203.0.113.99" }
+      expect(last_response.status).to eq(200)
+    end
+
+    it "rejects forged Cloud Run forwarded-host requests with no forwarded chain" do
       get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
                      "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com" }
+      expect(last_response.status).to eq(403)
+      expect(logger).to have_received(:warn).with(hash_including(event: "request_rejected", reason: "invalid_host"))
+    end
+
+    it "rejects forwarded-host requests whose last forwarded entry is untrusted even if an earlier entry is trusted" do
+      get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
+                     "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com",
+                     "HTTP_X_FORWARDED_FOR" => "203.0.113.99, 198.51.100.10" }
+      expect(last_response.status).to eq(403)
+    end
+
+    it "normalizes an IPv4-mapped IPv6 rightmost entry when validating the chain" do
+      get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
+                     "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com",
+                     "HTTP_X_FORWARDED_FOR" => "198.51.100.1, ::ffff:203.0.113.99" }
       expect(last_response.status).to eq(200)
+    end
+
+    it "ignores an invalid trailing forwarded entry after a trusted one" do
+      get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
+                     "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com",
+                     "HTTP_X_FORWARDED_FOR" => "203.0.113.99, garbage" }
+      expect(last_response.status).to eq(200)
+    end
+
+    it "falls back to a trusted REMOTE_ADDR when no forwarded entry parses" do
+      get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
+                     "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com",
+                     "HTTP_X_FORWARDED_FOR" => "garbage",
+                     "REMOTE_ADDR" => "203.0.113.99" }
+      expect(last_response.status).to eq(200)
+    end
+
+    context "with an IPv6 trusted proxy network" do
+      let(:trusted_proxy_cidrs) { ["2001:db8::/32"] }
+
+      it "accepts a rightmost IPv6 entry inside the trusted network" do
+        get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
+                       "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com",
+                       "HTTP_X_FORWARDED_FOR" => "2001:db8::1" }
+        expect(last_response.status).to eq(200)
+      end
     end
 
     it "rejects production Cloud Run Host with disallowed last X-Forwarded-Host" do
@@ -148,8 +214,9 @@ RSpec.describe SchoolBell::Security::RequestGuard do
       expect(status).to eq(403)
     end
 
-    it "supports internal localhost with allowlisted X-Forwarded-Host" do
-      get "/", {}, { "HTTP_HOST" => "localhost:8080", "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com" }
+    it "supports internal localhost with allowlisted X-Forwarded-Host and a trusted chain" do
+      get "/", {}, { "HTTP_HOST" => "localhost:8080", "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com",
+                     "HTTP_X_FORWARDED_FOR" => "203.0.113.99" }
       expect(last_response.status).to eq(200)
     end
 

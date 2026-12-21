@@ -36,3 +36,5 @@ A whole-repository code review found gaps across SSRF/network bounds, ingestion 
 - Firestore TTL provisioning remains a manual per-environment step for `notices`, `routines`, and `session_revocations`; routine documents with `expires_at: nil` do not expire.
 - `tzinfo` is now a runtime dependency (using system `tzdata`, already installed in the Docker image).
 - New security invariants are covered by the full RSpec/RuboCop/Brakeman quality gate.
+
+> **Operational note (ADR-018):** `RequestGuard` now also requires a validated proxy chain before honouring last-hop `X-Forwarded-Host` for `internal`/`localhost`/`*.run.app` Hosts, and production boot requires non-empty `TRUSTED_PROXY_CIDRS`.

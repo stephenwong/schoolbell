@@ -61,6 +61,20 @@ RSpec.describe SchoolBell::App do
       expect(Rack::Attack.cache.store).to be_a(SchoolBell::Store::RateLimitStore)
       expect(Rack::Attack.cache.store).to equal(deps[:repo].rate_limits)
     end
+
+    it "passes trusted proxy CIDRs to RequestGuard so forged forwarded-host requests are rejected" do
+      allow(deps[:config]).to receive(:allowed_hosts).and_return(["schoolbell.example.com"])
+      allow(deps[:config]).to receive(:trusted_proxy_cidrs).and_return(["203.0.113.0/24"])
+
+      get "/demo", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
+                         "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com" }
+      expect(last_response.status).to eq(403)
+
+      get "/demo", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
+                         "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com",
+                         "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 203.0.113.99" }
+      expect(last_response.status).to eq(200)
+    end
   end
 
   describe "Versioned static asset URLs in layout" do

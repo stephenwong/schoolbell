@@ -23,6 +23,7 @@ This directory records the significant architectural, security, and operational 
 | [015-breaking-data-change-process.md](015-breaking-data-change-process.md) | Breaking Data Change Process for Firestore | Accepted | 2026-12-22 |
 | [016-newsletter-heading-issue-identity.md](016-newsletter-heading-issue-identity.md) | Newsletter Heading Issue Identity | Accepted | 2026-12-22 |
 | [017-shared-firestore-rate-limit-store.md](017-shared-firestore-rate-limit-store.md) | Shared Firestore Rate-Limit Store | Accepted | 2026-12-22 |
+| [018-validated-forwarded-host-chain.md](018-validated-forwarded-host-chain.md) | Validated Forwarded-Host Chain | Accepted | 2026-12-22 |
 
 Start new records from [000-template.md](000-template.md).
 
