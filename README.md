@@ -1,6 +1,6 @@
 # 🔔 SchoolBell
 
-[![CI/CD](https://github.com/stephenwong/schoolbell/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/stephenwong/schoolbell/actions/workflows/ci-cd.yml)
+[![CI/CD](../../actions/workflows/ci-cd.yml/badge.svg)](../../actions/workflows/ci-cd.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Ruby](https://img.shields.io/badge/Ruby-4.0.10-CC342D?logo=ruby&logoColor=white)
 ![Google Cloud Run](https://img.shields.io/badge/Google%20Cloud%20Run-Deploy-4285F4?logo=googlecloud&logoColor=white)
@@ -70,6 +70,7 @@ flowchart TB
 - **Server-rendered web app**: Firebase Hosting sits in front of a single Ruby (Roda) service on Cloud Run. Pages are rendered on the server and updated in place with HTMX, so there's no JavaScript build pipeline to maintain.
 - **Safe ingestion & AI extraction**: Paste a school eNewsletter link on `/newsletters`, and SchoolBell safely fetches the page and flyer images within one bounded wall-clock budget (below the 60s Firebase Hosting request limit), sends them to Gemini in one call to extract dates, times, year groups, deadlines, and weekly routines, and cleans/validates everything before saving.
 - **Review queue & calendar sync**: Firestore stores your review queue, routines, and household settings. Filter by your kids' year groups, tweak or skip anything that doesn't apply, and hit **Add to Calendar** to sync approved items to your shared Google Calendar without creating duplicates.
+- **Single-source infrastructure**: All Google Cloud resources and production settings live in `terraform/` and are applied by GitHub Actions on `main` alongside the container image.
 - **Architecture decisions**: For the reasoning behind key technical and security choices, see the [Architecture Decision Records](docs/adr/README.md).
 
 ---
@@ -83,6 +84,7 @@ flowchart TB
 | 🧠 **Extraction** | Pure-Ruby HTML extractor + Gemini API | No headless browser or OCR binaries |
 | 🔥 **Database** | Google Cloud Firestore | Prefix-isolated (`local_`, `prod_`) |
 | ☁️ **Hosting** | Firebase Hosting + Google Cloud Run | Scales to zero (`min-instances=0`) |
+| 🏗️ **Infrastructure** | Terraform (applied by GitHub Actions) | One source of truth for all GCP and deploy config |
 
 ---
 
@@ -101,6 +103,12 @@ set -a && source .env.example && set +a
 bundle exec puma -b tcp://0.0.0.0:8080
 ```
 Open `http://localhost:8080/demo` 👀
+
+---
+
+## ☁️ Infrastructure & Deployment
+
+All Google Cloud resources and production settings live in [`terraform/`](terraform/README.md): required APIs, Artifact Registry, Firestore + TTL policies, service accounts/IAM/WIF, Secret Manager secret shells, Cloud Run env/secrets/scaling, and Firebase Hosting/rules. On every push to `main`, GitHub Actions runs the quality gate, builds/scans/pushes the SHA image, and runs `terraform apply` to deploy the image and infrastructure together. See [`terraform/README.md`](terraform/README.md) for the one-time state bucket/service-account bootstrap, existing-resource adoption notes, and manual secret value population.
 
 ---
 

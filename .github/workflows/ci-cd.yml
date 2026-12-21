@@ -41,14 +41,25 @@ jobs:
       - name: RSpec
         run: bundle exec rspec
 
-  deploy-prod:
-    name: Deploy to Production
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - name: Terraform format
+        run: terraform fmt -check -recursive terraform
+
+      - name: Terraform validate
+        working-directory: terraform
+        run: |
+          terraform init -backend=false -input=false -no-color
+          terraform validate -no-color
+
+  publish-image:
+    name: Build and Push Container Image
     needs: ci
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    environment: production
-    concurrency:
-      group: deploy-prod
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -91,44 +102,44 @@ jobs:
       - name: Push container image
         run: docker push "${IMAGE}"
 
-      - name: Deploy Cloud Run (production)
-        run: |
-          TRUSTED_PROXY_CIDRS="${{ vars.TRUSTED_PROXY_CIDRS }}"
-          if [[ -z "${TRUSTED_PROXY_CIDRS}" ]]; then
-            TRUSTED_PROXY_CIDRS="$(grep -Ev '^[[:space:]]*(#|$)' config/trusted_proxy_cidrs.txt | paste -sd, -)"
-          fi
-          ENV_VARS=(
-            "RACK_ENV=production"
-            "FIRESTORE_PROJECT_ID=${PROJECT_ID}"
-            "FIRESTORE_PREFIX=prod_"
-            "GEMINI_MODEL=gemini-3.5-flash-lite"
-            "CALENDAR_TIMEZONE=Australia/Sydney"
-            "MAX_DAILY_GEMINI_CALLS=50"
-            "OAUTH_REDIRECT_URI=${{ vars.PROD_OAUTH_REDIRECT_URI }}"
-            "TRUSTED_PROXY_HOPS=2"
-            "TRUSTED_PROXY_CIDRS=${TRUSTED_PROXY_CIDRS}"
-            "SCANNER_BAN_ENABLED=true"
-          )
-          mapfile -t SECRET_NAMES < <(grep -Ev '^[[:space:]]*(#|$)' config/secrets.txt)
-          if [[ ${#SECRET_NAMES[@]} -eq 0 ]]; then
-            echo "ERROR: No secret names found in config/secrets.txt" >&2
-            exit 1
-          fi
-          SECRETS=()
-          for s in "${SECRET_NAMES[@]}"; do
-            SECRETS+=("${s}=${s}:latest")
-          done
-          gcloud run deploy schoolbell-prod \
-            --image="${IMAGE}" \
-            --region="${REGION}" \
-            --platform=managed \
-            --service-account="${{ vars.GCP_RUNTIME_SA }}" \
-            --allow-unauthenticated \
-            --min-instances=0 \
-            --max-instances=2 \
-            --cpu-throttling \
-            --memory=512Mi \
-            --concurrency=10 \
-            --timeout=90 \
-            --set-env-vars="^@^$(IFS=@; printf '%s' "${ENV_VARS[*]}")" \
-            --set-secrets="$(IFS=,; printf '%s' "${SECRETS[*]}")"
+  terraform-apply:
+    name: Terraform Apply (Production)
+    needs: publish-image
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment: production
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_IN_AUTOMATION: "true"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Authenticate to Google Cloud (Terraform WIF)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_TERRAFORM_SA }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - name: Terraform init
+        working-directory: terraform
+        run: terraform init -input=false -no-color
+
+      - name: Terraform plan
+        working-directory: terraform
+        run: terraform plan -input=false -no-color -var-file=prod.tfvars -var="image_tag=${GITHUB_SHA}" -out=tfplan
+
+      - name: Terraform apply
+        working-directory: terraform
+        run: terraform apply -input=false -no-color -auto-approve tfplan

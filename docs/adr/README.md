@@ -10,7 +10,7 @@ This directory records the significant architectural, security, and operational 
 | [002-gemini-structured-json.md](002-gemini-structured-json.md) | Gemini Structured JSON Extraction over OCR + Regex | Accepted | 2026-12-18 |
 | [003-cost-caps-and-wif.md](003-cost-caps-and-wif.md) | Daily Cost Caps (Quota Breaker) and Keyless WIF CI/CD | Superseded by ADR-011 | 2026-12-18 |
 | [004-modular-composition-and-zero-build-assets.md](004-modular-composition-and-zero-build-assets.md) | Modular Composition Root and Zero-Build Assets | Accepted | 2026-12-19 |
-| [005-firebase-hosting-cloud-run-fronting.md](005-firebase-hosting-cloud-run-fronting.md) | Firebase Hosting Fronting Cloud Run | Accepted | 2026-12-19 |
+| [005-firebase-hosting-cloud-run-fronting.md](005-firebase-hosting-cloud-run-fronting.md) | Firebase Hosting Fronting Cloud Run | Superseded by ADR-013 | 2026-12-19 |
 | [006-defense-in-depth-hardening.md](006-defense-in-depth-hardening.md) | Defense-in-Depth Hardening | Superseded by ADR-011 | 2026-12-19 |
 | [007-autonomous-scanner-defense-hardening.md](007-autonomous-scanner-defense-hardening.md) | Autonomous Scanner Defense Hardening | Accepted | 2026-12-19 |
 | [008-recurring-routines-extraction-and-sync.md](008-recurring-routines-extraction-and-sync.md) | Recurring Routines Extraction and Calendar Sync | Superseded by ADR-011 | 2026-12-19 |
@@ -18,6 +18,7 @@ This directory records the significant architectural, security, and operational 
 | [010-lossless-deduplication-and-manual-reconciliation.md](010-lossless-deduplication-and-manual-reconciliation.md) | Lossless Deduplication, Year-Drift Guard, and Manual Reconciliation | Accepted | 2026-12-19 |
 | [011-security-and-reliability-hardening.md](011-security-and-reliability-hardening.md) | Full-Repo Review Security and Reliability Hardening | Accepted | 2026-12-21 |
 | [012-modular-refactor-boundaries-and-shared-helpers.md](012-modular-refactor-boundaries-and-shared-helpers.md) | Modular Refactor Boundaries and Shared Helpers | Accepted | 2026-12-21 |
+| [013-terraform-managed-gcp-infrastructure.md](013-terraform-managed-gcp-infrastructure.md) | Terraform-Managed GCP Infrastructure and GitHub Actions Apply | Accepted | 2026-12-21 |
 
 Start new records from [000-template.md](000-template.md).
 

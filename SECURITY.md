@@ -4,7 +4,7 @@
 
 If you discover a security vulnerability in SchoolBell, please report it privately rather than opening a public GitHub issue.
 
-- **Preferred method**: Use GitHub's [Private Vulnerability Reporting](https://github.com/stephenwong/schoolbell/security/advisories/new) on this repository.
+- **Preferred method**: Use GitHub's [Private Vulnerability Reporting](../../security/advisories/new) on this repository.
 - **What to include**: A description of the issue, reproduction steps, and the affected component or endpoint.
 
 We aim to acknowledge reports within 48 hours and provide a fix or mitigation plan as quickly as possible.

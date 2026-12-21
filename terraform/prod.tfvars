@@ -1,0 +1,12 @@
+project_id             = "schoolbell-sw01"
+region                 = "australia-southeast1"
+github_repo            = "stephenwong/schoolbell"
+service_name           = "schoolbell-prod"
+artifact_registry_repo = "schoolbell"
+firestore_prefix       = "prod_"
+oauth_redirect_uri     = "https://schoolbell-sw01.web.app/auth/callback"
+gemini_model           = "gemini-3.5-flash-lite"
+calendar_timezone      = "Australia/Sydney"
+max_daily_gemini_calls = 50
+trusted_proxy_hops     = 2
+scanner_ban_enabled    = true

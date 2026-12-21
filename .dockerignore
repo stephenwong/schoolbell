@@ -11,12 +11,11 @@ graphify-out/
 README.md
 AGENTS.md
 docker-compose.yml
-firebase.json
 firestore.rules
+terraform/
 tmp/
 .bundle/
 Dockerfile
 .dockerignore
 .rubocop.yml
 .editorconfig
-config/secrets.txt

@@ -8,3 +8,8 @@ coverage/
 tmp/
 working-docs/
 graphify-out/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.*.log
