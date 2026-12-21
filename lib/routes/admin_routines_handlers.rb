@@ -1,10 +1,15 @@
 # frozen_string_literal: true
 
+require_relative "../validation_constants"
+require_relative "route_helpers"
+
 module SchoolBell
   module AdminRoutinesHandlers
-    VALID_WEEKDAYS = %w[MO TU WE TH FR].freeze
-    MAX_EFFECTIVE_LABEL_LENGTH = 80
-    DEFAULT_REMINDER_TIME = "07:00"
+    include RouteHelpers
+
+    VALID_WEEKDAYS = ValidationConstants::WEEKDAYS
+    MAX_EFFECTIVE_LABEL_LENGTH = ValidationConstants::MAX_MANUAL_EFFECTIVE_LABEL_LENGTH
+    DEFAULT_REMINDER_TIME = ValidationConstants::DEFAULT_REMINDER_TIME
     FINGERPRINT_REGEX = AppHelpers::FINGERPRINT_REGEX
 
     private
@@ -51,9 +56,7 @@ module SchoolBell
     end
 
     def handle_delete_routine(req, routine)
-      if routine[:cal_event_id].to_s.strip != "" && routine[:sync_status] != "detached"
-        req.halt 422, "Remove this routine from Google Calendar before deleting it"
-      end
+      req.halt 422, "Remove this routine from Google Calendar before deleting it" if calendar_linked?(routine)
       deps[:repo].delete_routine(routine[:fingerprint])
       return "" if htmx_request?
 
@@ -68,15 +71,8 @@ module SchoolBell
       with_calendar_sync(routine) do |sync_service|
         payload = routine[:sync_status] == "detached" ? routine.merge(cal_event_id: nil) : routine
         result = sync_service.sync_routine(payload)
-        if result[:sync_status] == "detached"
-          deps[:repo].update_routine_sync(routine[:fingerprint], sync_status: "detached")
-        else
-          deps[:repo].update_routine_sync(
-            routine[:fingerprint],
-            status: "synced",
-            cal_event_id: result[:cal_event_id],
-            sync_status: result[:sync_status]
-          )
+        persist_sync_result(routine, result, success_status: "synced") do |fingerprint, updates|
+          deps[:repo].update_routine_sync(fingerprint, **updates)
         end
       end
     end

@@ -27,6 +27,12 @@ require_relative "calendar/sync_service"
 
 module SchoolBell
   module Container
+    DEP_KEYS = %i[
+      config logger repo token_cipher oauth url_fetcher html_extractor gemini_client
+      decisions_client duplicate_matcher notice_deduplicator sanitizer ingestion_pipeline
+      sync_service_factory
+    ].freeze
+
     class DepsInjector
       def initialize(app, deps)
         @app = app
@@ -39,7 +45,7 @@ module SchoolBell
       end
     end
 
-    def self.build_default_deps(cfg)
+    def self.build_default_deps(cfg) # rubocop:disable Metrics/AbcSize
       firestore = Google::Cloud::Firestore.new(project_id: cfg.firestore_project_id)
       repo = Store::FirestoreRepo.new(client: firestore, prefix: cfg.firestore_prefix)
       cipher = Auth::TokenCipher.new(key: cfg.token_encryption_key, key_version: 1)
@@ -62,12 +68,25 @@ module SchoolBell
         duplicate_matcher: duplicate_matcher, logger: logger
       )
 
-      {
+      deps = {
         config: cfg, logger: logger, repo: repo, token_cipher: cipher, oauth: oauth,
         url_fetcher: url_fetcher, html_extractor: html_extractor, gemini_client: gemini,
         decisions_client: decisions, duplicate_matcher: duplicate_matcher, notice_deduplicator: dedup,
         sanitizer: sanitizer, ingestion_pipeline: pipeline, sync_service_factory: build_sync_factory(cfg)
       }
+      validate_deps!(deps)
+    end
+
+    def self.validate_deps!(deps)
+      keys = deps.keys
+      missing = DEP_KEYS - keys
+      unexpected = keys - DEP_KEYS
+      return deps if missing.empty? && unexpected.empty?
+
+      problems = []
+      problems << "missing: #{missing.join(", ")}" unless missing.empty?
+      problems << "unexpected: #{unexpected.join(", ")}" unless unexpected.empty?
+      raise ArgumentError, "Invalid dependency keys (#{problems.join("; ")})"
     end
 
     def self.build_url_fetcher(cfg, logger)

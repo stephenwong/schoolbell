@@ -72,6 +72,19 @@ RSpec.describe SchoolBell::Calendar::Deduper do
     end
   end
 
+  describe ".routine_fingerprint" do
+    it "computes the canonical SHA-256 digest for routines" do
+      routine = { "title" => "Sports Uniform Day", "days_of_week" => %w[TU MO],
+                  "year_groups" => ["Year 4", "Year 3"] }
+      expected = Digest::SHA256.hexdigest("routine:sports uniform day:Year 3,Year 4:MO,TU")
+
+      expect(described_class.routine_fingerprint(routine)).to eq(expected)
+      expect(described_class.routine_fingerprint(nil)).to eq(
+        Digest::SHA256.hexdigest("routine:::")
+      )
+    end
+  end
+
   describe ".canonical_key" do
     it "returns [normalized_title, start_date] ignoring volatile fields" do
       a = { title: "End of Year Mass – Whole School", start_date: "2026-12-10", location: "Church" }

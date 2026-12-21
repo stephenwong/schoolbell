@@ -8,7 +8,6 @@ module SchoolBell
       include CollectionHelpers
 
       TTL_DAYS = 90
-      SECONDS_PER_DAY = CollectionHelpers::SECONDS_PER_DAY
 
       def initialize(client:, prefix:)
         @client = client
@@ -20,7 +19,7 @@ module SchoolBell
       end
 
       def touch(date_key, gemini_calls:, now: Time.now.utc)
-        expires_at = now + (TTL_DAYS * SECONDS_PER_DAY)
+        expires_at = now + (TTL_DAYS * CollectionHelpers::SECONDS_PER_DAY)
         payload = {
           date: date_key.to_s,
           gemini_calls: Integer(gemini_calls),

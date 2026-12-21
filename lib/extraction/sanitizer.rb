@@ -3,14 +3,15 @@
 require "date"
 require "uri"
 require_relative "../term_calendar"
+require_relative "../validation_constants"
 
 module SchoolBell
   module Extraction
     class SanitizationError < StandardError; end
 
     class Sanitizer # rubocop:disable Metrics/ClassLength
-      DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
-      TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
+      DATE_REGEX = ValidationConstants::ISO_DATE_REGEX
+      TIME_REGEX = ValidationConstants::TIME_REGEX
       URL_REGEX = %r{(?:https?|ftp):\S+|(?<!\w)//\S+|(?:javascript|vbscript|data|mailto):\s*\S+|\bwww\.\S+}i
       HTML_TAG_REGEX = /<[^>]*>/
       CONTROL_AND_BIDI_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/
@@ -18,16 +19,16 @@ module SchoolBell
 
       MAX_EVENTS = 100
       MAX_ROUTINES = 50
-      ALLOWED_DAYS = %w[MO TU WE TH FR].freeze
+      ALLOWED_DAYS = ValidationConstants::WEEKDAYS
 
-      MAX_TITLE_LENGTH = 200
-      MAX_LOCATION_LENGTH = 200
+      MAX_TITLE_LENGTH = ValidationConstants::MAX_TITLE_LENGTH
+      MAX_LOCATION_LENGTH = ValidationConstants::MAX_LOCATION_LENGTH
       MAX_ACTION_LENGTH = 500
       MAX_QUOTE_LENGTH = 500
       MAX_SECTION_LENGTH = 100
-      MAX_EFFECTIVE_LABEL_LENGTH = 100
-      MAX_YEAR_GROUP_LENGTH = 50
-      MAX_YEAR_GROUPS = 20
+      MAX_EFFECTIVE_LABEL_LENGTH = ValidationConstants::MAX_EXTRACTED_EFFECTIVE_LABEL_LENGTH
+      MAX_YEAR_GROUP_LENGTH = ValidationConstants::MAX_YEAR_GROUP_LENGTH
+      MAX_YEAR_GROUPS = ValidationConstants::MAX_YEAR_GROUPS
 
       WEEKDAY_MAP = {
         "sunday" => 0, "sun" => 0,

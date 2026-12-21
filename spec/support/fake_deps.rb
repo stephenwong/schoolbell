@@ -8,17 +8,21 @@ module FakeDepsHelper
   def build_test_deps
     mem_store = {}
     cfg = SchoolBell::Config.new(ENV)
-    repo = SchoolBell::Store::FirestoreRepo.new(client: FakeFirestore::Client.new(mem_store), prefix: "test_")
+    repo = SchoolBell::Store::FirestoreRepo.new(
+      client: FakeFirestore::Client.new(mem_store), prefix: cfg.firestore_prefix
+    )
     cipher = SchoolBell::Auth::TokenCipher.new(key: cfg.token_encryption_key, key_version: 1)
     logger = SchoolBell::Security::LogRedactor.new(io: StringIO.new)
     mocks = build_service_mocks
+    duplicate_matcher = SchoolBell::Calendar::DuplicateMatcher.new(decisions_client: nil, logger: logger)
 
     html_extractor = SchoolBell::Ingestion::HtmlExtractor.new
     sanitizer = SchoolBell::Extraction::Sanitizer.new
     pipeline = SchoolBell::Ingestion::Pipeline.new(
       html_extractor: html_extractor, url_fetcher: mocks[:url_fetcher],
       gemini_client: mocks[:gemini_client], sanitizer: sanitizer,
-      repo: repo, model_name: cfg.gemini_model
+      repo: repo, model_name: cfg.gemini_model,
+      duplicate_matcher: duplicate_matcher, logger: logger
     )
 
     notice_deduplicator = SchoolBell::Calendar::NoticeDeduplicator.new(
@@ -28,10 +32,11 @@ module FakeDepsHelper
       config: cfg, logger: logger, repo: repo, token_cipher: cipher,
       oauth: mocks[:oauth], url_fetcher: mocks[:url_fetcher],
       html_extractor: html_extractor, gemini_client: mocks[:gemini_client],
-      decisions_client: mocks[:decisions_client], notice_deduplicator: notice_deduplicator,
-      sanitizer: sanitizer, ingestion_pipeline: pipeline,
-      sync_service_factory: ->(_token) { mocks[:sync_service] }
+      decisions_client: mocks[:decisions_client], duplicate_matcher: duplicate_matcher,
+      notice_deduplicator: notice_deduplicator, sanitizer: sanitizer,
+      ingestion_pipeline: pipeline, sync_service_factory: ->(_token) { mocks[:sync_service] }
     }
+    SchoolBell::Container.validate_deps!(deps)
     [deps, mocks.merge(store: mem_store)]
   end
 

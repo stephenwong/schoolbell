@@ -10,9 +10,8 @@ module SchoolBell
       include CollectionHelpers
       include NoticeStoreMergeOps
 
-      TTL_DAYS = 180
-      MIN_TTL_DAYS = 30
-      SECONDS_PER_DAY = CollectionHelpers::SECONDS_PER_DAY
+      TTL_DAYS = CollectionHelpers::DATE_ANCHORED_TTL_DAYS
+      MIN_TTL_DAYS = CollectionHelpers::MIN_TTL_DAYS
       MAX_LIST_LIMIT = 500
       FIREWRITE_BATCH_LIMIT = 500
       MAX_MENTIONS = 5
@@ -49,12 +48,8 @@ module SchoolBell
         now = Time.now.utc
         payload = extract_notice_payload(fingerprint.to_s, data).merge(updated_at: now)
         doc_ref = col("notices").doc(fingerprint.to_s)
-        stored = @client.transaction do |tx|
-          existing = tx.get(doc_ref)
-          existing_data = existing.exists? ? symbolize_keys(existing.data) : {}
-          write_payload = merge_upsert_payload(existing_data, payload, now, existing: existing.exists?)
-          tx.set(doc_ref, write_payload, merge: true)
-          existing_data.merge(write_payload)
+        stored = transactional_upsert(doc_ref, payload, now) do |existing_data, base_payload, exists|
+          merge_upsert_payload(existing_data, base_payload, now, existing: exists)
         end
         normalize(fingerprint.to_s, stored)
       end
@@ -66,11 +61,7 @@ module SchoolBell
 
       def update_sync(fingerprint, status: nil, cal_event_id: nil, sync_status: nil, details_updated: :omit)
         updates = { status: status, cal_event_id: cal_event_id, sync_status: sync_status }.compact
-        if details_updated == :omit
-          updates[:details_updated] = false if status == "approved"
-        else
-          updates[:details_updated] = details_updated
-        end
+        apply_details_updated!(updates, status: status, details_updated: details_updated)
         update_existing(fingerprint, updates)
       end
 
@@ -79,11 +70,7 @@ module SchoolBell
         return [] if ids.empty?
 
         updates = { status: status, updated_at: now }
-        if details_updated == :omit
-          updates[:details_updated] = false if status == "approved"
-        else
-          updates[:details_updated] = details_updated
-        end
+        apply_details_updated!(updates, status: status, details_updated: details_updated)
         refs = ids.map { |id| col("notices").doc(id) }
         refs.each_slice(FIREWRITE_BATCH_LIMIT) do |slice|
           @client.batch do |batch|
@@ -162,8 +149,16 @@ module SchoolBell
 
       private
 
-      def merge_upsert_payload(existing_data, payload, now, existing:)
-        write_payload = payload.merge(created_at: existing_data.fetch(:created_at, now))
+      def apply_details_updated!(updates, status:, details_updated:)
+        if details_updated == :omit
+          updates[:details_updated] = false if status == "approved"
+        else
+          updates[:details_updated] = details_updated
+        end
+        updates
+      end
+
+      def merge_upsert_payload(existing_data, write_payload, now, existing:)
         if existing
           merge_existing_notice_fields!(write_payload, existing_data)
         else
@@ -177,9 +172,7 @@ module SchoolBell
       end
 
       def merge_existing_notice_fields!(write_payload, existing_data)
-        %i[status sync_status cal_event_id].each do |field|
-          write_payload[field] = existing_data[field] if existing_data.key?(field)
-        end
+        preserve_existing_fields!(write_payload, existing_data, %i[status sync_status cal_event_id])
         if blank_value?(write_payload[:category]) && !blank_value?(existing_data[:category])
           write_payload[:category] = existing_data[:category]
         end
@@ -286,17 +279,6 @@ module SchoolBell
         result
       end
 
-      def compute_expires_at(date_str, now)
-        return now + (TTL_DAYS * SECONDS_PER_DAY) if date_str.nil? || date_str.to_s.strip.empty?
-
-        parsed = Date.iso8601(date_str.to_s.strip)
-        anchor = Time.utc(parsed.year, parsed.month, parsed.day) + (TTL_DAYS * SECONDS_PER_DAY)
-        floor = now + (MIN_TTL_DAYS * SECONDS_PER_DAY)
-        [anchor, floor].max
-      rescue Date::Error, TypeError
-        now + (TTL_DAYS * SECONDS_PER_DAY)
-      end
-
       def update_existing(fingerprint, updates, recalculate_ttl: false)
         doc_ref = col("notices").doc(fingerprint.to_s)
         now = Time.now.utc
@@ -322,10 +304,6 @@ module SchoolBell
 
       def action_required_present?(value)
         value == true || (value.is_a?(String) && !value.strip.empty?)
-      end
-
-      def calendar_linked?(data)
-        data[:cal_event_id].to_s.strip != "" && data[:sync_status].to_s != "detached"
       end
 
       def filter_mutable_fields(params)

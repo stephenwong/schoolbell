@@ -1,9 +1,13 @@
 # frozen_string_literal: true
 
+require "date"
+
 module SchoolBell
   module Store
     module CollectionHelpers
       SECONDS_PER_DAY = 86_400
+      DATE_ANCHORED_TTL_DAYS = 180
+      MIN_TTL_DAYS = 30
 
       def collection_name(base)
         "#{@prefix}#{base}"
@@ -25,11 +29,40 @@ module SchoolBell
       def transactional_upsert(doc_ref, payload, now)
         @client.transaction do |tx|
           existing = tx.get(doc_ref)
-          existing_data = existing.exists? ? symbolize_keys(existing.data) : {}
+          exists = existing.exists?
+          existing_data = exists ? symbolize_keys(existing.data) : {}
           write_payload = payload.merge(created_at: existing_data.fetch(:created_at, now))
+          write_payload = yield(existing_data, write_payload, exists) if block_given?
           tx.set(doc_ref, write_payload, merge: true)
           existing_data.merge(write_payload)
         end
+      end
+
+      def preserve_existing_fields!(payload, existing_data, fields)
+        fields.each do |field|
+          payload[field] = existing_data[field] if existing_data.key?(field)
+        end
+        payload
+      end
+
+      def compute_expires_at(date_str, now, calendar_linked: false)
+        date_str = date_str.to_s.strip
+        if date_str.empty?
+          return nil if calendar_linked
+
+          return now + (DATE_ANCHORED_TTL_DAYS * SECONDS_PER_DAY)
+        end
+
+        parsed = Date.iso8601(date_str)
+        anchor = Time.utc(parsed.year, parsed.month, parsed.day) + (DATE_ANCHORED_TTL_DAYS * SECONDS_PER_DAY)
+        floor = now + (MIN_TTL_DAYS * SECONDS_PER_DAY)
+        [anchor, floor].max
+      rescue Date::Error, TypeError
+        calendar_linked ? nil : now + (DATE_ANCHORED_TTL_DAYS * SECONDS_PER_DAY)
+      end
+
+      def calendar_linked?(data)
+        data[:cal_event_id].to_s.strip != "" && data[:sync_status].to_s != "detached"
       end
 
       def transactional_update(doc_ref, updates, now:, not_found_message:)

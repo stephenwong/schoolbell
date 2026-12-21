@@ -66,8 +66,7 @@ module SchoolBell
         end
 
         def within_window?(target_date, candidate_date_str)
-          cand_date = target_date && @fallback.parse_date(candidate_date_str)
-          cand_date ? (target_date - cand_date).abs <= DuplicateMatcher::CANDIDATE_WINDOW_DAYS : false
+          @fallback.within_window?(target_date, candidate_date_str)
         end
 
         def relevance_question(id, kind)

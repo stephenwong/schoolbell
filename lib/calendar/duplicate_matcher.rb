@@ -26,7 +26,7 @@ module SchoolBell
       POSSIBLE_DUP_THRESHOLD = 0.45
       DROP_RELEVANCE_THRESHOLD = 0.35
       REVIEW_RELEVANCE_THRESHOLD = 0.70
-      CANDIDATE_WINDOW_DAYS = 30
+      CANDIDATE_WINDOW_DAYS = DuplicateMatcherFallback::CANDIDATE_WINDOW_DAYS
       MAX_CHOICE_OPTIONS = 250
       MAX_MENTIONS = 5
 
@@ -42,13 +42,7 @@ module SchoolBell
       end
 
       def self.routine_fingerprint(routine)
-        data = routine || {}
-        title = FieldLookup.field(data, :title).to_s.strip.downcase
-        year_groups = Array(FieldLookup.field(data, :year_groups))
-                      .map { |yr| yr.to_s.strip }.reject(&:empty?).sort.join(",")
-        days_of_week = Array(FieldLookup.field(data, :days_of_week))
-                       .map { |day| day.to_s.strip.upcase }.reject(&:empty?).sort.join(",")
-        Digest::SHA256.hexdigest("routine:#{title}:#{year_groups}:#{days_of_week}")
+        Deduper.routine_fingerprint(routine)
       end
 
       def match_all(events:, routines:, existing_notices:, existing_routines:, deadline: nil)

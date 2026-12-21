@@ -3,7 +3,10 @@
 module SchoolBell
   module Store
     module NoticeStoreMergeOps # rubocop:disable Metrics/ModuleLength
-      def merge_into(source_fingerprint, target_fingerprint) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
+      MERGE_CALENDAR_ERROR = "Cannot merge an event linked to Google Calendar; " \
+                             "keep it as the target or remove it from Google Calendar first"
+
+      def merge_into(source_fingerprint, target_fingerprint)
         source_id = source_fingerprint.to_s
         target_id = target_fingerprint.to_s
         raise ArgumentError, "Cannot merge notice into itself" if source_id == target_id
@@ -17,10 +20,7 @@ module SchoolBell
           raise NotFoundError, "Source notice #{source_id} not found" unless source_snap.exists?
 
           source_data = symbolize_keys(source_snap.data)
-          if source_data[:status] == "approved" || !source_data[:cal_event_id].to_s.strip.empty?
-            raise ArgumentError, "Cannot merge an event linked to Google Calendar; " \
-                                 "keep it as the target or remove it from Google Calendar first"
-          end
+          assert_mergeable_source!(source_data)
           resolved_target_id, target_ref, target_data = resolve_merge_target(tx, target_id, source_id)
           target_updates = build_merge_target_updates(source_data, target_data, now)
           if target_data[:possible_duplicate_of].to_s == source_id
@@ -61,45 +61,44 @@ module SchoolBell
 
       private
 
-      def preflight_merge_batch!(source_ids, target_id) # rubocop:disable Metrics/AbcSize
+      def preflight_merge_batch!(source_ids, target_id)
         source_ids.each do |source_id|
           snap = col("notices").doc(source_id).get
           raise NotFoundError, "Source notice #{source_id} not found" unless snap.exists?
 
-          data = symbolize_keys(snap.data)
-          next unless data[:status] == "approved" || !data[:cal_event_id].to_s.strip.empty?
-
-          raise ArgumentError, "Cannot merge an event linked to Google Calendar; " \
-                               "keep it as the target or remove it from Google Calendar first"
+          assert_mergeable_source!(symbolize_keys(snap.data))
         end
 
-        visited = source_ids.to_h { |id| [id, true] }
-        current_id = target_id
-        loop do
-          raise ArgumentError, "Cannot merge notice into a cycle" if visited[current_id]
+        walk_merge_target(
+          target_id,
+          visited: source_ids.to_h { |id| [id, true] },
+          not_found_message: ->(_id) { "Target notice #{target_id} not found" }
+        ) { |_id, ref| ref.get }
+      end
 
-          visited[current_id] = true
-          snap = col("notices").doc(current_id).get
-          raise NotFoundError, "Target notice #{target_id} not found" unless snap.exists?
+      def assert_mergeable_source!(data)
+        return unless data[:status] == "approved" || !data[:cal_event_id].to_s.strip.empty?
 
-          data = symbolize_keys(snap.data)
-          next_id = data[:merged_into].to_s
-          break unless data[:status] == "merged" && !next_id.empty?
-
-          current_id = next_id
-        end
+        raise ArgumentError, MERGE_CALENDAR_ERROR
       end
 
       def resolve_merge_target(transaction, target_id, source_id)
-        visited = { source_id => true }
+        walk_merge_target(
+          target_id,
+          visited: { source_id => true },
+          not_found_message: ->(id) { "Target notice #{id} not found" }
+        ) { |_id, ref| transaction.get(ref) }
+      end
+
+      def walk_merge_target(target_id, visited:, not_found_message:)
         current_id = target_id
         loop do
           raise ArgumentError, "Cannot merge notice into a cycle" if visited[current_id]
 
           visited[current_id] = true
           ref = col("notices").doc(current_id)
-          snap = transaction.get(ref)
-          raise NotFoundError, "Target notice #{current_id} not found" unless snap.exists?
+          snap = yield(current_id, ref)
+          raise NotFoundError, not_found_message.call(current_id) unless snap.exists?
 
           data = symbolize_keys(snap.data)
           next_id = data[:merged_into].to_s

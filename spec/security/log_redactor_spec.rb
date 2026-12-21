@@ -3,8 +3,11 @@
 require "spec_helper"
 require "stringio"
 require_relative "../../lib/security/log_redactor"
+require_relative "../support/rack_middleware_helpers"
 
 RSpec.describe SchoolBell::Security::LogRedactor do
+  include RackMiddlewareHelpers
+
   let(:io) { StringIO.new }
   let(:logger) { described_class.new(io: io) }
 
@@ -19,7 +22,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
       nested: { access_token: "ya29.secret", notes: ["contact parent2@household.test"] }
     )
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed_json(io.string)
     expect(parsed["severity"]).to eq("INFO")
     expect(parsed["event"]).to eq("auth_attempt")
     expect(parsed["request_id"]).to eq("req-1")

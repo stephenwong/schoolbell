@@ -384,6 +384,30 @@ RSpec.describe SchoolBell::App do
       expect(built_deps[:url_fetcher].instance_variable_get(:@logger)).to eq(built_deps[:logger])
       cal_sync = built_deps[:sync_service_factory].call("ya29.tok")
       expect(cal_sync).to be_a(SchoolBell::Calendar::SyncService)
+      expect(built_deps.keys).to match_array(SchoolBell::Container::DEP_KEYS)
+    end
+
+    it "builds fake deps with the same dependency key contract as production" do
+      expect(deps.keys).to match_array(SchoolBell::Container::DEP_KEYS)
+      expect(SchoolBell::Container.validate_deps!(deps)).to eq(deps)
+    end
+
+    it "validates missing and unexpected dependency keys" do
+      expect { SchoolBell::Container.validate_deps!(deps.except(:repo)) }
+        .to raise_error(ArgumentError, /missing: repo/)
+      expect { SchoolBell::Container.validate_deps!(deps.merge(extra_key: true)) }
+        .to raise_error(ArgumentError, /unexpected: extra_key/)
+      expect { SchoolBell::Container.validate_deps!(deps.except(:repo).merge(extra_key: true)) }
+        .to raise_error(ArgumentError) do |error|
+          expect(error.message).to include("missing: repo", "unexpected: extra_key")
+        end
+    end
+
+    it "rejects string-keyed dependency hashes instead of coercing keys" do
+      string_keys = SchoolBell::Container::DEP_KEYS.to_h { |key| [key.to_s, true] }
+
+      expect { SchoolBell::Container.validate_deps!(string_keys) }
+        .to raise_error(ArgumentError, /missing: config.*unexpected: config/m)
     end
   end
 end

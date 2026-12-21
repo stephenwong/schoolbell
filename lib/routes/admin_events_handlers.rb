@@ -1,10 +1,13 @@
 # frozen_string_literal: true
 
+require_relative "../validation_constants"
 require_relative "admin_events/merge_handlers"
+require_relative "route_helpers"
 
 module SchoolBell
   module AdminEventsHandlers # rubocop:disable Metrics/ModuleLength
     include AdminEventsMergeHandlers
+    include RouteHelpers
 
     private
 
@@ -71,7 +74,7 @@ module SchoolBell
     end
 
     def handle_convert_to_routine(req, notice)
-      if notice[:cal_event_id].to_s.strip != "" && notice[:sync_status] != "detached"
+      if calendar_linked?(notice)
         req.halt 422, "Remove this event from Google Calendar before converting it to a routine"
       end
       day_code = weekday_code_for(notice[:start_date])
@@ -91,7 +94,7 @@ module SchoolBell
 
     def weekday_code_for(date_str)
       date = Date.iso8601(date_str.to_s.strip)
-      { 1 => "MO", 2 => "TU", 3 => "WE", 4 => "TH", 5 => "FR" }[date.wday]
+      ValidationConstants::WDAY_TO_WEEKDAY[date.wday]
     rescue Date::Error, TypeError
       nil
     end
@@ -103,9 +106,7 @@ module SchoolBell
 
     def handle_notice_delete(req, notice)
       req.halt 422, "Only skipped events can be deleted" unless notice[:status] == "skipped"
-      if notice[:cal_event_id].to_s.strip != "" && notice[:sync_status] != "detached"
-        req.halt 422, "Remove this event from Google Calendar before deleting it"
-      end
+      req.halt 422, "Remove this event from Google Calendar before deleting it" if calendar_linked?(notice)
 
       deps[:repo].delete_notice(notice[:fingerprint])
       return "" if htmx_request?
@@ -121,7 +122,7 @@ module SchoolBell
               "No skipped events to clear."
             end
       kept = deps[:repo].list_notices.count do |n|
-        n[:status] == "skipped" && n[:cal_event_id].to_s.strip != "" && n[:sync_status] != "detached"
+        n[:status] == "skipped" && calendar_linked?(n)
       end
       msg = "#{msg} Calendar-linked skipped events were kept." if kept.positive?
       return render_notice_list_htmx(merge_message: msg) if htmx_request?
@@ -143,38 +144,10 @@ module SchoolBell
     def sync_notice_to_calendar(notice, recreate: false)
       with_calendar_sync(notice) do |sync_service|
         result = sync_service.sync_event(recreate ? notice.merge(cal_event_id: nil) : notice)
-        if result[:sync_status] == "detached"
-          deps[:repo].update_notice_sync(notice[:fingerprint], sync_status: "detached")
-        else
-          deps[:repo].update_notice_sync(
-            notice[:fingerprint], status: "approved",
-                                  cal_event_id: result[:cal_event_id], sync_status: result[:sync_status]
-          )
+        persist_sync_result(notice, result, success_status: "approved") do |fingerprint, updates|
+          deps[:repo].update_notice_sync(fingerprint, **updates)
         end
       end
-    end
-
-    def with_calendar_sync(record)
-      yield build_sync_service_for(current_sub)
-    rescue Calendar::InvalidEventError => e
-      calendar_sync_error(record, 422, e.message)
-    rescue Auth::InvalidGrantError, Auth::InsufficientScopeError, Auth::DecryptionError
-      calendar_sync_error(record, 401, "Google Calendar authorization expired. Please reconnect.")
-    rescue Auth::OAuthError, Calendar::SyncError => e
-      deps[:logger].warn(event: "calendar_sync_failed", message: e.message, error_class: e.class.name)
-      calendar_sync_error(record, 502, "Could not sync to Google Calendar. Please try again.")
-    end
-
-    def calendar_sync_error(notice, status, message)
-      response.status = status
-      notice.merge(sync_error: message, sync_reconsent: status == 401)
-    end
-
-    def respond_card(req, record, template:, locals:, redirect_to:)
-      return render(template, locals: locals) if htmx_request?
-      return req.redirect "/auth/login?reconsent=1" if record[:sync_reconsent]
-
-      req.redirect redirect_to
     end
 
     def respond_notice(req, notice)

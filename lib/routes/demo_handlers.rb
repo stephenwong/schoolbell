@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../term_calendar"
+require_relative "../validation_constants"
 
 module SchoolBell
   module DemoHandlers
@@ -35,7 +36,8 @@ module SchoolBell
         effective_label: entry["effective_label"] || term_info[:effective_label],
         start_date: entry["start_date"] || term_info[:start_date],
         end_date: entry["end_date"] || term_info[:end_date],
-        reminder_time: entry["reminder_time"] || "07:00", section_name: entry["section_name"],
+        reminder_time: entry["reminder_time"] || ValidationConstants::DEFAULT_REMINDER_TIME,
+        section_name: entry["section_name"],
         source_quote: entry["source_quote"], status: "pending", sync_status: "unsynced"
       }.freeze
     end

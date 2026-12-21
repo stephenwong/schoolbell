@@ -2,9 +2,9 @@
 
 require "base64"
 require "date"
-require "faraday"
 require "json"
 require "securerandom"
+require_relative "gemini_http_transport"
 require_relative "schema"
 
 module SchoolBell
@@ -12,9 +12,9 @@ module SchoolBell
     class ExtractionError < StandardError; end
 
     class GeminiClient
-      BASE_URL = "https://generativelanguage.googleapis.com"
+      BASE_URL = GeminiHttpTransport::BASE_URL
       MAX_RETRIES = 1
-      OPEN_TIMEOUT = 10
+      OPEN_TIMEOUT = GeminiHttpTransport::OPEN_TIMEOUT
       READ_TIMEOUT = 60
       MIN_RETRY_BUDGET_SECONDS = 1
       TEMPERATURE = 0.1
@@ -44,8 +44,9 @@ module SchoolBell
         @api_key = api_key
         @model = model
         @quota_breaker = quota_breaker
-        @connection = connection || build_connection
-        @clock = clock
+        @transport = GeminiHttpTransport.new(
+          api_key: api_key, read_timeout: READ_TIMEOUT, connection: connection, clock: clock
+        )
       end
 
       def extract(newsletter_text, images: [], deadline: nil)
@@ -53,7 +54,7 @@ module SchoolBell
         attempt = 0
 
         loop do
-          remaining = remaining_budget(deadline)
+          remaining = @transport.remaining_budget(deadline)
           raise ExtractionError, "Gemini API request timed out" if remaining && remaining <= 0
 
           @quota_breaker.consume!
@@ -70,40 +71,19 @@ module SchoolBell
       class RetryableError < StandardError; end
       private_constant :RetryableError
 
-      def build_connection
-        Faraday.new(url: BASE_URL) do |f|
-          f.options.open_timeout = OPEN_TIMEOUT
-          f.options.timeout = READ_TIMEOUT
-        end
-      end
-
-      def remaining_budget(deadline)
-        return nil unless deadline
-
-        deadline - @clock.call
-      end
-
       def retry_allowed?(deadline)
-        remaining = remaining_budget(deadline)
+        remaining = @transport.remaining_budget(deadline)
         remaining.nil? || remaining >= MIN_RETRY_BUDGET_SECONDS
       end
 
       def post_generate_content(payload, remaining_budget = nil)
-        @connection.post("/v1beta/models/#{@model}:generateContent") do |req|
-          if remaining_budget
-            req.options.open_timeout = [OPEN_TIMEOUT, remaining_budget].min
-            req.options.timeout = [READ_TIMEOUT, remaining_budget].min
-          end
-          req.headers["Content-Type"] = "application/json"
-          req.headers["x-goog-api-key"] = @api_key
-          req.body = JSON.generate(payload)
-        end
-      rescue Faraday::TimeoutError, Net::OpenTimeout, Net::ReadTimeout, Timeout::Error
+        @transport.post_gemini_json(
+          path: "/v1beta/models/#{@model}:generateContent", payload: payload, remaining_budget: remaining_budget
+        )
+      rescue GeminiHttpTransport::TimeoutFailure
         raise RetryableError, "Gemini API request timed out"
-      rescue Faraday::Error => e
-        raise RetryableError, "Gemini API request timed out" if e.cause.is_a?(Timeout::Error)
-
-        raise ExtractionError, "Gemini API transport error: #{e.class}"
+      rescue GeminiHttpTransport::TransportFailure => e
+        raise ExtractionError, "Gemini API transport error: #{e.original_class}"
       end
 
       def handle_response(response)

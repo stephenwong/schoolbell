@@ -2,6 +2,7 @@
 
 require "date"
 require "securerandom"
+require_relative "../validation_constants"
 require_relative "collection_helpers"
 
 module SchoolBell
@@ -9,11 +10,10 @@ module SchoolBell
     class RoutineStore
       include CollectionHelpers
 
-      TTL_DAYS = 180
-      MIN_TTL_DAYS = 30
-      SECONDS_PER_DAY = CollectionHelpers::SECONDS_PER_DAY
+      TTL_DAYS = CollectionHelpers::DATE_ANCHORED_TTL_DAYS
+      MIN_TTL_DAYS = CollectionHelpers::MIN_TTL_DAYS
       MAX_LIST_LIMIT = 500
-      DEFAULT_REMINDER_TIME = "07:00"
+      DEFAULT_REMINDER_TIME = ValidationConstants::DEFAULT_REMINDER_TIME
 
       MUTABLE_ROUTINE_FIELDS = %i[
         title year_groups days_of_week effective_label start_date end_date reminder_time
@@ -43,12 +43,8 @@ module SchoolBell
         id = fingerprint.to_s
         payload = { fingerprint: id }.merge(data.slice(*UPSERTABLE_ROUTINE_FIELDS)).merge(updated_at: now)
         doc_ref = col("routines").doc(id)
-        stored = @client.transaction do |tx|
-          existing = tx.get(doc_ref)
-          existing_data = existing.exists? ? symbolize_keys(existing.data) : {}
-          write_payload = merge_upsert_payload(existing_data, payload, now, existing: existing.exists?)
-          tx.set(doc_ref, write_payload, merge: true)
-          existing_data.merge(write_payload)
+        stored = transactional_upsert(doc_ref, payload, now) do |existing_data, base_payload, exists|
+          merge_upsert_payload(existing_data, base_payload, now, existing: exists)
         end
         normalize(id, stored)
       end
@@ -123,12 +119,9 @@ module SchoolBell
 
       private
 
-      def merge_upsert_payload(existing_data, payload, now, existing:)
-        write_payload = payload.merge(created_at: existing_data.fetch(:created_at, now))
+      def merge_upsert_payload(existing_data, write_payload, now, existing:)
         if existing
-          write_payload[:status] = existing_data[:status] if existing_data.key?(:status)
-          write_payload[:sync_status] = existing_data[:sync_status] if existing_data.key?(:sync_status)
-          write_payload[:cal_event_id] = existing_data[:cal_event_id] if existing_data.key?(:cal_event_id)
+          preserve_existing_fields!(write_payload, existing_data, %i[status sync_status cal_event_id])
           preserve_blank_enrichable_fields!(write_payload, existing_data)
         else
           write_payload[:status] ||= "pending"
@@ -160,26 +153,6 @@ module SchoolBell
           )
         end
         normalize(doc_id, merged)
-      end
-
-      def calendar_linked?(data)
-        data[:cal_event_id].to_s.strip != "" && data[:sync_status].to_s != "detached"
-      end
-
-      def compute_expires_at(end_date_str, now, calendar_linked:)
-        end_str = end_date_str.to_s.strip
-        if end_str.empty?
-          return nil if calendar_linked
-
-          return now + (TTL_DAYS * SECONDS_PER_DAY)
-        end
-
-        parsed = Date.iso8601(end_str)
-        anchor = Time.utc(parsed.year, parsed.month, parsed.day) + (TTL_DAYS * SECONDS_PER_DAY)
-        floor = now + (MIN_TTL_DAYS * SECONDS_PER_DAY)
-        [anchor, floor].max
-      rescue Date::Error, TypeError
-        calendar_linked ? nil : now + (TTL_DAYS * SECONDS_PER_DAY)
       end
     end
   end

@@ -3,6 +3,7 @@
 require "date"
 require "json"
 require_relative "extraction/sanitizer"
+require_relative "validation_constants"
 
 module SchoolBell
   module AppHelpers
@@ -10,12 +11,12 @@ module SchoolBell
     TRUTHY_VALUES = %w[1 true].freeze
     MAX_RAW_TEXT_CHARS = 2048
     MAX_YEAR_GROUP_SPLITS = 100
-    MAX_TITLE_LENGTH = 200
-    MAX_LOCATION_LENGTH = 200
-    MAX_YEAR_GROUPS = 20
-    MAX_YEAR_GROUP_LENGTH = 50
-    ISO_DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
-    TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
+    MAX_TITLE_LENGTH = ValidationConstants::MAX_TITLE_LENGTH
+    MAX_LOCATION_LENGTH = ValidationConstants::MAX_LOCATION_LENGTH
+    MAX_YEAR_GROUPS = ValidationConstants::MAX_YEAR_GROUPS
+    MAX_YEAR_GROUP_LENGTH = ValidationConstants::MAX_YEAR_GROUP_LENGTH
+    ISO_DATE_REGEX = ValidationConstants::ISO_DATE_REGEX
+    TIME_REGEX = ValidationConstants::TIME_REGEX
     FINGERPRINT_REGEX = /\A[a-f0-9]{64}\z/
 
     def self.demo_events_template

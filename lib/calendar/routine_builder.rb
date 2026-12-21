@@ -3,15 +3,17 @@
 require "date"
 require "google/apis/calendar_v3"
 require "tzinfo"
+require_relative "../validation_constants"
 require_relative "event_builder"
 require_relative "field_lookup"
+require_relative "text_cleaner"
 
 module SchoolBell
   module Calendar
     class RoutineBuilder
-      WEEKDAYS = %w[MO TU WE TH FR].freeze
-      WEEKDAY_TO_WDAY = { "MO" => 1, "TU" => 2, "WE" => 3, "TH" => 4, "FR" => 5 }.freeze
-      DEFAULT_REMINDER_TIME = "07:00"
+      WEEKDAYS = ValidationConstants::WEEKDAYS
+      WEEKDAY_TO_WDAY = ValidationConstants::WEEKDAY_TO_WDAY
+      DEFAULT_REMINDER_TIME = ValidationConstants::DEFAULT_REMINDER_TIME
       DURATION_SECONDS = 15 * 60
       NIGHT_BEFORE_HOUR = 19
       NIGHT_BEFORE_MINUTE = 30
@@ -137,7 +139,7 @@ module SchoolBell
         lines = []
         label = FieldLookup.non_empty_str(data, :effective_label)
         lines << label if label
-        quote = FieldLookup.field(data, :source_quote).to_s.gsub(URL_PATTERN, "").gsub(/\s+/, " ").strip
+        quote = TextCleaner.clean(FieldLookup.field(data, :source_quote))
         lines << "Source: \"#{quote}\"" unless quote.empty?
         lines.join("\n")
       end

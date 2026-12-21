@@ -49,8 +49,7 @@ module SchoolBell
         end
 
         def within_window?(target_date, candidate_date_str)
-          cand_date = target_date && @fallback.parse_date(candidate_date_str.to_s)
-          cand_date ? (target_date - cand_date).abs <= CANDIDATE_WINDOW_DAYS : false
+          @fallback.within_window?(target_date, candidate_date_str)
         end
 
         def choice_question(id, shortlist)

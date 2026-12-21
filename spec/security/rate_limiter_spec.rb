@@ -3,8 +3,11 @@
 require "spec_helper"
 require "logger"
 require_relative "../../lib/security/rate_limiter"
+require_relative "../support/rack_middleware_helpers"
 
 RSpec.describe SchoolBell::Security::RateLimiter do
+  include RackMiddlewareHelpers
+
   describe ".client_ip" do
     it "trusts only the rightmost IP from X-Forwarded-For or falls back to req.ip" do
       req_with_xff = instance_double(
@@ -90,7 +93,7 @@ RSpec.describe SchoolBell::Security::RateLimiter do
   describe ".configure!" do
     include Rack::Test::Methods
 
-    let(:inner_app) { ->(_env) { [200, { "content-type" => "text/plain" }, ["ok"]] } }
+    let(:inner_app) { pass_through_app }
     let(:app) { Rack::Attack.new(inner_app) }
 
     around do |example|

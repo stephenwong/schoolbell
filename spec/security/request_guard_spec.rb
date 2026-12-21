@@ -3,13 +3,15 @@
 require "spec_helper"
 require "logger"
 require_relative "../../lib/security/request_guard"
+require_relative "../support/rack_middleware_helpers"
 
 RSpec.describe SchoolBell::Security::RequestGuard do
   include Rack::Test::Methods
+  include RackMiddlewareHelpers
 
   let(:logger) { instance_double(Logger, warn: nil) }
   let(:allowed_hosts) { [] }
-  let(:inner_app) { ->(_env) { [200, { "content-type" => "text/plain" }, ["ok"]] } }
+  let(:inner_app) { pass_through_app }
   let(:app) { described_class.new(inner_app, allowed_hosts: allowed_hosts, logger: logger) }
 
   describe "HTTP method allowlist" do
@@ -56,19 +58,19 @@ RSpec.describe SchoolBell::Security::RequestGuard do
 
   describe "null byte rejection" do
     it "rejects literal null byte in PATH_INFO with 400" do
-      status, = app.call({ "REQUEST_METHOD" => "GET", "PATH_INFO" => "/foo\0bar", "QUERY_STRING" => "" })
+      status, = app.call(rack_env("PATH_INFO" => "/foo\0bar"))
 
       expect(status).to eq(400)
       expect(logger).to have_received(:warn).with(hash_including(event: "request_rejected", reason: "null_byte"))
     end
 
-    it "rejects encoded %00 in PATH_INFO or QUERY_STRING case-insensitively with 400" do
+    it "rejects encoded %00 in PATH_INFO or QUERY_STRING with 400" do
       ["/foo%00bar", "/foo%00"].each do |path|
-        status, = app.call({ "REQUEST_METHOD" => "GET", "PATH_INFO" => path, "QUERY_STRING" => "" })
+        status, = app.call(rack_env("PATH_INFO" => path))
         expect(status).to eq(400)
       end
 
-      status, = app.call({ "REQUEST_METHOD" => "GET", "PATH_INFO" => "/", "QUERY_STRING" => "x=1%002" })
+      status, = app.call(rack_env("QUERY_STRING" => "x=1%002"))
       expect(status).to eq(400)
     end
   end
@@ -93,10 +95,12 @@ RSpec.describe SchoolBell::Security::RequestGuard do
   describe "Host allowlist" do
     let(:allowed_hosts) { ["schoolbell.example.com"] }
 
-    it "allows matching Host or X-Forwarded-Host (stripping port, downcasing)" do
+    it "allows matching Host (stripping port, downcasing)" do
       get "/", {}, { "HTTP_HOST" => "SchoolBell.Example.Com:443" }
       expect(last_response.status).to eq(200)
+    end
 
+    it "allows matching X-Forwarded-Host for internal proxy hosts" do
       get "/", {}, { "HTTP_HOST" => "internal:8080", "HTTP_X_FORWARDED_HOST" => "proxy.local, schoolbell.example.com" }
       expect(last_response.status).to eq(200)
     end
@@ -106,16 +110,20 @@ RSpec.describe SchoolBell::Security::RequestGuard do
 
       expect(last_response.status).to eq(403)
       expect(logger).to have_received(:warn).with(hash_including(event: "request_rejected", reason: "invalid_host"))
+    end
 
+    it "rejects malformed Host even when X-Forwarded-Host is allowlisted" do
       get "/", {}, { "HTTP_HOST" => "evil", "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com" }
       expect(last_response.status).to eq(403)
     end
 
-    it "allows production Cloud Run Host with allowlisted last X-Forwarded-Host and rejects disallowed XFH" do
+    it "allows production Cloud Run Host with allowlisted last X-Forwarded-Host" do
       get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
                      "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com" }
       expect(last_response.status).to eq(200)
+    end
 
+    it "rejects production Cloud Run Host with disallowed last X-Forwarded-Host" do
       get "/", {}, { "HTTP_HOST" => "schoolbell-prod-abc123-ts.a.run.app",
                      "HTTP_X_FORWARDED_HOST" => "other.example.com, evil.example.com" }
       expect(last_response.status).to eq(403)
@@ -135,16 +143,19 @@ RSpec.describe SchoolBell::Security::RequestGuard do
       expect(logger).to have_received(:warn).with(hash_including(event: "request_rejected", reason: "invalid_host"))
     end
 
-    it "rejects malformed Host syntax, supports internal localhost, and tolerates nil logger on rejection" do
-      status, = app.call("REQUEST_METHOD" => "GET", "PATH_INFO" => "/", "QUERY_STRING" => "",
-                         "HTTP_HOST" => "bad host")
+    it "rejects malformed Host syntax" do
+      status, = app.call(rack_env("HTTP_HOST" => "bad host"))
       expect(status).to eq(403)
+    end
 
+    it "supports internal localhost with allowlisted X-Forwarded-Host" do
       get "/", {}, { "HTTP_HOST" => "localhost:8080", "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com" }
       expect(last_response.status).to eq(200)
+    end
 
+    it "tolerates nil logger on rejection" do
       silent_app = described_class.new(inner_app, allowed_hosts: ["schoolbell.example.com"])
-      status, = silent_app.call("REQUEST_METHOD" => "DELETE", "PATH_INFO" => "/", "QUERY_STRING" => "")
+      status, = silent_app.call(rack_env("REQUEST_METHOD" => "DELETE"))
       expect(status).to eq(405)
     end
 

@@ -11,6 +11,7 @@ module SchoolBell
       WEEKDAY_CODES = %w[SU MO TU WE TH FR SA].freeze
       HIGH_OVERLAP = 0.8
       MED_OVERLAP = 0.5
+      CANDIDATE_WINDOW_DAYS = 30
 
       def resolve(unmatched_events, unmatched_routines, notices, routines, result)
         unmatched_events.each { |item| match_event(item, notices, routines, result) }
@@ -65,6 +66,11 @@ module SchoolBell
         { event: tagged, fingerprint: Deduper.fingerprint(item), action: :possible_duplicate }
       end
 
+      def within_window?(target_date, candidate_date_str)
+        cand_date = target_date && parse_date(candidate_date_str.to_s)
+        cand_date ? (target_date - cand_date).abs <= CANDIDATE_WINDOW_DAYS : false
+      end
+
       private
 
       def match_event(event, notices, routines, result)
@@ -95,7 +101,7 @@ module SchoolBell
           if matched && score >= HIGH_OVERLAP
             { routine: routine, fingerprint: matched[:fingerprint], action: :merge }
           else
-            { routine: routine, fingerprint: DuplicateMatcher.routine_fingerprint(routine), action: :new }
+            { routine: routine, fingerprint: Deduper.routine_fingerprint(routine), action: :new }
           end
         result[:routines] << entry
       end

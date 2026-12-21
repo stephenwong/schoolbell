@@ -53,7 +53,8 @@ RSpec.describe SchoolBell::Security::MemoryStore do
   it "prunes expired keys after the prune interval so memory does not leak" do
     store.increment("stale-bucket", 1, expires_in: -1)
     store.write("stale-write", "x", expires_in: -1)
-    store.instance_variable_set(:@last_prune_at, Time.now.to_f - 11)
+    store.instance_variable_set(:@last_prune_at,
+                                Time.now.to_f - (described_class::PRUNE_INTERVAL + 1))
     store.increment("fresh-bucket", 1, expires_in: 60)
 
     expect(store.instance_variable_get(:@data).keys).to eq(["fresh-bucket"])

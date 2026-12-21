@@ -2,11 +2,13 @@
 
 require "spec_helper"
 require_relative "../../lib/security/headers"
+require_relative "../support/rack_middleware_helpers"
 
 RSpec.describe SchoolBell::Security::Headers do
   include Rack::Test::Methods
+  include RackMiddlewareHelpers
 
-  let(:inner_app) { ->(_env) { [200, { "content-type" => "text/plain" }, ["ok"]] } }
+  let(:inner_app) { pass_through_app }
   let(:app) { described_class.new(inner_app) }
 
   it "sets strict CSP and security headers on responses" do
@@ -19,6 +21,10 @@ RSpec.describe SchoolBell::Security::Headers do
     expect(last_response.headers["content-security-policy"]).to include("worker-src 'none'")
     expect(last_response.headers["content-security-policy"]).to include("media-src 'none'")
     expect(last_response.headers["content-security-policy"]).to include("manifest-src 'none'")
+    expect(last_response.headers["content-security-policy"]).to include("script-src 'self'")
+    expect(last_response.headers["content-security-policy"]).to include("object-src 'none'")
+    expect(last_response.headers["content-security-policy"]).to include("base-uri 'none'")
+    expect(last_response.headers["content-security-policy"]).to include("form-action 'self'")
     expect(last_response.headers["content-security-policy"]).to include("upgrade-insecure-requests")
     expect(last_response.headers["content-security-policy"]).not_to include("unsafe-inline")
     expect(last_response.headers["x-frame-options"]).to eq("DENY")

@@ -18,6 +18,16 @@ module SchoolBell
         Digest::SHA256.hexdigest(canonical)
       end
 
+      def self.routine_fingerprint(routine)
+        data = routine || {}
+        title = FieldLookup.field(data, :title).to_s.strip.downcase
+        year_groups = Array(FieldLookup.field(data, :year_groups))
+                      .map { |yr| yr.to_s.strip }.reject(&:empty?).sort.join(",")
+        days_of_week = Array(FieldLookup.field(data, :days_of_week))
+                       .map { |day| day.to_s.strip.upcase }.reject(&:empty?).sort.join(",")
+        Digest::SHA256.hexdigest("routine:#{title}:#{year_groups}:#{days_of_week}")
+      end
+
       def self.normalize_title(title)
         title.to_s
              .downcase

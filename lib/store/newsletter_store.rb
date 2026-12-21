@@ -9,7 +9,6 @@ module SchoolBell
 
       MAX_LIST_LIMIT = 100
       TTL_DAYS = 365
-      SECONDS_PER_DAY = CollectionHelpers::SECONDS_PER_DAY
 
       def initialize(client:, prefix:)
         @client = client
@@ -31,7 +30,7 @@ module SchoolBell
           sha256: sha256.to_s, source_url: data[:source_url], newsletter_title: data[:newsletter_title],
           char_count: data[:char_count], byte_size: data[:byte_size], model_used: data[:model_used],
           status: data[:status], error_reason: data[:error_reason], parsed_at: data[:parsed_at],
-          updated_at: now, expires_at: now + (TTL_DAYS * SECONDS_PER_DAY)
+          updated_at: now, expires_at: now + (TTL_DAYS * CollectionHelpers::SECONDS_PER_DAY)
         }.compact
         payload[:error_reason] = data[:error_reason] if data.key?(:error_reason)
 

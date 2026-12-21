@@ -3,6 +3,7 @@
 require "date"
 require "google/apis/calendar_v3"
 require_relative "field_lookup"
+require_relative "text_cleaner"
 
 module SchoolBell
   module Calendar
@@ -10,7 +11,7 @@ module SchoolBell
 
     class EventBuilder
       DEFAULT_DURATION_SECONDS = 3600
-      URL_PATTERN = %r{(?:https?://|www\.)\S+}i
+      URL_PATTERN = TextCleaner::URL_PATTERN
 
       def initialize(calendar_timezone:)
         @calendar_timezone = calendar_timezone
@@ -130,7 +131,7 @@ module SchoolBell
       end
 
       def sanitize_text(text)
-        text.to_s.gsub(URL_PATTERN, "").gsub(/\s+/, " ").strip
+        TextCleaner.clean(text)
       end
     end
   end

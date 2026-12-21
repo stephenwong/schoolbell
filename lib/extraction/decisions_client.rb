@@ -1,15 +1,14 @@
 # frozen_string_literal: true
 
-require "faraday"
-require "json"
+require_relative "gemini_http_transport"
 
 module SchoolBell
   module Extraction
     class DecisionError < StandardError; end
 
     class DecisionsClient
-      BASE_URL = "https://generativelanguage.googleapis.com"
-      OPEN_TIMEOUT = 10
+      BASE_URL = GeminiHttpTransport::BASE_URL
+      OPEN_TIMEOUT = GeminiHttpTransport::OPEN_TIMEOUT
       READ_TIMEOUT = 30
       SAFE_RPC_STATUS = /\A[A-Za-z][A-Za-z0-9_]{1,40}\z/
 
@@ -18,12 +17,13 @@ module SchoolBell
         @api_key = api_key
         @model = model
         @quota_breaker = quota_breaker
-        @connection = connection || build_connection
-        @clock = clock
+        @transport = GeminiHttpTransport.new(
+          api_key: api_key, read_timeout: READ_TIMEOUT, connection: connection, clock: clock
+        )
       end
 
       def decide(input:, questions:, deadline: nil)
-        remaining = remaining_budget(deadline)
+        remaining = @transport.remaining_budget(deadline)
         raise DecisionError, "Decisions API request timed out" if remaining && remaining <= 0
 
         @quota_breaker.consume!
@@ -35,35 +35,12 @@ module SchoolBell
 
       private
 
-      def build_connection
-        Faraday.new(url: BASE_URL) do |f|
-          f.options.open_timeout = OPEN_TIMEOUT
-          f.options.timeout = READ_TIMEOUT
-        end
-      end
-
-      def remaining_budget(deadline)
-        return nil unless deadline
-
-        deadline - @clock.call
-      end
-
       def post_decisions(payload, remaining = nil)
-        @connection.post("/v1beta/decisions") do |req|
-          if remaining
-            req.options.open_timeout = [OPEN_TIMEOUT, remaining].min
-            req.options.timeout = [READ_TIMEOUT, remaining].min
-          end
-          req.headers["Content-Type"] = "application/json"
-          req.headers["x-goog-api-key"] = @api_key
-          req.body = JSON.generate(payload)
-        end
-      rescue Faraday::TimeoutError, Net::OpenTimeout, Net::ReadTimeout, Timeout::Error
+        @transport.post_gemini_json(path: "/v1beta/decisions", payload: payload, remaining_budget: remaining)
+      rescue GeminiHttpTransport::TimeoutFailure
         raise DecisionError, "Decisions API request timed out"
-      rescue Faraday::Error => e
-        raise DecisionError, "Decisions API request timed out" if e.cause.is_a?(Timeout::Error)
-
-        raise DecisionError, "Decisions API transport error: #{e.class}"
+      rescue GeminiHttpTransport::TransportFailure => e
+        raise DecisionError, "Decisions API transport error: #{e.original_class}"
       end
 
       def handle_response(response)

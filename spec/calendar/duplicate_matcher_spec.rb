@@ -29,6 +29,20 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
     }
   end
 
+  describe "shared fallback within_window?" do
+    it "shares the 30-day window boundary and handles invalid or missing dates" do
+      fallback = SchoolBell::Calendar::DuplicateMatcherFallback.new
+      target = Date.new(2026, 12, 20)
+
+      expect(fallback.within_window?(target, "2026-11-20")).to be(true)
+      expect(fallback.within_window?(target, "2026-11-19")).to be(false)
+      expect(fallback.within_window?(target, Date.new(2026, 12, 20))).to be(true)
+      expect(fallback.within_window?(nil, "2026-12-20")).to be(false)
+      expect(fallback.within_window?(target, nil)).to be(false)
+      expect(fallback.within_window?(target, "not-a-date")).to be(false)
+    end
+  end
+
   describe ".routine_fingerprint" do
     it "matches Pipeline#routine_fingerprint format" do
       expected = Digest::SHA256.hexdigest("routine:sports uniform day:Year 3,Year 4:TU")
