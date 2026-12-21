@@ -117,7 +117,7 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     expect(workflow).to match(/terraform apply .*-auto-approve tfplan/)
     expect(workflow).to include("publish-image")
     expect(workflow).to include("needs: publish-image")
-    expect(workflow).to include("aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25")
+    expect(workflow).to include("aquasecurity/trivy-action@v0.36.0")
     expect(workflow).not_to include("aquasecurity/trivy-action@master")
     expect(workflow).not_to include("vars.GCP_PROJECT_ID")
     expect(workflow).not_to include("vars.GCP_REGION")

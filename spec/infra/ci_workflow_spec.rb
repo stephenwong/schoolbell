@@ -7,9 +7,9 @@ require "spec_helper"
 # runner/cache pinning. Complements terraform_spec.rb's deploy invariants,
 # which this workflow evolution must preserve.
 RSpec.describe "CI/CD workflow build speed (BL-017)" do
-  let(:trivy_action) { "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25" }
-  let(:setup_buildx_action) { "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069" }
-  let(:actions_cache) { "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" }
+  let(:trivy_action) { "aquasecurity/trivy-action@v0.36.0" }
+  let(:setup_buildx_action) { "docker/setup-buildx-action@v4" }
+  let(:actions_cache) { "actions/cache@v6" }
   let(:tf_plugin_cache_dir) { "${{ github.workspace }}/.terraform-plugin-cache" }
   let(:tf_cache_key) { "${{ runner.os }}-terraform-${{ hashFiles('terraform/.terraform.lock.hcl') }}" }
   let(:trivy_cache_dir) { "${{ github.workspace }}/.trivy-cache" }
@@ -28,6 +28,10 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
 
   def job_section(job)
     workflow[/^  #{job}:\n(.*?)(?=^  \S|\z)/m, 1].to_s
+  end
+
+  it "floats every action at its latest tag instead of SHA-pinning" do
+    expect(workflow).not_to match(/@[0-9a-f]{40}/)
   end
 
   it "pins every job to ubuntu-24.04" do
@@ -57,7 +61,7 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
   it "runs RuboCop parallel against a cached cache root" do
     expect(workflow).to include("bundle exec rubocop --parallel")
     expect(workflow).to include("RUBOCOP_CACHE_ROOT: ${{ github.workspace }}/.rubocop_cache")
-    expect(workflow).to include("#{actions_cache} # v6")
+    expect(workflow).to include(actions_cache)
     expect(workflow).to include("path: ${{ github.workspace }}/.rubocop_cache")
     expect(workflow).to include("rubocop-${{ hashFiles('Gemfile.lock', '.rubocop.yml') }}")
   end
@@ -105,13 +109,13 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
   end
 
   it "builds with buildx GHA layer caching that cannot fail the build" do
-    expect(workflow).to include("#{setup_buildx_action} # v4")
+    expect(workflow).to include(setup_buildx_action)
     expect(workflow).to include("--cache-from type=gha,ignore-error=true")
     expect(workflow).to include("--cache-to type=gha,mode=max,ignore-error=true")
     expect(workflow).to include("--load .")
     # Both the publish and keep-warm jobs set up buildx themselves.
-    expect(job_section("publish-image")).to include("#{setup_buildx_action} # v4")
-    expect(job_section("keep-warm")).to include("#{setup_buildx_action} # v4")
+    expect(job_section("publish-image")).to include(setup_buildx_action)
+    expect(job_section("keep-warm")).to include(setup_buildx_action)
   end
 
   it "decides docs-only pushes fail-open-to-deploy in the changes job" do
@@ -142,7 +146,7 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     expect(workflow).to include("needs: publish-image")
     expect(workflow).to include("if: github.ref == 'refs/heads/main' && github.event_name == 'push'\n")
     expect(workflow).to include("terraform init -backend=false")
-    expect(workflow).to include("#{trivy_action} # v0.36.0")
+    expect(workflow).to include(trivy_action)
   end
 
   it "normalises the generic x86_64-linux platform in Gemfile.lock" do
