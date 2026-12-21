@@ -31,4 +31,56 @@ RSpec.describe SchoolBell::YearGroups do
     expect(described_class.matches_selected_year_groups?(["Year 3"], ["Year 3"])).to be(true)
     expect(described_class.matches_selected_year_groups?(["Year 4"], ["year 3"])).to be(false)
   end
+
+  it "resolves matching children for a notice year groups list" do
+    children = [
+      { name: "Mia", year_group: "Year 3" },
+      { name: "Jack", year_group: "Year 5" },
+      { name: "Sam", year_group: "Kindergarten" }
+    ]
+
+    expect(described_class.matching_children(children, ["Year 3"])).to eq([children[0]])
+    expect(described_class.matching_children(children, ["Kindy"])).to eq([children[2]])
+    expect(described_class.matching_children(children, ["Year 4"])).to eq([])
+    expect(described_class.matching_children(children, [])).to eq(children)
+    expect(described_class.matching_children(children, ["K-6"])).to eq(children)
+    expect(described_class.matching_children(children, ["Whole School"])).to eq(children)
+    expect(described_class.matching_children(children, nil)).to eq(children)
+    expect(described_class.matching_children(nil, ["Year 3"])).to eq([])
+    expect(described_class.matching_children([], ["Year 3"])).to eq([])
+  end
+
+  it "canonicalizes case and whitespace variants of primary year groups" do
+    expect(described_class.normalize_year_group("year 3")).to eq("Year 3")
+    expect(described_class.normalize_year_group(" YEAR  4 ")).to eq("Year 4")
+    expect(described_class.normalize_year_group("Year 7")).to eq("Year 7")
+    expect(described_class.normalize_year_group("Small  Group")).to eq("Small Group")
+  end
+
+  it "matches children for case- and whitespace-variant notice labels" do
+    children = [{ name: "Mia", year_group: "Year 3" }, { name: "Sam", year_group: "Kindergarten" }]
+
+    expect(described_class.matching_children(children, ["year 3"])).to eq([{ name: "Mia", year_group: "Year 3" }])
+    expect(described_class.matching_children(children, ["YEAR 3"])).to eq([{ name: "Mia", year_group: "Year 3" }])
+    expect(described_class.matching_children(children, ["Year  3"])).to eq([{ name: "Mia", year_group: "Year 3" }])
+    expect(described_class.matching_children(children, ["kindy"])).to eq([{ name: "Sam", year_group: "Kindergarten" }])
+  end
+
+  it "does not duplicate primary chips for case-variant labels and matches whitespace variants in filters" do
+    expect(described_class.collect_year_groups([{ year_groups: ["year 3"] }]))
+      .to eq(described_class::PRIMARY_YEAR_GROUPS)
+    expect(described_class.matches_selected_year_groups?(["Year  3"], ["Year 3"])).to be(true)
+    expect(described_class.notice_year_group_attr(year_groups: ["year 3", "YEAR 4"])).to eq("Year 3|Year 4")
+  end
+
+  it "accepts string-keyed children and preserves settings order" do
+    children = [
+      { "name" => "Jack", "year_group" => "Year 5" },
+      { "name" => "Mia", "year_group" => "Year 3" }
+    ]
+
+    expect(described_class.matching_children(children, ["Year 3", "Year 5"])).to eq(
+      [{ name: "Jack", year_group: "Year 5" }, { name: "Mia", year_group: "Year 3" }]
+    )
+  end
 end

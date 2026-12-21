@@ -8,6 +8,8 @@ module SchoolBell
     MAX_LOCATION_LENGTH = 200
     MAX_YEAR_GROUPS = 20
     MAX_YEAR_GROUP_LENGTH = 50
+    MAX_CHILDREN = 6
+    MAX_CHILD_NAME_LENGTH = 30
     ISO_DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
     TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
     WEEKDAYS = %w[MO TU WE TH FR].freeze

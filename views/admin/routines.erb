@@ -13,7 +13,7 @@
 <% else %>
   <section class="notice-list" aria-label="Routines" data-routine-list>
     <% @routines.each do |routine| %>
-      <%== render("_routine_card", locals: { routine: routine }) %>
+      <%== render("_routine_card", locals: { routine: routine, children: @children }) %>
     <% end %>
   </section>
 <% end %>

@@ -37,6 +37,39 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     expect(event.description).not_to include("https://evil.example.com")
   end
 
+  it "uses matching child names in the summary and a For line in the description" do
+    event = builder.build(
+      title: "Library Day",
+      year_groups: ["Year 3", "Year 5"],
+      matching_children: [
+        { name: "Mia", year_group: "Year 3" },
+        { name: "Jack", year_group: "Year 5" }
+      ],
+      days_of_week: ["WE"],
+      start_date: "2026-05-06",
+      effective_label: "Term 2",
+      source_quote: "Bring library bag."
+    )
+
+    expect(event.summary).to eq("Library Day (Mia, Jack)")
+    expect(event.description).to include("For: Mia (Year 3), Jack (Year 5)")
+    expect(event.description).to include("Term 2")
+    expect(event.description).to include("Bring library bag.")
+  end
+
+  it "falls back to year groups in the summary when matching_children is empty" do
+    event = builder.build(
+      title: "Library Day",
+      year_groups: ["Year 3"],
+      matching_children: [],
+      days_of_week: ["WE"],
+      start_date: "2026-05-06"
+    )
+
+    expect(event.summary).to eq("Library Day (Year 3)")
+    expect(event.description).not_to include("For:")
+  end
+
   it "strips sanitizer-equivalent URL schemes from routine descriptions" do
     event = builder.build(
       title: "Library Day",

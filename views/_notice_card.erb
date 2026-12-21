@@ -80,6 +80,15 @@
           </div>
         <% end %>
 
+        <% child_matches = matching_children_for(notice, defined?(children) ? children : []) %>
+        <% unless child_matches.empty? %>
+          <div class="year-tags">
+            <% child_matches.each do |child| %>
+              <span class="year-tag">For <%= child[:name] %></span>
+            <% end %>
+          </div>
+        <% end %>
+
         <% if action_needed && notice[:action_required].is_a?(String) %>
           <div class="action-callout">
             <span class="action-callout-label">Action:</span>

@@ -47,6 +47,47 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(last_response.status).to eq(302)
     end
 
+    it "shows For badges for matching children on notice cards" do
+      deps[:repo].save_children([
+                                  { name: "Mia", year_group: "Year 3" },
+                                  { name: "Jack", year_group: "Year 5" }
+                                ])
+      seed_notice(title: "Assembly", start_date: "2099-06-10", year_groups: ["Year 3"])
+
+      get "/events"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("For Mia")
+      expect(last_response.body).not_to include("For Jack")
+    end
+
+    it "shows For badges for all children on whole-school notices" do
+      deps[:repo].save_children([
+                                  { name: "Mia", year_group: "Year 3" },
+                                  { name: "Jack", year_group: "Year 5" }
+                                ])
+      seed_notice(title: "Whole School Mass", start_date: "2099-06-10", year_groups: ["K-6"])
+
+      get "/events"
+      expect(last_response.body).to include("For Mia")
+      expect(last_response.body).to include("For Jack")
+    end
+
+    it "passes matching_children to the calendar sync service on approve" do
+      deps[:repo].save_children([
+                                  { name: "Mia", year_group: "Year 3" },
+                                  { name: "Jack", year_group: "Year 5" }
+                                ])
+      seed_notice(year_groups: ["Year 3"])
+      stub_refresh_access_token(mocks[:oauth])
+      expect(mocks[:sync_service]).to receive(:sync_event) do |payload|
+        expect(payload[:matching_children]).to eq([{ name: "Mia", year_group: "Year 3" }])
+        { sync_status: "synced", cal_event_id: "gcal-1" }
+      end
+
+      post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(200)
+    end
+
     it "approves a notice and syncs it to Google Calendar" do
       seed_notice
       stub_refresh_access_token(mocks[:oauth])

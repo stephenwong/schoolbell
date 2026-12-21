@@ -154,6 +154,58 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
       end
     end
 
+    context "with matching_children" do
+      let(:assembly) do
+        {
+          title: "Assembly",
+          start_date: "2026-09-04",
+          all_day: true,
+          year_groups: ["Year 3", "Year 5"],
+          matching_children: [
+            { name: "Mia", year_group: "Year 3" },
+            { name: "Jack", year_group: "Year 5" }
+          ]
+        }
+      end
+
+      it "suffixes the summary with child names and uses a For line in the description" do
+        gcal_event = builder.build(assembly)
+
+        expect(gcal_event.summary).to eq("Assembly (Mia, Jack)")
+        expect(gcal_event.description).to include("For: Mia (Year 3), Jack (Year 5)")
+        expect(gcal_event.description).not_to include("Year Groups:")
+      end
+
+      it "accepts string-keyed records and children" do
+        data = assembly.transform_keys(&:to_s).merge(
+          "matching_children" => [{ "name" => "Mia", "year_group" => "Year 3" }]
+        )
+        gcal_event = builder.build(data)
+
+        expect(gcal_event.summary).to eq("Assembly (Mia)")
+        expect(gcal_event.description).to include("For: Mia (Year 3)")
+      end
+
+      it "falls back to year-only output when matching_children is absent, empty, or malformed" do
+        [nil, [], ["Mia"], [{ name: "", year_group: "Year 3" }], [{ year_group: "Year 3" }]].each do |bad|
+          gcal_event = builder.build(assembly.merge(matching_children: bad))
+
+          expect(gcal_event.summary).to eq("Assembly")
+          expect(gcal_event.description).to include("Year Groups: Year 3, Year 5")
+        end
+      end
+
+      it "strips URLs from child names" do
+        data = assembly.merge(
+          matching_children: [{ name: "Mia https://evil.example.com", year_group: "Year 3" }]
+        )
+        gcal_event = builder.build(data)
+
+        expect(gcal_event.summary).to eq("Assembly (Mia)")
+        expect(gcal_event.summary).not_to include("evil.example.com")
+      end
+    end
+
     context "with invalid or missing start_date" do
       it "raises InvalidEventError when start_date is missing" do
         expect { builder.build(title: "No Date", all_day: true) }

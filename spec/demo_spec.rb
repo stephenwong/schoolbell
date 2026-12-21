@@ -30,6 +30,23 @@ RSpec.describe "SchoolBell /demo" do
     expect(last_response.body).not_to include("stateless HTMX")
   end
 
+  it "shows For badges for the hardcoded demo children on demo events" do
+    get "/demo"
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("For Mia")
+    expect(last_response.body).to include("For Jack")
+  end
+
+  it "keeps For badges on HTMX demo notice re-renders" do
+    csrf = csrf_token_for("/demo")
+
+    post_with_csrf("/demo/notices/demo-1/approve", csrf: csrf, htmx: true)
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("For Mia")
+    expect(last_response.body).to include("For Jack")
+  end
+
   it "includes multiple events well into the future and exactly one event in the past" do
     raw = JSON.parse(File.read(SchoolBell::AppHelpers::SAMPLE_JSON_PATH))
     dates = raw.fetch("events").map { |ev| Date.parse(ev.fetch("start_date")) }
@@ -157,6 +174,14 @@ RSpec.describe "SchoolBell /demo" do
     expect(last_response.body).to include("Term 4")
     expect(last_response.body).to include("12 Oct")
     expect(last_response.body).to include("18 Dec")
+  end
+
+  it "shows For badges for the hardcoded demo children on demo routines" do
+    get "/demo/routines"
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("For Mia")
+    expect(last_response.body).to include("For Jack")
   end
 
   it "handles stateless HTMX sync, edit, skip, restore, and delete on /demo/routines" do

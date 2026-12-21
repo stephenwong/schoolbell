@@ -2,12 +2,14 @@
 
 require_relative "../extraction/sanitizer"
 require_relative "../validation_constants"
+require_relative "../year_groups"
 
 module SchoolBell
   module RouteParams
     TRUTHY_VALUES = %w[1 true].freeze
     MAX_RAW_TEXT_CHARS = 2048
     MAX_YEAR_GROUP_SPLITS = 100
+    MAX_CHILD_ROWS = 20
 
     def sanitize_notice_params(params)
       start_date, end_date = normalize_date_range(params)
@@ -50,6 +52,20 @@ module SchoolBell
       start_date = valid_iso_date(params["start_date"]) || ""
       end_date = ValidationConstants.clamp_end_date(start_date, valid_iso_date(params["end_date"]))
       [start_date, end_date]
+    end
+
+    def sanitize_children_params(raw)
+      return [] unless raw.is_a?(Array)
+
+      raw.first(MAX_CHILD_ROWS).filter_map do |row|
+        next unless row.is_a?(Hash)
+
+        name = clean_notice_text(row["name"] || row[:name], ValidationConstants::MAX_CHILD_NAME_LENGTH)
+        year = safe_utf8(row["year_group"] || row[:year_group]).strip
+        next if name.empty? || !YearGroups::PRIMARY_YEAR_GROUPS.include?(year)
+
+        { name: name, year_group: year }
+      end
     end
 
     def sanitize_days_of_week(raw)

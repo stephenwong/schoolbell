@@ -24,6 +24,7 @@ module SchoolBell
     end
 
     def render_routines_index(req)
+      @children = deps[:repo].get_children || []
       @default_year_groups = Array(deps[:repo].get_default_year_groups)
       @show_all = req.params["all"] == "1"
       all_routines = Array(deps[:repo].list_routines)
@@ -70,7 +71,7 @@ module SchoolBell
     def sync_routine_to_calendar(routine)
       with_calendar_sync(routine) do |sync_service|
         payload = routine[:sync_status] == "detached" ? routine.merge(cal_event_id: nil) : routine
-        result = sync_service.sync_routine(payload)
+        result = sync_service.sync_routine(with_matching_children(payload))
         persist_sync_result(routine, result, success_status: "synced") do |fingerprint, updates|
           deps[:repo].update_routine_sync(fingerprint, **updates)
         end

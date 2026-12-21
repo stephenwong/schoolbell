@@ -20,7 +20,7 @@ module SchoolBell
         start_dt, end_dt = build_event_times(data)
 
         Google::Apis::CalendarV3::Event.new(
-          summary: FieldLookup.field(data, :title).to_s.strip,
+          summary: build_summary(data),
           location: FieldLookup.non_empty_str(data, :location),
           description: build_description(data),
           start: start_dt,
@@ -90,13 +90,39 @@ module SchoolBell
         format("%<h>02d:%<m>02d:00", h: hour, m: minute)
       end
 
+      def build_summary(data)
+        title = FieldLookup.field(data, :title).to_s.strip
+        names = matching_children(data).map { |child| child[:name] }.uniq
+        names.empty? ? title : "#{title} (#{names.join(", ")})"
+      end
+
       def build_description(data)
         lines = []
-        years = FieldLookup.clean_list(FieldLookup.field(data, :year_groups))
-        lines << "Year Groups: #{years.join(", ")}" unless years.empty?
+        children = matching_children(data)
+        if children.any?
+          lines << "For: #{children.map { |child| for_line_entry(child) }.join(", ")}"
+        else
+          years = FieldLookup.clean_list(FieldLookup.field(data, :year_groups))
+          lines << "Year Groups: #{years.join(", ")}" unless years.empty?
+        end
         append_action_line(lines, data)
         append_source_line(lines, data)
         lines.join("\n")
+      end
+
+      def for_line_entry(child)
+        child[:year_group].empty? ? child[:name] : "#{child[:name]} (#{child[:year_group]})"
+      end
+
+      def matching_children(data)
+        Array(FieldLookup.field(data, :matching_children)).filter_map do |child|
+          next unless child.is_a?(Hash)
+
+          name = TextCleaner.clean(child[:name] || child["name"])
+          next if name.empty?
+
+          { name: name, year_group: TextCleaner.clean(child[:year_group] || child["year_group"]) }
+        end.uniq
       end
 
       def append_action_line(lines, data)

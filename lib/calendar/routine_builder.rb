@@ -122,17 +122,37 @@ module SchoolBell
 
       def build_summary(data)
         title = FieldLookup.field(data, :title).to_s.strip
+        names = matching_children(data).map { |child| child[:name] }.uniq
+        return "#{title} (#{names.join(", ")})" if names.any?
+
         years = FieldLookup.clean_list(FieldLookup.field(data, :year_groups))
         years.empty? ? title : "#{title} (#{years.join(", ")})"
       end
 
       def build_description(data)
         lines = []
+        children = matching_children(data)
+        lines << "For: #{children.map { |child| for_line_entry(child) }.join(", ")}" if children.any?
         label = FieldLookup.non_empty_str(data, :effective_label)
         lines << label if label
         quote = TextCleaner.clean(FieldLookup.field(data, :source_quote))
         lines << "Source: \"#{quote}\"" unless quote.empty?
         lines.join("\n")
+      end
+
+      def for_line_entry(child)
+        child[:year_group].empty? ? child[:name] : "#{child[:name]} (#{child[:year_group]})"
+      end
+
+      def matching_children(data)
+        Array(FieldLookup.field(data, :matching_children)).filter_map do |child|
+          next unless child.is_a?(Hash)
+
+          name = TextCleaner.clean(child[:name] || child["name"])
+          next if name.empty?
+
+          { name: name, year_group: TextCleaner.clean(child[:year_group] || child["year_group"]) }
+        end.uniq
       end
     end
   end

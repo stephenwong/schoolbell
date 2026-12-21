@@ -71,6 +71,15 @@
             <% end %>
           </div>
         <% end %>
+
+        <% child_matches = matching_children_for(routine, defined?(children) ? children : []) %>
+        <% unless child_matches.empty? %>
+          <div class="year-tags">
+            <% child_matches.each do |child| %>
+              <span class="year-tag">For <%= child[:name] %></span>
+            <% end %>
+          </div>
+        <% end %>
       </div>
 
       <div class="notice-quick-actions">

@@ -22,6 +22,7 @@ module SchoolBell
       req.get("events") do
         @notices = sort_notices_by_date(deps[:repo].list_notices)
         @default_year_groups = deps[:repo].get_default_year_groups
+        @children = deps[:repo].get_children || []
         @dedup_summary = parse_dedup_summary(req.params)
         view("admin/queue")
       end
@@ -42,12 +43,12 @@ module SchoolBell
           @token_record = deps[:repo].get_oauth_token(current_sub)
           @calendar_id = deps[:config].default_calendar_id
           @timezone = deps[:config].calendar_timezone
-          @default_year_groups = deps[:repo].get_default_year_groups
+          @children = deps[:repo].get_children || []
           view("admin/settings")
         end
       end
-      req.post "year_groups" do
-        deps[:repo].save_default_year_groups(Array(req.params["year_groups"]))
+      req.post "children" do
+        deps[:repo].save_children(sanitize_children_params(req.params["children"]))
         req.redirect "/settings"
       end
     end
@@ -137,14 +138,18 @@ module SchoolBell
       updated = pending_fps.empty? ? [] : deps[:repo].bulk_update_notice_sync(pending_fps, status: "skipped")
       updated_by_fp = updated.to_h { |notice| [notice[:fingerprint], notice] }
       notices = notices.map { |notice| updated_by_fp[notice[:fingerprint]] || notice }
-      return render("_notice_list", locals: { notices: notices, demo_mode: false }) if htmx_request?
+      if htmx_request?
+        return render("_notice_list", locals: { notices: notices, demo_mode: false,
+                                                children: deps[:repo].get_children || [] })
+      end
 
       req.redirect "/events"
     end
 
     def sync_notice_to_calendar(notice, recreate: false)
       with_calendar_sync(notice) do |sync_service|
-        result = sync_service.sync_event(recreate ? notice.merge(cal_event_id: nil) : notice)
+        payload = recreate ? notice.merge(cal_event_id: nil) : notice
+        result = sync_service.sync_event(with_matching_children(payload))
         persist_sync_result(notice, result, success_status: "approved") do |fingerprint, updates|
           deps[:repo].update_notice_sync(fingerprint, **updates)
         end

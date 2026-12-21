@@ -179,6 +179,28 @@ RSpec.describe "SchoolBell /routines routes" do
       expect(last_response.body).to include("06:45")
     end
 
+    it "shows For badges for matching children on routine cards" do
+      deps[:repo].save_children([{ name: "Mia", year_group: "Year 2" }])
+
+      get "/routines"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("For Mia")
+    end
+
+    it "passes matching_children to the calendar sync service on routine sync" do
+      deps[:repo].save_children([{ name: "Mia", year_group: "Year 2" }])
+      stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+      expect(mocks[:sync_service]).to receive(:sync_routine) do |payload|
+        expect(payload[:matching_children]).to eq([{ name: "Mia", year_group: "Year 2" }])
+        { sync_status: "synced", cal_event_id: "cal-r-2", html_link: nil }
+      end
+      synced = sample_routine.merge(status: "synced", cal_event_id: "cal-r-2", sync_status: "synced")
+      allow(deps[:repo]).to receive(:update_routine_sync).and_return(synced)
+
+      post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(200)
+    end
+
     it "syncs a routine via POST /routines/:fp/sync" do
       stub_refresh_access_token(mocks[:oauth], access_token: "tok")
       sync_service = mocks[:sync_service]

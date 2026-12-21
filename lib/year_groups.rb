@@ -16,10 +16,10 @@ module SchoolBell
     end
 
     def normalize_year_group(label)
-      cleaned = label.to_s.strip
+      cleaned = label.to_s.strip.gsub(/\s+/, " ")
       return "Kindergarten" if KINDERGARTEN_ALIASES.include?(cleaned.downcase)
 
-      cleaned
+      PRIMARY_YEAR_GROUPS.find { |group| group.casecmp?(cleaned) } || cleaned
     end
 
     def whole_school_label?(label)
@@ -33,11 +33,33 @@ module SchoolBell
       groups.uniq.join("|")
     end
 
+    # Children whose year group appears in `year_groups`; empty or whole-school
+    # year lists match every child. Returned in settings order with symbol keys.
+    def matching_children(children, year_groups)
+      kids = Array(children).filter_map { |child| normalize_child(child) }
+      return kids if kids.empty?
+
+      groups = Array(year_groups).map { |g| normalize_year_group(g) }.reject(&:empty?)
+      return kids if groups.empty? || groups.any? { |g| whole_school_label?(g) }
+
+      kids.select { |child| groups.include?(child[:year_group]) }
+    end
+
+    def normalize_child(child)
+      return nil unless child.is_a?(Hash)
+
+      name = (child[:name] || child["name"]).to_s.strip.gsub(/\s+/, " ")
+      year = normalize_year_group(child[:year_group] || child["year_group"])
+      return nil if name.empty? || year.empty?
+
+      { name: name, year_group: year }
+    end
+
     def matches_selected_year_groups?(groups, selected_groups)
-      normalized = Array(groups).map { |g| g.to_s.downcase }
+      normalized = Array(groups).map { |g| normalize_year_group(g).downcase }
       return true if normalized.empty?
 
-      selected = Array(selected_groups).map { |g| g.to_s.downcase }
+      selected = Array(selected_groups).map { |g| normalize_year_group(g).downcase }
       normalized.any? { |g| selected.include?(g) || whole_school_label?(g) }
     end
   end

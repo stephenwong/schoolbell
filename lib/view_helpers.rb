@@ -105,6 +105,10 @@ module SchoolBell
       YearGroups.notice_year_group_attr(notice)
     end
 
+    def matching_children_for(record, children)
+      YearGroups.matching_children(children, record[:year_groups])
+    end
+
     def nav_current_attr(path_prefix)
       request.path.start_with?(path_prefix) ? 'aria-current="page"' : ""
     end

@@ -1,8 +1,17 @@
 # frozen_string_literal: true
 
+require_relative "../year_groups"
+
 module SchoolBell
   module CalendarSyncAction
     private
+
+    # Ephemeral enrichment for the calendar builders; records with no matching
+    # child are passed through unchanged so builder output stays year-based.
+    def with_matching_children(record)
+      matches = YearGroups.matching_children(deps[:repo].get_children, record[:year_groups])
+      matches.empty? ? record : record.merge(matching_children: matches)
+    end
 
     def calendar_linked?(record)
       record[:cal_event_id].to_s.strip != "" && record[:sync_status] != "detached"
