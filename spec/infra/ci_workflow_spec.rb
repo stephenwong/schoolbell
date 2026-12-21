@@ -8,8 +8,8 @@ require "spec_helper"
 # which this workflow evolution must preserve.
 RSpec.describe "CI/CD workflow build speed (BL-017)" do
   let(:trivy_action) { "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25" }
-  let(:setup_buildx_action) { "docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f" }
-  let(:actions_cache) { "actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830" }
+  let(:setup_buildx_action) { "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069" }
+  let(:actions_cache) { "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" }
   let(:tf_plugin_cache_dir) { "${{ github.workspace }}/.terraform-plugin-cache" }
   let(:tf_cache_key) { "${{ runner.os }}-terraform-${{ hashFiles('terraform/.terraform.lock.hcl') }}" }
   let(:trivy_cache_dir) { "${{ github.workspace }}/.trivy-cache" }
@@ -57,7 +57,7 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
   it "runs RuboCop parallel against a cached cache root" do
     expect(workflow).to include("bundle exec rubocop --parallel")
     expect(workflow).to include("RUBOCOP_CACHE_ROOT: ${{ github.workspace }}/.rubocop_cache")
-    expect(workflow).to include("#{actions_cache} # v4")
+    expect(workflow).to include("#{actions_cache} # v6")
     expect(workflow).to include("path: ${{ github.workspace }}/.rubocop_cache")
     expect(workflow).to include("rubocop-${{ hashFiles('Gemfile.lock', '.rubocop.yml') }}")
   end
@@ -105,13 +105,13 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
   end
 
   it "builds with buildx GHA layer caching that cannot fail the build" do
-    expect(workflow).to include("#{setup_buildx_action} # v3")
+    expect(workflow).to include("#{setup_buildx_action} # v4")
     expect(workflow).to include("--cache-from type=gha,ignore-error=true")
     expect(workflow).to include("--cache-to type=gha,mode=max,ignore-error=true")
     expect(workflow).to include("--load .")
     # Both the publish and keep-warm jobs set up buildx themselves.
-    expect(job_section("publish-image")).to include("#{setup_buildx_action} # v3")
-    expect(job_section("keep-warm")).to include("#{setup_buildx_action} # v3")
+    expect(job_section("publish-image")).to include("#{setup_buildx_action} # v4")
+    expect(job_section("keep-warm")).to include("#{setup_buildx_action} # v4")
   end
 
   it "decides docs-only pushes fail-open-to-deploy in the changes job" do
