@@ -110,7 +110,7 @@ Open `http://localhost:8080/demo` 👀
 
 - 🧭 **Source of truth:** [`terraform/`](terraform/README.md) manages all Google Cloud resources and production settings.
 - 🧩 **Covers:** APIs, Artifact Registry, Firestore + TTLs, service accounts/IAM/WIF, Secret Manager shells, Cloud Run, and Firebase Hosting/rules.
-- 🚀 **On push to `main`:** GitHub Actions runs tests, builds/scans/pushes the SHA image, then `terraform apply` deploys code and infrastructure together.
+- 🚀 **On push to `main`:** GitHub Actions runs tests, builds/scans/pushes the SHA image, then `terraform apply` deploys code and infrastructure together. Builds use cached Docker layers/providers, and docs-only pushes skip the image publish and deploy.
 - 📖 **Setup details:** See [`terraform/README.md`](terraform/README.md) for the one-time bootstrap, adoption notes, and manual secret population.
 
 ---

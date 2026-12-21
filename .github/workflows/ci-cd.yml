@@ -5,14 +5,58 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "0 6 * * 1,4"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  ci:
-    name: CI (Lint, Security, Tests)
-    runs-on: ubuntu-latest
+  ruby-ci:
+    name: Ruby CI (Lint, Security, Tests)
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ci-ruby-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache RuboCop results
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ github.workspace }}/.rubocop_cache
+          key: rubocop-${{ hashFiles('Gemfile.lock', '.rubocop.yml') }}
+          restore-keys: rubocop-
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          bundler-cache: true
+
+      - name: RuboCop
+        env:
+          RUBOCOP_CACHE_ROOT: ${{ github.workspace }}/.rubocop_cache
+        run: bundle exec rubocop --parallel
+
+      - name: Brakeman
+        run: bundle exec brakeman --force --no-pager
+
+      - name: Bundler Audit
+        run: bundle exec bundler-audit check --update
+
+      - name: RSpec
+        run: bundle exec rspec
+
+  secrets-scan:
+    name: Secret scan (gitleaks)
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ci-secrets-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,22 +68,25 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+  terraform-check:
+    name: Terraform Check
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ci-terraform-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Terraform providers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          bundler-cache: true
-
-      - name: RuboCop
-        run: bundle exec rubocop
-
-      - name: Brakeman
-        run: bundle exec brakeman --force --no-pager
-
-      - name: Bundler Audit
-        run: bundle exec bundler-audit check --update
-
-      - name: RSpec
-        run: bundle exec rspec
+          path: ${{ github.workspace }}/.terraform-plugin-cache
+          key: ${{ runner.os }}-terraform-${{ hashFiles('terraform/.terraform.lock.hcl') }}
+          restore-keys: ${{ runner.os }}-terraform-
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -53,15 +100,47 @@ jobs:
       - name: Terraform validate
         working-directory: terraform
         run: |
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
           terraform init -backend=false -input=false -no-color
           terraform validate -no-color
 
+  changes:
+    name: Detect docs-only push
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.docs.outputs.docs_only }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check whether the push touched only docs
+        id: docs
+        run: |
+          docs_only=false
+          before="${{ github.event.before }}"
+          if [ -n "$before" ] && [ "$before" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${before}^{commit}" 2>/dev/null; then
+            changed="$(git diff --name-only "$before" "${{ github.sha }}" 2>/dev/null || true)"
+            if [ -n "$changed" ]; then
+              docs_only=true
+              while IFS= read -r path; do
+                case "$path" in
+                  *.md|docs/*) ;;
+                  *) docs_only=false; break ;;
+                esac
+              done <<< "$changed"
+            fi
+          fi
+          echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
+
   publish-image:
     name: Build and Push Container Image
-    needs: ci
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [ruby-ci, secrets-scan, terraform-check, changes]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && needs.changes.outputs.docs_only != 'true'
     environment: production
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write
@@ -93,14 +172,46 @@ jobs:
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Get current date (UTC)
+        id: trivy-date
+        run: echo "date=$(date -u +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Trivy DB
+        id: trivy-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ github.workspace }}/.trivy-cache
+          key: trivy-db-${{ steps.trivy-date.outputs.date }}
+          restore-keys: trivy-db-
+
       - name: Build container image
         run: |
           IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/app:${IMAGE_TAG}"
           echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-          docker build -t "${IMAGE}" .
+          docker buildx build --cache-from type=gha,ignore-error=true --cache-to type=gha,mode=max,ignore-error=true -t "${IMAGE}" --load .
 
-      - name: Scan container image (Trivy)
+      - name: Scan container image (Trivy, cached DB)
+        if: steps.trivy-cache.outputs.cache-hit == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_SKIP_DB_UPDATE: "true"
+          TRIVY_SKIP_JAVA_DB_UPDATE: "true"
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          cache-dir: ${{ github.workspace }}/.trivy-cache
+          cache: "false"
+
+      - name: Scan container image (Trivy, fresh DB)
+        if: steps.trivy-cache.outputs.cache-hit != 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}
@@ -109,9 +220,25 @@ jobs:
           ignore-unfixed: true
           vuln-type: os,library
           severity: HIGH,CRITICAL
+          cache-dir: ${{ github.workspace }}/.trivy-cache
+          cache: "false"
 
       - name: Push container image
         run: docker push "${IMAGE}"
+
+  keep-warm:
+    name: Keep Docker cache warm
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Refresh build cache
+        run: docker buildx build --cache-from type=gha,ignore-error=true --cache-to type=gha,mode=max,ignore-error=true --output type=cacheonly .
 
   terraform-apply:
     name: Terraform Apply (Production)
@@ -121,15 +248,23 @@ jobs:
     concurrency:
       group: deploy-prod
       cancel-in-progress: false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write
     env:
       TF_IN_AUTOMATION: "true"
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Terraform providers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ github.workspace }}/.terraform-plugin-cache
+          key: ${{ runner.os }}-terraform-${{ hashFiles('terraform/.terraform.lock.hcl') }}
+          restore-keys: ${{ runner.os }}-terraform-
 
       - name: Authenticate to Google Cloud (Terraform WIF)
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
@@ -145,7 +280,9 @@ jobs:
 
       - name: Terraform init
         working-directory: terraform
-        run: terraform init -input=false -no-color
+        run: |
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          terraform init -input=false -no-color
 
       - name: Terraform plan
         working-directory: terraform
