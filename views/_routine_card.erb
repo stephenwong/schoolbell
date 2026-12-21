@@ -4,7 +4,7 @@
 <% day_names = Array(routine[:days_of_week]).map { |d| day_labels[d.to_s.upcase] || d } %>
 <% days_display = day_names.join(", ") %>
 <% tile_days = day_names.empty? ? "—" : day_names.join(" ") %>
-<% reminder_time = routine[:reminder_time].to_s.empty? ? "07:00" : routine[:reminder_time] %>
+<% reminder_time = routine[:reminder_time].to_s.empty? ? SchoolBell::ValidationConstants::DEFAULT_REMINDER_TIME : routine[:reminder_time] %>
 <% time_display = format_clock_time(reminder_time) || reminder_time %>
 <% sync_label = friendly_sync_status(routine[:sync_status]) %>
 <% is_skipped = routine[:status] == "skipped" %>

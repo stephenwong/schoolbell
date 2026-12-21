@@ -1,6 +1,6 @@
 <% weekdays = [["MO", "Mon"], ["TU", "Tue"], ["WE", "Wed"], ["TH", "Thu"], ["FR", "Fri"]] %>
 <% selected_days = Array(routine[:days_of_week]).map { |d| d.to_s.upcase } %>
-<% reminder_time = routine[:reminder_time].to_s.empty? ? "07:00" : routine[:reminder_time] %>
+<% reminder_time = routine[:reminder_time].to_s.empty? ? SchoolBell::ValidationConstants::DEFAULT_REMINDER_TIME : routine[:reminder_time] %>
 
 <div class="form-field form-field-wide">
   <label for="<%= id_prefix %>-title">Routine name</label>

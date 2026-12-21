@@ -142,8 +142,10 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         .to raise_error(SchoolBell::Calendar::SyncError, /Calendar sync failed/)
     end
 
-    it "instantiates a default CalendarService when service is not injected" do
-      expect { described_class.new }.not_to raise_error
+    it "requires explicit calendar_id, calendar_timezone, and service injection" do
+      expect { described_class.new }.to raise_error(ArgumentError)
+      expect { described_class.new(calendar_id: "primary", calendar_timezone: "Australia/Sydney") }
+        .to raise_error(ArgumentError, /service/)
     end
 
     it "keeps backward-compatible constants" do

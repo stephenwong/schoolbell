@@ -27,7 +27,8 @@
     if (sortBtn) {
       var sortDir = filters.toggleSortDir();
       sortBtn.setAttribute("data-sort-dir", sortDir);
-      sortBtn.textContent = sortDir === "asc" ? "Date: Soonest \u2191" : "Date: Latest \u2193";
+      var sortLabel = sortBtn.getAttribute(sortDir === "asc" ? "data-label-asc" : "data-label-desc");
+      sortBtn.textContent = sortLabel || (sortDir === "asc" ? "Date: Soonest \u2191" : "Date: Latest \u2193");
       filters.applyFilters();
       return;
     }
@@ -199,10 +200,9 @@
     if (activeRoutinePill && document.querySelector("[data-routine-list]")) {
       applyRoutineStatusFilter(activeRoutinePill.getAttribute("data-routine-status-filter"));
     }
-    if (window.SchoolBellMerge) {
-      var mergeToggle = document.querySelector("[data-merge-mode-toggle]");
-      window.SchoolBellMerge.setMode(!!mergeToggle && mergeToggle.getAttribute("aria-pressed") === "true");
-    }
+    // layout.erb loads merge-dialog.js before app.js, so SchoolBellMerge is always available here.
+    var mergeToggle = document.querySelector("[data-merge-mode-toggle]");
+    window.SchoolBellMerge.setMode(!!mergeToggle && mergeToggle.getAttribute("aria-pressed") === "true");
     if (target && target.id === "notice-list") {
       window.SchoolBellMerge.closeDialog();
       window.SchoolBellMerge.setMode(false);
@@ -248,16 +248,20 @@
     }
   }
 
+  var ROUTINE_STATUS_KEYS = ["all", "pending", "synced", "skipped"];
+
   function syncRoutineCounts() {
     var list = document.querySelector("[data-routine-list]");
     if (!list) return;
     var cards = list.querySelectorAll("[data-routine-status]");
-    var counts = { all: cards.length, pending: 0, synced: 0, skipped: 0 };
+    var counts = {};
+    ROUTINE_STATUS_KEYS.forEach(function (key) { counts[key] = 0; });
+    counts.all = cards.length;
     for (var i = 0; i < cards.length; i += 1) {
       var st = cards[i].getAttribute("data-routine-status");
-      if (Object.prototype.hasOwnProperty.call(counts, st)) counts[st] += 1;
+      if (Object.prototype.hasOwnProperty.call(counts, st) && st !== "all") counts[st] += 1;
     }
-    ["all", "pending", "synced", "skipped"].forEach(function (key) {
+    ROUTINE_STATUS_KEYS.forEach(function (key) {
       var el = document.querySelector('[data-routine-count="' + key + '"]');
       if (el) el.textContent = String(counts[key]);
     });

@@ -41,6 +41,10 @@ RSpec.describe SchoolBell::Store::NewsletterStore do
 
     list = newsletters.list
     expect(list.size).to eq(2)
+    ok = list.find { |n| n[:sha256] == "sha1" }
+    expect(ok[:status]).to eq("ok")
+    expect(ok[:model_used]).to eq("gemini-3.5-flash-lite")
+    expect(ok[:parsed_at]).to eq(now)
     failed = list.find { |n| n[:sha256] == "sha2" }
     expect(failed[:status]).to eq("failed")
     expect(failed[:error_reason]).to eq("Quota exceeded")

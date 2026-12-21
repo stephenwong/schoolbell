@@ -18,15 +18,19 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
         email: "parent1@household.test",
         encrypted_refresh_token: { ciphertext: "ct" }
       )
-      repo.touch_usage_counter("2026-05-01", gemini_calls: 1)
+      repo.usage_counters.increment_bounded!("2026-05-01", max_calls: 5, now: Time.now.utc)
       repo.upsert_routine("rt1", { title: "Sport Uniform", days_of_week: ["FR"] })
+      repo.save_default_year_groups(["Year 3"])
+      repo.revoke_sessions!("sub-1")
 
       expect(store.keys).to contain_exactly(
         "staging_newsletters",
         "staging_notices",
         "staging_oauth_tokens",
         "staging_usage_counters",
-        "staging_routines"
+        "staging_routines",
+        "staging_settings",
+        "staging_session_revocations"
       )
     end
   end
@@ -38,6 +42,25 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
       expect(repo.routines).to be_a(SchoolBell::Store::RoutineStore)
       expect(repo.oauth_tokens).to be_a(SchoolBell::Store::OAuthTokenCollection)
       expect(repo.usage_counters).to be_a(SchoolBell::Store::UsageCounterStore)
+      expect(repo.settings).to be_a(SchoolBell::Store::SettingsStore)
+      expect(repo.session_revocations).to be_a(SchoolBell::Store::SessionRevocationStore)
+    end
+
+    it "exposes NOTICE_TTL_DAYS matching NoticeStore::TTL_DAYS" do
+      expect(described_class::NOTICE_TTL_DAYS).to eq(180)
+      expect(described_class::NOTICE_TTL_DAYS).to eq(SchoolBell::Store::NoticeStore::TTL_DAYS)
+    end
+
+    it "delegates merge_notices_batch, delete_notice, and delete_skipped_notices" do
+      repo.upsert_notice("fp-t", title: "T", start_date: "2026-12-01")
+      repo.upsert_notice("fp-s", title: "S", start_date: "2026-12-01", location: "Hall")
+      merged = repo.merge_notices_batch(["fp-s"], "fp-t", field_overrides: { title: "Merged T" })
+      expect(merged[:title]).to eq("Merged T")
+
+      repo.upsert_notice("fp-d1", title: "D1", status: "skipped")
+      repo.upsert_notice("fp-d2", title: "D2", status: "skipped")
+      expect(repo.delete_notice("fp-d1")).to be(true)
+      expect(repo.delete_skipped_notices).to eq(1)
     end
 
     it "delegates merge_notice_into to notices.merge_into" do

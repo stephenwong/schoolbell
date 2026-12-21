@@ -1,15 +1,16 @@
 # frozen_string_literal: true
 
-require_relative "../validation_constants"
-require_relative "route_helpers"
+require_relative "../year_groups"
+require_relative "calendar_sync_action"
+require_relative "route_params"
+require_relative "route_responses"
 
 module SchoolBell
   module AdminRoutinesHandlers
-    include RouteHelpers
+    include CalendarSyncAction
+    include RouteParams
+    include RouteResponses
 
-    VALID_WEEKDAYS = ValidationConstants::WEEKDAYS
-    MAX_EFFECTIVE_LABEL_LENGTH = ValidationConstants::MAX_MANUAL_EFFECTIVE_LABEL_LENGTH
-    DEFAULT_REMINDER_TIME = ValidationConstants::DEFAULT_REMINDER_TIME
     FINGERPRINT_REGEX = AppHelpers::FINGERPRINT_REGEX
 
     private
@@ -77,40 +78,13 @@ module SchoolBell
       end
     end
 
-    def respond_routine(req, routine)
-      respond_card(req, routine, template: "_routine_card", locals: { routine: routine }, redirect_to: "/routines")
-    end
-
     def filter_routines_for_view(routines, default_year_groups, show_all:)
       return routines if show_all || default_year_groups.empty?
 
       selected = default_year_groups.map(&:downcase)
       routines.select do |routine|
-        groups = Array(routine[:year_groups]).map { |g| g.to_s.downcase }
-        groups.empty? || groups.any? { |g| selected.include?(g) || whole_school_label?(g) }
+        YearGroups.matches_selected_year_groups?(routine[:year_groups], selected)
       end
-    end
-
-    def sanitize_routine_params(params)
-      start_date = valid_iso_date(params["start_date"]) || ""
-      end_date = valid_iso_date(params["end_date"])
-      end_date = nil if !start_date.empty? && end_date && end_date < start_date
-
-      {
-        "title" => clean_notice_text(params["title"], AppHelpers::MAX_TITLE_LENGTH),
-        "year_groups" => sanitize_year_groups(params["year_groups"]),
-        "days_of_week" => sanitize_days_of_week(params["days_of_week"]),
-        "effective_label" => empty_to_nil(clean_notice_text(params["effective_label"], MAX_EFFECTIVE_LABEL_LENGTH)),
-        "start_date" => start_date,
-        "end_date" => end_date,
-        "reminder_time" => valid_time(params["reminder_time"]) || DEFAULT_REMINDER_TIME
-      }
-    end
-
-    def sanitize_days_of_week(raw)
-      Array(raw).map { |day| safe_utf8(day).strip.upcase }
-                .select { |day| VALID_WEEKDAYS.include?(day) }
-                .uniq
     end
   end
 end

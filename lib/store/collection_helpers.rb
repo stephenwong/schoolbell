@@ -4,6 +4,8 @@ require "date"
 
 module SchoolBell
   module Store
+    class NotFoundError < StandardError; end
+
     module CollectionHelpers
       SECONDS_PER_DAY = 86_400
       DATE_ANCHORED_TTL_DAYS = 180

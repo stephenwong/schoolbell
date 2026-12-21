@@ -2,28 +2,23 @@
 
 require "spec_helper"
 require_relative "../support/fake_firestore"
-require_relative "../../lib/store/firestore_repo"
+require_relative "../../lib/store/notice_store"
 
 RSpec.describe SchoolBell::Store::NoticeStore do
   let(:store) { {} }
   let(:fake_client) { FakeFirestore::Client.new(store) }
   let(:notices) { described_class.new(client: fake_client, prefix: "staging_") }
 
-  before do
-    notices.upsert("fp-immutable-1", {
-                     title: "Book Week",
-                     start_date: "2026-08-17",
-                     all_day: true,
-                     year_groups: ["K-6"],
-                     status: "pending",
-                     newsletter_sha256: "sha-orig",
-                     sync_status: "unsynced",
-                     cal_event_id: nil
-                   })
+  def seed_immutable_notice(fingerprint = "fp-immutable-1", **overrides)
+    defaults = {
+      title: "Book Week", start_date: "2026-08-17", all_day: true, year_groups: ["K-6"],
+      status: "pending", newsletter_sha256: "sha-orig", sync_status: "unsynced", cal_event_id: nil
+    }
+    notices.upsert(fingerprint, defaults.merge(overrides))
   end
 
   it "reads notices tolerantly even if optional fields are missing or extra fields exist" do
-    store["staging_notices"]["fp-immutable-1"] = { title: "Minimal", unknown_v9_col: 123 }
+    store["staging_notices"] = { "fp-immutable-1" => { title: "Minimal", unknown_v9_col: 123 } }
     notice = notices.get("fp-immutable-1")
 
     expect(notice[:fingerprint]).to eq("fp-immutable-1")
@@ -38,6 +33,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   it "lists notices and filters by newsletter_sha256" do
+    seed_immutable_notice
     notices.upsert("fp-2", { title: "Swimming", newsletter_sha256: "sha-other" })
 
     all = notices.list
@@ -48,6 +44,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   it "updates only allowlisted mutable fields in place and keeps fingerprint immutable" do
+    seed_immutable_notice
     updated = notices.update_fields("fp-immutable-1", {
                                       "title" => "Book Week Parade",
                                       "location" => "School Hall",
@@ -77,6 +74,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   it "updates sync metadata via explicit update_sync and raises NotFoundError if missing" do
+    seed_immutable_notice
     notices.update_sync("fp-immutable-1", status: "approved", cal_event_id: "gcal-123", sync_status: "synced")
     notice = notices.get("fp-immutable-1")
 
@@ -89,6 +87,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   it "preserves created_at and canonical title when upserting an existing notice" do
+    seed_immutable_notice
     first = notices.get("fp-immutable-1")
     updated = notices.upsert("fp-immutable-1", { title: "Book Week Updated" })
 
@@ -101,11 +100,11 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     notices.upsert("fp-tx", title: "Assembly", start_date: "2026-05-01")
   end
 
-  it "exposes NOTICE_TTL_DAYS on FirestoreRepo" do
-    expect(SchoolBell::Store::FirestoreRepo::NOTICE_TTL_DAYS).to eq(180)
-  end
-
   describe "expires_at calculation" do
+    # Independent documented TTL policy values (not read from production constants).
+    seconds_per_day = 86_400
+    ttl_days = 180
+    min_ttl_days = 30
     let(:now) { Time.utc(2026, 5, 1, 12, 0, 0) }
 
     before do
@@ -114,38 +113,39 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
     it "anchors expires_at to end_date (or start_date) UTC midnight + 180 days for future dates" do
       from_start = notices.upsert("fp-start", title: "Future Start", start_date: "2026-08-17")
-      expect(from_start[:expires_at]).to eq(Time.utc(2026, 8, 17) + (180 * 86_400))
+      expect(from_start[:expires_at]).to eq(Time.utc(2026, 8, 17) + (ttl_days * seconds_per_day))
 
       from_end = notices.upsert("fp-end", title: "Future End", start_date: "2026-08-17", end_date: "2026-08-20")
-      expect(from_end[:expires_at]).to eq(Time.utc(2026, 8, 20) + (180 * 86_400))
+      expect(from_end[:expires_at]).to eq(Time.utc(2026, 8, 20) + (ttl_days * seconds_per_day))
     end
 
     it "floors expires_at at now + 30 days for past dates" do
       past = notices.upsert("fp-past", title: "Old Event", start_date: "2020-01-10")
-      expect(past[:expires_at]).to eq(now + (30 * 86_400))
+      expect(past[:expires_at]).to eq(now + (min_ttl_days * seconds_per_day))
     end
 
     it "sets expires_at to now + 180 days for undated (TBD) notices" do
       undated = notices.upsert("fp-tbd", title: "TBD Event", start_date: nil, end_date: nil)
-      expect(undated[:expires_at]).to eq(now + (180 * 86_400))
+      expect(undated[:expires_at]).to eq(now + (ttl_days * seconds_per_day))
     end
 
     it "falls back to now + 180 days for invalid date strings" do
       invalid = notices.upsert("fp-invalid-date", title: "Bad Date", start_date: "not-a-date")
-      expect(invalid[:expires_at]).to eq(now + (180 * 86_400))
+      expect(invalid[:expires_at]).to eq(now + (ttl_days * seconds_per_day))
     end
 
     it "recalculates expires_at on update_fields when dates change" do
       notices.upsert("fp-edit-date", title: "Movable", start_date: "2026-06-01")
       updated = notices.update_fields("fp-edit-date", start_date: "2026-09-10")
-      expect(updated[:expires_at]).to eq(Time.utc(2026, 9, 10) + (180 * 86_400))
+      expect(updated[:expires_at]).to eq(Time.utc(2026, 9, 10) + (ttl_days * seconds_per_day))
 
       updated_end = notices.update_fields("fp-edit-date", end_date: "2026-09-15")
-      expect(updated_end[:expires_at]).to eq(Time.utc(2026, 9, 15) + (180 * 86_400))
+      expect(updated_end[:expires_at]).to eq(Time.utc(2026, 9, 15) + (ttl_days * seconds_per_day))
     end
   end
 
   it "preserves status, sync_status, and cal_event_id when upserting an existing notice" do
+    seed_immutable_notice
     notices.update_sync("fp-immutable-1", status: "approved", cal_event_id: "gcal-999", sync_status: "synced")
 
     reupserted = notices.upsert("fp-immutable-1", {
@@ -169,7 +169,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   it "handles re-upsert of a legacy notice missing status, sync_status, and cal_event_id keys" do
-    store["staging_notices"]["fp-legacy"] = { title: "Legacy Notice" }
+    store["staging_notices"] = { "fp-legacy" => { title: "Legacy Notice" } }
     updated = notices.upsert("fp-legacy", title: "Legacy Updated", status: "pending", sync_status: "unsynced")
     expect(updated[:title]).to eq("Legacy Notice")
     expect(updated[:status]).to eq("pending")
@@ -395,7 +395,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
   end
 
-  describe "edge cases for bulk updates, self-merge, cycles, and mentions" do
+  describe "edge cases for bulk updates, mentions, and delete rechecks" do
     it "handles empty bulk updates, approved bulk status details flag, and non-string action_required" do
       expect(notices.bulk_update_sync([], status: "skipped")).to eq([])
       notices.upsert("fp-bulk-approved", title: "Bulk", status: "pending")
@@ -435,6 +435,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
   describe "#flag_possible_duplicate" do
     it "sets possible_duplicate_of and possible_duplicate_title without altering status or sync metadata" do
+      seed_immutable_notice
       notices.update_sync("fp-immutable-1", status: "pending", sync_status: "unsynced")
       flagged = notices.flag_possible_duplicate(
         "fp-immutable-1", target_fingerprint: "fp-target-1", target_title: "Book Week Parade"
@@ -447,7 +448,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
   end
 
-  describe "lossless mentions and merge enhancements" do
+  describe "mentions and all_day enrichment" do
     it "normalizes mentions capped at 5 entries and deduplicated by normalized quote" do
       raw_mentions = [
         { quote: "Book Fair in Hall", section_name: "Dates", newsletter_sha256: "sha-1" },
@@ -504,38 +505,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
   end
 
-  describe "#delete and #delete_skipped" do
-    it "deletes a skipped notice and refuses to delete non-skipped or missing notices" do
-      notices.upsert("fp-skip", title: "Bogus", status: "skipped")
-      notices.upsert("fp-approved", title: "Real", status: "approved", cal_event_id: "gcal-1")
-
-      expect { notices.delete("fp-missing") }.to raise_error(SchoolBell::Store::NotFoundError)
-      expect { notices.delete("fp-approved") }.to raise_error(ArgumentError, /skipped/)
-      expect(notices.get("fp-approved")).not_to be_nil
-
-      expect(notices.delete("fp-skip")).to be(true)
-      expect(notices.get("fp-skip")).to be_nil
-    end
-
-    it "deletes all skipped notices and returns the deleted count" do
-      notices.upsert("fp-skip-1", title: "Skip 1", status: "skipped")
-      notices.upsert("fp-skip-2", title: "Skip 2", status: "skipped")
-      notices.upsert("fp-keep", title: "Keep", status: "pending")
-
-      expect(notices.delete_skipped).to eq(2)
-      expect(notices.get("fp-skip-1")).to be_nil
-      expect(notices.get("fp-skip-2")).to be_nil
-      expect(notices.get("fp-keep")).not_to be_nil
-    end
-
-    it "deletes skipped notices in chunked transactions rather than one transaction per document" do
-      5.times { |i| notices.upsert("fp-bulk-#{i}", title: "Skip #{i}", status: "skipped") }
-      expect(fake_client).to receive(:transaction).once.and_call_original
-
-      expect(notices.delete_skipped).to eq(5)
-      5.times { |i| expect(notices.get("fp-bulk-#{i}")).to be_nil }
-    end
-
+  describe "#bulk_update_sync" do
     it "logs bulk sync updates via Firestore batches in chunks" do
       20.times do |i|
         notices.upsert("fp-skipmany-#{i}", title: "Pending #{i}", status: "pending")
@@ -570,6 +540,39 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       cleared = notices.bulk_update_sync(["fp-bulk-details"], status: "approved",
                                                               details_updated: false).first
       expect(cleared[:details_updated]).to be(false)
+    end
+  end
+
+  describe "#delete and #delete_skipped" do
+    it "deletes a skipped notice and refuses to delete non-skipped or missing notices" do
+      notices.upsert("fp-skip", title: "Bogus", status: "skipped")
+      notices.upsert("fp-approved", title: "Real", status: "approved", cal_event_id: "gcal-1")
+
+      expect { notices.delete("fp-missing") }.to raise_error(SchoolBell::Store::NotFoundError)
+      expect { notices.delete("fp-approved") }.to raise_error(ArgumentError, /skipped/)
+      expect(notices.get("fp-approved")).not_to be_nil
+
+      expect(notices.delete("fp-skip")).to be(true)
+      expect(notices.get("fp-skip")).to be_nil
+    end
+
+    it "deletes all skipped notices and returns the deleted count" do
+      notices.upsert("fp-skip-1", title: "Skip 1", status: "skipped")
+      notices.upsert("fp-skip-2", title: "Skip 2", status: "skipped")
+      notices.upsert("fp-keep", title: "Keep", status: "pending")
+
+      expect(notices.delete_skipped).to eq(2)
+      expect(notices.get("fp-skip-1")).to be_nil
+      expect(notices.get("fp-skip-2")).to be_nil
+      expect(notices.get("fp-keep")).not_to be_nil
+    end
+
+    it "deletes skipped notices in chunked transactions rather than one transaction per document" do
+      5.times { |i| notices.upsert("fp-bulk-#{i}", title: "Skip #{i}", status: "skipped") }
+      expect(fake_client).to receive(:transaction).once.and_call_original
+
+      expect(notices.delete_skipped).to eq(5)
+      5.times { |i| expect(notices.get("fp-bulk-#{i}")).to be_nil }
     end
 
     it "does not double-count deleted docs when the transaction block is retried" do
@@ -621,22 +624,6 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(notices.get("fp-plain")).to be_nil
       expect(notices.get("fp-detached")).to be_nil
       expect(notices.get("fp-linked")).not_to be_nil
-    end
-  end
-
-  describe "FirestoreRepo delegations" do
-    let(:repo) { SchoolBell::Store::FirestoreRepo.new(client: fake_client, prefix: "staging_") }
-
-    it "delegates merge_notices_batch, delete_notice, and delete_skipped_notices" do
-      repo.upsert_notice("fp-t", title: "T", start_date: "2026-12-01")
-      repo.upsert_notice("fp-s", title: "S", start_date: "2026-12-01", location: "Hall")
-      merged = repo.merge_notices_batch(["fp-s"], "fp-t", field_overrides: { title: "Merged T" })
-      expect(merged[:title]).to eq("Merged T")
-
-      repo.upsert_notice("fp-d1", title: "D1", status: "skipped")
-      repo.upsert_notice("fp-d2", title: "D2", status: "skipped")
-      expect(repo.delete_notice("fp-d1")).to be(true)
-      expect(repo.delete_skipped_notices).to eq(1)
     end
   end
 end

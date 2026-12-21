@@ -37,6 +37,19 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     expect(event.description).not_to include("https://evil.example.com")
   end
 
+  it "strips sanitizer-equivalent URL schemes from routine descriptions" do
+    event = builder.build(
+      title: "Library Day",
+      days_of_week: ["WE"],
+      start_date: "2026-05-06",
+      source_quote: "Read at //cdn.example.org/book or mailto:library@example.org or data:text/plain,secret"
+    )
+
+    ["//cdn.example.org/book", "mailto:library@example.org", "data:text/plain"].each do |fragment|
+      expect(event.description).not_to include(fragment)
+    end
+  end
+
   it "omits year groups from summary and UNTIL from RRULE when absent" do
     event = builder.build(
       title: "Library Bag",
@@ -84,5 +97,19 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
       .to raise_error(SchoolBell::Calendar::InvalidEventError)
     expect { builder.build(title: "X", days_of_week: ["SU"], start_date: "2026-05-04") }
       .to raise_error(SchoolBell::Calendar::InvalidEventError)
+  end
+
+  it "raises InvalidEventError when end_date is malformed" do
+    expect do
+      builder.build(title: "X", days_of_week: ["MO"], start_date: "2026-05-04", end_date: "not-a-date")
+    end.to raise_error(SchoolBell::Calendar::InvalidEventError, /Routine end_date is invalid/)
+  end
+
+  it "computes reminder offsets from a non-default reminder_time" do
+    event = builder.build(
+      title: "Band", days_of_week: ["MO"], start_date: "2026-05-04", reminder_time: "06:30"
+    )
+
+    expect(event.reminders.overrides.map(&:minutes)).to contain_exactly(0, 660)
   end
 end

@@ -6,7 +6,21 @@ require_relative "../support/fake_deps"
 RSpec.describe "SchoolBell /newsletters" do
   include_context "rack app with fake deps"
 
+  let(:csrf) { csrf_token_for("/events") }
+
   let(:sample_html) { File.read(File.expand_path("../fixtures/schoolzine_sample.html", __dir__)) }
+
+  it "keeps ingestion error rescue list ordered and complete" do
+    expected = [
+      SchoolBell::Ingestion::UrlFetchError,
+      SchoolBell::Ingestion::HtmlExtractionError,
+      SchoolBell::QuotaErrors::QuotaError,
+      SchoolBell::Extraction::ExtractionError,
+      SchoolBell::Extraction::SanitizationError
+    ]
+    expect(SchoolBell::Ingestion::Pipeline::PERSIST_FAILURE_ERRORS).to eq(expected[2..])
+    expect(SchoolBell::AdminNewslettersHandlers::INGESTION_ERRORS).to eq(expected)
+  end
 
   context "when authenticated" do
     before do
@@ -36,7 +50,6 @@ RSpec.describe "SchoolBell /newsletters" do
         ]
       )
 
-      csrf = csrf_token_for("/events")
       post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/enews?nid=1" }, csrf: csrf)
 
       expect(last_response.status).to eq(302)
@@ -53,8 +66,6 @@ RSpec.describe "SchoolBell /newsletters" do
     end
 
     it "rejects non-HTML content and SSRF URL fetch cleanly with 422" do
-      csrf = csrf_token_for("/events")
-
       expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.example.edu.au/bad",
                                                           deadline: kind_of(Numeric))
                                                     .and_return("not valid html")
@@ -69,7 +80,6 @@ RSpec.describe "SchoolBell /newsletters" do
     end
 
     it "persists failed extraction and allows manual Retry Extraction on /newsletters" do
-      csrf = csrf_token_for("/events")
       url = "https://school.example.edu.au/enews?nid=2"
       expect(mocks[:url_fetcher]).to receive(:fetch).twice
                                                     .with(url, deadline: kind_of(Numeric))
@@ -94,20 +104,17 @@ RSpec.describe "SchoolBell /newsletters" do
     end
 
     it "returns 404 when retrying an unknown newsletter" do
-      csrf = csrf_token_for("/events")
       post_with_csrf("/newsletters/missing-sha/retry", csrf: csrf)
       expect(last_response.status).to eq(404)
     end
 
     it "returns 404 when retrying a valid-format but missing newsletter" do
-      csrf = csrf_token_for("/events")
       post_with_csrf("/newsletters/#{"e" * 64}/retry", csrf: csrf)
       expect(last_response.status).to eq(404)
     end
 
     it "returns 422 when retrying a failed newsletter without a source_url" do
       sha = "1" * 64
-      csrf = csrf_token_for("/events")
       deps[:repo].save_newsletter(sha, { status: "failed", error_reason: "timeout" })
       post_with_csrf("/newsletters/#{sha}/retry", csrf: csrf)
       expect(last_response.status).to eq(422)
@@ -115,7 +122,6 @@ RSpec.describe "SchoolBell /newsletters" do
 
     it "returns 422 when retrying a failed newsletter hits UrlFetchError" do
       sha = "2" * 64
-      csrf = csrf_token_for("/events")
       deps[:repo].save_newsletter(sha, { source_url: "https://school.test/bad", status: "failed" })
       expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.test/bad", deadline: kind_of(Numeric))
                                                     .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked")
@@ -125,7 +131,6 @@ RSpec.describe "SchoolBell /newsletters" do
 
     it "renders a Rescan button for ok newsletters and rescans with force_retry" do
       sha = "3" * 64
-      csrf = csrf_token_for("/events")
       url = "https://school.example.edu.au/enews?nid=3"
       deps[:repo].save_newsletter(sha, { source_url: url, status: "ok", newsletter_title: "Term 4 Week 10" })
 
@@ -146,7 +151,6 @@ RSpec.describe "SchoolBell /newsletters" do
     end
 
     it "returns 404 when rescanning an invalid or missing newsletter" do
-      csrf = csrf_token_for("/events")
       post_with_csrf("/newsletters/not-a-sha/rescan", csrf: csrf)
       expect(last_response.status).to eq(404)
 
@@ -156,7 +160,6 @@ RSpec.describe "SchoolBell /newsletters" do
 
     it "returns 422 when rescanning a newsletter without a source_url" do
       sha = "4" * 64
-      csrf = csrf_token_for("/events")
       deps[:repo].save_newsletter(sha, { status: "ok", newsletter_title: "No URL" })
 
       post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
@@ -182,7 +185,6 @@ RSpec.describe "SchoolBell /newsletters" do
 
     it "logs structured warnings with action context on known ingestion errors" do
       sha = "7" * 64
-      csrf = csrf_token_for("/events")
       url = "https://school.example.edu.au/enews?nid=7"
       deps[:repo].save_newsletter(sha, { source_url: url, status: "ok", newsletter_title: "Term 4" })
 
@@ -201,7 +203,6 @@ RSpec.describe "SchoolBell /newsletters" do
 
     it "rescues unexpected StandardError during rescan with error logging and friendly 422" do
       sha = "8" * 64
-      csrf = csrf_token_for("/events")
       url = "https://school.example.edu.au/enews?nid=8"
       deps[:repo].save_newsletter(sha, { source_url: url, status: "ok", newsletter_title: "Term 4" })
 

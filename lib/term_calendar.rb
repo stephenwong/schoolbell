@@ -56,7 +56,7 @@ module SchoolBell
       date = parse_iso_date(iso_date)
       return TBD_GROUP unless date
 
-      monday = date - ((date.wday + 6) % 7)
+      monday = monday_of(date)
       sunday = monday + 6
       {
         key: monday.iso8601,
@@ -72,7 +72,7 @@ module SchoolBell
       match = terms.find { |t| monday <= t[:finish] && sunday >= t[:start] }
       return "School Holidays" unless match
 
-      term_monday = match[:start] - ((match[:start].wday + 6) % 7)
+      term_monday = monday_of(match[:start])
       week_num = ((monday - term_monday).to_i / 7) + 1
       "Term #{match[:term]} · Week #{week_num}"
     end
@@ -85,6 +85,10 @@ module SchoolBell
       else
         "#{monday.strftime("%-d %b")} – #{sunday.strftime("%-d %b %Y")}"
       end
+    end
+
+    def self.monday_of(date)
+      date - ((date.wday + 6) % 7)
     end
 
     def self.parse_iso_date(iso_date)

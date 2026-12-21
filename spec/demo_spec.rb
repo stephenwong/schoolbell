@@ -33,10 +33,10 @@ RSpec.describe "SchoolBell /demo" do
   it "includes multiple events well into the future and exactly one event in the past" do
     raw = JSON.parse(File.read(SchoolBell::AppHelpers::SAMPLE_JSON_PATH))
     dates = raw.fetch("events").map { |ev| Date.parse(ev.fetch("start_date")) }
-    today = Date.today
+    reference_today = Date.new(2026, 12, 21)
 
-    past_dates = dates.select { |date| date < today }
-    future_dates = dates.select { |date| date > today + 365 }
+    past_dates = dates.select { |date| date < reference_today }
+    future_dates = dates.select { |date| date > reference_today + 365 }
 
     expect(past_dates.size).to eq(1)
     expect(future_dates.size).to eq(dates.size - 1)

@@ -58,4 +58,22 @@ RSpec.describe "ADR integrity" do
 
     expect(linked_files.sort).to eq(actual_files.sort)
   end
+
+  it "checks README title, status, and date parity with each ADR heading and sections" do
+    readme = File.read(readme_path)
+    rows = readme.scan(
+      /^\|\s*\[(\d{3}-[^)]+\.md)\]\([^)]+\)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|$/
+    )
+    actual_files = adr_files.map { |path| File.basename(path) }
+
+    expect(rows.map(&:first).sort).to eq(actual_files.sort)
+
+    rows.each do |file, title, status, date|
+      content = File.read(File.join(adr_dir, file))
+      expect(content.lines.first.strip).to eq("# ADR #{file[0, 3]}: #{title}")
+      expect(content.lines.first).to match(/\A# ADR \d{3}: .+\n?\z/)
+      expect(section_body(content, "## Status")).to eq(status)
+      expect(section_body(content, "## Date")).to eq(date)
+    end
+  end
 end

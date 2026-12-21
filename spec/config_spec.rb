@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require_relative "../lib/config"
+require_relative "../lib/security/request_guard"
 
 RSpec.describe SchoolBell::Config do
   let(:valid_env) do
@@ -36,6 +37,17 @@ RSpec.describe SchoolBell::Config do
     expect(config.scanner_ban_enabled).to be(true)
     expect(config.gemini_decision_model).to eq("gemini-decision-2")
     expect(config.production?).to be(false)
+  end
+
+  it "reuses the shared host pattern for config and request guard" do
+    expect(described_class::HOST_REGEX).to eq(SchoolBell::Security::RequestGuard::HOST_PATTERN)
+  end
+
+  it "preserves validation order so earlier env errors raise before invalid decision model" do
+    env = valid_env.merge("GEMINI_API_KEY" => "  ", "GEMINI_DECISION_MODEL" => "bad/../model")
+
+    expect { described_class.new(env) }
+      .to raise_error(SchoolBell::ConfigError, /GEMINI_API_KEY/)
   end
 
   it "parses and validates GEMINI_DECISION_MODEL" do

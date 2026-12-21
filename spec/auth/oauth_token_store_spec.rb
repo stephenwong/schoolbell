@@ -3,7 +3,7 @@
 require "spec_helper"
 require "openssl"
 require_relative "../../lib/auth/token_cipher"
-require_relative "../../lib/auth/google_oauth"
+require_relative "../../lib/auth/errors"
 require_relative "../../lib/auth/oauth_token_store"
 
 RSpec.describe SchoolBell::Auth::OAuthTokenStore do

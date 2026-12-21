@@ -29,11 +29,11 @@ module SchoolBell
       end
 
       def normalize_days(days)
-        Array(days).map { |day| day.to_s.strip.upcase }.reject(&:empty?).uniq
+        FieldLookup.clean_list(days).map(&:upcase).uniq
       end
 
       def normalize_years(years)
-        Array(years).map { |yr| yr.to_s.strip.downcase }.reject(&:empty?).uniq
+        FieldLookup.clean_list(years).map(&:downcase).uniq
       end
 
       def parse_date(date_str)
@@ -71,27 +71,49 @@ module SchoolBell
         cand_date ? (target_date - cand_date).abs <= CANDIDATE_WINDOW_DAYS : false
       end
 
+      def decide_event(event, notices, routines)
+        outcome, = event_match_outcome(event, notices, routines)
+        outcome
+      end
+
       private
 
-      def match_event(event, notices, routines, result)
+      def event_match_outcome(event, notices, routines)
         tokens = normalize_title_tokens(FieldLookup.field(event, :title))
         start_date = FieldLookup.non_empty_str(event, :start_date)
         best_notice, notice_score = best_token_match(tokens, notices.select { |n| n[:start_date] == start_date })
 
         if best_notice && notice_score >= HIGH_OVERLAP
-          return result[:events] << { event: event, fingerprint: best_notice[:fingerprint], action: :merge }
+          return [{ action: :merge, matched_fingerprint: best_notice[:fingerprint], score: notice_score }, best_notice]
         end
 
         rt_match, rt_score = best_routine_overlap(event, tokens, routines)
         if rt_match && rt_score >= HIGH_OVERLAP
-          return result[:dropped] << drop_entry("event", event, "routine_overlap", rt_score, rt_match[:fingerprint])
+          return [{ action: :routine_overlap, matched_fingerprint: rt_match[:fingerprint], score: rt_score },
+                  best_notice]
         end
 
         if best_notice && notice_score >= MED_OVERLAP
-          return result[:events] << possible_duplicate_entry(event, best_notice)
+          return [{ action: :possible_duplicate, matched_fingerprint: best_notice[:fingerprint],
+                    score: notice_score }, best_notice]
         end
 
-        result[:events] << { event: event, fingerprint: Deduper.fingerprint(event), action: :new }
+        [{ action: :new, matched_fingerprint: nil, score: 0.0 }, best_notice]
+      end
+
+      def match_event(event, notices, routines, result)
+        outcome, best_notice = event_match_outcome(event, notices, routines)
+        case outcome[:action]
+        when :merge
+          result[:events] << { event: event, fingerprint: outcome[:matched_fingerprint], action: :merge }
+        when :routine_overlap
+          result[:dropped] << drop_entry("event", event, "routine_overlap", outcome[:score],
+                                         outcome[:matched_fingerprint])
+        when :possible_duplicate
+          result[:events] << possible_duplicate_entry(event, best_notice)
+        else
+          result[:events] << { event: event, fingerprint: Deduper.fingerprint(event), action: :new }
+        end
       end
 
       def match_routine(routine, routines, result)

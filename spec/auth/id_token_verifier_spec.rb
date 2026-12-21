@@ -4,7 +4,7 @@ require "spec_helper"
 require "jwt"
 require "openssl"
 require "faraday"
-require_relative "../../lib/auth/google_oauth"
+require_relative "../../lib/auth/errors"
 require_relative "../../lib/auth/id_token_verifier"
 
 RSpec.describe SchoolBell::Auth::IdTokenVerifier do

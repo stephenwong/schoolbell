@@ -55,6 +55,17 @@ RSpec.describe SchoolBell::TermCalendar do
     end
   end
 
+  describe ".parse_iso_date and .monday_of" do
+    it "parses valid dates and returns nil for invalid values" do
+      expect(described_class.parse_iso_date("2026-10-21")).to eq(Date.new(2026, 10, 21))
+      expect(described_class.parse_iso_date(" 2026-10-21 ")).to eq(Date.new(2026, 10, 21))
+      expect(described_class.parse_iso_date(nil)).to be_nil
+      expect(described_class.parse_iso_date("")).to be_nil
+      expect(described_class.parse_iso_date("not-a-date")).to be_nil
+      expect(described_class.monday_of(Date.new(2026, 10, 21))).to eq(Date.new(2026, 10, 19))
+    end
+  end
+
   describe ".resolve_term_dates" do
     it "resolves term label and NSW start/end dates from newsletter title" do
       resolved = described_class.resolve_term_dates(

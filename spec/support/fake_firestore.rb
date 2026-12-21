@@ -45,7 +45,13 @@ module FakeFirestore
 
     def doc(id) = Doc.new(@store, @name, id)
 
-    def where(field, _operator, value)
+    SUPPORTED_OPERATORS = [:==, "=="].freeze
+
+    def where(field, operator, value)
+      unless SUPPORTED_OPERATORS.include?(operator)
+        raise ArgumentError, "Unsupported FakeFirestore where operator: #{operator.inspect}"
+      end
+
       self.class.new(@store, @name, @filters + [[field.to_sym, value]], @limit_count)
     end
 

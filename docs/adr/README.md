@@ -17,6 +17,7 @@ This directory records the significant architectural, security, and operational 
 | [009-gemini-decision-2-deduplication-and-rescan.md](009-gemini-decision-2-deduplication-and-rescan.md) | Gemini Decision 2 Deduplication, Relevance Gating, and Rescan | Accepted | 2026-12-19 |
 | [010-lossless-deduplication-and-manual-reconciliation.md](010-lossless-deduplication-and-manual-reconciliation.md) | Lossless Deduplication, Year-Drift Guard, and Manual Reconciliation | Accepted | 2026-12-19 |
 | [011-security-and-reliability-hardening.md](011-security-and-reliability-hardening.md) | Full-Repo Review Security and Reliability Hardening | Accepted | 2026-12-21 |
+| [012-modular-refactor-boundaries-and-shared-helpers.md](012-modular-refactor-boundaries-and-shared-helpers.md) | Modular Refactor Boundaries and Shared Helpers | Accepted | 2026-12-21 |
 
 Start new records from [000-template.md](000-template.md).
 

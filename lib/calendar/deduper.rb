@@ -7,7 +7,7 @@ module SchoolBell
   module Calendar
     class Deduper
       def self.fingerprint(event)
-        data = event || {}
+        data = event
         title = FieldLookup.field(data, :title).to_s.downcase.strip
         start_date = FieldLookup.field(data, :start_date).to_s.strip
         start_time = FieldLookup.field(data, :start_time).to_s.strip
@@ -19,7 +19,7 @@ module SchoolBell
       end
 
       def self.routine_fingerprint(routine)
-        data = routine || {}
+        data = routine
         title = FieldLookup.field(data, :title).to_s.strip.downcase
         year_groups = Array(FieldLookup.field(data, :year_groups))
                       .map { |yr| yr.to_s.strip }.reject(&:empty?).sort.join(",")
@@ -38,7 +38,7 @@ module SchoolBell
       end
 
       def self.canonical_key(event)
-        data = event || {}
+        data = event
         [
           normalize_title(FieldLookup.field(data, :title)),
           FieldLookup.field(data, :start_date).to_s.strip

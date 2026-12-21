@@ -14,12 +14,15 @@ module SchoolBell
       SCANNER_SUFFIXES = %w[.php .asp .aspx .jsp .sql .bak].freeze
 
       def self.client_ip(req, trusted_hops: 1, trusted_proxy_cidrs: [])
+        client_ip_from_networks(req, trusted_hops, trusted_proxy_networks(trusted_proxy_cidrs))
+      end
+
+      def self.client_ip_from_networks(req, trusted_hops, networks)
         raw_entries = req.env["HTTP_X_FORWARDED_FOR"].to_s.split(",").map(&:strip).reject(&:empty?)
         ips = raw_entries.filter_map { |entry| parse_ip(entry) }
         return req.ip if ips.empty?
 
         hops = [trusted_hops.to_i, 1].max
-        networks = trusted_proxy_networks(trusted_proxy_cidrs)
         index = ips.length - 1
         steps = 0
         while steps < hops - 1 && index.positive? && trusted_proxy_ip?(ips[index], networks)
@@ -75,45 +78,37 @@ module SchoolBell
         Rack::Attack.throttles.clear
         Rack::Attack.blocklists.clear
 
-        configure_throttles(trusted_hops, trusted_proxy_cidrs)
-        configure_scanner_ban(trusted_hops, trusted_proxy_cidrs) if scanner_ban_enabled
+        networks = trusted_proxy_networks(trusted_proxy_cidrs)
+        resolver = ->(req) { client_ip_from_networks(req, trusted_hops, networks) }
+        configure_throttles(resolver)
+        configure_scanner_ban(resolver) if scanner_ban_enabled
         configure_responders(logger)
       end
 
-      def self.configure_throttles(trusted_hops, trusted_proxy_cidrs)
+      def self.configure_throttles(resolver)
         Rack::Attack.throttle("global/ip", limit: 120, period: 60) do |req|
-          unless static_request?(req)
-            client_ip(req, trusted_hops: trusted_hops, trusted_proxy_cidrs: trusted_proxy_cidrs)
-          end
+          resolver.call(req) unless static_request?(req)
         end
 
         Rack::Attack.throttle("static/ip", limit: 300, period: 60) do |req|
-          client_ip(req, trusted_hops: trusted_hops, trusted_proxy_cidrs: trusted_proxy_cidrs) if static_request?(req)
+          resolver.call(req) if static_request?(req)
         end
 
         Rack::Attack.throttle("auth/ip", limit: 20, period: 60) do |req|
           next unless normalized_path(req).start_with?("/auth")
 
-          client_ip(req, trusted_hops: trusted_hops, trusted_proxy_cidrs: trusted_proxy_cidrs)
+          resolver.call(req)
         end
 
-        register_post_throttle("admin_settings/ip", "/settings", limit: 20,
-                                                                 trusted_hops: trusted_hops,
-                                                                 trusted_proxy_cidrs: trusted_proxy_cidrs)
-        register_post_throttle("admin_ingest/ip", "/newsletters", limit: 30,
-                                                                  trusted_hops: trusted_hops,
-                                                                  trusted_proxy_cidrs: trusted_proxy_cidrs)
-        register_post_throttle("demo_notices/ip", "/demo/notices", limit: 30,
-                                                                   trusted_hops: trusted_hops,
-                                                                   trusted_proxy_cidrs: trusted_proxy_cidrs)
-        register_post_throttle("admin_notices/ip", "/notices", limit: 60,
-                                                               trusted_hops: trusted_hops,
-                                                               trusted_proxy_cidrs: trusted_proxy_cidrs)
+        register_post_throttle("admin_settings/ip", "/settings", limit: 20, resolver: resolver)
+        register_post_throttle("admin_ingest/ip", "/newsletters", limit: 30, resolver: resolver)
+        register_post_throttle("demo_notices/ip", "/demo/notices", limit: 30, resolver: resolver)
+        register_post_throttle("admin_notices/ip", "/notices", limit: 60, resolver: resolver)
       end
 
-      def self.configure_scanner_ban(trusted_hops, trusted_proxy_cidrs)
+      def self.configure_scanner_ban(resolver)
         Rack::Attack.blocklist("scanner/fail2ban") do |req|
-          ip = client_ip(req, trusted_hops: trusted_hops, trusted_proxy_cidrs: trusted_proxy_cidrs)
+          ip = resolver.call(req)
           Rack::Attack::Fail2Ban.filter("scanner:#{ip}", maxretry: 3, findtime: 60, bantime: 900) do
             scanner_probe?(req)
           end
@@ -146,11 +141,11 @@ module SchoolBell
         end
       end
 
-      def self.register_post_throttle(name, prefix, limit:, trusted_hops:, trusted_proxy_cidrs:)
+      def self.register_post_throttle(name, prefix, limit:, resolver:)
         Rack::Attack.throttle(name, limit: limit, period: 60) do |req|
           next unless req.post? && normalized_path(req).start_with?(prefix)
 
-          client_ip(req, trusted_hops: trusted_hops, trusted_proxy_cidrs: trusted_proxy_cidrs)
+          resolver.call(req)
         end
       end
     end

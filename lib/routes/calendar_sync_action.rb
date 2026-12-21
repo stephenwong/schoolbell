@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module SchoolBell
-  module RouteHelpers
+  module CalendarSyncAction
     private
 
     def calendar_linked?(record)
@@ -31,13 +31,6 @@ module SchoolBell
                   { status: success_status, cal_event_id: result[:cal_event_id], sync_status: result[:sync_status] }
                 end
       yield(record[:fingerprint], updates)
-    end
-
-    def respond_card(req, record, template:, locals:, redirect_to:)
-      return render(template, locals: locals) if htmx_request?
-      return req.redirect "/auth/login?reconsent=1" if record[:sync_reconsent]
-
-      req.redirect redirect_to
     end
   end
 end

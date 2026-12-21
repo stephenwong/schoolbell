@@ -22,4 +22,16 @@ RSpec.describe SchoolBell::ValidationConstants do
     expect(described_class::MAX_EXTRACTED_EFFECTIVE_LABEL_LENGTH).to eq(100)
     expect(described_class::MAX_MANUAL_EFFECTIVE_LABEL_LENGTH).to eq(80)
   end
+
+  it "provides shared date/time normalization and clamping rules" do
+    expect(described_class.normalize_iso_date("2026-09-20")).to eq("2026-09-20")
+    expect(described_class.normalize_iso_date("2026-02-30")).to be_nil
+    expect(described_class.normalize_iso_date("not-a-date")).to be_nil
+    expect(described_class.normalize_time("09:30")).to eq("09:30")
+    expect(described_class.normalize_time("24:00")).to be_nil
+    expect(described_class.clamp_end_date("2026-09-20", "2026-09-18")).to be_nil
+    expect(described_class.clamp_end_date("", "2026-09-18")).to eq("2026-09-18")
+    expect(described_class.clamp_end_time("10:00", "09:30", same_day: true)).to be_nil
+    expect(described_class.clamp_end_time("10:00", "09:30", same_day: false)).to eq("09:30")
+  end
 end

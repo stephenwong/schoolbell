@@ -6,6 +6,8 @@ require_relative "../support/fake_deps"
 RSpec.describe "SchoolBell /settings and admin redirects" do
   include_context "rack app with fake deps"
 
+  let(:csrf) { csrf_token_for("/settings") }
+
   context "when authenticated" do
     before do
       sign_in_via_callback(mocks[:oauth])
@@ -20,11 +22,7 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
     end
 
     it "persists allowlisted default year groups and emits data-default-years on /events" do
-      deps[:repo].upsert_notice("a" * 64, {
-                                  title: "Sports Day", start_date: "2099-06-10", all_day: true,
-                                  status: "pending", sync_status: "unsynced", year_groups: ["Year 2", "Year 5"]
-                                })
-      csrf = csrf_token_for("/settings")
+      seed_notice("a" * 64, title: "Sports Day", start_date: "2099-06-10", year_groups: ["Year 2", "Year 5"])
 
       post_with_csrf(
         "/settings/year_groups",

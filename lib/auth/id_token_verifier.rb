@@ -4,6 +4,7 @@ require "faraday"
 require "json"
 require "jwt"
 require_relative "../security/token_compare"
+require_relative "errors"
 
 module SchoolBell
   module Auth
@@ -34,9 +35,7 @@ module SchoolBell
 
       def decode_with_jwks_refresh(id_token)
         decode_token(id_token, fetch_jwks)
-      rescue JWT::VerificationError, JWT::DecodeError => e
-        raise unless key_or_signature_error?(e)
-
+      rescue JWT::SignatureError
         decode_token(id_token, fetch_jwks(force_refresh: true))
       end
 
@@ -57,10 +56,6 @@ module SchoolBell
           }
         )
         claims
-      end
-
-      def key_or_signature_error?(error)
-        error.is_a?(JWT::SignatureError)
       end
 
       def verify_nonce!(actual_nonce, expected_nonce)

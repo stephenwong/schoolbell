@@ -5,6 +5,7 @@ Regexp.timeout = 1.0 if Regexp.respond_to?(:timeout=)
 require_relative "lib/container"
 require_relative "lib/security/static_assets"
 require_relative "lib/security/request_guard"
+require_relative "lib/session_keys"
 require_relative "lib/app_helpers"
 require_relative "lib/view_helpers"
 require_relative "lib/routes/demo_handlers"
@@ -98,21 +99,17 @@ module SchoolBell
     end
 
     def current_sub
-      session["sub"]
+      session[SessionKeys::SUB]
     end
 
     def authenticated_session?
       sub = current_sub
-      email = session["email"].to_s.downcase
+      email = session[SessionKeys::EMAIL].to_s.downcase
       return false if sub.nil? || sub.to_s.empty? || email.empty?
 
-      matched = false
-      deps[:config].allowed_emails.each do |candidate|
-        matched = true if Security::TokenCompare.secure_match?(email, candidate)
-      end
-      return false unless matched
+      return false unless Security::TokenCompare.secure_match_any?(email, deps[:config].allowed_emails)
 
-      session["sv"].to_i >= deps[:repo].session_min_version(sub)
+      session[SessionKeys::VERSION].to_i >= deps[:repo].session_min_version(sub)
     end
 
     route do |r|
@@ -126,7 +123,7 @@ module SchoolBell
       r.on("demo") { handle_demo_routes(r) }
       r.on("auth") { handle_auth_routes(r) }
       unless authenticated_session?
-        %w[sub email sv].each { |key| session.delete(key) }
+        SessionKeys::AUTHENTICATED.each { |key| session.delete(key) }
         unless r.get? || r.head?
           deps[:logger].warn(event: "unauthorized_mutation", message: "Unauthenticated mutation rejected",
                              method: r.request_method, path: r.path)

@@ -7,25 +7,18 @@ require "json"
 require "securerandom"
 require "uri"
 require_relative "../security/token_compare"
+require_relative "errors"
 require_relative "id_token_verifier"
 require_relative "oauth_token_store"
 
 module SchoolBell
   module Auth
-    class OAuthError < StandardError; end
-    class StateMismatchError < OAuthError; end
-    class InvalidIdTokenError < OAuthError; end
-    class InsufficientScopeError < OAuthError; end
-    class InvalidGrantError < OAuthError; end
-
     class GoogleOAuth
       CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events"
       SCOPES = "openid email profile #{CALENDAR_SCOPE}".freeze
       AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
       TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
       REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
-      JWKS_ENDPOINT = IdTokenVerifier::JWKS_ENDPOINT
-      VALID_ISSUERS = IdTokenVerifier::VALID_ISSUERS
       DEFAULT_HTTP_TIMEOUT = 10
 
       # rubocop:disable-next Metrics/ParameterLists
@@ -117,7 +110,7 @@ module SchoolBell
 
         response = post_form(REVOKE_ENDPOINT, token: token)
         response.status == 200
-      rescue StandardError
+      rescue Faraday::Error
         false
       end
 

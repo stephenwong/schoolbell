@@ -37,6 +37,7 @@ module SchoolBell
       def initialize(app, deps)
         @app = app
         @deps = deps
+        Container.validate_deps!(@deps)
       end
 
       def call(env)
@@ -50,8 +51,10 @@ module SchoolBell
       repo = Store::FirestoreRepo.new(client: firestore, prefix: cfg.firestore_prefix)
       cipher = Auth::TokenCipher.new(key: cfg.token_encryption_key, key_version: 1)
       oauth = build_oauth(cfg, cipher, repo)
-      quota = Ingestion::QuotaBreaker.new(firestore: firestore, max_daily_calls: cfg.max_daily_gemini_calls,
-                                          prefix: cfg.firestore_prefix, timezone: cfg.calendar_timezone)
+      quota = Ingestion::QuotaBreaker.new(
+        usage_counter_store: repo.usage_counters, max_daily_calls: cfg.max_daily_gemini_calls,
+        timezone: cfg.calendar_timezone
+      )
       logger = Security::LogRedactor.new
       gemini = Extraction::GeminiClient.new(api_key: cfg.gemini_api_key, model: cfg.gemini_model, quota_breaker: quota)
       decisions = Extraction::DecisionsClient.new(

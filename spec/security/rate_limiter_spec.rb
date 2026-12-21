@@ -109,6 +109,12 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       described_class.configure!
     end
 
+    it "parses trusted proxy CIDRs once per configure! call" do
+      expect(described_class).to receive(:trusted_proxy_networks).once.and_call_original
+
+      described_class.configure!(trusted_hops: 2, trusted_proxy_cidrs: ["10.0.0.0/8"])
+    end
+
     it "throttles /auth requests after 20 hits" do
       20.times do
         get "/auth/login", {}, { "REMOTE_ADDR" => "203.0.113.5" }

@@ -3,7 +3,7 @@
 module SchoolBell
   module Calendar
     module TextCleaner
-      URL_PATTERN = %r{(?:https?://|www\.)\S+}i
+      URL_PATTERN = %r{(?:https?|ftp):\S+|(?<!\w)//\S+|(?:javascript|vbscript|data|mailto):\s*\S+|\bwww\.\S+}i
 
       module_function
 

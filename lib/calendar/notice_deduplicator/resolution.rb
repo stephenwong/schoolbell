@@ -14,54 +14,63 @@ module SchoolBell
         def resolve_batch!(batch, counts)
           if @enabled && @decisions_client
             answers = @decisions_client.decide(input: batch[:input], questions: batch[:questions])
-            apply_entries(batch[:entries], counts, :decisions, answers)
+            apply_decisions_entries(batch[:entries], counts, answers)
             true
           else
-            apply_entries(batch[:entries], counts, :fallback)
+            apply_fallback_entries(batch[:entries], counts)
             false
           end
-        rescue Extraction::DecisionError, Ingestion::QuotaError => e
+        rescue Extraction::DecisionError, QuotaErrors::QuotaError => e
           log_fallback(e, batch[:entries].size)
-          apply_entries(batch[:entries], counts, :fallback)
+          apply_fallback_entries(batch[:entries], counts)
           false
         end
 
-        def apply_entries(entries, counts, mode, answers = nil)
-          state = { merged_into: {}, skipped: Set.new, counts: counts }
-          thresholds = if mode == :decisions
-                         [AUTO_MERGE_THRESHOLD, POSSIBLE_DUP_THRESHOLD]
-                       else
-                         [DuplicateMatcherFallback::HIGH_OVERLAP, DuplicateMatcherFallback::MED_OVERLAP]
-                       end
-          entries.each do |entry|
-            source = entry[:notice]
-            next if state[:skipped].include?(source[:fingerprint])
-
-            cand, score = match_for_entry(entry, mode, answers)
-            apply_match(source, cand, score, state, thresholds) if cand
+        def apply_decisions_entries(entries, counts, answers)
+          apply_entries(
+            entries, counts,
+            thresholds: { auto: AUTO_MERGE_THRESHOLD, flag: POSSIBLE_DUP_THRESHOLD }
+          ) do |entry|
+            picked_id, prob = @enricher.extract_duplicate_choice(answers["#{entry[:id]}_dup"])
+            [find_candidate(entry[:shortlist], picked_id), prob]
           end
         end
 
-        def match_for_entry(entry, mode, answers)
-          if mode == :decisions
-            picked_id, prob = @enricher.extract_duplicate_choice(answers["#{entry[:id]}_dup"])
-            [find_candidate(entry[:shortlist], picked_id), prob]
-          else
+        def apply_fallback_entries(entries, counts)
+          apply_entries(
+            entries, counts,
+            thresholds: {
+              auto: DuplicateMatcherFallback::HIGH_OVERLAP,
+              flag: DuplicateMatcherFallback::MED_OVERLAP
+            }
+          ) do |entry|
             best_fallback_match(entry[:notice], entry[:shortlist])
           end
         end
 
-        def apply_match(source, cand, score, state, thresholds)
-          auto_th, flag_th = thresholds
-          return skip_routine_overlap(source, state) if cand[:kind] == :routine && score >= auto_th
+        def apply_entries(entries, counts, thresholds:)
+          state = { merged_into: {}, skipped: Set.new, counts: counts }
+          entries.each do |entry|
+            source = entry[:notice]
+            next if state[:skipped].include?(source[:fingerprint])
+
+            cand, score = yield(entry)
+            apply_match(source, cand, score, state, thresholds: thresholds) if cand
+          end
+        end
+
+        def apply_match(source, cand, score, state, thresholds:)
+          auto_threshold = thresholds[:auto]
+          flag_threshold = thresholds[:flag]
+          return skip_routine_overlap(source, state) if cand[:kind] == :routine && score >= auto_threshold
           return if cand[:kind] == :routine
 
           target_fp = resolve_target_fp(cand[:item][:fingerprint], state[:merged_into])
           return if target_fp == source[:fingerprint] || state[:skipped].include?(target_fp)
 
-          if score >= auto_th
+          if score >= auto_threshold
             merge_duplicate(source, target_fp, state)
-          elsif score >= flag_th
+          elsif score >= flag_threshold
             @repo.flag_notice_possible_duplicate(
               source[:fingerprint], target_fingerprint: target_fp, target_title: cand[:item][:title]
             )

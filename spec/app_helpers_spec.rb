@@ -27,8 +27,27 @@ RSpec.describe SchoolBell::AppHelpers do
         "start_time" => "10:00",
         "end_time" => "09:30"
       )
-
       expect(result["end_time"]).to be_nil
+
+      equal_time = helper.sanitize_notice_params(
+        "title" => "Assembly",
+        "start_date" => "2026-09-20",
+        "start_time" => "10:00",
+        "end_time" => "10:00"
+      )
+      expect(equal_time["end_time"]).to be_nil
+    end
+
+    it "keeps an earlier end_time on multi-day events" do
+      result = helper.sanitize_notice_params(
+        "title" => "Camp",
+        "start_date" => "2026-09-20",
+        "end_date" => "2026-09-22",
+        "start_time" => "10:00",
+        "end_time" => "09:30"
+      )
+
+      expect(result["end_time"]).to eq("09:30")
     end
 
     it "strips Unicode BiDi override characters from text fields" do

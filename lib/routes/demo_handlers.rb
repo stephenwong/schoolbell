@@ -2,9 +2,12 @@
 
 require_relative "../term_calendar"
 require_relative "../validation_constants"
+require_relative "route_params"
 
 module SchoolBell
   module DemoHandlers
+    include RouteParams
+
     DEMO_STATUS_UPDATES = {
       "approve" => { status: "approved", sync_status: "demo_synced" }.freeze,
       "skip" => { status: "skipped" }.freeze,

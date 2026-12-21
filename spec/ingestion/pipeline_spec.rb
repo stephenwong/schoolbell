@@ -3,6 +3,7 @@
 require "spec_helper"
 require_relative "../support/fake_firestore"
 require_relative "../../lib/security/log_redactor"
+require_relative "../../lib/calendar/duplicate_matcher"
 require_relative "../../lib/ingestion/pipeline"
 require_relative "../../lib/store/firestore_repo"
 
@@ -15,6 +16,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   let(:sanitizer) { SchoolBell::Extraction::Sanitizer.new }
   let(:sample_html) { File.read(File.expand_path("../fixtures/schoolzine_sample.html", __dir__)) }
   let(:source_url) { "https://school.example.edu.au/enews?nid=1" }
+  let(:duplicate_matcher) { SchoolBell::Calendar::DuplicateMatcher.new(decisions_client: nil, enabled: false) }
 
   subject(:pipeline) do
     described_class.new(
@@ -23,7 +25,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       gemini_client: gemini_client,
       sanitizer: sanitizer,
       repo: repo,
-      model_name: "gemini-2.5-flash"
+      model_name: "gemini-2.5-flash",
+      duplicate_matcher: duplicate_matcher
     )
   end
 

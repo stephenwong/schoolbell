@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
+require_relative "../session_keys"
+
 module SchoolBell
   module AuthHandlers
-    OAUTH_SESSION_KEYS = %w[oauth_state oauth_nonce oauth_code_verifier oauth_started_at].freeze
+    OAUTH_CALLBACK_MAX_AGE_SECONDS = 300
+    OAUTH_SESSION_KEYS = SessionKeys::OAUTH
 
     private
 
@@ -36,15 +39,16 @@ module SchoolBell
 
     def start_oauth_login(req)
       auth = deps[:oauth].authorization_url(reconsent: req.params["reconsent"] == "1")
-      session["oauth_state"] = auth[:state]
-      session["oauth_nonce"] = auth[:nonce]
-      session["oauth_code_verifier"] = auth[:code_verifier]
-      session["oauth_started_at"] = Time.now.to_i
+      session[SessionKeys::OAUTH_STATE] = auth[:state]
+      session[SessionKeys::OAUTH_NONCE] = auth[:nonce]
+      session[SessionKeys::OAUTH_CODE_VERIFIER] = auth[:code_verifier]
+      session[SessionKeys::OAUTH_STARTED_AT] = Time.now.to_i
       req.redirect auth[:url]
     end
 
     def handle_oauth_callback(req)
-      if invalid_oauth_callback?(req, session.delete("oauth_started_at"))
+      started_at = session.delete(SessionKeys::OAUTH_STARTED_AT)
+      if invalid_oauth_callback?(req, started_at)
         reject_auth(req, "auth_failed", "Invalid or expired OAuth callback", "Authentication failed")
       end
 
@@ -65,14 +69,14 @@ module SchoolBell
 
     def invalid_oauth_callback?(req, started_at)
       req.params["error"] || req.params["code"].to_s.strip.empty? ||
-        started_at.nil? || (Time.now.to_i - started_at.to_i) > 300
+        started_at.nil? || (Time.now.to_i - started_at.to_i) > OAUTH_CALLBACK_MAX_AGE_SECONDS
     end
 
     def establish_session(result)
       clear_session
-      session["sub"] = result[:sub]
-      session["email"] = result[:email]
-      session["sv"] = deps[:repo].session_min_version(result[:sub], fresh: true)
+      session[SessionKeys::SUB] = result[:sub]
+      session[SessionKeys::EMAIL] = result[:email]
+      session[SessionKeys::VERSION] = deps[:repo].session_min_version(result[:sub], fresh: true)
     end
 
     def redirect_to_reconsent(req)
@@ -84,9 +88,9 @@ module SchoolBell
       deps[:oauth].exchange_code(
         code: req.params["code"],
         state: req.params["state"],
-        expected_state: session.delete("oauth_state"),
-        expected_nonce: session.delete("oauth_nonce"),
-        code_verifier: session.delete("oauth_code_verifier")
+        expected_state: session.delete(SessionKeys::OAUTH_STATE),
+        expected_nonce: session.delete(SessionKeys::OAUTH_NONCE),
+        code_verifier: session.delete(SessionKeys::OAUTH_CODE_VERIFIER)
       )
     end
 

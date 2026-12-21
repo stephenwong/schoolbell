@@ -4,11 +4,10 @@ require "date"
 require "google/apis/calendar_v3"
 require_relative "field_lookup"
 require_relative "text_cleaner"
+require_relative "wall_clock"
 
 module SchoolBell
   module Calendar
-    class InvalidEventError < StandardError; end
-
     class EventBuilder
       DEFAULT_DURATION_SECONDS = 3600
       URL_PATTERN = TextCleaner::URL_PATTERN
@@ -48,18 +47,13 @@ module SchoolBell
       def validate_start_date!(start_date_str)
         raise InvalidEventError, "Event start_date is required" if start_date_str.nil?
 
-        Date.parse(start_date_str)
-      rescue Date::Error, TypeError
-        raise InvalidEventError, "Event start_date is invalid: #{start_date_str}"
+        WallClock.parse_iso_date!(start_date_str, error_message: "Event start_date is invalid: #{start_date_str}")
       end
 
       def build_all_day_times(start_date_str, end_date_str)
         target_date = end_date_str || start_date_str
-        begin
-          exclusive_end = (Date.parse(target_date) + 1).iso8601
-        rescue Date::Error, TypeError
-          raise InvalidEventError, "Event end_date is invalid: #{target_date}"
-        end
+        parsed = WallClock.parse_iso_date!(target_date, error_message: "Event end_date is invalid: #{target_date}")
+        exclusive_end = (parsed + 1).iso8601
         [
           Google::Apis::CalendarV3::EventDateTime.new(date: start_date_str),
           Google::Apis::CalendarV3::EventDateTime.new(date: exclusive_end)
@@ -85,25 +79,20 @@ module SchoolBell
       end
 
       def compute_default_end_datetime(start_date_str, start_time_str)
-        date = Date.parse(start_date_str)
-        hour, minute = parse_hour_minute(start_time_str)
-        wall_time = Time.utc(date.year, date.month, date.day, hour, minute, 0) + DEFAULT_DURATION_SECONDS
-        wall_time.strftime("%Y-%m-%dT%H:%M:00")
+        date = WallClock.parse_iso_date!(start_date_str,
+                                         error_message: "Event start_date is invalid: #{start_date_str}")
+        hour, minute = WallClock.parse_hour_minute(start_time_str)
+        WallClock.format(date, hour, minute, offset_seconds: DEFAULT_DURATION_SECONDS)
       end
 
       def normalize_time(time_str)
-        hour, minute = parse_hour_minute(time_str)
+        hour, minute = WallClock.parse_hour_minute(time_str)
         format("%<h>02d:%<m>02d:00", h: hour, m: minute)
-      end
-
-      def parse_hour_minute(time_str)
-        parts = time_str.split(":")
-        [parts[0].to_i, parts[1].to_i]
       end
 
       def build_description(data)
         lines = []
-        years = Array(FieldLookup.field(data, :year_groups)).map { |y| y.to_s.strip }.reject(&:empty?)
+        years = FieldLookup.clean_list(FieldLookup.field(data, :year_groups))
         lines << "Year Groups: #{years.join(", ")}" unless years.empty?
         append_action_line(lines, data)
         append_source_line(lines, data)

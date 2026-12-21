@@ -1,0 +1,80 @@
+# frozen_string_literal: true
+
+require_relative "../collection_helpers"
+
+module SchoolBell
+  module Store
+    module Notice
+      module Normalizer
+        extend CollectionHelpers
+
+        module_function
+
+        def normalize(id, raw)
+          data = symbolize_keys(raw)
+          {
+            fingerprint: id, title: data[:title], start_date: data[:start_date], end_date: data[:end_date],
+            start_time: data[:start_time], end_time: data[:end_time],
+            all_day: data.fetch(:all_day, false) == true, year_groups: Array(data[:year_groups]),
+            location: data[:location], action_required: normalize_action_required(data.fetch(:action_required, false)),
+            deadline: data[:deadline], status: data[:status] || "pending", cal_event_id: data[:cal_event_id],
+            newsletter_sha256: data[:newsletter_sha256], sync_status: data[:sync_status] || "unsynced",
+            confidence: data[:confidence], source_quote: data[:source_quote], section_name: data[:section_name],
+            mentions: normalize_mentions(data[:mentions]),
+            needs_review: data[:needs_review], details_updated: data[:details_updated] == true
+          }.merge(normalize_metadata(data))
+        end
+
+        def normalize_metadata(data)
+          {
+            possible_duplicate_of: data[:possible_duplicate_of],
+            possible_duplicate_title: data[:possible_duplicate_title],
+            merged_into: data[:merged_into],
+            category: data[:category],
+            likely_routine: data[:likely_routine] == true,
+            expires_at: data[:expires_at],
+            created_at: data[:created_at],
+            updated_at: data[:updated_at]
+          }
+        end
+
+        def normalize_mentions(raw_mentions, max_mentions: NoticeStore::MAX_MENTIONS)
+          seen = {}
+          result = []
+          Array(raw_mentions).each do |entry|
+            break if result.size >= max_mentions
+            next unless entry.is_a?(Hash)
+
+            item = symbolize_keys(entry)
+            quote = item[:quote].to_s.strip
+            next if quote.empty?
+
+            key = quote.downcase.gsub(/\s+/, " ")
+            next if seen[key]
+
+            seen[key] = true
+            result << {
+              quote: quote,
+              section_name: item[:section_name],
+              newsletter_sha256: item[:newsletter_sha256]
+            }
+          end
+          result
+        end
+
+        def normalize_action_required(value)
+          return true if value == true
+          return false if value.nil? || value == false
+          return false unless value.is_a?(String)
+
+          stripped = value.strip
+          stripped.empty? ? false : stripped
+        end
+
+        def action_required_present?(value)
+          value == true || (value.is_a?(String) && !value.strip.empty?)
+        end
+      end
+    end
+  end
+end

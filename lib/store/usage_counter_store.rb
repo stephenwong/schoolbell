@@ -7,37 +7,51 @@ module SchoolBell
     class UsageCounterStore
       include CollectionHelpers
 
+      class LimitExceededError < StandardError
+        attr_reader :current_calls, :max_calls
+
+        def initialize(current_calls, max_calls)
+          @current_calls = current_calls
+          @max_calls = max_calls
+          super("usage counter at limit (#{current_calls}/#{max_calls})")
+        end
+      end
+
+      COLLECTION = "usage_counters"
       TTL_DAYS = 90
+      TTL_SECONDS = TTL_DAYS * CollectionHelpers::SECONDS_PER_DAY
+
+      def self.document_path(prefix, date_key)
+        "#{prefix}#{COLLECTION}/#{date_key}"
+      end
+
+      def self.counter_payload(gemini_calls, date_key, now)
+        {
+          gemini_calls: gemini_calls,
+          date: date_key.to_s,
+          expires_at: now + TTL_SECONDS,
+          updated_at: now
+        }
+      end
 
       def initialize(client:, prefix:)
         @client = client
         @prefix = prefix
       end
 
-      def get(date_key)
-        fetch_record("usage_counters", date_key) { |id, data| normalize(id, data) }
-      end
+      def increment_bounded!(date_key, max_calls:, now:)
+        key = date_key.to_s
+        doc_ref = col(COLLECTION).doc(key)
+        @client.transaction do |tx|
+          snapshot = tx.get(doc_ref)
+          data = snapshot.exists? ? symbolize_keys(snapshot.data) : {}
+          current_calls = (data[:gemini_calls] || 0).to_i
+          raise LimitExceededError.new(current_calls, max_calls) if current_calls >= max_calls
 
-      def touch(date_key, gemini_calls:, now: Time.now.utc)
-        expires_at = now + (TTL_DAYS * CollectionHelpers::SECONDS_PER_DAY)
-        payload = {
-          date: date_key.to_s,
-          gemini_calls: Integer(gemini_calls),
-          expires_at: expires_at,
-          updated_at: now
-        }
-        col("usage_counters").doc(date_key.to_s).set(payload, merge: true)
-        normalize(date_key.to_s, payload)
-      end
-
-      def normalize(id, raw)
-        data = symbolize_keys(raw)
-        {
-          date: id,
-          gemini_calls: data.fetch(:gemini_calls, 0),
-          expires_at: data[:expires_at],
-          updated_at: data[:updated_at]
-        }
+          next_calls = current_calls + 1
+          tx.set(doc_ref, self.class.counter_payload(next_calls, key, now), merge: true)
+          next_calls
+        end
       end
     end
   end

@@ -2,8 +2,8 @@
 
 require "date"
 require "digest"
+require_relative "../errors/quota_errors"
 require_relative "../extraction/decisions_client"
-require_relative "../ingestion/quota_breaker"
 require_relative "decision_enricher"
 require_relative "deduper"
 require_relative "duplicate_matcher/fallback"
@@ -85,7 +85,7 @@ module SchoolBell
         apply_answers(batch[:event_entries], :event, answers, result)
         apply_answers(batch[:routine_entries], :routine, answers, result)
         @matcher_logger.log_match(unmatched_events, unmatched_routines, batch, result)
-      rescue Extraction::DecisionError, Ingestion::QuotaError => e
+      rescue Extraction::DecisionError, QuotaErrors::QuotaError => e
         @matcher_logger.log_fallback(e, unmatched_events, unmatched_routines)
         @fallback.resolve(unmatched_events, unmatched_routines, notice_index.values, routine_index.values, result)
       end

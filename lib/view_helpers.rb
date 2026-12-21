@@ -3,12 +3,13 @@
 require "date"
 require_relative "security/static_assets"
 require_relative "term_calendar"
+require_relative "year_groups"
 
 module SchoolBell
   module ViewHelpers # rubocop:disable Metrics/ModuleLength
-    WHOLE_SCHOOL_LABELS = ["k-6", "k–6", "all", "whole school", "all years"].freeze
-    PRIMARY_YEAR_GROUPS = ["Kindergarten", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6"].freeze
-    KINDERGARTEN_ALIASES = %w[k kindy kindergarten].freeze
+    WHOLE_SCHOOL_LABELS = YearGroups::WHOLE_SCHOOL_LABELS
+    PRIMARY_YEAR_GROUPS = YearGroups::PRIMARY_YEAR_GROUPS
+    KINDERGARTEN_ALIASES = YearGroups::KINDERGARTEN_ALIASES
     STATUS_LABELS = { "pending" => "To review", "approved" => "Added", "skipped" => "Skipped" }.freeze
     SYNC_STATUS_LABELS = { "synced" => "In Calendar", "demo_synced" => "Added (demo)",
                            "detached" => "Removed from Calendar" }.freeze
@@ -89,28 +90,19 @@ module SchoolBell
     end
 
     def collect_year_groups(notices)
-      extras = Array(notices).flat_map { |n| Array(n[:year_groups]) }.map { |g| normalize_year_group(g) }
-                             .reject { |g| g.empty? || whole_school_label?(g) || PRIMARY_YEAR_GROUPS.include?(g) }
-                             .uniq.sort
-      PRIMARY_YEAR_GROUPS + extras
+      YearGroups.collect_year_groups(notices)
     end
 
     def normalize_year_group(label)
-      cleaned = label.to_s.strip
-      return "Kindergarten" if KINDERGARTEN_ALIASES.include?(cleaned.downcase)
-
-      cleaned
+      YearGroups.normalize_year_group(label)
     end
 
     def whole_school_label?(label)
-      WHOLE_SCHOOL_LABELS.include?(label.to_s.strip.downcase)
+      YearGroups.whole_school_label?(label)
     end
 
     def notice_year_group_attr(notice)
-      groups = Array(notice[:year_groups]).map { |g| normalize_year_group(g) }.reject(&:empty?)
-      return "all" if groups.empty? || groups.any? { |g| whole_school_label?(g) }
-
-      groups.uniq.join("|")
+      YearGroups.notice_year_group_attr(notice)
     end
 
     def nav_current_attr(path_prefix)
@@ -193,9 +185,7 @@ module SchoolBell
     private
 
     def parse_iso_date(iso_date)
-      Date.iso8601(iso_date.to_s.strip)
-    rescue Date::Error
-      nil
+      TermCalendar.parse_iso_date(iso_date)
     end
   end # rubocop:enable Metrics/ModuleLength
 end

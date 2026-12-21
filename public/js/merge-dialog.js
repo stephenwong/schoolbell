@@ -42,6 +42,30 @@
     if (openBtn) openBtn.disabled = cards.length < 2 || cards.length > 10;
   }
 
+  function createFieldset(legendText) {
+    var fieldset = document.createElement("fieldset");
+    fieldset.className = "merge-fieldset";
+    var legend = document.createElement("legend");
+    legend.textContent = legendText;
+    fieldset.appendChild(legend);
+    return fieldset;
+  }
+
+  function createRadioOption(name, value, text, checked) {
+    var label = document.createElement("label");
+    label.className = "merge-option";
+    var radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = name;
+    radio.value = value;
+    radio.checked = checked;
+    label.appendChild(radio);
+    var span = document.createElement("span");
+    span.textContent = text;
+    label.appendChild(span);
+    return label;
+  }
+
   function openDialog() {
     var dialog = document.getElementById("merge-dialog");
     var body = document.querySelector("[data-merge-dialog-body]");
@@ -57,41 +81,28 @@
         fp: card.getAttribute("data-merge-fp") || "",
         title: card.getAttribute("data-merge-title") || "",
         date: card.getAttribute("data-merge-date") || "",
-        time: card.getAttribute("data-merge-time") || "",
         location: card.getAttribute("data-merge-location") || "",
         status: card.getAttribute("data-merge-status") || ""
       };
     });
 
-    var targetFieldset = document.createElement("fieldset");
-    targetFieldset.className = "merge-fieldset";
-    var targetLegend = document.createElement("legend");
-    targetLegend.textContent = "Event to keep";
-    targetFieldset.appendChild(targetLegend);
-
-    var hasApproved = items.some(function (item) { return item.status === "approved"; });
+    var approvedCount = 0;
+    var hasApproved = false;
     var defaultTargetIdx = 0;
-    for (var t = 0; t < items.length; t += 1) {
-      if (items[t].status === "approved") {
-        defaultTargetIdx = t;
-        break;
-      }
-    }
+    items.forEach(function (item, idx) {
+      if (item.status !== "approved") return;
+      approvedCount += 1;
+      if (!hasApproved) defaultTargetIdx = idx;
+      hasApproved = true;
+    });
 
+    var targetFieldset = createFieldset("Event to keep");
     items.forEach(function (item, idx) {
       if (!hasApproved || item.status === "approved") {
-        var label = document.createElement("label");
-        label.className = "merge-option";
-        var radio = document.createElement("input");
-        radio.type = "radio";
-        radio.name = "target_fingerprint";
-        radio.value = item.fp;
-        radio.checked = idx === defaultTargetIdx;
-        label.appendChild(radio);
-        var text = document.createElement("span");
-        text.textContent = item.title + (item.date ? " (" + item.date + ")" : "");
-        label.appendChild(text);
-        targetFieldset.appendChild(label);
+        var text = item.title + (item.date ? " (" + item.date + ")" : "");
+        targetFieldset.appendChild(
+          createRadioOption("target_fingerprint", item.fp, text, idx === defaultTargetIdx)
+        );
       }
 
       if (!hasApproved || item.status !== "approved") {
@@ -104,7 +115,6 @@
     });
     body.appendChild(targetFieldset);
 
-    var approvedCount = items.filter(function (item) { return item.status === "approved"; }).length;
     var submitBtn = document.querySelector("#merge-dialog button[type='submit']");
     if (submitBtn) submitBtn.disabled = approvedCount > 1;
     if (approvedCount > 1) {
@@ -138,25 +148,9 @@
     var targetValue = ((targetItem && targetItem[key]) || "").trim();
     var selectedIdx = targetValue && values.indexOf(targetValue) !== -1 ? values.indexOf(targetValue) : 0;
 
-    var fs = document.createElement("fieldset");
-    fs.className = "merge-fieldset";
-    var legend = document.createElement("legend");
-    legend.textContent = heading;
-    fs.appendChild(legend);
-
+    var fs = createFieldset(heading);
     values.forEach(function (val, idx) {
-      var label = document.createElement("label");
-      label.className = "merge-option";
-      var radio = document.createElement("input");
-      radio.type = "radio";
-      radio.name = field;
-      radio.value = val;
-      radio.checked = idx === selectedIdx;
-      label.appendChild(radio);
-      var span = document.createElement("span");
-      span.textContent = val;
-      label.appendChild(span);
-      fs.appendChild(label);
+      fs.appendChild(createRadioOption(field, val, val, idx === selectedIdx));
     });
     container.appendChild(fs);
   }

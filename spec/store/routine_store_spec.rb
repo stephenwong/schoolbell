@@ -7,20 +7,20 @@ require_relative "../../lib/store/routine_store"
 
 RSpec.describe SchoolBell::Store::RoutineStore do
   let(:store) { {} }
-  let(:client) { FakeFirestore::Client.new(store) }
-  let(:repo) { described_class.new(client: client, prefix: "test_") }
+  let(:fake_client) { FakeFirestore::Client.new(store) }
+  let(:routines) { described_class.new(client: fake_client, prefix: "test_") }
   let(:now) { Time.utc(2026, 5, 1, 10, 0, 0) }
 
   describe "#upsert and #get" do
     it "inserts a new routine with defaults and 180-day expires_at TTL" do
-      saved = repo.upsert("fp-1", {
-                            title: "Sport Uniform",
-                            year_groups: ["Year 3"],
-                            days_of_week: %w[TU FR],
-                            effective_label: "Term 2",
-                            newsletter_sha256: "sha-abc",
-                            source_quote: "Year 3 sport days are Tuesday and Friday."
-                          }, now: now)
+      saved = routines.upsert("fp-1", {
+                                title: "Sport Uniform",
+                                year_groups: ["Year 3"],
+                                days_of_week: %w[TU FR],
+                                effective_label: "Term 2",
+                                newsletter_sha256: "sha-abc",
+                                source_quote: "Year 3 sport days are Tuesday and Friday."
+                              }, now: now)
 
       expect(saved[:fingerprint]).to eq("fp-1")
       expect(saved[:title]).to eq("Sport Uniform")
@@ -32,22 +32,22 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       expect(saved[:sync_status]).to eq("unsynced")
       expect(saved[:expires_at]).to eq(now + (180 * 86_400))
 
-      fetched = repo.get("fp-1")
+      fetched = routines.get("fp-1")
       expect(fetched[:title]).to eq("Sport Uniform")
       expect(store.keys).to eq(["test_routines"])
     end
 
     it "preserves existing status, cal_event_id, and sync_status on re-ingest" do
-      repo.upsert("fp-1", { title: "Library Day", days_of_week: ["WE"] }, now: now)
-      repo.update_sync("fp-1", status: "added", cal_event_id: "gcal-1", sync_status: "synced", now: now)
+      routines.upsert("fp-1", { title: "Library Day", days_of_week: ["WE"] }, now: now)
+      routines.update_sync("fp-1", status: "added", cal_event_id: "gcal-1", sync_status: "synced", now: now)
 
-      reingested = repo.upsert("fp-1", {
-                                 title: "Library Day Updated",
-                                 days_of_week: ["WE"],
-                                 status: "pending",
-                                 cal_event_id: nil,
-                                 sync_status: "unsynced"
-                               }, now: now + 60)
+      reingested = routines.upsert("fp-1", {
+                                     title: "Library Day Updated",
+                                     days_of_week: ["WE"],
+                                     status: "pending",
+                                     cal_event_id: nil,
+                                     sync_status: "unsynced"
+                                   }, now: now + 60)
 
       expect(reingested[:title]).to eq("Library Day Updated")
       expect(reingested[:status]).to eq("added")
@@ -56,21 +56,21 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
 
     it "preserves existing enrichable fields when incoming values are nil or blank" do
-      repo.upsert("fp-1", {
-                    title: "Library Day",
-                    days_of_week: ["WE"],
-                    effective_label: "Term 2",
-                    start_date: "2026-04-28",
-                    end_date: "2026-07-03"
-                  }, now: now)
+      routines.upsert("fp-1", {
+                        title: "Library Day",
+                        days_of_week: ["WE"],
+                        effective_label: "Term 2",
+                        start_date: "2026-04-28",
+                        end_date: "2026-07-03"
+                      }, now: now)
 
-      reingested = repo.upsert("fp-1", {
-                                 title: "Library Day",
-                                 days_of_week: ["WE"],
-                                 effective_label: "   ",
-                                 start_date: nil,
-                                 end_date: ""
-                               }, now: now + 60)
+      reingested = routines.upsert("fp-1", {
+                                     title: "Library Day",
+                                     days_of_week: ["WE"],
+                                     effective_label: "   ",
+                                     start_date: nil,
+                                     end_date: ""
+                                   }, now: now + 60)
 
       expect(reingested[:effective_label]).to eq("Term 2")
       expect(reingested[:start_date]).to eq("2026-04-28")
@@ -78,18 +78,18 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
 
     it "returns nil when missing" do
-      expect(repo.get("missing")).to be_nil
+      expect(routines.get("missing")).to be_nil
     end
   end
 
   describe "#create" do
     it "generates a 64-hex fingerprint and sets manual defaults" do
-      created = repo.create({
-                              title: "Swim Bag",
-                              year_groups: ["Year 1"],
-                              days_of_week: ["TH"],
-                              reminder_time: "06:45"
-                            }, now: now)
+      created = routines.create({
+                                  title: "Swim Bag",
+                                  year_groups: ["Year 1"],
+                                  days_of_week: ["TH"],
+                                  reminder_time: "06:45"
+                                }, now: now)
 
       expect(created[:fingerprint]).to match(/\A[0-9a-f]{64}\z/)
       expect(created[:source]).to eq("manual")
@@ -98,92 +98,93 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
 
     it "defaults reminder_time to 07:00" do
-      created = repo.create({ title: "Library Book", days_of_week: ["MO"] }, now: now)
+      created = routines.create({ title: "Library Book", days_of_week: ["MO"] }, now: now)
       expect(created[:reminder_time]).to eq("07:00")
     end
   end
 
   describe "expires_at TTL calculation" do
     it "anchors expires_at to a future end_date UTC midnight + 180 days" do
-      saved = repo.upsert("fp-end", {
-                            title: "Band", days_of_week: ["MO"], start_date: "2026-05-04", end_date: "2026-12-20"
-                          }, now: now)
+      saved = routines.upsert("fp-end", {
+                                title: "Band", days_of_week: ["MO"], start_date: "2026-05-04", end_date: "2026-12-20"
+                              }, now: now)
       expect(saved[:expires_at]).to eq(Time.utc(2026, 12, 20) + (180 * 86_400))
     end
 
     it "recalculates expires_at on update_fields when end_date changes" do
-      created = repo.create({ title: "Band", days_of_week: ["MO"], start_date: "2026-05-04",
-                              end_date: "2026-12-20" }, now: now)
+      created = routines.create({ title: "Band", days_of_week: ["MO"], start_date: "2026-05-04",
+                                  end_date: "2026-12-20" }, now: now)
       expect(created[:expires_at]).to eq(Time.utc(2026, 12, 20) + (180 * 86_400))
 
-      updated = repo.update_fields(created[:fingerprint], { end_date: "2027-12-20" }, now: now)
+      updated = routines.update_fields(created[:fingerprint], { end_date: "2027-12-20" }, now: now)
       expect(updated[:expires_at]).to eq(Time.utc(2027, 12, 20) + (180 * 86_400))
     end
 
     it "disables TTL for a calendar-linked routine with no end_date" do
-      repo.upsert("fp-synced", { title: "Assembly", days_of_week: ["FR"] }, now: now)
-      synced = repo.update_sync("fp-synced", status: "synced", cal_event_id: "cal-1", sync_status: "synced", now: now)
+      routines.upsert("fp-synced", { title: "Assembly", days_of_week: ["FR"] }, now: now)
+      synced = routines.update_sync("fp-synced", status: "synced", cal_event_id: "cal-1", sync_status: "synced",
+                                                 now: now)
       expect(synced[:expires_at]).to be_nil
       expect(store["test_routines"]["fp-synced"].key?(:expires_at)).to be(true)
 
-      reingested = repo.upsert("fp-synced", { title: "Assembly", days_of_week: ["FR"] }, now: now + 60)
+      reingested = routines.upsert("fp-synced", { title: "Assembly", days_of_week: ["FR"] }, now: now + 60)
       expect(reingested[:expires_at]).to be_nil
     end
 
     it "keeps a finite TTL for a detached routine with no end_date" do
-      repo.upsert("fp-detached", { title: "Assembly", days_of_week: ["FR"] }, now: now)
-      detached = repo.update_sync("fp-detached", status: "synced", cal_event_id: "cal-1",
-                                                 sync_status: "detached", now: now)
+      routines.upsert("fp-detached", { title: "Assembly", days_of_week: ["FR"] }, now: now)
+      detached = routines.update_sync("fp-detached", status: "synced", cal_event_id: "cal-1",
+                                                     sync_status: "detached", now: now)
       expect(detached[:expires_at]).to eq(now + (180 * 86_400))
     end
 
     it "anchors linked routines with end_date and falls back for unlinked invalid dates" do
-      repo.upsert("fp-linked-end", { title: "Band", days_of_week: ["MO"], end_date: "2027-12-20" }, now: now)
-      synced = repo.update_sync("fp-linked-end", status: "synced", cal_event_id: "cal-1",
-                                                 sync_status: "synced", now: now)
+      routines.upsert("fp-linked-end", { title: "Band", days_of_week: ["MO"], end_date: "2027-12-20" }, now: now)
+      synced = routines.update_sync("fp-linked-end", status: "synced", cal_event_id: "cal-1",
+                                                     sync_status: "synced", now: now)
       expect(synced[:expires_at]).to eq(Time.utc(2027, 12, 20) + (180 * 86_400))
 
-      unlinked = repo.upsert("fp-bad-unlinked", { title: "Band", days_of_week: ["MO"], end_date: "not-a-date" },
-                             now: now)
+      unlinked = routines.upsert("fp-bad-unlinked", { title: "Band", days_of_week: ["MO"], end_date: "not-a-date" },
+                                 now: now)
       expect(unlinked[:expires_at]).to eq(now + (180 * 86_400))
     end
 
     it "disables TTL for a calendar-linked routine with an unparseable end_date" do
-      repo.upsert("fp-bad-date", { title: "Band", days_of_week: ["MO"], end_date: "not-a-date" }, now: now)
-      synced = repo.update_sync("fp-bad-date", status: "synced", cal_event_id: "cal-bad",
-                                               sync_status: "synced", now: now)
+      routines.upsert("fp-bad-date", { title: "Band", days_of_week: ["MO"], end_date: "not-a-date" }, now: now)
+      synced = routines.update_sync("fp-bad-date", status: "synced", cal_event_id: "cal-bad",
+                                                   sync_status: "synced", now: now)
       expect(synced[:expires_at]).to be_nil
     end
 
     it "floors a past end_date at now + 30 days" do
-      saved = repo.upsert("fp-past", { title: "Past", days_of_week: ["MO"], end_date: "2020-01-01" }, now: now)
+      saved = routines.upsert("fp-past", { title: "Past", days_of_week: ["MO"], end_date: "2020-01-01" }, now: now)
       expect(saved[:expires_at]).to eq(now + (30 * 86_400))
     end
   end
 
   describe "#list" do
     it "lists all routines or filters by newsletter_sha256" do
-      repo.upsert("fp-a", { title: "A", days_of_week: ["MO"], newsletter_sha256: "sha-1" }, now: now)
-      repo.upsert("fp-b", { title: "B", days_of_week: ["TU"], newsletter_sha256: "sha-2" }, now: now)
+      routines.upsert("fp-a", { title: "A", days_of_week: ["MO"], newsletter_sha256: "sha-1" }, now: now)
+      routines.upsert("fp-b", { title: "B", days_of_week: ["TU"], newsletter_sha256: "sha-2" }, now: now)
 
-      expect(repo.list.map { |r| r[:fingerprint] }).to contain_exactly("fp-a", "fp-b")
-      expect(repo.list(newsletter_sha256: "sha-1").map { |r| r[:fingerprint] }).to eq(["fp-a"])
+      expect(routines.list.map { |r| r[:fingerprint] }).to contain_exactly("fp-a", "fp-b")
+      expect(routines.list(newsletter_sha256: "sha-1").map { |r| r[:fingerprint] }).to eq(["fp-a"])
     end
   end
 
   describe "#update_fields" do
     it "updates allowed mutable fields only" do
-      repo.upsert("fp-1", { title: "Old", days_of_week: ["MO"], source: "extracted" }, now: now)
-      updated = repo.update_fields("fp-1", {
-                                     title: "New",
-                                     year_groups: ["Year 4"],
-                                     days_of_week: %w[MO WE],
-                                     effective_label: "Term 3",
-                                     start_date: "2026-07-20",
-                                     end_date: "2026-09-25",
-                                     reminder_time: "07:15",
-                                     source: "hacked"
-                                   }, now: now + 30)
+      routines.upsert("fp-1", { title: "Old", days_of_week: ["MO"], source: "extracted" }, now: now)
+      updated = routines.update_fields("fp-1", {
+                                         title: "New",
+                                         year_groups: ["Year 4"],
+                                         days_of_week: %w[MO WE],
+                                         effective_label: "Term 3",
+                                         start_date: "2026-07-20",
+                                         end_date: "2026-09-25",
+                                         reminder_time: "07:15",
+                                         source: "hacked"
+                                       }, now: now + 30)
 
       expect(updated[:title]).to eq("New")
       expect(updated[:year_groups]).to eq(["Year 4"])
@@ -196,50 +197,50 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
 
     it "raises NotFoundError when missing" do
-      expect { repo.update_fields("missing", { title: "X" }) }
+      expect { routines.update_fields("missing", { title: "X" }) }
         .to raise_error(SchoolBell::Store::NotFoundError)
     end
   end
 
   describe "#update_sync" do
     it "updates sync metadata and raises NotFoundError when missing" do
-      repo.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
-      updated = repo.update_sync("fp-1", status: "added", cal_event_id: "evt-9", sync_status: "synced", now: now)
+      routines.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
+      updated = routines.update_sync("fp-1", status: "added", cal_event_id: "evt-9", sync_status: "synced", now: now)
       expect(updated[:status]).to eq("added")
       expect(updated[:cal_event_id]).to eq("evt-9")
       expect(updated[:sync_status]).to eq("synced")
 
-      expect { repo.update_sync("missing", status: "added") }
+      expect { routines.update_sync("missing", status: "added") }
         .to raise_error(SchoolBell::Store::NotFoundError)
     end
   end
 
   describe "#delete" do
     it "deletes the document" do
-      repo.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
-      repo.delete("fp-1")
-      expect(repo.get("fp-1")).to be_nil
+      routines.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
+      routines.delete("fp-1")
+      expect(routines.get("fp-1")).to be_nil
     end
 
     it "refuses to delete a routine still linked to Google Calendar" do
-      repo.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
-      repo.update_sync("fp-1", status: "synced", cal_event_id: "cal-r-1", sync_status: "created", now: now)
-      expect { repo.delete("fp-1") }.to raise_error(ArgumentError, /Google Calendar/)
-      expect(repo.get("fp-1")).not_to be_nil
+      routines.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
+      routines.update_sync("fp-1", status: "synced", cal_event_id: "cal-r-1", sync_status: "created", now: now)
+      expect { routines.delete("fp-1") }.to raise_error(ArgumentError, /Google Calendar/)
+      expect(routines.get("fp-1")).not_to be_nil
     end
 
     it "allows deleting a detached routine with a stale cal_event_id" do
-      repo.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
-      repo.update_sync("fp-1", status: "synced", cal_event_id: "cal-r-1", sync_status: "detached", now: now)
-      repo.delete("fp-1")
-      expect(repo.get("fp-1")).to be_nil
+      routines.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
+      routines.update_sync("fp-1", status: "synced", cal_event_id: "cal-r-1", sync_status: "detached", now: now)
+      routines.delete("fp-1")
+      expect(routines.get("fp-1")).to be_nil
     end
   end
 
   describe "#upsert with minimal existing document" do
     it "does not fail when existing doc lacks status, sync_status, and cal_event_id" do
-      client.col("test_routines").doc("fp-min").set({ title: "Old" })
-      record = repo.upsert("fp-min", { title: "Updated", days_of_week: ["TU"] }, now: now)
+      fake_client.col("test_routines").doc("fp-min").set({ title: "Old" })
+      record = routines.upsert("fp-min", { title: "Updated", days_of_week: ["TU"] }, now: now)
       expect(record[:title]).to eq("Updated")
       expect(record[:status]).to eq("pending")
       expect(record[:sync_status]).to eq("unsynced")

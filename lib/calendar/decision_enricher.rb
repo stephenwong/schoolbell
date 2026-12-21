@@ -129,7 +129,7 @@ module SchoolBell
       end
 
       def empty_year_groups?(item)
-        Array(FieldLookup.field(item, :year_groups)).map { |yr| yr.to_s.strip }.reject(&:empty?).empty?
+        FieldLookup.clean_list(FieldLookup.field(item, :year_groups)).empty?
       end
     end
   end

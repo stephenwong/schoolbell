@@ -34,7 +34,7 @@
     <%== csrf_tag("/settings/year_groups") %>
     <div class="year-chips">
       <% selected_years = Array(@default_year_groups) %>
-      <% SchoolBell::ViewHelpers::PRIMARY_YEAR_GROUPS.each do |group| %>
+      <% SchoolBell::YearGroups::PRIMARY_YEAR_GROUPS.each do |group| %>
         <label class="year-chip">
           <input type="checkbox" name="year_groups[]" value="<%= group %>"<%= " checked" if selected_years.include?(group) %>>
           <%= group %>

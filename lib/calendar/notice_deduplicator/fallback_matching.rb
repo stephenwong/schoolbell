@@ -14,23 +14,17 @@ module SchoolBell
               year_groups: @fallback.normalize_years(c[:item][:year_groups])
             )
           end
-          result = { events: [], routines: [], dropped: [] }
-          @fallback.resolve([source], [], notice_cands, routine_cands, result)
-          fallback_result_to_candidate(result, shortlist)
-        end
-
-        def fallback_result_to_candidate(result, shortlist)
-          dropped = result[:dropped].first
-          if dropped
-            return [find_by_fp(shortlist, :routine, dropped[:matched_fingerprint]), DuplicateMatcherFallback::HIGH_OVERLAP]
+          outcome = @fallback.decide_event(source, notice_cands, routine_cands)
+          case outcome[:action]
+          when :routine_overlap
+            [find_by_fp(shortlist, :routine, outcome[:matched_fingerprint]), DuplicateMatcherFallback::HIGH_OVERLAP]
+          when :merge
+            [find_by_fp(shortlist, :event, outcome[:matched_fingerprint]), DuplicateMatcherFallback::HIGH_OVERLAP]
+          when :possible_duplicate
+            [find_by_fp(shortlist, :event, outcome[:matched_fingerprint]), DuplicateMatcherFallback::MED_OVERLAP]
+          else
+            [nil, 0.0]
           end
-
-          ev = result[:events].first
-          return [nil, 0.0] if ev.nil? || ev[:action] == :new
-
-          target_fp = ev[:action] == :merge ? ev[:fingerprint] : ev[:event]["possible_duplicate_of"]
-          score = ev[:action] == :merge ? DuplicateMatcherFallback::HIGH_OVERLAP : DuplicateMatcherFallback::MED_OVERLAP
-          [find_by_fp(shortlist, :event, target_fp), score]
         end
 
         def find_by_fp(shortlist, kind, fingerprint)

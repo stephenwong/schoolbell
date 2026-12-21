@@ -26,4 +26,4 @@ Extract cleaned text and heuristically filtered same-origin flyer images (up to 
 ## Consequences
 
 - Every extraction consumes a bounded daily quota tracked atomically in Firestore (`SchoolBell::Ingestion::QuotaBreaker`).
-- A deterministic offline Demo Mode (`public/sample_extracted.json`) allows end-to-end review and testing with zero Gemini API calls.
+- A deterministic offline Demo Mode (`data/sample_extracted.json`) allows end-to-end review and testing with zero Gemini API calls.

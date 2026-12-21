@@ -121,7 +121,7 @@ module SchoolBell
           end_date = shift_same_drifted_year(end_date, from_year: orig_year, to_year: target_year)
           deadline = shift_same_drifted_year(deadline, from_year: orig_year, to_year: target_year)
         end
-        end_date = nil if end_date && end_date < corrected_start
+        end_date = ValidationConstants.clamp_end_date(corrected_start, end_date)
         start_time, end_time = sanitize_event_times(raw, corrected_start, end_date)
 
         {
@@ -146,7 +146,7 @@ module SchoolBell
         start_time = valid_time(raw["start_time"])
         end_time = valid_time(raw["end_time"])
         same_day = end_date.nil? || end_date == start_date
-        end_time = nil if same_day && start_time && end_time && end_time <= start_time
+        end_time = ValidationConstants.clamp_end_time(start_time, end_time, same_day: same_day)
         [start_time, end_time]
       end
 
@@ -231,7 +231,7 @@ module SchoolBell
         if target_year != orig_year
           end_date = shift_same_drifted_year(end_date, from_year: orig_year, to_year: target_year)
         end
-        end_date = nil if end_date && end_date < corrected_start
+        end_date = ValidationConstants.clamp_end_date(corrected_start, end_date)
         [corrected_start, end_date, year_needs_review]
       end
 
@@ -239,8 +239,7 @@ module SchoolBell
         raw_start = valid_date(raw["start_date"])
         raw_end = valid_date(raw["end_date"])
         start_date = raw_start || term_info[:start_date]
-        end_date = raw_end || term_info[:end_date]
-        end_date = nil if start_date && end_date && end_date < start_date
+        end_date = ValidationConstants.clamp_end_date(start_date, raw_end || term_info[:end_date])
         [start_date, end_date]
       end
 
@@ -280,17 +279,11 @@ module SchoolBell
       end
 
       def valid_date(value)
-        str = self.class.scrub_string(value).strip
-        return nil unless DATE_REGEX.match?(str)
-
-        Date.iso8601(str).iso8601
-      rescue Date::Error
-        nil
+        ValidationConstants.normalize_iso_date(self.class.scrub_string(value).strip)
       end
 
       def valid_time(value)
-        str = self.class.scrub_string(value).strip
-        TIME_REGEX.match?(str) ? str : nil
+        ValidationConstants.normalize_time(self.class.scrub_string(value).strip)
       end
 
       def clamp_confidence(value)

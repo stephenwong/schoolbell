@@ -408,6 +408,8 @@ RSpec.describe SchoolBell::App do
 
       expect { SchoolBell::Container.validate_deps!(string_keys) }
         .to raise_error(ArgumentError, /missing: config.*unexpected: config/m)
+      expect { SchoolBell::Container::DepsInjector.new(nil, string_keys) }
+        .to raise_error(ArgumentError, /Invalid dependency keys/)
     end
   end
 end

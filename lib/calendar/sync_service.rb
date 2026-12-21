@@ -14,12 +14,10 @@ module SchoolBell
       DEFAULT_DURATION_SECONDS = EventBuilder::DEFAULT_DURATION_SECONDS
       URL_PATTERN = EventBuilder::URL_PATTERN
 
-      def initialize(calendar_id: ENV.fetch("DEFAULT_CALENDAR_ID", "primary"),
-                     calendar_timezone: ENV.fetch("CALENDAR_TIMEZONE", "Australia/Sydney"),
-                     service: nil)
+      def initialize(calendar_id:, calendar_timezone:, service:)
         @calendar_id = calendar_id
         @calendar_timezone = calendar_timezone
-        @service = service || Google::Apis::CalendarV3::CalendarService.new
+        @service = service
         @event_builder = EventBuilder.new(calendar_timezone: calendar_timezone)
         @routine_builder = RoutineBuilder.new(calendar_timezone: calendar_timezone)
       end
@@ -48,28 +46,32 @@ module SchoolBell
 
       def insert_new_event(gcal_event)
         result = @service.insert_event(@calendar_id, gcal_event)
-        {
-          sync_status: "synced",
-          cal_event_id: result.id,
-          html_link: result.html_link
-        }
+        sync_result("synced", result)
       rescue Google::Apis::Error => e
-        raise SyncError, "Calendar sync failed: #{e.class}"
+        raise_sync_error(e)
       end
 
       def patch_existing_event(cal_event_id, gcal_event)
         result = @service.patch_event(@calendar_id, cal_event_id, gcal_event)
-        {
-          sync_status: "updated",
-          cal_event_id: result.id || cal_event_id,
-          html_link: result.html_link
-        }
+        sync_result("updated", result, fallback_cal_event_id: cal_event_id)
       rescue Google::Apis::ClientError => e
         return { sync_status: "detached", cal_event_id: cal_event_id } if DETACHED_STATUS_CODES.include?(e.status_code)
 
-        raise SyncError, "Calendar sync failed: #{e.class}"
+        raise_sync_error(e)
       rescue Google::Apis::Error => e
-        raise SyncError, "Calendar sync failed: #{e.class}"
+        raise_sync_error(e)
+      end
+
+      def sync_result(status, result, fallback_cal_event_id: nil)
+        {
+          sync_status: status,
+          cal_event_id: result.id || fallback_cal_event_id,
+          html_link: result.html_link
+        }
+      end
+
+      def raise_sync_error(error)
+        raise SyncError, "Calendar sync failed: #{error.class}"
       end
     end
   end

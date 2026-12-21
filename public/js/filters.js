@@ -7,12 +7,18 @@
   var sortDir = "desc";
   var hidePastSkipped = false;
 
-  function readDefaultYears() {
-    var row = document.querySelector("[data-default-years]");
+  function readDefaultYears(row) {
     if (!row) return [];
     var raw = row.getAttribute("data-default-years") || "";
     if (!raw) return [];
     return raw.split("|").filter(function (v) { return v.length > 0; });
+  }
+
+  function storedYears(defaults) {
+    var raw = global.localStorage.getItem(STORAGE_KEY);
+    if (raw === null) return defaults.slice();
+    var parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : defaults.slice();
   }
 
   function sortCards(list) {
@@ -47,17 +53,12 @@
   }
 
   function loadSavedYears() {
-    var defaults = readDefaultYears();
-    var sig = defaults.join("|");
     var defaultsRow = document.querySelector("[data-default-years]");
+    var defaults = readDefaultYears(defaultsRow);
+    var sig = defaults.join("|");
     try {
       var savedSig = global.localStorage.getItem(DEFAULT_SIG_KEY);
-      if (!defaultsRow) {
-        var rawWithoutRow = global.localStorage.getItem(STORAGE_KEY);
-        if (rawWithoutRow === null) return defaults.slice();
-        var parsedWithoutRow = JSON.parse(rawWithoutRow);
-        return Array.isArray(parsedWithoutRow) ? parsedWithoutRow : defaults.slice();
-      }
+      if (!defaultsRow) return storedYears(defaults);
       if (savedSig !== sig) {
         if (!sig && savedSig) {
           var rawWithEmptyRow = global.localStorage.getItem(STORAGE_KEY);
@@ -70,10 +71,7 @@
         global.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
         return defaults.slice();
       }
-      var raw = global.localStorage.getItem(STORAGE_KEY);
-      if (raw === null) return defaults.slice();
-      var parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : defaults.slice();
+      return storedYears(defaults);
     } catch (_err) {
       return defaults.slice();
     }
@@ -184,6 +182,15 @@
     }
   }
 
+  function matchesStatusFilter(status, sessionSkipped, isPast, filter, hidePastSkipped) {
+    if (filter === "upcoming") return !isPast && (status !== "skipped" || sessionSkipped);
+    if (filter === "pending") return !isPast && (status === "pending" || sessionSkipped);
+    if (filter === "approved") return !isPast && status === "approved";
+    if (filter === "skipped") return !isPast && status === "skipped";
+    if (filter === "past") return isPast && (!hidePastSkipped || status !== "skipped");
+    return false;
+  }
+
   function applyFilters() {
     var list = document.getElementById("notice-list");
     if (!list) return;
@@ -191,7 +198,8 @@
     sortCards(list);
     var cards = list.querySelectorAll(".notice-card");
     var selectedYears = getSelectedYears();
-    var todayIso = formatTodayInfo().iso;
+    var today = formatTodayInfo();
+    var todayIso = today.iso;
     var visibleCount = 0;
     var hiddenByYear = 0;
     var upcomingCount = 0;
@@ -222,18 +230,9 @@
         else if (status === "skipped") skippedCount += 1;
       }
 
-      var matchesStatus = false;
-      if (statusFilter === "upcoming") {
-        matchesStatus = !isPast && (status !== "skipped" || sessionSkipped);
-      } else if (statusFilter === "pending") {
-        matchesStatus = !isPast && (status === "pending" || sessionSkipped);
-      } else if (statusFilter === "approved") {
-        matchesStatus = !isPast && status === "approved";
-      } else if (statusFilter === "skipped") {
-        matchesStatus = !isPast && status === "skipped";
-      } else if (statusFilter === "past") {
-        matchesStatus = isPast && (!hidePastSkipped || status !== "skipped");
-      }
+      var matchesStatus = matchesStatusFilter(
+        status, sessionSkipped, isPast, statusFilter, hidePastSkipped
+      );
 
       var matchesYear = cardMatchesYears(card, selectedYears);
       if (matchesStatus && !matchesYear) hiddenByYear += 1;
@@ -258,11 +257,29 @@
     var emptyState = list.querySelector("[data-empty-filter]");
     if (emptyState) emptyState.hidden = visibleCount > 0 || cards.length === 0;
     syncWeekDividers(list);
-    syncTodayMarker(list);
+    syncTodayMarker(list, today);
   }
 
-  function formatTodayInfo() {
-    var now = new Date();
+  function parseIsoDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    var parts = value.split("-");
+    var year = Number(parts[0]);
+    var month = Number(parts[1]);
+    var day = Number(parts[2]);
+    var parsed = new Date(year, month - 1, day);
+    if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) return null;
+    return parsed;
+  }
+
+  function formatTodayInfo(isoOverride) {
+    var isoValue = isoOverride;
+    if (isoValue === undefined) {
+      // Prefer the server-rendered calendar-timezone date snapshot; after midnight
+      // it intentionally stays fixed until a swapped list refreshes the attribute.
+      var list = document.getElementById("notice-list");
+      isoValue = list ? (list.getAttribute("data-today-iso") || "") : "";
+    }
+    var now = parseIsoDate(isoValue) || new Date();
     var yyyy = now.getFullYear();
     var mm = String(now.getMonth() + 1).padStart(2, "0");
     var dd = String(now.getDate()).padStart(2, "0");
@@ -284,16 +301,19 @@
     };
   }
 
-  function syncTodayMarker(list) {
-    var existing = list.querySelectorAll(".today-marker");
-    for (var i = 0; i < existing.length; i += 1) {
-      existing[i].parentNode.removeChild(existing[i]);
+  function removeElements(container, selector) {
+    var elements = container.querySelectorAll(selector);
+    for (var i = 0; i < elements.length; i += 1) {
+      elements[i].parentNode.removeChild(elements[i]);
     }
+  }
 
-    var today = formatTodayInfo();
+  function syncTodayMarker(list, today) {
+    removeElements(list, ".today-marker");
+    var currentToday = today || formatTodayInfo();
     var dividers = list.querySelectorAll(".week-divider");
     for (var d = 0; d < dividers.length; d += 1) {
-      if (dividers[d].getAttribute("data-week-divider") === today.weekKey) {
+      if (dividers[d].getAttribute("data-week-divider") === currentToday.weekKey) {
         dividers[d].classList.add("is-current-week");
       } else {
         dividers[d].classList.remove("is-current-week");
@@ -313,7 +333,7 @@
     var insertBeforeEl = null;
     for (var k = 0; k < datedCards.length; k += 1) {
       var cardDate = datedCards[k].getAttribute("data-start-date");
-      if (sortDir === "desc" ? cardDate <= today.iso : cardDate >= today.iso) {
+      if (sortDir === "desc" ? cardDate <= currentToday.iso : cardDate >= currentToday.iso) {
         insertBeforeEl = datedCards[k];
         break;
       }
@@ -328,11 +348,11 @@
     var marker = document.createElement("div");
     marker.className = "today-marker";
     marker.setAttribute("role", "separator");
-    marker.setAttribute("aria-label", today.label);
+    marker.setAttribute("aria-label", currentToday.label);
 
     var pill = document.createElement("span");
     pill.className = "today-marker-pill";
-    pill.textContent = today.label;
+    pill.textContent = currentToday.label;
     marker.appendChild(pill);
 
     if (insertBeforeEl) {
@@ -344,10 +364,7 @@
   }
 
   function syncWeekDividers(list) {
-    var existing = list.querySelectorAll(".week-divider");
-    for (var i = 0; i < existing.length; i += 1) {
-      existing[i].parentNode.removeChild(existing[i]);
-    }
+    removeElements(list, ".week-divider");
 
     var cards = list.querySelectorAll(".notice-card");
     var lastWeekKey = null;

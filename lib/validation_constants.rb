@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "date"
+
 module SchoolBell
   module ValidationConstants
     MAX_TITLE_LENGTH = 200
@@ -15,5 +17,29 @@ module SchoolBell
     # Extracted AI output allows longer labels than the manual admin form.
     MAX_EXTRACTED_EFFECTIVE_LABEL_LENGTH = 100
     MAX_MANUAL_EFFECTIVE_LABEL_LENGTH = 80
+
+    module_function
+
+    def normalize_iso_date(str)
+      return nil unless ISO_DATE_REGEX.match?(str)
+
+      Date.iso8601(str).iso8601
+    rescue Date::Error
+      nil
+    end
+
+    def normalize_time(str)
+      TIME_REGEX.match?(str) ? str : nil
+    end
+
+    def clamp_end_date(start_date, end_date)
+      return nil if !start_date.to_s.empty? && end_date && end_date < start_date
+
+      end_date
+    end
+
+    def clamp_end_time(start_time, end_time, same_day:)
+      same_day && start_time && end_time && end_time <= start_time ? nil : end_time
+    end
   end
 end

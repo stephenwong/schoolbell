@@ -3,8 +3,7 @@
 module SchoolBell
   module AdminNewslettersHandlers
     INGESTION_ERRORS = [
-      Ingestion::UrlFetchError, Ingestion::HtmlExtractionError, Ingestion::QuotaError,
-      Extraction::ExtractionError, Extraction::SanitizationError
+      Ingestion::UrlFetchError, Ingestion::HtmlExtractionError, *Ingestion::Pipeline::PERSIST_FAILURE_ERRORS
     ].freeze
 
     ACTION_ERROR_PREFIXES = {

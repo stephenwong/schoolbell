@@ -1,7 +1,13 @@
 # frozen_string_literal: true
 
+require_relative "../route_params"
+require_relative "../route_responses"
+
 module SchoolBell
   module AdminEventsMergeHandlers
+    include RouteParams
+    include RouteResponses
+
     def handle_notice_merge(req, notice)
       target_fp = notice[:possible_duplicate_of].to_s
       req.halt 422, "No merge target" unless AppHelpers::FINGERPRINT_REGEX.match?(target_fp)

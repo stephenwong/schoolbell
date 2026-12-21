@@ -56,7 +56,7 @@ jobs:
     env:
       PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       REGION: ${{ vars.GCP_REGION }}
-      AR_REPO: schoolbell
+      AR_REPO: ${{ vars.AR_REPO || 'schoolbell' }}
       IMAGE_TAG: ${{ github.sha }}
     steps:
       - name: Checkout repository

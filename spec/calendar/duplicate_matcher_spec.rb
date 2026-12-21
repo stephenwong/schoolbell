@@ -29,6 +29,37 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
     }
   end
 
+  describe "DuplicateMatcherFallback#decide_event" do
+    let(:fallback) { SchoolBell::Calendar::DuplicateMatcherFallback.new }
+    let(:notice) { { title: "Swimming Carnival", start_date: "2026-11-10", fingerprint: "n" * 64 } }
+    let(:routine) do
+      { title: "Sports", days_of_week: ["TU"], year_groups: [], fingerprint: "r" * 64 }
+    end
+
+    it "returns action, matched fingerprint, and score for each outcome" do
+      merge = fallback.decide_event(
+        { "title" => "Swimming Carnival", "start_date" => "2026-11-10" }, [notice], []
+      )
+      expect(merge).to eq(action: :merge, matched_fingerprint: "n" * 64, score: 1.0)
+
+      possible = fallback.decide_event(
+        { "title" => "Swimming Carnival", "start_date" => "2026-11-10" },
+        [notice.merge(title: "Swimming Carnival Gala Extra")], []
+      )
+      expect(possible[:action]).to eq(:possible_duplicate)
+      expect(possible[:matched_fingerprint]).to eq("n" * 64)
+      expect(possible[:score]).to be_within(0.01).of(2.0 / 3.0)
+
+      overlap = fallback.decide_event(
+        { "title" => "Sports", "start_date" => "2026-11-10" }, [], [routine]
+      )
+      expect(overlap).to eq(action: :routine_overlap, matched_fingerprint: "r" * 64, score: 1.0)
+
+      fresh = fallback.decide_event({ "title" => "Art Show", "start_date" => "2026-11-10" }, [], [])
+      expect(fresh).to eq(action: :new, matched_fingerprint: nil, score: 0.0)
+    end
+  end
+
   describe "shared fallback within_window?" do
     it "shares the 30-day window boundary and handles invalid or missing dates" do
       fallback = SchoolBell::Calendar::DuplicateMatcherFallback.new

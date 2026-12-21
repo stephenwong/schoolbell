@@ -8,22 +8,23 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
   let(:store) { {} }
   let(:fake_client) { FakeFirestore::Client.new(store) }
   let(:revocations) { described_class.new(client: fake_client, prefix: "test_") }
+  let(:now) { Time.utc(2026, 5, 1, 12, 0, 0) }
+  let(:future) { now + described_class::CACHE_TTL_SECONDS + 1 }
 
   describe "#min_version" do
     it "returns 0 when no revocation document exists" do
-      expect(revocations.min_version("sub-1")).to eq(0)
+      expect(revocations.min_version("sub-1", now: now)).to eq(0)
     end
 
     it "caches the result for CACHE_TTL_SECONDS" do
-      revocations.bump!("sub-1")
-      expect(revocations.min_version("sub-1")).to eq(1)
+      revocations.bump!("sub-1", now: now)
+      expect(revocations.min_version("sub-1", now: now)).to eq(1)
 
-      # Mutate backing store directly; cached value should still be returned within 5s
+      # Mutate backing store directly; cached value should still be returned within the TTL
       store["test_session_revocations"]["sub-1"][:min_version] = 9
-      expect(revocations.min_version("sub-1")).to eq(1)
+      expect(revocations.min_version("sub-1", now: now)).to eq(1)
 
       # After TTL expires, fresh value is read from Firestore
-      future = Time.now.utc + described_class::CACHE_TTL_SECONDS + 1
       expect(revocations.min_version("sub-1", now: future)).to eq(9)
     end
   end
@@ -31,17 +32,16 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
   describe "fresh reads across instances" do
     it "bypasses the local cache when fresh: true while preserving the documented cached window" do
       other = described_class.new(client: fake_client, prefix: "test_")
-      expect(revocations.min_version("sub-1")).to eq(0)
+      expect(revocations.min_version("sub-1", now: now)).to eq(0)
 
-      other.bump!("sub-1")
-      expect(revocations.min_version("sub-1")).to eq(0)
-      expect(revocations.min_version("sub-1", fresh: true)).to eq(1)
+      other.bump!("sub-1", now: now)
+      expect(revocations.min_version("sub-1", now: now)).to eq(0)
+      expect(revocations.min_version("sub-1", now: now, fresh: true)).to eq(1)
     end
   end
 
   describe "#bump!" do
     it "atomically increments min_version, sets updated_at and expires_at, and invalidates cache" do
-      now = Time.utc(2026, 5, 1, 12, 0, 0)
       expect(revocations.min_version("sub-1", now: now)).to eq(0)
 
       first = revocations.bump!("sub-1", now: now)
@@ -59,7 +59,6 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
     end
 
     it "does not repopulate cache with a stale version when bump! runs during a cache-miss read" do
-      now = Time.utc(2026, 5, 1, 12, 0, 0)
       allow(revocations).to receive(:fetch_record) do |_collection, key|
         revocations.bump!(key, now: now)
         0
@@ -73,14 +72,20 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
 
   describe "cache bounding" do
     it "evicts the oldest entry when cache reaches MAX_CACHE_ENTRIES" do
-      now = Time.utc(2026, 5, 1, 12, 0, 0)
-      (described_class::MAX_CACHE_ENTRIES + 5).times do |i|
-        revocations.min_version("sub-#{i}", now: now)
+      store["test_session_revocations"] = {}
+      total = described_class::MAX_CACHE_ENTRIES + 5
+      total.times do |i|
+        store["test_session_revocations"]["sub-#{i}"] = { min_version: i + 1 }
+        expect(revocations.min_version("sub-#{i}", now: now)).to eq(i + 1)
       end
 
-      cache = revocations.instance_variable_get(:@cache)
-      expect(cache.size).to eq(described_class::MAX_CACHE_ENTRIES)
-      expect(cache.key?("sub-0")).to be(false)
+      evicted_key = "sub-0"
+      retained_key = "sub-#{total - 1}"
+      store["test_session_revocations"][evicted_key][:min_version] = 99
+      store["test_session_revocations"][retained_key][:min_version] = 99
+
+      expect(revocations.min_version(evicted_key, now: now)).to eq(99)
+      expect(revocations.min_version(retained_key, now: now)).to eq(total)
     end
   end
 end

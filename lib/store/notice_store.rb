@@ -2,11 +2,13 @@
 
 require "date"
 require_relative "collection_helpers"
+require_relative "notice/merge_policy"
+require_relative "notice/normalizer"
 require_relative "notice_store/merge_ops"
 
 module SchoolBell
   module Store
-    class NoticeStore # rubocop:disable Metrics/ClassLength
+    class NoticeStore
       include CollectionHelpers
       include NoticeStoreMergeOps
 
@@ -133,18 +135,7 @@ module SchoolBell
       end
 
       def normalize(id, raw)
-        data = symbolize_keys(raw)
-        {
-          fingerprint: id, title: data[:title], start_date: data[:start_date], end_date: data[:end_date],
-          start_time: data[:start_time], end_time: data[:end_time],
-          all_day: data.fetch(:all_day, false) == true, year_groups: Array(data[:year_groups]),
-          location: data[:location], action_required: normalize_action_required(data.fetch(:action_required, false)),
-          deadline: data[:deadline], status: data[:status] || "pending", cal_event_id: data[:cal_event_id],
-          newsletter_sha256: data[:newsletter_sha256], sync_status: data[:sync_status] || "unsynced",
-          confidence: data[:confidence], source_quote: data[:source_quote], section_name: data[:section_name],
-          mentions: normalize_mentions(data[:mentions]),
-          needs_review: data[:needs_review], details_updated: data[:details_updated] == true
-        }.merge(normalize_metadata(data))
+        Notice::Normalizer.normalize(id, raw)
       end
 
       private
@@ -176,107 +167,31 @@ module SchoolBell
         if blank_value?(write_payload[:category]) && !blank_value?(existing_data[:category])
           write_payload[:category] = existing_data[:category]
         end
-
-        changed = preserve_canonical_fields!(write_payload, existing_data)
-        changed = true if preserve_blank_enrichable_fields!(write_payload, existing_data)
-        changed = true if apply_merge_context!(write_payload, existing_data, write_payload)
-        return unless (existing_data[:status] == "approved" && changed) || existing_data[:details_updated] == true
-
-        write_payload[:details_updated] = true
+        Notice::MergePolicy.merge_existing_notice_fields!(write_payload, existing_data)
       end
 
       def preserve_canonical_fields!(write_payload, existing_data)
-        changed = false
-        %i[title start_date end_date].each do |field|
-          if !blank_value?(existing_data[field])
-            write_payload[field] = existing_data[field]
-          elsif !blank_value?(write_payload[field])
-            changed = true
-          end
-        end
-        existing_years = Array(existing_data[:year_groups])
-        incoming_years = Array(write_payload[:year_groups])
-        merged_years = (existing_years + incoming_years).uniq
-        write_payload[:year_groups] = merged_years
-        changed = true if merged_years != existing_years
-        changed
+        Notice::MergePolicy.preserve_canonical_fields!(write_payload, existing_data)
       end
 
       def preserve_blank_enrichable_fields!(write_payload, existing_data)
-        changed = false
-        ENRICHABLE_FIELDS.each do |field|
-          incoming = write_payload[field]
-          if field == :action_required
-            preserve_action_required!(write_payload, existing_data, incoming)
-            changed = true if action_required_changed?(existing_data, incoming)
-          elsif blank_value?(incoming)
-            write_payload[field] = existing_data[field] if existing_data.key?(field)
-          elsif incoming != existing_data[field]
-            changed = true
-          end
-        end
-        changed
+        Notice::MergePolicy.preserve_blank_enrichable_fields!(write_payload, existing_data)
       end
 
       def preserve_action_required!(write_payload, existing_data, incoming)
-        existing = existing_data[:action_required]
-        if action_required_present?(incoming)
-          if incoming == true && existing.is_a?(String) && !existing.strip.empty?
-            write_payload[:action_required] = existing
-          end
-          return
-        end
-
-        return unless existing_data.key?(:action_required) && action_required_present?(existing)
-
-        write_payload[:action_required] = existing
+        Notice::MergePolicy.preserve_action_required!(write_payload, existing_data, incoming)
       end
 
       def action_required_changed?(existing_data, incoming)
-        return false unless action_required_present?(incoming)
-
-        existing = existing_data[:action_required]
-        return false if incoming == true && existing.is_a?(String) && !existing.strip.empty?
-        return true if existing == true && incoming.is_a?(String)
-
-        incoming != existing
+        Notice::MergePolicy.action_required_changed?(existing_data, incoming)
       end
 
       def normalize_metadata(data)
-        {
-          possible_duplicate_of: data[:possible_duplicate_of],
-          possible_duplicate_title: data[:possible_duplicate_title],
-          merged_into: data[:merged_into],
-          category: data[:category],
-          likely_routine: data[:likely_routine] == true,
-          expires_at: data[:expires_at],
-          created_at: data[:created_at],
-          updated_at: data[:updated_at]
-        }
+        Notice::Normalizer.normalize_metadata(data)
       end
 
       def normalize_mentions(raw_mentions)
-        seen = {}
-        result = []
-        Array(raw_mentions).each do |entry|
-          break if result.size >= MAX_MENTIONS
-          next unless entry.is_a?(Hash)
-
-          item = symbolize_keys(entry)
-          quote = item[:quote].to_s.strip
-          next if quote.empty?
-
-          key = quote.downcase.gsub(/\s+/, " ")
-          next if seen[key]
-
-          seen[key] = true
-          result << {
-            quote: quote,
-            section_name: item[:section_name],
-            newsletter_sha256: item[:newsletter_sha256]
-          }
-        end
-        result
+        Notice::Normalizer.normalize_mentions(raw_mentions)
       end
 
       def update_existing(fingerprint, updates, recalculate_ttl: false)
@@ -294,16 +209,11 @@ module SchoolBell
       end
 
       def normalize_action_required(value)
-        return true if value == true
-        return false if value.nil? || value == false
-        return false unless value.is_a?(String)
-
-        stripped = value.strip
-        stripped.empty? ? false : stripped
+        Notice::Normalizer.normalize_action_required(value)
       end
 
       def action_required_present?(value)
-        value == true || (value.is_a?(String) && !value.strip.empty?)
+        Notice::Normalizer.action_required_present?(value)
       end
 
       def filter_mutable_fields(params)
@@ -313,6 +223,6 @@ module SchoolBell
       def extract_notice_payload(fingerprint, data)
         { fingerprint: fingerprint }.merge(data.slice(*UPSERTABLE_NOTICE_FIELDS))
       end
-    end # rubocop:enable Metrics/ClassLength
+    end
   end
 end

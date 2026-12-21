@@ -6,6 +6,8 @@ require_relative "../support/fake_deps"
 RSpec.describe "SchoolBell /events and /notices" do
   include_context "rack app with fake deps"
 
+  let(:csrf) { csrf_token_for("/events") }
+
   it "redirects unauthenticated visitors from /events to /auth/login" do
     get "/events"
     expect(last_response.status).to eq(302)
@@ -21,17 +23,8 @@ RSpec.describe "SchoolBell /events and /notices" do
     let(:fp2) { "b" * 64 }
     let(:fp_non_htmx) { "c" * 64 }
 
-    def seed_notice(fingerprint = fp1, **overrides)
-      defaults = {
-        title: "P&C Meeting", start_date: "2026-06-10", all_day: true,
-        status: "pending", sync_status: "unsynced"
-      }
-      deps[:repo].upsert_notice(fingerprint, defaults.merge(overrides))
-    end
-
     it "edits mutable fields via HTMX without allowing status mass-assignment" do
       seed_notice
-      csrf = csrf_token_for("/events")
 
       post_with_csrf(
         "/notices/#{fp1}/edit",
@@ -45,7 +38,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "redirects on non-HTMX notice edit" do
       seed_notice(fp_non_htmx, title: "Assembly", start_date: "2026-06-12")
-      csrf = csrf_token_for("/events")
 
       post_with_csrf(
         "/notices/#{fp_non_htmx}/edit",
@@ -57,9 +49,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "approves a notice and syncs it to Google Calendar" do
       seed_notice
-      csrf = csrf_token_for("/events")
-      allow(mocks[:oauth]).to receive(:refresh_access_token).with(sub: "sub-parent-1")
-                                                            .and_return(access_token: "ya29.fresh")
+      stub_refresh_access_token(mocks[:oauth])
       expect(mocks[:sync_service]).to receive(:sync_event)
         .and_return(sync_status: "synced", cal_event_id: "gcal-1")
 
@@ -70,9 +60,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "marks a notice detached when Google Calendar returns 404 on approve" do
       seed_notice(status: "approved", sync_status: "synced", cal_event_id: "gcal-1")
-      csrf = csrf_token_for("/events")
-      allow(mocks[:oauth]).to receive(:refresh_access_token).with(sub: "sub-parent-1")
-                                                            .and_return(access_token: "ya29.fresh")
+      stub_refresh_access_token(mocks[:oauth])
       expect(mocks[:sync_service]).to receive(:sync_event)
         .and_return(sync_status: "detached", cal_event_id: "gcal-1")
 
@@ -82,9 +70,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "recreates a detached notice with cal_event_id cleared" do
       seed_notice(status: "approved", sync_status: "detached", cal_event_id: "gcal-1")
-      csrf = csrf_token_for("/events")
-      allow(mocks[:oauth]).to receive(:refresh_access_token).with(sub: "sub-parent-1")
-                                                            .and_return(access_token: "ya29.fresh")
+      stub_refresh_access_token(mocks[:oauth])
       expect(mocks[:sync_service]).to receive(:sync_event) do |payload|
         expect(payload[:cal_event_id]).to be_nil
         { sync_status: "synced", cal_event_id: "gcal-2" }
@@ -96,7 +82,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "rejects recreating a notice that is not detached (replayed POST) with 409" do
       seed_notice(status: "approved", sync_status: "synced", cal_event_id: "gcal-2")
-      csrf = csrf_token_for("/events")
       expect(mocks[:sync_service]).not_to receive(:sync_event)
 
       post_with_csrf("/notices/#{fp1}/recreate", csrf: csrf, htmx: true)
@@ -106,7 +91,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "returns 401 reconnect prompt when Google OAuth raises InvalidGrantError" do
       seed_notice
-      csrf = csrf_token_for("/events")
       allow(mocks[:oauth]).to receive(:refresh_access_token)
         .and_raise(SchoolBell::Auth::InvalidGrantError, "revoked")
 
@@ -117,7 +101,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "returns 502 for base OAuthError during calendar sync instead of 500" do
       seed_notice
-      csrf = csrf_token_for("/events")
       allow(mocks[:oauth]).to receive(:refresh_access_token)
         .and_raise(SchoolBell::Auth::OAuthError, "token endpoint timed out")
 
@@ -128,7 +111,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "returns 401 reconnect for token DecryptionError during calendar sync instead of 500" do
       seed_notice
-      csrf = csrf_token_for("/events")
       allow(mocks[:oauth]).to receive(:refresh_access_token)
         .and_raise(SchoolBell::Auth::DecryptionError, "bad token payload")
 
@@ -139,7 +121,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "skips a notice via non-HTMX redirect and restores it via HTMX" do
       seed_notice
-      csrf = csrf_token_for("/events")
 
       post_with_csrf("/notices/#{fp1}/skip", csrf: csrf)
       expect(last_response.status).to eq(302)
@@ -154,7 +135,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       seed_notice(fp1, status: "pending", sync_status: "unsynced")
       seed_notice(fp2, title: "Cross Country", start_date: "2026-06-15",
                        status: "approved", sync_status: "synced")
-      csrf = csrf_token_for("/events")
 
       post_with_csrf("/notices/skip_remaining", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(200)
@@ -164,8 +144,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "returns 404 and cannot resurrect actions on a merged notice" do
       seed_notice(fp1, title: "Merged Duplicate", status: "merged", merged_into: fp2)
-      csrf = csrf_token_for("/events")
-      allow(mocks[:oauth]).to receive(:refresh_access_token).and_return(access_token: "ya29.fresh")
+      stub_refresh_access_token(mocks[:oauth])
 
       %w[skip restore approve recreate convert_to_routine].each do |action|
         post_with_csrf("/notices/#{fp1}/#{action}", csrf: csrf, htmx: true)
@@ -179,7 +158,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       20.times do |i|
         seed_notice(format("%064x", i + 1), title: "Pending #{i}", start_date: "2026-06-10", status: "pending")
       end
-      csrf = csrf_token_for("/events")
       expect(deps[:repo]).not_to receive(:update_notice_sync)
 
       post_with_csrf("/notices/skip_remaining", csrf: csrf, htmx: true)
@@ -189,7 +167,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "handles skip_remaining with no pending notices and non-HTMX redirect" do
       seed_notice(fp1, title: "Approved", status: "approved")
-      csrf = csrf_token_for("/events")
 
       post_with_csrf("/notices/skip_remaining", csrf: csrf)
       expect(last_response.status).to eq(302)
@@ -197,20 +174,17 @@ RSpec.describe "SchoolBell /events and /notices" do
     end
 
     it "returns 404 when skipping an unknown notice" do
-      csrf = csrf_token_for("/events")
       post_with_csrf("/notices/does-not-exist/skip", csrf: csrf)
       expect(last_response.status).to eq(404)
     end
 
     it "returns 404 when skipping a valid-format but missing notice" do
-      csrf = csrf_token_for("/events")
       post_with_csrf("/notices/#{"f" * 64}/skip", csrf: csrf)
       expect(last_response.status).to eq(404)
     end
 
     it "strips HTML tags and clears invalid dates/times on notice edit" do
       seed_notice
-      csrf = csrf_token_for("/events")
 
       post_with_csrf(
         "/notices/#{fp1}/edit",
@@ -238,9 +212,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "returns 422 when approving a notice with a blank start_date" do
       seed_notice(fp1, start_date: "")
-      csrf = csrf_token_for("/events")
-      allow(mocks[:oauth]).to receive(:refresh_access_token).with(sub: "sub-parent-1")
-                                                            .and_return(access_token: "ya29.fresh")
+      stub_refresh_access_token(mocks[:oauth])
       allow(mocks[:sync_service]).to receive(:sync_event)
         .and_raise(SchoolBell::Calendar::InvalidEventError, "start_date is required")
 
@@ -251,9 +223,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "returns 502 with a friendly message when Google Calendar raises SyncError" do
       seed_notice(fp1)
-      csrf = csrf_token_for("/events")
-      allow(mocks[:oauth]).to receive(:refresh_access_token).with(sub: "sub-parent-1")
-                                                            .and_return(access_token: "ya29.fresh")
+      stub_refresh_access_token(mocks[:oauth])
       allow(mocks[:sync_service]).to receive(:sync_event)
         .and_raise(SchoolBell::Calendar::SyncError, "network timeout")
 
@@ -279,7 +249,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       seed_notice(fp1, title: "Athletics Day", status: "pending",
                        possible_duplicate_of: fp2, possible_duplicate_title: "Sports Carnival")
       seed_notice(fp2, title: "Sports Carnival", status: "approved", sync_status: "synced")
-      csrf = csrf_token_for("/events")
       expect(deps[:repo]).to receive(:merge_notice_into).with(fp1, fp2).and_return(deps[:repo].get_notice(fp2))
 
       post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
@@ -293,7 +262,6 @@ RSpec.describe "SchoolBell /events and /notices" do
     it "redirects to /events on non-HTMX notice merge" do
       seed_notice(fp1, title: "Athletics Day", status: "pending",
                        possible_duplicate_of: fp2, possible_duplicate_title: "Sports Carnival")
-      csrf = csrf_token_for("/events")
       expect(deps[:repo]).to receive(:merge_notice_into).with(fp1, fp2).and_return(nil)
 
       post_with_csrf("/notices/#{fp1}/merge", csrf: csrf)
@@ -303,7 +271,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "returns 422 when merging a notice without a valid possible_duplicate_of target" do
       seed_notice(fp1, status: "pending")
-      csrf = csrf_token_for("/events")
 
       post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(422)
@@ -314,7 +281,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       seed_notice(fp1, title: "Approved Event", status: "approved", sync_status: "synced",
                        cal_event_id: "gcal-1", possible_duplicate_of: fp2, possible_duplicate_title: "Pending")
       seed_notice(fp2, title: "Pending Event", status: "pending")
-      csrf = csrf_token_for("/events")
 
       post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(422)
@@ -325,7 +291,6 @@ RSpec.describe "SchoolBell /events and /notices" do
     it "returns 422 for a merge cycle instead of 500" do
       seed_notice(fp1, title: "Cycle 1", status: "pending", possible_duplicate_of: fp2)
       seed_notice(fp2, title: "Cycle 2", status: "merged", merged_into: fp1)
-      csrf = csrf_token_for("/events")
 
       post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(422)
@@ -334,7 +299,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "returns 404 when merging into a target notice that does not exist" do
       seed_notice(fp1, status: "pending", possible_duplicate_of: fp2)
-      csrf = csrf_token_for("/events")
       allow(deps[:repo]).to receive(:merge_notice_into)
         .with(fp1, fp2)
         .and_raise(SchoolBell::Store::NotFoundError, "missing target")
@@ -377,7 +341,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(last_response.body).to include("Convert to Routine")
       expect(last_response.body).to include("hx-post=\"/notices/#{fp1}/convert_to_routine\"")
 
-      csrf = csrf_token_for("/events")
       post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(200)
       expect(deps[:repo].get_notice(fp1)[:status]).to eq("skipped")
@@ -391,7 +354,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     it "redirects to /routines on non-HTMX convert_to_routine and returns 422 on weekend/invalid start_date" do
       seed_notice(fp1, title: "Library Day", start_date: "2026-11-11", status: "pending", likely_routine: true)
-      csrf = csrf_token_for("/events")
       post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: false)
       expect(last_response.status).to eq(302)
       expect(last_response.location).to end_with("/routines")
@@ -409,7 +371,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(last_response.status).to eq(200)
       expect(last_response.body).not_to include("hx-post=\"/notices/#{fp1}/convert_to_routine\"")
 
-      csrf = csrf_token_for("/events")
       expect(deps[:repo]).not_to receive(:upsert_routine)
       post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(422)
@@ -428,7 +389,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(last_response.body).to include('action="/notices/deduplicate"')
       expect(last_response.body).to include("Clean up duplicates")
 
-      csrf = csrf_token_for("/events")
       post_with_csrf("/notices/deduplicate", csrf: csrf)
       expect(last_response.status).to eq(302)
       expect(last_response.location).to include("/events?dedup_merged=2&dedup_routines=1&dedup_flagged=1")
@@ -444,7 +404,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       allow(deps[:notice_deduplicator]).to receive(:run)
         .and_raise(ArgumentError, "Cannot merge an event linked to Google Calendar")
       expect(deps[:logger]).to receive(:warn).with(hash_including(event: "dedup_sweep_rejected"))
-      csrf = csrf_token_for("/events")
 
       post_with_csrf("/notices/deduplicate", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(422)
@@ -469,7 +428,6 @@ RSpec.describe "SchoolBell /events and /notices" do
         seed_notice(fp1, title: "Athletics Day", status: "pending")
         seed_notice(fp2, title: "Sports Carnival", status: "pending")
         seed_notice(fp3, title: "Athletics Carnival", status: "pending")
-        csrf = csrf_token_for("/events")
 
         post_with_csrf(
           "/notices/merge_batch",
@@ -495,7 +453,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       it "redirects to /events on non-HTMX batch merge" do
         seed_notice(fp1, title: "Athletics Day", status: "pending")
         seed_notice(fp2, title: "Sports Carnival", status: "pending")
-        csrf = csrf_token_for("/events")
 
         post_with_csrf(
           "/notices/merge_batch",
@@ -511,7 +468,6 @@ RSpec.describe "SchoolBell /events and /notices" do
         seed_notice(fp1, title: "Target", status: "pending")
         seed_notice(fp2, title: "Source A", status: "pending")
         missing = "e" * 64
-        csrf = csrf_token_for("/events")
 
         post_with_csrf(
           "/notices/merge_batch",
@@ -524,7 +480,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       end
 
       it "returns 422 for invalid target_fingerprint or empty source_fingerprints" do
-        csrf = csrf_token_for("/events")
         post_with_csrf(
           "/notices/merge_batch",
           { "target_fingerprint" => "bad-id", "source_fingerprints" => [fp2] },
@@ -543,7 +498,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       it "returns 422 for ArgumentError cycle/approved-source errors instead of 500" do
         seed_notice(fp1, title: "Target", status: "pending")
         seed_notice(fp2, title: "Approved Source", status: "approved", sync_status: "synced", cal_event_id: "gcal-1")
-        csrf = csrf_token_for("/events")
 
         post_with_csrf("/notices/merge_batch",
                        { "target_fingerprint" => fp1, "source_fingerprints" => [fp2] },
@@ -553,7 +507,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       end
 
       it "returns 422 when more than 10 source fingerprints are provided" do
-        csrf = csrf_token_for("/events")
         too_many = (1..11).map { |i| format("%064x", i) }
         post_with_csrf(
           "/notices/merge_batch",
@@ -567,7 +520,6 @@ RSpec.describe "SchoolBell /events and /notices" do
     describe "POST /notices/:fp/delete" do
       it "deletes a skipped notice via HTMX and returns an empty body" do
         seed_notice(fp1, title: "Old Assembly", status: "skipped")
-        csrf = csrf_token_for("/events")
         expect(deps[:repo]).to receive(:delete_notice).with(fp1)
 
         post_with_csrf("/notices/#{fp1}/delete", csrf: csrf, htmx: true)
@@ -578,7 +530,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       it "refuses to delete a skipped notice still linked to Google Calendar" do
         seed_notice(fp1, title: "Synced Assembly", status: "skipped", sync_status: "synced",
                          cal_event_id: "gcal-1")
-        csrf = csrf_token_for("/events")
         expect(deps[:repo]).not_to receive(:delete_notice)
 
         post_with_csrf("/notices/#{fp1}/delete", csrf: csrf, htmx: true)
@@ -597,7 +548,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
       it "redirects to /events on non-HTMX delete of a skipped notice" do
         seed_notice(fp1, title: "Old Assembly", status: "skipped")
-        csrf = csrf_token_for("/events")
         expect(deps[:repo]).to receive(:delete_notice).with(fp1)
 
         post_with_csrf("/notices/#{fp1}/delete", csrf: csrf)
@@ -607,7 +557,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
       it "returns 422 when deleting a notice that is not skipped" do
         seed_notice(fp1, title: "Active Event", status: "pending")
-        csrf = csrf_token_for("/events")
 
         post_with_csrf("/notices/#{fp1}/delete", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(422)
@@ -616,7 +565,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     describe "POST /notices/clear_skipped" do
       it "shows a no-op message when there are no skipped notices" do
-        csrf = csrf_token_for("/events")
         post_with_csrf("/notices/clear_skipped", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("No skipped events to clear.")
@@ -624,7 +572,6 @@ RSpec.describe "SchoolBell /events and /notices" do
 
       it "deletes all skipped notices via HTMX and returns updated _notice_list" do
         seed_notice(fp1, title: "Old Assembly", status: "skipped")
-        csrf = csrf_token_for("/events")
         expect(deps[:repo]).to receive(:delete_skipped_notices).and_return(1)
 
         post_with_csrf("/notices/clear_skipped", csrf: csrf, htmx: true)
@@ -637,7 +584,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       it "mentions calendar-linked skipped events were kept when some remain" do
         seed_notice(fp1, title: "Synced Assembly", status: "skipped", sync_status: "synced", cal_event_id: "gcal-1")
         seed_notice(fp2, title: "Plain Skip", status: "skipped")
-        csrf = csrf_token_for("/events")
 
         post_with_csrf("/notices/clear_skipped", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)
@@ -648,7 +594,6 @@ RSpec.describe "SchoolBell /events and /notices" do
       end
 
       it "redirects to /events on non-HTMX clear_skipped" do
-        csrf = csrf_token_for("/events")
         expect(deps[:repo]).to receive(:delete_skipped_notices).and_return(2)
 
         post_with_csrf("/notices/clear_skipped", csrf: csrf)

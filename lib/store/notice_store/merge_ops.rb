@@ -2,7 +2,7 @@
 
 module SchoolBell
   module Store
-    module NoticeStoreMergeOps # rubocop:disable Metrics/ModuleLength
+    module NoticeStoreMergeOps
       MERGE_CALENDAR_ERROR = "Cannot merge an event linked to Google Calendar; " \
                              "keep it as the target or remove it from Google Calendar first"
 
@@ -109,66 +109,23 @@ module SchoolBell
       end
 
       def build_merge_target_updates(source_data, target_data, now)
-        updates = { updated_at: now }
-        changed = enrich_target_fields!(updates, source_data, target_data)
-        changed = true if apply_merge_context!(updates, target_data, source_data)
-        updates[:year_groups] = (Array(target_data[:year_groups]) + Array(source_data[:year_groups])).uniq
-        updates[:details_updated] = true if target_data[:status] == "approved" && changed
-        updates
+        Notice::MergePolicy.build_merge_target_updates(source_data, target_data, now)
       end
 
       def enrich_target_fields!(updates, source_data, target_data)
-        changed = false
-        NoticeStore::ENRICHABLE_FIELDS.each do |field|
-          source_val = source_data[field]
-          if field == :action_required
-            next unless !action_required_present?(target_data[field]) && action_required_present?(source_val)
-          elsif !blank_value?(target_data[field]) || blank_value?(source_val)
-            next
-          end
-
-          updates[field] = source_val
-          changed = true
-        end
-        changed
+        Notice::MergePolicy.enrich_target_fields!(updates, source_data, target_data)
       end
 
       def apply_merge_context!(updates, primary_data, secondary_data)
-        all_day_cleared = false
-        if primary_data[:all_day] == true && !blank_value?(secondary_data[:start_time])
-          updates[:all_day] = false
-          all_day_cleared = true
-        end
-        best_quote = preferred_source_quote(primary_data[:source_quote], secondary_data[:source_quote])
-        updates[:source_quote] = best_quote if best_quote && !best_quote.to_s.strip.empty?
-        mentions = collect_mentions(primary_data, secondary_data)
-        updates[:mentions] = mentions unless mentions.empty?
-        all_day_cleared
+        Notice::MergePolicy.apply_merge_context!(updates, primary_data, secondary_data)
       end
 
       def collect_mentions(*sources)
-        combined = []
-        sources.each do |source|
-          combined.concat(Array(source[:mentions]))
-          quote = source[:source_quote].to_s.strip
-          next if quote.empty?
-
-          combined << {
-            quote: quote,
-            section_name: source[:section_name],
-            newsletter_sha256: source[:newsletter_sha256]
-          }
-        end
-        normalize_mentions(combined)
+        Notice::MergePolicy.collect_mentions(*sources)
       end
 
       def preferred_source_quote(primary_quote, secondary_quote)
-        primary = primary_quote.to_s.strip
-        secondary = secondary_quote.to_s.strip
-        return primary_quote if secondary.empty?
-        return secondary_quote if primary.empty?
-
-        secondary.length > primary.length ? secondary_quote : primary_quote
+        Notice::MergePolicy.preferred_source_quote(primary_quote, secondary_quote)
       end
     end
   end

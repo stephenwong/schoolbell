@@ -1,13 +1,18 @@
 # frozen_string_literal: true
 
+require_relative "../term_calendar"
 require_relative "../validation_constants"
 require_relative "admin_events/merge_handlers"
-require_relative "route_helpers"
+require_relative "calendar_sync_action"
+require_relative "route_params"
+require_relative "route_responses"
 
 module SchoolBell
   module AdminEventsHandlers # rubocop:disable Metrics/ModuleLength
     include AdminEventsMergeHandlers
-    include RouteHelpers
+    include CalendarSyncAction
+    include RouteParams
+    include RouteResponses
 
     private
 
@@ -93,15 +98,10 @@ module SchoolBell
     end
 
     def weekday_code_for(date_str)
-      date = Date.iso8601(date_str.to_s.strip)
-      ValidationConstants::WDAY_TO_WEEKDAY[date.wday]
-    rescue Date::Error, TypeError
+      date = TermCalendar.parse_iso_date(date_str)
+      ValidationConstants::WDAY_TO_WEEKDAY[date&.wday]
+    rescue TypeError
       nil
-    end
-
-    def render_notice_list_htmx(merge_message: nil)
-      notices = sort_notices_by_date(deps[:repo].list_notices)
-      render("_notice_list", locals: { notices: notices, demo_mode: false, merge_message: merge_message })
     end
 
     def handle_notice_delete(req, notice)
@@ -148,11 +148,6 @@ module SchoolBell
           deps[:repo].update_notice_sync(fingerprint, **updates)
         end
       end
-    end
-
-    def respond_notice(req, notice)
-      respond_card(req, notice, template: "_notice_card", locals: { notice: notice, demo_mode: false },
-                                redirect_to: "/events")
     end
   end
 end

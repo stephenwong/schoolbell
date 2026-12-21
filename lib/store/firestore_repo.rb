@@ -14,16 +14,10 @@ require_relative "usage_counter_store"
 
 module SchoolBell
   module Store
-    class NotFoundError < StandardError; end
-
     class FirestoreRepo
       extend Forwardable
-      include CollectionHelpers
 
-      TTL_DAYS = UsageCounterStore::TTL_DAYS
       NOTICE_TTL_DAYS = NoticeStore::TTL_DAYS
-      MUTABLE_NOTICE_FIELDS = NoticeStore::MUTABLE_NOTICE_FIELDS
-      UPSERTABLE_NOTICE_FIELDS = NoticeStore::UPSERTABLE_NOTICE_FIELDS
 
       attr_reader :prefix, :newsletters, :notices, :routines, :oauth_tokens,
                   :usage_counters, :settings, :session_revocations
@@ -55,9 +49,6 @@ module SchoolBell
       def_delegator :@oauth_tokens, :get, :get_oauth_token
       def_delegator :@oauth_tokens, :upsert, :upsert_oauth_token
       def_delegator :@oauth_tokens, :delete, :delete_oauth_token
-
-      def_delegator :@usage_counters, :get, :get_usage_counter
-      def_delegator :@usage_counters, :touch, :touch_usage_counter
 
       def_delegator :@settings, :get_default_year_groups
       def_delegator :@settings, :save_default_year_groups

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../calendar/duplicate_matcher"
+require_relative "../errors/quota_errors"
 require_relative "../extraction/gemini_client"
 require_relative "../extraction/sanitizer"
 require_relative "html_extractor"
@@ -13,10 +13,13 @@ module SchoolBell
       MAX_ERROR_REASON_LENGTH = 200
       IMAGE_FETCH_BUDGET_SECONDS = 15
       INGESTION_BUDGET_SECONDS = 50
+      PERSIST_FAILURE_ERRORS = [
+        QuotaErrors::QuotaError, Extraction::ExtractionError, Extraction::SanitizationError
+      ].freeze
 
       # rubocop:disable-next Metrics/ParameterLists
       def initialize(html_extractor:, url_fetcher:, gemini_client:, sanitizer:, repo:, model_name:,
-                     duplicate_matcher: Calendar::DuplicateMatcher.new, logger: nil)
+                     duplicate_matcher:, logger: nil)
         @html_extractor = html_extractor
         @url_fetcher = url_fetcher
         @gemini_client = gemini_client
@@ -40,26 +43,34 @@ module SchoolBell
           }
         end
 
-        deadline ||= Process.clock_gettime(Process::CLOCK_MONOTONIC) + INGESTION_BUDGET_SECONDS
+        deadline ||= monotonic_now + INGESTION_BUDGET_SECONDS
         extract_and_persist(meta, source_url: source_url, deadline: deadline)
       end
 
       private
+
+      def monotonic_now
+        Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      end
+
+      def bounded_deadline(deadline, budget_seconds)
+        [deadline, monotonic_now + budget_seconds].min
+      end
 
       def extract_and_persist(meta, deadline:, source_url: nil)
         images = fetch_candidate_images(meta[:image_urls], deadline)
         raw = @gemini_client.extract(meta[:text], images: images, deadline: deadline)
         sanitized = @sanitizer.sanitize(raw)
         persist_extracted(meta, sanitized, source_url, deadline)
-      rescue QuotaError, Extraction::ExtractionError, Extraction::SanitizationError => e
+      rescue *PERSIST_FAILURE_ERRORS => e
         mark_newsletter_failed(meta, source_url, e)
         raise
       end
 
       def fetch_candidate_images(image_urls, deadline)
-        image_deadline = [deadline, Process.clock_gettime(Process::CLOCK_MONOTONIC) + IMAGE_FETCH_BUDGET_SECONDS].min
+        image_deadline = bounded_deadline(deadline, IMAGE_FETCH_BUDGET_SECONDS)
         Array(image_urls).each_with_object([]) do |img_url, images|
-          break images if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= image_deadline
+          break images if monotonic_now >= image_deadline
 
           img = fetch_single_image(img_url, image_deadline)
           images << img if img

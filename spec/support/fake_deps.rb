@@ -60,6 +60,19 @@ module FakeDepsHelper
     extract_csrf_token(last_response.body)
   end
 
+  def seed_notice(fingerprint = "a" * 64, **overrides)
+    defaults = {
+      title: "P&C Meeting", start_date: "2026-06-10", all_day: true,
+      status: "pending", sync_status: "unsynced"
+    }
+    deps[:repo].upsert_notice(fingerprint, defaults.merge(overrides))
+  end
+
+  def stub_refresh_access_token(oauth, access_token: "ya29.fresh", sub: "sub-parent-1")
+    allow(oauth).to receive(:refresh_access_token).with(sub: sub)
+                                                  .and_return(access_token: access_token)
+  end
+
   def post_with_csrf(path, params = {}, csrf:, htmx: false)
     headers = { "HTTP_X_CSRF_TOKEN" => csrf }
     headers["HTTP_HX_REQUEST"] = "true" if htmx

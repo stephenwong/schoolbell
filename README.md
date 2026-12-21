@@ -113,6 +113,10 @@ Open `http://localhost:8080/demo` 👀
 | 🔒 **Security Scan** | `bundle exec brakeman --force --no-pager` |
 | 📦 **Gem Audit** | `bundle exec bundler-audit check --update` |
 
+### Manual UI smoke checklist
+
+After changing frontend scripts or notice/routine views, verify in a browser: `/demo` and authenticated `/events` filters, sort toggle label/arrow, today marker, week dividers, edit drawer, skip/undo, merge dialog (0/1/2 added events), routine filters/counts, and HTMX/CSRF error banners. Run `for f in public/js/filters.js public/js/merge-dialog.js public/js/app.js; do node --check "$f" || exit 1; done` before committing.
+
 ---
 
 ## 🛡️ Security

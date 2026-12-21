@@ -47,6 +47,23 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
       end
     end
 
+    it "strips sanitizer-equivalent URL schemes from descriptions" do
+      data = {
+        title: "Safety Notice",
+        start_date: "2026-10-12",
+        all_day: true,
+        source_quote: "See ftp://files.example.org/x and //cdn.example.org/a and javascript:alert(1) " \
+                      "or vbscript:msgbox or data:text/plain,secret or mailto:office@example.org"
+      }
+
+      description = builder.build(data).description
+
+      %w[ftp://files.example.org //cdn.example.org/a javascript:alert vbscript:msgbox
+         data:text/plain mailto:office].each do |fragment|
+        expect(description).not_to include(fragment)
+      end
+    end
+
     context "with a timed event" do
       let(:timed_event) do
         {

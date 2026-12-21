@@ -78,8 +78,9 @@ module SchoolBell
         end
 
         def union_year_groups(merged, incoming)
-          (Array(FieldLookup.field(merged, :year_groups)) + Array(FieldLookup.field(incoming, :year_groups)))
-            .map { |y| y.to_s.strip }.reject(&:empty?).uniq
+          FieldLookup.clean_list(
+            Array(FieldLookup.field(merged, :year_groups)) + Array(FieldLookup.field(incoming, :year_groups))
+          ).uniq
         end
 
         def merge_mentions(target, incoming)

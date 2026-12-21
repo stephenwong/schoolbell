@@ -1,10 +1,12 @@
 # frozen_string_literal: true
 
+require_relative "host_pattern"
+
 module SchoolBell
   module Security
     class RequestGuard
       ALLOWED_METHODS = %w[GET HEAD POST].freeze
-      HOST_PATTERN = /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\z/
+      HOST_PATTERN = HostPattern::HOST_REGEX
       MAX_QUERY_BYTES = 4096
       MAX_PATH_BYTES = 1024
       HEALTHZ_PATH = "/healthz"

@@ -4,6 +4,7 @@ require "base64"
 require "ipaddr"
 require "uri"
 require "tzinfo"
+require_relative "security/host_pattern"
 
 module SchoolBell
   class ConfigError < StandardError; end
@@ -13,7 +14,7 @@ module SchoolBell
     ALLOWED_RACK_ENVS = %w[development test production].freeze
     GEMINI_MODEL_REGEX = /\A[a-zA-Z0-9._-]+\z/
     FIRESTORE_PREFIX_REGEX = /\A[a-zA-Z0-9_-]*\z/
-    HOST_REGEX = /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\z/
+    HOST_REGEX = Security::HostPattern::HOST_REGEX
     PROD_MAX_GEMINI_CALLS = 50
     MIN_SESSION_SECRET_BYTES = 64
     AES_256_KEY_BYTES = 32
@@ -77,20 +78,28 @@ module SchoolBell
       raw.to_s.split(",").map { |item| item.strip.downcase }.reject(&:empty?).uniq
     end
 
-    def parse_positive_int(raw, error_message)
+    def parse_unsigned_int(raw, error_message)
       raise ConfigError, error_message unless /\A\d+\z/.match?(raw)
 
       Integer(raw, 10)
     end
 
+    def parse_allowlist(raw, pattern:, invalid_message:, empty_message: nil)
+      items = parse_csv_list(raw)
+      raise ConfigError, empty_message if empty_message && items.empty?
+
+      invalid = items.grep_v(pattern)
+      raise ConfigError, invalid_message unless invalid.empty?
+
+      items.freeze
+    end
+
     def parse_allowed_emails(raw)
-      emails = parse_csv_list(raw)
-      raise ConfigError, "ALLOWED_EMAILS must contain at least one email" if emails.empty?
-
-      invalid = emails.grep_v(EMAIL_REGEX)
-      raise ConfigError, "ALLOWED_EMAILS contains invalid email format" unless invalid.empty?
-
-      emails.freeze
+      parse_allowlist(
+        raw, pattern: EMAIL_REGEX,
+             invalid_message: "ALLOWED_EMAILS contains invalid email format",
+             empty_message: "ALLOWED_EMAILS must contain at least one email"
+      )
     end
 
     def decode_encryption_key(raw)
@@ -115,13 +124,14 @@ module SchoolBell
       end
       raise ConfigError, "OAUTH_REDIRECT_URI must use https:// in production" if production? && uri.scheme != "https"
 
+      @oauth_redirect_host = uri.host.downcase
       raw
     rescue URI::InvalidURIError
       raise ConfigError, "OAUTH_REDIRECT_URI is malformed"
     end
 
     def validate_max_daily_calls(raw)
-      val = parse_positive_int(raw, "MAX_DAILY_GEMINI_CALLS must be a positive integer")
+      val = parse_unsigned_int(raw, "MAX_DAILY_GEMINI_CALLS must be a positive integer")
       raise ConfigError, "MAX_DAILY_GEMINI_CALLS must be > 0" if val <= 0
       if production? && val > PROD_MAX_GEMINI_CALLS
         raise ConfigError, "MAX_DAILY_GEMINI_CALLS cannot exceed #{PROD_MAX_GEMINI_CALLS} in production"
@@ -131,8 +141,9 @@ module SchoolBell
     end
 
     def validate_trusted_proxy_hops(raw)
-      val = parse_positive_int(raw, "TRUSTED_PROXY_HOPS must be an integer between 1 and 5")
-      raise ConfigError, "TRUSTED_PROXY_HOPS must be an integer between 1 and 5" unless (1..5).cover?(val)
+      message = "TRUSTED_PROXY_HOPS must be an integer between 1 and 5"
+      val = parse_unsigned_int(raw, message)
+      raise ConfigError, message unless (1..5).cover?(val)
 
       val
     end
@@ -169,25 +180,19 @@ module SchoolBell
     end
 
     def parse_allowed_newsletter_hosts(raw)
-      hosts = parse_csv_list(raw)
-      if production? && hosts.empty?
-        raise ConfigError, "ALLOWED_NEWSLETTER_HOSTS must contain at least one host in production"
-      end
-
-      invalid = hosts.grep_v(HOST_REGEX)
-      raise ConfigError, "ALLOWED_NEWSLETTER_HOSTS contains invalid host format" unless invalid.empty?
-
-      hosts.freeze
+      empty_message = "ALLOWED_NEWSLETTER_HOSTS must contain at least one host in production" if production?
+      parse_allowlist(
+        raw, pattern: HOST_REGEX,
+             invalid_message: "ALLOWED_NEWSLETTER_HOSTS contains invalid host format",
+             empty_message: empty_message
+      )
     end
 
     def parse_allowed_hosts(raw)
-      hosts = parse_csv_list(raw)
-      invalid = hosts.grep_v(HOST_REGEX)
-      raise ConfigError, "ALLOWED_HOSTS contains invalid host format" unless invalid.empty?
-
-      return hosts.freeze unless hosts.empty?
-
-      return [URI.parse(@oauth_redirect_uri).host.downcase].freeze if production?
+      hosts = parse_allowlist(raw, pattern: HOST_REGEX,
+                                   invalid_message: "ALLOWED_HOSTS contains invalid host format")
+      return hosts unless hosts.empty?
+      return [@oauth_redirect_host].freeze if production?
 
       [].freeze
     end

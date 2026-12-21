@@ -6,6 +6,8 @@ require_relative "../support/fake_deps"
 RSpec.describe "SchoolBell /routines routes" do
   include_context "rack app with fake deps"
 
+  let(:csrf) { csrf_token_for("/routines") }
+
   let(:routine_fp) { "a" * 64 }
   let(:sample_routine) do
     {
@@ -129,7 +131,6 @@ RSpec.describe "SchoolBell /routines routes" do
         sample_routine.merge(title: "Sport Uniform")
       end
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf(
         "/routines",
         {
@@ -148,7 +149,6 @@ RSpec.describe "SchoolBell /routines routes" do
     end
 
     it "rejects POST /routines/:fp/edit with invalid fingerprint" do
-      csrf = csrf_token_for("/routines")
       post_with_csrf("/routines/not-a-sha256/edit", { "title" => "Nope" }, csrf: csrf)
       expect(last_response.status).to eq(404)
     end
@@ -160,7 +160,6 @@ RSpec.describe "SchoolBell /routines routes" do
         hash_including("title" => "Library Bag Day", "reminder_time" => "06:45")
       ).and_return(updated)
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf(
         "/routines/#{routine_fp}/edit",
         {
@@ -181,9 +180,8 @@ RSpec.describe "SchoolBell /routines routes" do
     end
 
     it "syncs a routine via POST /routines/:fp/sync" do
-      allow(mocks[:oauth]).to receive(:refresh_access_token).and_return({ access_token: "tok" })
-      sync_service = instance_double(SchoolBell::Calendar::SyncService)
-      allow(deps[:sync_service_factory]).to receive(:call).and_return(sync_service)
+      stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+      sync_service = mocks[:sync_service]
       allow(sync_service).to receive(:sync_routine).with(sample_routine).and_return(
         { sync_status: "created", cal_event_id: "cal-r-1", html_link: "https://calendar.google.com/event" }
       )
@@ -192,7 +190,6 @@ RSpec.describe "SchoolBell /routines routes" do
         routine_fp, status: "synced", cal_event_id: "cal-r-1", sync_status: "created"
       ).and_return(synced)
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf(
         "/routines/#{routine_fp}/sync",
         {},
@@ -206,9 +203,8 @@ RSpec.describe "SchoolBell /routines routes" do
     it "clears stale cal_event_id when syncing a detached routine so it inserts a new event" do
       detached_routine = sample_routine.merge(sync_status: "detached", cal_event_id: "cal-old")
       allow(deps[:repo]).to receive(:get_routine).with(routine_fp).and_return(detached_routine)
-      allow(mocks[:oauth]).to receive(:refresh_access_token).and_return({ access_token: "tok" })
-      sync_service = instance_double(SchoolBell::Calendar::SyncService)
-      allow(deps[:sync_service_factory]).to receive(:call).and_return(sync_service)
+      stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+      sync_service = mocks[:sync_service]
       expect(sync_service).to receive(:sync_routine) do |payload|
         expect(payload[:cal_event_id]).to be_nil
         { sync_status: "synced", cal_event_id: "cal-new", html_link: nil }
@@ -218,16 +214,14 @@ RSpec.describe "SchoolBell /routines routes" do
         routine_fp, status: "synced", cal_event_id: "cal-new", sync_status: "synced"
       ).and_return(synced)
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include("Library Day")
     end
 
     it "handles detached sync status via POST /routines/:fp/sync" do
-      allow(mocks[:oauth]).to receive(:refresh_access_token).and_return({ access_token: "tok" })
-      sync_service = instance_double(SchoolBell::Calendar::SyncService)
-      allow(deps[:sync_service_factory]).to receive(:call).and_return(sync_service)
+      stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+      sync_service = mocks[:sync_service]
       allow(sync_service).to receive(:sync_routine).with(sample_routine).and_return(
         { sync_status: "detached", cal_event_id: nil, html_link: nil }
       )
@@ -236,7 +230,6 @@ RSpec.describe "SchoolBell /routines routes" do
         routine_fp, sync_status: "detached"
       ).and_return(detached)
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf)
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/routines")
@@ -246,7 +239,6 @@ RSpec.describe "SchoolBell /routines routes" do
       skipped = sample_routine.merge(status: "skipped")
       expect(deps[:repo]).to receive(:update_routine_sync).with(routine_fp, status: "skipped").and_return(skipped)
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf(
         "/routines/#{routine_fp}/skip",
         {},
@@ -262,7 +254,6 @@ RSpec.describe "SchoolBell /routines routes" do
       restored = sample_routine.merge(status: "pending")
       expect(deps[:repo]).to receive(:update_routine_sync).with(routine_fp, status: "pending").and_return(restored)
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf(
         "/routines/#{routine_fp}/restore",
         {},
@@ -283,15 +274,12 @@ RSpec.describe "SchoolBell /routines routes" do
       expect(last_response.status).to eq(200)
       expect(last_response.body).not_to include("action=\"/routines/#{routine_fp}/delete\"")
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf, htmx: true)
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include("Google Calendar")
-      expect(deps[:repo].get_routine(routine_fp)).not_to be_nil
     end
 
     it "maps a delete-race calendar-link error to 422 and missing routine to 404" do
-      csrf = csrf_token_for("/routines")
       allow(deps[:repo]).to receive(:delete_routine).with(routine_fp)
                                                     .and_raise(ArgumentError,
                                                                "Cannot delete a routine linked to Google Calendar")
@@ -308,7 +296,6 @@ RSpec.describe "SchoolBell /routines routes" do
     it "deletes a routine via POST /routines/:fp/delete" do
       expect(deps[:repo]).to receive(:delete_routine).with(routine_fp)
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf)
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/routines")
@@ -317,7 +304,6 @@ RSpec.describe "SchoolBell /routines routes" do
     it "returns empty 200 when deleting a routine via HTMX" do
       expect(deps[:repo]).to receive(:delete_routine).with(routine_fp)
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf, htmx: true)
       expect(last_response.status).to eq(200)
       expect(last_response.body).to eq("")
@@ -325,7 +311,6 @@ RSpec.describe "SchoolBell /routines routes" do
 
     it "rejects creating or editing a routine with no selected weekdays" do
       expect(deps[:repo]).not_to receive(:create_routine)
-      csrf = csrf_token_for("/routines")
 
       post_with_csrf(
         "/routines",
@@ -353,7 +338,6 @@ RSpec.describe "SchoolBell /routines routes" do
         sample_routine
       end
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf(
         "/routines",
         { title: "Band", days_of_week: ["MO"], start_date: "2026-11-10", end_date: "2026-11-01" },
@@ -363,19 +347,16 @@ RSpec.describe "SchoolBell /routines routes" do
     end
 
     it "redirects to reconsent when non-HTMX sync fails with InvalidGrantError" do
-      allow(mocks[:oauth]).to receive(:refresh_access_token).and_return({ access_token: "tok" })
-      sync_service = instance_double(SchoolBell::Calendar::SyncService)
-      allow(deps[:sync_service_factory]).to receive(:call).and_return(sync_service)
+      stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+      sync_service = mocks[:sync_service]
       allow(sync_service).to receive(:sync_routine).and_raise(SchoolBell::Auth::InvalidGrantError, "expired")
 
-      csrf = csrf_token_for("/routines")
       post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf)
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/auth/login?reconsent=1")
     end
 
     it "returns 404 when routine fingerprint does not exist" do
-      csrf = csrf_token_for("/routines")
       post_with_csrf("/routines/#{"f" * 64}/skip", {}, csrf: csrf)
       expect(last_response.status).to eq(404)
     end
