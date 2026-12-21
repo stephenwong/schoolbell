@@ -6,7 +6,7 @@ require_relative "../../lib/store/oauth_token_collection"
 
 RSpec.describe SchoolBell::Store::OAuthTokenCollection do
   include_context "fake firestore"
-  let(:oauth_tokens) { described_class.new(client: fake_client, prefix: "staging_") }
+  let(:oauth_tokens) { described_class.new(client: fake_client, prefix: "custom_") }
   let(:encrypted_token) do
     { ciphertext: "ct1", iv: "iv1", auth_tag: "tag1", key_version: 1 }
   end
@@ -20,7 +20,7 @@ RSpec.describe SchoolBell::Store::OAuthTokenCollection do
       scope: "openid email profile https://www.googleapis.com/auth/calendar.events"
     )
 
-    raw = store["staging_oauth_tokens"]["sub-1"]
+    raw = store["custom_oauth_tokens"]["sub-1"]
     expect(raw).not_to have_key(:calendar_id)
     expect(raw).not_to have_key(:access_token)
     expect(raw[:email]).to eq("parent1@household.test")

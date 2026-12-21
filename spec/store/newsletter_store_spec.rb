@@ -6,11 +6,11 @@ require_relative "../../lib/store/newsletter_store"
 
 RSpec.describe SchoolBell::Store::NewsletterStore do
   include_context "fake firestore"
-  let(:newsletters) { described_class.new(client: fake_client, prefix: "staging_") }
+  let(:newsletters) { described_class.new(client: fake_client, prefix: "custom_") }
 
   it "saves and reads a newsletter with expand-and-contract tolerance" do
     newsletters.save("sha256hex", { newsletter_title: "Week 3", char_count: 4200, extra_legacy: "ignored" })
-    store["staging_newsletters"]["sha256hex"][:future_field] = "v8"
+    store["custom_newsletters"]["sha256hex"][:future_field] = "v8"
 
     record = newsletters.get("sha256hex")
     expect(record[:sha256]).to eq("sha256hex")

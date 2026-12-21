@@ -6,7 +6,7 @@ require_relative "../../lib/store/firestore_repo"
 
 RSpec.describe SchoolBell::Store::FirestoreRepo do
   include_context "fake firestore"
-  let(:repo) { described_class.new(client: fake_client, prefix: "staging_") }
+  let(:repo) { described_class.new(client: fake_client, prefix: "custom_") }
 
   describe "collection prefixing" do
     it "uses FIRESTORE_PREFIX for all collections" do
@@ -23,13 +23,13 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
       repo.revoke_sessions!("sub-1")
 
       expect(store.keys).to contain_exactly(
-        "staging_newsletters",
-        "staging_notices",
-        "staging_oauth_tokens",
-        "staging_usage_counters",
-        "staging_routines",
-        "staging_settings",
-        "staging_session_revocations"
+        "custom_newsletters",
+        "custom_notices",
+        "custom_oauth_tokens",
+        "custom_usage_counters",
+        "custom_routines",
+        "custom_settings",
+        "custom_session_revocations"
       )
     end
   end

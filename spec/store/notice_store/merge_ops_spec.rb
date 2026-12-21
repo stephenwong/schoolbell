@@ -7,7 +7,7 @@ require_relative "../../../lib/store/firestore_repo"
 RSpec.describe SchoolBell::Store::NoticeStore do
   let(:store) { {} }
   let(:fake_client) { FakeFirestore::Client.new(store) }
-  let(:notices) { described_class.new(client: fake_client, prefix: "staging_") }
+  let(:notices) { described_class.new(client: fake_client, prefix: "custom_") }
 
   describe "merge edge cases" do
     it "rejects self-merges and cycle/namespace batch preflights" do

@@ -16,7 +16,7 @@ RSpec.describe SchoolBell::Config do
       "GOOGLE_CLIENT_ID" => "client-id",
       "GOOGLE_CLIENT_SECRET" => "client-secret",
       "FIRESTORE_PROJECT_ID" => "schoolbell-dev",
-      "FIRESTORE_PREFIX" => "staging_"
+      "FIRESTORE_PREFIX" => "custom_"
     )
   end
 
@@ -34,7 +34,7 @@ RSpec.describe SchoolBell::Config do
     expect(config.allowed_emails).to eq(["parent1@household.test", "parent2@household.test"])
     expect(config.token_encryption_key.bytesize).to eq(32)
     expect(config.max_daily_gemini_calls).to eq(20)
-    expect(config.firestore_prefix).to eq("staging_")
+    expect(config.firestore_prefix).to eq("custom_")
     expect(config.trusted_proxy_hops).to eq(1)
     expect(config.allowed_newsletter_hosts).to eq([])
     expect(config.allowed_hosts).to eq([])
@@ -183,7 +183,7 @@ RSpec.describe SchoolBell::Config do
   end
 
   it "rejects invalid RACK_ENV, GEMINI_MODEL, and FIRESTORE_PREFIX" do
-    expect { described_class.new(valid_env.merge("RACK_ENV" => "staging")) }
+    expect { described_class.new(valid_env.merge("RACK_ENV" => "preview")) }
       .to raise_error(SchoolBell::ConfigError, /RACK_ENV/)
 
     expect { described_class.new(valid_env.merge("GEMINI_MODEL" => "gemini/../bad")) }

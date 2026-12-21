@@ -6,7 +6,7 @@ require_relative "../../lib/store/notice_store"
 
 RSpec.describe SchoolBell::Store::NoticeStore do
   include_context "fake firestore"
-  let(:notices) { described_class.new(client: fake_client, prefix: "staging_") }
+  let(:notices) { described_class.new(client: fake_client, prefix: "custom_") }
 
   def seed_immutable_notice(fingerprint = "fp-immutable-1", **overrides)
     defaults = {
@@ -17,7 +17,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   it "reads notices tolerantly even if optional fields are missing or extra fields exist" do
-    store["staging_notices"] = { "fp-immutable-1" => { title: "Minimal", unknown_v9_col: 123 } }
+    store["custom_notices"] = { "fp-immutable-1" => { title: "Minimal", unknown_v9_col: 123 } }
     notice = notices.get("fp-immutable-1")
 
     expect(notice[:fingerprint]).to eq("fp-immutable-1")
@@ -168,7 +168,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   it "handles re-upsert of a legacy notice missing status, sync_status, and cal_event_id keys" do
-    store["staging_notices"] = { "fp-legacy" => { title: "Legacy Notice" } }
+    store["custom_notices"] = { "fp-legacy" => { title: "Legacy Notice" } }
     updated = notices.upsert("fp-legacy", title: "Legacy Updated", status: "pending", sync_status: "unsynced")
     expect(updated[:title]).to eq("Legacy Notice")
     expect(updated[:status]).to eq("pending")
@@ -413,7 +413,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     it "skips missing documents during delete_skipped recheck" do
       notices.upsert("fp-vanish", title: "Vanish", status: "skipped")
       allow(fake_client).to receive(:transaction).and_wrap_original do |original, &block|
-        store["staging_notices"].delete("fp-vanish")
+        store["custom_notices"].delete("fp-vanish")
         original.call(&block)
       end
       expect(notices.delete_skipped).to eq(0)
@@ -593,7 +593,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     it "skips deletion when a skipped notice is restored between query snapshot and transaction recheck" do
       notices.upsert("fp-race", title: "Race", status: "skipped")
       allow(fake_client).to receive(:transaction).and_wrap_original do |original, &block|
-        current = store.dig("staging_notices", "fp-race")
+        current = store.dig("custom_notices", "fp-race")
         current[:status] = "pending" if current
         original.call(&block)
       end
