@@ -32,6 +32,8 @@ We adopt a layered, application-level scanner defense and operational hardening 
 8. **Structured security telemetry & CI image scanning**: Emit structured JSON log events (`scanner_banned`, `ssrf_blocked`, `quota_exceeded`, `auth_rejected`) for Cloud Monitoring alerts, tighten `.dockerignore` to exclude build/config metadata, and run Trivy in CI/CD before pushing container images (failing on fixable `HIGH,CRITICAL` vulnerabilities).
 
 > **Operational note (ADR-013):** `config/secrets.txt` is retired; the authoritative secret list is `secret_names` in `terraform/locals.tf`. The `<FIRESTORE_PREFIX>newsletters` TTL policy is managed in `terraform/firestore.tf` rather than enabled manually.
+>
+> **Operational note (ADR-017):** Point 2's in-process store and the per-instance negative consequence below are superseded by ADR-017; throttles and bans now use the shared Firestore `rate_limits` store. All other ADR-007 decisions stand.
 
 ## Rationale
 

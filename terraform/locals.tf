@@ -22,6 +22,7 @@ locals {
     newsletters         = "${var.firestore_prefix}newsletters"
     usage_counters      = "${var.firestore_prefix}usage_counters"
     session_revocations = "${var.firestore_prefix}session_revocations"
+    rate_limits         = "${var.firestore_prefix}rate_limits"
   }
 
   trusted_proxy_cidrs_from_file = [

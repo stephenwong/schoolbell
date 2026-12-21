@@ -3,6 +3,8 @@
 require "spec_helper"
 require "logger"
 require_relative "../../lib/security/rate_limiter"
+require_relative "../../lib/store/rate_limit_store"
+require_relative "../support/fake_firestore"
 require_relative "../support/rack_middleware_helpers"
 
 RSpec.describe SchoolBell::Security::RateLimiter do
@@ -123,6 +125,44 @@ RSpec.describe SchoolBell::Security::RateLimiter do
 
       get "/auth/login", {}, { "REMOTE_ADDR" => "203.0.113.5" }
       expect(last_response.status).to eq(429)
+    end
+
+    it "shares throttle counters across store instances over one backing client (two app instances)" do
+      backing = {}
+      client = FakeFirestore::Client.new(backing)
+      first_instance_store = SchoolBell::Store::RateLimitStore.new(client: client, prefix: "prod_")
+      second_instance_store = SchoolBell::Store::RateLimitStore.new(client: client, prefix: "prod_")
+
+      described_class.configure!(store: first_instance_store)
+      15.times do
+        get "/auth/login", {}, { "REMOTE_ADDR" => "203.0.113.30" }
+        expect(last_response.status).to eq(200)
+      end
+
+      described_class.configure!(store: second_instance_store)
+      5.times do
+        get "/auth/login", {}, { "REMOTE_ADDR" => "203.0.113.30" }
+        expect(last_response.status).to eq(200)
+      end
+
+      get "/auth/login", {}, { "REMOTE_ADDR" => "203.0.113.30" }
+      expect(last_response.status).to eq(429)
+    end
+
+    it "shares scanner bans across store instances over one backing client" do
+      backing = {}
+      client = FakeFirestore::Client.new(backing)
+      described_class.configure!(
+        store: SchoolBell::Store::RateLimitStore.new(client: client, prefix: "prod_")
+      )
+
+      3.times { get "/.env", {}, { "REMOTE_ADDR" => "203.0.113.31" } }
+
+      described_class.configure!(
+        store: SchoolBell::Store::RateLimitStore.new(client: client, prefix: "prod_")
+      )
+      get "/", {}, { "REMOTE_ADDR" => "203.0.113.31" }
+      expect(last_response.status).to eq(403)
     end
 
     it "throttles /newsletters POST requests after 30 hits" do

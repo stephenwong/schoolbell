@@ -7,6 +7,7 @@ require_relative "collection_helpers"
 require_relative "newsletter_store"
 require_relative "notice_store"
 require_relative "oauth_token_collection"
+require_relative "rate_limit_store"
 require_relative "routine_store"
 require_relative "session_revocation_store"
 require_relative "settings_store"
@@ -20,7 +21,7 @@ module SchoolBell
       NOTICE_TTL_DAYS = NoticeStore::TTL_DAYS
 
       attr_reader :prefix, :newsletters, :notices, :routines, :oauth_tokens,
-                  :usage_counters, :settings, :session_revocations
+                  :usage_counters, :settings, :session_revocations, :rate_limits
 
       def_delegator :@newsletters, :get, :get_newsletter
       def_delegator :@newsletters, :list, :list_newsletters
@@ -69,6 +70,7 @@ module SchoolBell
         @usage_counters = UsageCounterStore.new(client: @client, prefix: @prefix)
         @settings = SettingsStore.new(client: @client, prefix: @prefix)
         @session_revocations = SessionRevocationStore.new(client: @client, prefix: @prefix)
+        @rate_limits = RateLimitStore.new(client: @client, prefix: @prefix)
       end
     end
   end

@@ -54,6 +54,15 @@ RSpec.describe SchoolBell::App do
     end
   end
 
+  describe "Rate limiter store wiring" do
+    it "backs Rack::Attack with the repo's shared Firestore rate-limit store" do
+      _app = app
+
+      expect(Rack::Attack.cache.store).to be_a(SchoolBell::Store::RateLimitStore)
+      expect(Rack::Attack.cache.store).to equal(deps[:repo].rate_limits)
+    end
+  end
+
   describe "Versioned static asset URLs in layout" do
     it "renders content-hashed ?v= query strings for CSS and JS assets" do
       get "/demo"
@@ -377,10 +386,16 @@ RSpec.describe SchoolBell::App do
 
   describe ".build_default_deps" do
     it "wires default production dependencies including GeminiClient and SyncService factory" do
-      allow(Google::Cloud::Firestore).to receive(:new).and_return(double("firestore"))
+      allow(Google::Cloud::Firestore).to receive(:new)
+        .and_return(FakeFirestore::Client.new({}))
       built_deps = SchoolBell::Container.build_default_deps(deps[:config])
 
       expect(built_deps[:gemini_client]).to be_a(SchoolBell::Extraction::GeminiClient)
+      # The nil-override (config.ru) path in rack_app uses default_deps[:repo].rate_limits;
+      # the class is frozen by then, so this asserts that half of the wiring here and the
+      # override half in the "Rate limiter store wiring" spec above.
+      expect(built_deps[:repo].rate_limits).to be_a(SchoolBell::Store::RateLimitStore)
+      expect(built_deps[:repo].rate_limits.increment("k", 1, expires_in: 60)).to eq(1)
       expect(built_deps[:url_fetcher].instance_variable_get(:@logger)).to eq(built_deps[:logger])
       cal_sync = built_deps[:sync_service_factory].call("ya29.tok")
       expect(cal_sync).to be_a(SchoolBell::Calendar::SyncService)

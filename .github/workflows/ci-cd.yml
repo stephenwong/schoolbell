@@ -188,6 +188,8 @@ jobs:
           restore-keys: trivy-db-
 
       - name: Build container image
+        env:
+          BUILDKIT_PROGRESS: plain
         run: |
           IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/app:${IMAGE_TAG}"
           echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
@@ -238,6 +240,8 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Refresh build cache
+        env:
+          BUILDKIT_PROGRESS: plain
         run: docker buildx build --cache-from type=gha,ignore-error=true --cache-to type=gha,mode=max,ignore-error=true --output type=cacheonly .
 
   terraform-apply:

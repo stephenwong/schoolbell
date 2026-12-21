@@ -18,6 +18,7 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
         encrypted_refresh_token: { ciphertext: "ct" }
       )
       repo.usage_counters.increment_bounded!("2026-05-01", max_calls: 5, now: Time.now.utc)
+      repo.rate_limits.increment("rack::attack:test", 1, expires_in: 60)
       repo.upsert_routine("rt1", { title: "Sport Uniform", days_of_week: ["FR"] })
       repo.save_default_year_groups(["Year 3"])
       repo.revoke_sessions!("sub-1")
@@ -27,6 +28,7 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
         "custom_notices",
         "custom_oauth_tokens",
         "custom_usage_counters",
+        "custom_rate_limits",
         "custom_routines",
         "custom_settings",
         "custom_session_revocations"
@@ -41,6 +43,7 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
       expect(repo.routines).to be_a(SchoolBell::Store::RoutineStore)
       expect(repo.oauth_tokens).to be_a(SchoolBell::Store::OAuthTokenCollection)
       expect(repo.usage_counters).to be_a(SchoolBell::Store::UsageCounterStore)
+      expect(repo.rate_limits).to be_a(SchoolBell::Store::RateLimitStore)
       expect(repo.settings).to be_a(SchoolBell::Store::SettingsStore)
       expect(repo.session_revocations).to be_a(SchoolBell::Store::SessionRevocationStore)
     end

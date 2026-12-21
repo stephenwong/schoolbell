@@ -79,7 +79,7 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     expect(prod_tfvars).to match(/firestore_prefix\s+=\s+"prod_"/)
     expect(terraform_config).not_to match(/staging/i)
 
-    %w[notices routines newsletters usage_counters session_revocations].each do |collection|
+    %w[notices routines newsletters usage_counters session_revocations rate_limits].each do |collection|
       expect(locals).to include(collection)
     end
     expect(firestore).to match(/field\s+=\s+"expires_at"/)
