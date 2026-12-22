@@ -346,6 +346,10 @@
   function initFilters() {
     purgeStoredYears();
     selectedYears = serverSelectedYears(document.querySelector("[data-default-years]"));
+    var tabParam = new URLSearchParams(global.location.search).get("tab");
+    if (["upcoming", "pending", "approved", "skipped", "past"].indexOf(tabParam) !== -1) {
+      setStatusFilter(tabParam);
+    }
     applyFilters();
   }
 

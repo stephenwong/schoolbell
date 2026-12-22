@@ -15,6 +15,8 @@ module SchoolBell
     SYNC_STATUS_LABELS = { "synced" => "In Calendar", "demo_synced" => "Added (demo)",
                            "detached" => "Removed from Calendar" }.freeze
     NEWSLETTER_STATUS_LABELS = { "failed" => "Couldn't read" }.freeze
+    EVENT_FOUND_SEGMENTS = [["pending", "to review"], ["approved", "added"], ["skipped", "skipped"]].freeze
+    ROUTINE_FOUND_SEGMENTS = [["pending", "to review"], ["synced", "added"], ["skipped", "skipped"]].freeze
 
     EVENT_CATEGORY_ICONS = {
       "sport" => "/images/icons/sport.svg",
@@ -126,19 +128,8 @@ module SchoolBell
 
     def group_newsletter_yield(notices, routines)
       yield_by_sha = {}
-      Array(notices).each do |notice|
-        next if notice[:status].to_s == "merged"
-
-        entry = (yield_by_sha[notice[:newsletter_sha256]] ||= empty_newsletter_yield)
-        entry[:events] += 1
-        entry[notice[:status].to_sym] += 1 if %i[pending approved skipped].include?(notice[:status].to_sym)
-      end
-      Array(routines).each do |routine|
-        sha = routine[:newsletter_sha256]
-        next if sha.to_s.empty?
-
-        (yield_by_sha[sha] ||= empty_newsletter_yield)[:routines] += 1
-      end
+      Array(notices).each { |notice| add_notice_to_yield(yield_by_sha, notice) }
+      Array(routines).each { |routine| add_routine_to_yield(yield_by_sha, routine) }
       # Notices with no newsletter link still group under nil; drop it so the
       # view only ever looks up real newsletter SHAs.
       yield_by_sha.delete(nil)
@@ -146,22 +137,11 @@ module SchoolBell
       yield_by_sha
     end
 
-    def newsletter_yield_summary(counts)
-      events = counts&.dig(:events) || 0
-      routines = counts&.dig(:routines) || 0
-      event_word = events == 1 ? "event" : "events"
-      routine_word = routines == 1 ? "routine" : "routines"
-      "#{events} #{event_word} · #{routines} #{routine_word}"
-    end
-
-    def newsletter_status_split(counts)
-      return "" unless counts
-
-      parts = []
-      parts << "#{counts[:pending]} to review" if counts[:pending].to_i.positive?
-      parts << "#{counts[:approved]} added" if counts[:approved].to_i.positive?
-      parts << "#{counts[:skipped]} skipped" if counts[:skipped].to_i.positive?
-      parts.join(" · ")
+    def newsletter_found_lines(counts, events_path:, routines_path:)
+      [
+        newsletter_found_line(counts&.dig(:events), kind: :events, path: events_path),
+        newsletter_found_line(counts&.dig(:routines), kind: :routines, path: routines_path)
+      ].compact
     end
 
     def format_newsletter_timestamp(value)
@@ -171,32 +151,34 @@ module SchoolBell
       time.strftime("%-d %b, %-I:%M%P")
     end
 
-    def newsletter_scanned_line(newsletter)
-      format_newsletter_timestamp(newsletter_value(newsletter, :parsed_at))
-    end
-
-    def newsletter_first_scanned_line(newsletter)
-      created = newsletter_time(newsletter_value(newsletter, :created_at))
+    def newsletter_scanned_date(newsletter)
       parsed = newsletter_time(newsletter_value(newsletter, :parsed_at))
-      return "" unless created && parsed && created.to_date < parsed.to_date
+      return "" unless parsed
 
-      "first scanned #{created.strftime("%-d %b")}"
+      parsed.strftime("%-d %b")
     end
 
-    def newsletter_source_nid(url)
+    def newsletter_scanned_tooltip(newsletter)
+      parsed = newsletter_time(newsletter_value(newsletter, :parsed_at))
+      return "" unless parsed
+
+      base = format_newsletter_timestamp(newsletter_value(newsletter, :parsed_at))
+      created = newsletter_time(newsletter_value(newsletter, :created_at))
+      return base unless created && created.to_date < parsed.to_date
+
+      "Rescanned #{base} · first scanned #{created.strftime("%-d %b")}"
+    end
+
+    def newsletter_source_url(url)
       text = url.to_s.strip
-      return nil if text.empty?
+      return nil if text.empty? || text.match?(/["\s]/)
 
       uri = URI.parse(text)
       return nil unless uri.is_a?(URI::HTTPS)
       return nil if uri.host.to_s.empty?
-      return nil if uri.query.to_s.empty?
+      return nil unless uri.userinfo.to_s.empty?
 
-      pair = URI.decode_www_form(uri.query).find { |key, _value| key == "nid" }
-      value = pair && pair[1].to_s
-      return nil unless value && /\A\d+\z/.match?(value)
-
-      value
+      uri.to_s
     rescue URI::InvalidURIError, ArgumentError
       nil
     end
@@ -354,7 +336,60 @@ module SchoolBell
     end
 
     def empty_newsletter_yield
-      { events: 0, routines: 0, pending: 0, approved: 0, skipped: 0 }
+      {
+        events: { total: 0, pending: 0, approved: 0, skipped: 0 },
+        routines: { total: 0, pending: 0, synced: 0, skipped: 0 }
+      }
+    end
+
+    def add_notice_to_yield(yield_by_sha, notice)
+      return if notice[:status].to_s == "merged"
+
+      entry = (yield_by_sha[notice[:newsletter_sha256]] ||= empty_newsletter_yield)
+      entry[:events][:total] += 1
+      status = notice[:status].to_s
+      entry[:events][status.to_sym] += 1 if %w[pending approved skipped].include?(status)
+    end
+
+    def add_routine_to_yield(yield_by_sha, routine)
+      sha = routine[:newsletter_sha256]
+      return if sha.to_s.empty?
+
+      entry = (yield_by_sha[sha] ||= empty_newsletter_yield)
+      entry[:routines][:total] += 1
+      status = routine[:status].to_s
+      status = "pending" if status.empty?
+      entry[:routines][status.to_sym] += 1 if %w[pending synced skipped].include?(status)
+    end
+
+    def newsletter_found_line(bucket, kind:, path:)
+      total = bucket&.dig(:total).to_i
+      return nil unless bucket && total.positive?
+
+      definitions = kind == :events ? EVENT_FOUND_SEGMENTS : ROUTINE_FOUND_SEGMENTS
+      known = definitions.filter_map do |key, label|
+        count = bucket[key.to_sym].to_i
+        [key, label, count] if count.positive?
+      end
+      segments = known.map do |key, label, count|
+        newsletter_found_segment([key, label, count], known_size: known.size, total: total, kind: kind, path: path)
+      end
+      singular, plural = kind == :events ? %w[event events] : %w[routine routines]
+      word = total == 1 ? singular : plural
+      { kind: kind, total: total, prefix: "#{total} #{word}",
+        shorthand: segments.size == 1 && known.first[2] == total, segments: segments }
+    end
+
+    def newsletter_found_segment(segment, known_size:, total:, kind:, path:)
+      key, label, count = segment
+      shorthand = known_size == 1 && count == total
+      text = if shorthand
+               total == 1 ? label : "all #{label}"
+             else
+               "#{count} #{label}"
+             end
+      href = kind == :events ? "#{path}?tab=#{key}" : path
+      { key: key, count: count, label: label, text: text, href: href }
     end
 
     def newsletter_time(value)

@@ -223,6 +223,55 @@ textarea:focus-visible {
   font-size: 0.8rem;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.newsletters-table {
+  table-layout: fixed;
+}
+
+.newsletters-table th:nth-child(1) {
+  width: 34%;
+}
+
+.newsletters-table th:nth-child(2) {
+  width: 32%;
+}
+
+.newsletters-table th:nth-child(3) {
+  width: 16%;
+}
+
+.newsletters-table th:nth-child(4) {
+  width: 18%;
+}
+
+.found-line {
+  display: block;
+}
+
+.found-line + .found-line {
+  margin-top: 0.15rem;
+}
+
+.found-link {
+  color: var(--primary);
+  text-underline-offset: 2px;
+}
+
+.found-link:hover {
+  color: var(--primary-hover);
+}
+
 .settings-list {
   display: grid;
   grid-template-columns: auto 1fr;

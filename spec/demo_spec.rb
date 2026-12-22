@@ -84,6 +84,10 @@ RSpec.describe "SchoolBell /demo" do
     expect(last_response.status).to eq(200)
     expect(last_response.body).to include("Added (demo)")
 
+    post_with_csrf("/demo/notices/demo-2/approve", csrf: csrf, htmx: true)
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("Added (demo)")
+
     post_with_csrf("/demo/notices/demo-1/skip", csrf: csrf, htmx: true)
     expect(last_response.status).to eq(200)
     expect(last_response.body).to include("status-skipped")
@@ -236,6 +240,10 @@ RSpec.describe "SchoolBell /demo" do
     expect(last_response.body).to include("notice-card-skipped")
     expect(last_response.body).to include("Undo")
 
+    post_with_csrf("/demo/routines/demo-r-4/skip", {}, csrf: csrf, htmx: true)
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("notice-card-skipped")
+
     post_with_csrf("/demo/routines/demo-r-1/restore", {}, csrf: csrf, htmx: true)
     expect(last_response.status).to eq(200)
     expect(last_response.body).to include("Add to Calendar")
@@ -263,5 +271,88 @@ RSpec.describe "SchoolBell /demo" do
 
     post_with_csrf("/demo/routines/demo-r-999/sync", {}, csrf: csrf)
     expect(last_response.status).to eq(404)
+  end
+
+  it "renders the demo newsletters page via the shared partial with Option A rows and Source links" do
+    get "/demo/newsletters"
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("Demo mode")
+    expect(last_response.body).to include('href="/demo/newsletters"')
+    expect(last_response.body).to include("Newsletter 12th October, Term 4 Week 1")
+    expect(last_response.body).to include(">2 events</strong>")
+    expect(last_response.body).to include(">3 routines</strong>")
+    expect(last_response.body).to include(%(href="/demo?tab=pending">1 to review</a>))
+    expect(last_response.body).to include(%(href="/demo?tab=approved">1 added</a>))
+    expect(last_response.body).to include(%(href="/demo?tab=pending">to review</a>))
+    expect(last_response.body).to include(%(href="/demo?tab=approved">added</a>))
+    expect(last_response.body).to include(%(href="/demo/routines">2 to review</a>))
+    expect(last_response.body).to include(%(href="/demo/routines">1 added</a>))
+    expect(last_response.body).to include(%(href="/demo/routines">skipped</a>))
+    expect(last_response.body).to include(">1 event</strong>")
+    expect(last_response.body).not_to include("0 routines")
+    expect(last_response.body).to include("Couldn&#39;t read")
+    expect(last_response.body).to include(%(class="btn btn-secondary btn-sm">Try Again</button>))
+    expect(last_response.body).to include(%(class="btn btn-ghost btn-sm">Rescan</button>))
+    expect(last_response.body.scan(">Source</a>").size).to eq(4)
+    expect(last_response.body).to match(/title="Rescanned 12 Oct,[^"]*· first scanned 5 Oct"/)
+    expect(last_response.body).not_to include("sign in with Google to scan")
+    expect(last_response.body).not_to include("data-busy-form")
+    expect(last_response.body).not_to include("data-ingest-status")
+  end
+
+  it "links every demo event and routine to a demo newsletter with a valid status" do
+    events = SchoolBell::AppHelpers.demo_events_template
+    routines = SchoolBell::DemoHandlers.demo_routines_template
+    newsletter_ids = SchoolBell::DemoHandlers::DEMO_NEWSLETTERS.map { |nl| nl[:sha256] }
+    linked = events + routines
+
+    expect(linked.map { |record| record[:newsletter_sha256] }.uniq).to match_array(%w[demo-n-1 demo-n-2 demo-n-3])
+    expect(linked.map { |record| record[:newsletter_sha256] } - newsletter_ids).to be_empty
+    expect(events.map { |ev| ev[:status] } - %w[pending approved skipped]).to be_empty
+    expect(routines.map { |rt| rt[:status] } - %w[pending synced skipped]).to be_empty
+    expect(events.select { |ev| ev[:status] == "approved" }.map { |ev| ev[:sync_status] }).to all(eq("demo_synced"))
+    expect(routines.select { |rt| rt[:status] == "synced" }.map { |rt| rt[:sync_status] }).to all(eq("demo_synced"))
+  end
+
+  it "shows the demo-mode notice only when demo_action=1" do
+    get "/demo/newsletters?demo_action=1"
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).to include("Demo mode — sign in with Google to scan your school's newsletters.")
+
+    get "/demo/newsletters?demo_action=2"
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).not_to include("sign in with Google to scan")
+  end
+
+  it "handles demo newsletter fetch/rescan/retry with CSRF protection and known-id 404s" do
+    csrf = csrf_token_for("/demo/newsletters")
+
+    post_with_csrf("/demo/newsletters/fetch", { "url" => "https://school.example.edu.au/enews?nid=999" }, csrf: csrf)
+    expect(last_response.status).to eq(302)
+    expect(last_response.headers["location"]).to end_with("/demo/newsletters?demo_action=1")
+
+    post_with_csrf("/demo/newsletters/demo-n-1/rescan", {}, csrf: csrf)
+    expect(last_response.status).to eq(302)
+    expect(last_response.headers["location"]).to end_with("/demo/newsletters?demo_action=1")
+
+    post_with_csrf("/demo/newsletters/demo-n-4/retry", {}, csrf: csrf)
+    expect(last_response.status).to eq(302)
+    expect(last_response.headers["location"]).to end_with("/demo/newsletters?demo_action=1")
+
+    post_with_csrf("/demo/newsletters/demo-n-999/rescan", {}, csrf: csrf)
+    expect(last_response.status).to eq(404)
+
+    post_with_csrf("/demo/newsletters/demo-n-999/retry", {}, csrf: csrf)
+    expect(last_response.status).to eq(404)
+
+    post "/demo/newsletters/fetch", { "url" => "https://school.example.edu.au/enews?nid=999" }
+    expect(last_response.status).to eq(403)
+
+    post "/demo/newsletters/demo-n-1/rescan", {}
+    expect(last_response.status).to eq(403)
+
+    post "/demo/newsletters/demo-n-4/retry", {}
+    expect(last_response.status).to eq(403)
   end
 end

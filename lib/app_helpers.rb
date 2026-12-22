@@ -29,18 +29,27 @@ module SchoolBell
     def self.demo_events_template
       @demo_events_template ||= begin
         raw = AppHelpers.sample_json
-        Array(raw["events"]).each_with_index.map do |ev, idx|
-          {
-            id: "demo-#{idx + 1}", title: ev["title"], start_date: ev["start_date"], end_date: ev["end_date"],
-            start_time: ev["start_time"], end_time: ev["end_time"], all_day: ev["all_day"] == true,
-            year_groups: Array(ev["year_groups"]).freeze, location: ev["location"],
-            action_required: ev["action_required"] == true, deadline: ev["deadline"],
-            confidence: ev["confidence"].to_f,
-            needs_review: ev["confidence"].to_f < Extraction::Sanitizer::REVIEW_THRESHOLD,
-            source_quote: ev["source_quote"], section_name: ev["section_name"], status: "pending"
-          }.freeze
-        end.freeze
+        Array(raw["events"]).each_with_index.map { |ev, idx| build_demo_event(ev, idx) }.freeze
       end
+    end
+
+    def self.build_demo_event(entry, idx)
+      status = demo_status(entry["status"], %w[pending approved skipped])
+      {
+        id: "demo-#{idx + 1}", title: entry["title"], start_date: entry["start_date"], end_date: entry["end_date"],
+        start_time: entry["start_time"], end_time: entry["end_time"], all_day: entry["all_day"] == true,
+        year_groups: Array(entry["year_groups"]).freeze, location: entry["location"],
+        action_required: entry["action_required"] == true, deadline: entry["deadline"],
+        confidence: entry["confidence"].to_f,
+        needs_review: entry["confidence"].to_f < Extraction::Sanitizer::REVIEW_THRESHOLD,
+        source_quote: entry["source_quote"], section_name: entry["section_name"],
+        newsletter_sha256: entry["newsletter_sha256"], status: status,
+        sync_status: status == "approved" ? "demo_synced" : "unsynced"
+      }.freeze
+    end
+
+    def self.demo_status(value, allowed)
+      allowed.include?(value) ? value : "pending"
     end
 
     def low_confidence?(confidence)

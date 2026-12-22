@@ -1,0 +1,104 @@
+<section class="card">
+  <h2>Add a Newsletter</h2>
+  <p class="card-subtitle">Paste the web link to your school's online newsletter and we'll pull out the dates for you.</p>
+  <form method="post" action="<%= fetch_action %>" class="form-grid"<% unless demo_mode %> data-busy-form data-busy-label="Finding events…"<% end %>>
+    <%== csrf_tag(fetch_action) %>
+    <div class="form-field form-field-wide">
+      <label for="newsletter-url">Newsletter web link (e.g. Schoolzine)</label>
+      <input id="newsletter-url" type="url" name="url" placeholder="https://school.example.edu.au/enews?nid=1" required>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">Find Events</button>
+    </div>
+  </form>
+  <% unless demo_mode %>
+    <div class="ingest-status" role="status" aria-live="polite" hidden data-ingest-status>
+      <p class="ingest-status-text">Scanning newsletter for events and routines — this usually takes 10–20 seconds…</p>
+      <div class="ingest-progress" aria-hidden="true">
+        <div class="ingest-progress-bar"></div>
+      </div>
+    </div>
+  <% end %>
+</section>
+
+<section class="card">
+  <h3>Recent Newsletters</h3>
+  <% if newsletters.empty? %>
+    <p class="muted-text">No newsletters added yet.</p>
+  <% else %>
+    <div class="table-wrap">
+    <table class="table newsletters-table">
+      <thead>
+        <tr>
+          <th>Issue</th>
+          <th>Found</th>
+          <th>Scanned</th>
+          <th><span class="sr-only">Action</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% seen_week_keys = {} %>
+        <% newsletters.each do |nl| %>
+          <% week_key = newsletter_week_key(nl) %>
+          <% duplicate_week = nl[:status] == "ok" && week_key && duplicate_weeks.include?(week_key) && seen_week_keys.key?(week_key) %>
+          <% seen_week_keys[week_key] = true if nl[:status] == "ok" && week_key %>
+          <% yield_counts = newsletter_yield[nl[:sha256]] %>
+          <% scanned_date = newsletter_scanned_date(nl) %>
+          <% scanned_tooltip = newsletter_scanned_tooltip(nl) %>
+          <% source_url = newsletter_source_url(nl[:source_url]) %>
+          <tr>
+            <td>
+              <strong><%= newsletter_issue_label(nl) %></strong>
+              <% if duplicate_week %>
+                <span class="badge badge-warn">Duplicate week</span>
+              <% end %>
+              <% if source_url %>
+                <small class="cell-sub"><a href="<%= source_url %>" title="<%= source_url %>" target="_blank" rel="noopener noreferrer">Source</a></small>
+              <% end %>
+            </td>
+            <td>
+              <% if nl[:status] == "failed" %>
+                <span class="badge badge-danger">
+                  <%= friendly_newsletter_status(nl[:status]) %>
+                </span>
+                <% if nl[:error_reason] %>
+                  <small class="error-note"><%= nl[:error_reason] %></small>
+                <% end %>
+              <% else %>
+                <% found_lines = newsletter_found_lines(yield_counts, events_path: events_path, routines_path: routines_path) %>
+                <% if found_lines.empty? %>
+                  <span class="muted-text">Nothing found</span>
+                <% else %>
+                  <% found_lines.each do |line| %>
+                    <span class="found-line"><strong><%= line[:prefix] %></strong><% line[:segments].each do |segment| %><%= line[:shorthand] ? " — " : " · " %><a class="found-link" href="<%= segment[:href] %>"><%= segment[:text] %></a><% end %></span>
+                  <% end %>
+                <% end %>
+              <% end %>
+            </td>
+            <td>
+              <% if scanned_date.empty? %>
+                <span class="muted-text">—</span>
+              <% else %>
+                <span title="<%= scanned_tooltip %>"><%= scanned_date %></span>
+              <% end %>
+            </td>
+            <td>
+              <% if nl[:status] == "failed" && nl[:source_url] %>
+                <form method="post" action="<%= retry_action %><%= nl[:sha256] %>/retry"<% unless demo_mode %> data-busy-form data-busy-label="Retrying…"<% end %>>
+                  <%== csrf_tag("#{retry_action}#{nl[:sha256]}/retry") %>
+                  <button type="submit" class="btn btn-secondary btn-sm">Try Again</button>
+                </form>
+              <% elsif nl[:status] == "ok" && nl[:source_url] %>
+                <form method="post" action="<%= rescan_action %><%= nl[:sha256] %>/rescan"<% unless demo_mode %> data-busy-form data-busy-label="Rescanning…"<% end %>>
+                  <%== csrf_tag("#{rescan_action}#{nl[:sha256]}/rescan") %>
+                  <button type="submit" class="btn btn-ghost btn-sm">Rescan</button>
+                </form>
+              <% end %>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+    </div>
+  <% end %>
+</section>

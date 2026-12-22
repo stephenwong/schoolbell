@@ -47,6 +47,26 @@ RSpec.describe "SchoolBell /newsletters" do
         border-top-right-radius: var(--radius-sm);
       }
     CSS
+    expect(css).to include(<<~CSS.strip)
+      .newsletters-table {
+        table-layout: fixed;
+      }
+    CSS
+    expect(css).to include(".newsletters-table th:nth-child(1) {\n  width: 34%;\n}")
+    expect(css).to include(".newsletters-table th:nth-child(2) {\n  width: 32%;\n}")
+    expect(css).to include(".newsletters-table th:nth-child(3) {\n  width: 16%;\n}")
+    expect(css).to include(".newsletters-table th:nth-child(4) {\n  width: 18%;\n}")
+    expect(css).to include(".sr-only {")
+  end
+
+  it "pins the ?tab= allowlist and set-before-apply order scoped to initFilters in filters.js" do
+    js = File.read(File.expand_path("../../public/js/filters.js", __dir__))
+    init_body = js[/function initFilters\(\) \{.*?\n  \}/m].to_s
+
+    expect(init_body).not_to be_empty
+    expect(init_body).to include('["upcoming", "pending", "approved", "skipped", "past"]')
+    expect(init_body.index("URLSearchParams")).to be < init_body.index("setStatusFilter(tabParam)")
+    expect(init_body.index("setStatusFilter(tabParam)")).to be < init_body.index("applyFilters()")
   end
 
   context "when authenticated" do
@@ -210,7 +230,7 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.body).to include("data-ingest-status")
     end
 
-    it "renders heading issue labels, yield, duplicate chip, nid sub-line, and failed-only status" do
+    it "renders heading issue labels, Option A Found breakdown, duplicate chip, Source links, and failed-only status" do
       url_new = "https://school.example.edu.au/enews?nid=10"
       sha_new = "a" * 64
       sha_dup = "b" * 64
@@ -252,20 +272,28 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(body).not_to include("Duplicate Title")
       expect(body).not_to include("<th>Source</th>")
       expect(body).to include("<th>Issue</th>")
+      expect(body).to include("<th>Found</th>")
+      expect(body).not_to include("<th>Result</th>")
+      expect(body).to include('<span class="sr-only">Action</span>')
       expect(body).to include(%(class="table-wrap"))
+      expect(body).to include(%(class="table newsletters-table"))
       expect(body).not_to include(">Ready<")
       expect(body).to include("badge badge-danger")
       expect(body).to include("timeout")
-      expect(body).to include("2 events · 1 routine")
-      expect(body).to include("1 to review · 1 added")
-      expect(body).to include("0 events · 0 routines")
+      expect(body).to include(">2 events</strong>")
+      expect(body).to include(%(href="/events?tab=pending">1 to review</a>))
+      expect(body).to include(%(href="/events?tab=approved">1 added</a>))
+      expect(body).to include(%(href="/routines">to review</a>))
+      expect(body.scan("Nothing found").size).to eq(2)
       expect(body.scan("Duplicate week").size).to eq(1)
-      expect(body.scan(">nid=").size).to eq(3)
-      expect(body).to include(%(href="#{url_new}"))
-      expect(body).to include(">nid=10</a>")
+      expect(body.scan(">Source</a>").size).to eq(4)
+      expect(body).to include(%(href="#{url_new}" title="#{url_new}"))
+      expect(body.scan(">nid=").size).to eq(0)
       expect(body).not_to include(">school.example.edu.au</a>")
-      expect(body).to include(">Try Again</button>")
-      expect(body).to include(">Rescan</button>")
+      expect(body).to include(%(title="12 Oct, 12:00pm"))
+      expect(body).to include(">12 Oct</span>")
+      expect(body).to include(%(class="btn btn-secondary btn-sm">Try Again</button>))
+      expect(body).to include(%(class="btn btn-ghost btn-sm">Rescan</button>))
     end
 
     it "renders undated newsletters last without raising" do

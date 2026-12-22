@@ -1,0 +1,13 @@
+<section class="demo-banner">
+  <strong>Demo mode</strong> — A sample of how scanned school newsletters appear here. Nothing is saved.
+</section>
+
+<% if @show_demo_action %>
+  <div class="alert alert-info" role="status" aria-live="polite">Demo mode — sign in with Google to scan your school's newsletters.</div>
+<% end %>
+
+<%== render("_newsletters_page", locals: { newsletters: @newsletters, newsletter_yield: @newsletter_yield,
+                                      duplicate_weeks: @duplicate_weeks, demo_mode: true,
+                                      events_path: "/demo", routines_path: "/demo/routines",
+                                      fetch_action: "/demo/newsletters/fetch",
+                                      rescan_action: "/demo/newsletters/", retry_action: "/demo/newsletters/" }) %>

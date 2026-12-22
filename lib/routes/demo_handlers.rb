@@ -6,7 +6,7 @@ require_relative "../validation_constants"
 require_relative "route_params"
 
 module SchoolBell
-  module DemoHandlers
+  module DemoHandlers # rubocop:disable Metrics/ModuleLength
     include RouteParams
 
     DEMO_STATUS_UPDATES = {
@@ -19,6 +19,23 @@ module SchoolBell
     DEMO_CHILDREN = [
       { name: "Mia", year_group: "Year 3" }.freeze,
       { name: "Jack", year_group: "Year 5" }.freeze
+    ].freeze
+
+    # Fictional demo newsletters (zero PII) showcasing mixed/skipped-routine/events-only/failed rows.
+    DEMO_NEWSLETTERS = [
+      { sha256: "demo-n-1", status: "ok", newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+        newsletter_heading_date: "2026-10-12", source_url: "https://school.example.edu.au/enews?nid=101",
+        parsed_at: Time.utc(2026, 10, 12, 1), created_at: Time.utc(2026, 10, 5, 1) },
+      { sha256: "demo-n-2", status: "ok", newsletter_heading: "Newsletter 19th October, Term 4 Week 2",
+        newsletter_heading_date: "2026-10-19", source_url: "https://school.example.edu.au/enews?nid=102",
+        parsed_at: Time.utc(2026, 10, 19, 1), created_at: Time.utc(2026, 10, 19, 1) },
+      { sha256: "demo-n-3", status: "ok", newsletter_heading: "Newsletter 26th October, Term 4 Week 3",
+        newsletter_heading_date: "2026-10-26", source_url: "https://school.example.edu.au/enews?nid=103",
+        parsed_at: Time.utc(2026, 10, 26, 1), created_at: Time.utc(2026, 10, 26, 1) },
+      { sha256: "demo-n-4", status: "failed", newsletter_heading: "Newsletter 2nd November, Term 4 Week 4",
+        newsletter_heading_date: "2026-11-02", source_url: "https://school.example.edu.au/enews?nid=104",
+        error_reason: "Timed out",
+        parsed_at: Time.utc(2026, 11, 2, 1), created_at: Time.utc(2026, 11, 2, 1) }
     ].freeze
 
     DEMO_ROUTINE_UPDATES = {
@@ -50,7 +67,9 @@ module SchoolBell
         end_date: entry["end_date"] || term_info[:end_date],
         reminder_time: entry["reminder_time"] || ValidationConstants::DEFAULT_REMINDER_TIME,
         section_name: entry["section_name"],
-        source_quote: entry["source_quote"], status: "pending", sync_status: "unsynced"
+        source_quote: entry["source_quote"], newsletter_sha256: entry["newsletter_sha256"],
+        status: AppHelpers.demo_status(entry["status"], %w[pending synced skipped]),
+        sync_status: entry["status"] == "synced" ? "demo_synced" : "unsynced"
       }.freeze
     end
 
@@ -62,6 +81,30 @@ module SchoolBell
       req.is { req.get { @notices = sort_notices_by_date(load_demo_events) and view("demo") } }
       req.on("notices") { handle_demo_notices(req) }
       req.on("routines") { handle_demo_routines(req) }
+      req.on("newsletters") { handle_demo_newsletters(req) }
+    end
+
+    def handle_demo_newsletters(req)
+      req.is { req.get { render_demo_newsletters(req) } }
+      req.post("fetch") do
+        check_csrf!
+        req.redirect "/demo/newsletters?demo_action=1"
+      end
+      req.on String do |id|
+        check_csrf!
+        req.halt 404, "Demo newsletter not found" unless DEMO_NEWSLETTERS.any? { |nl| nl[:sha256] == id }
+
+        req.post("rescan") { req.redirect "/demo/newsletters?demo_action=1" }
+        req.post("retry") { req.redirect "/demo/newsletters?demo_action=1" }
+      end
+    end
+
+    def render_demo_newsletters(req)
+      @show_demo_action = req.params["demo_action"] == "1"
+      @newsletters = sort_newsletters(DEMO_NEWSLETTERS)
+      @newsletter_yield = group_newsletter_yield(load_demo_events, load_demo_routines)
+      @duplicate_weeks = duplicate_newsletter_weeks(@newsletters)
+      view("demo_newsletters")
     end
 
     def handle_demo_notices(req)
@@ -123,5 +166,5 @@ module SchoolBell
         routine.merge(year_groups: routine[:year_groups].dup, days_of_week: routine[:days_of_week].dup)
       end
     end
-  end
+  end # rubocop:enable Metrics/ModuleLength
 end
