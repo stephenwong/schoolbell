@@ -36,14 +36,12 @@ flowchart LR
 
 ## ✨ Features
 
-- 🔗 **One-Link Newsletter Ingestion**: Paste a link (HTML only, no PDFs) and SchoolBell fetches the page plus up to 6 flyer images, skipping ads and galleries. Issues are labelled by their printed heading — parsed at ingest to order the table and flag duplicate weeks, with the validated printed publication date as fallback (ADR-014/016) — and **Rescan** refreshes older newsletters, headings included.
-- 🤖 **Smart AI Extraction & Deduplication**: One Gemini call extracts titles, dates, times, year groups, locations, deadlines, and routines into validated JSON, then merges duplicates, suppresses routine/event overlap, and flags possible duplicates for one-click merging.
-- 📋 **Fast 5-Tab Review Queue**: Upcoming (default), To review, Added, Skipped, and Past in an HTMX UI with inline edits, low-confidence flags, Undo on skip, term-week dividers, and one-click **Convert to Routine** for misclassified recurring items.
-- 🎒 **Per-Child Year Groups**: Set each child's year in **Settings** to pre-filter Events; matching cards show "For \<name\>" badges (whole-school events name every child), and synced calendar entries carry the same labels. Use **Update Calendar** to refresh already-added events after a name or year change.
-- 🔁 **Recurring Routines**: Weekly schedules (sports, library, band) are extracted with events or added manually, filtered to your year groups, and synced as transparent morning `RRULE` reminders that never block your calendar. Routines group by school term, and a term label expands to its NSW term dates (2025–2030), which also end the recurrence.
-- 📅 **Idempotent Google Calendar Sync**: Approved items sync to your family calendar without duplicates, even after re-ingesting a newsletter. Missing end times default to one hour and date-only events sync all-day; location, action required, deadlines, and source quotes carry into the entry, with **Add back to Calendar** for detached events and a reconnect prompt if Google sign-in expires.
-- 🛡️ **Defense-in-Depth Security**: Strict CSP, SSRF-pinned HTTPS fetching, AES-256-GCM token encryption, session revocation, and daily Gemini cost caps. See [SECURITY.md](SECURITY.md).
-- 🧹 **Tidy Auto-Retention**: Notices and routines expire automatically via Firestore TTLs, while re-ingesting a newsletter preserves approved/skipped statuses and calendar links.
+- 🔗 **One-Link Newsletter Ingestion**: Paste a link and SchoolBell fetches the page plus up to 6 flyer images, skipping ads and galleries. Issues are labelled by their printed heading, and **Rescan** refreshes older newsletters, headings included.
+- 🤖 **Smart AI Extraction & Deduplication**: One Gemini call extracts events and weekly routines into validated JSON, then merges duplicates and flags possible duplicates for one-click merging.
+- 📋 **Fast 5-Tab Review Queue**: Upcoming, To review, Added, Skipped, and Past tabs with inline edits, Undo on skip, and one-click **Convert to Routine**.
+- 🎒 **Per-Child Year Groups & Routines**: Filter everything by your kids' years and sync recurring routines (sports, library, band) as morning reminders grouped by school term.
+- 📅 **Idempotent Google Calendar Sync**: Approved items sync without duplicates — even after re-ingesting a newsletter — with locations, deadlines, and source quotes carried into each entry.
+- 🛡️ **Defense-in-Depth Security**: Strict CSP, SSRF-pinned fetching, encrypted tokens, and daily Gemini cost caps. See [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -71,8 +69,6 @@ flowchart TB
 - 🔒 **Safe ingestion & AI extraction**: Paste a school eNewsletter link on `/newsletters`, and SchoolBell safely fetches the page and flyer images within one bounded wall-clock budget (below the 60s Firebase Hosting request limit), sends them to Gemini in one call to extract dates, times, year groups, deadlines, and weekly routines, and cleans/validates everything before saving.
 - 🔄 **Review queue & calendar sync**: Firestore stores your review queue, routines, and household settings. Filter by your kids' year groups, tweak or skip anything that doesn't apply, and hit **Add to Calendar** to sync approved items to your shared Google Calendar without creating duplicates.
 - ☁️ **Single-source infrastructure**: Terraform in `terraform/` is the single source of truth for Google Cloud resources and production deploy settings, applied by GitHub Actions on `main` alongside the container image.
-- 📚 **Architecture decisions**: For the reasoning behind key technical and security choices, see the [Architecture Decision Records](docs/adr/README.md).
-
 ---
 
 ## 🧰 Tech Stack

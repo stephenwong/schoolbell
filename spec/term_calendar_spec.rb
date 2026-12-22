@@ -80,6 +80,27 @@ RSpec.describe SchoolBell::TermCalendar do
     end
   end
 
+  describe ".newsletter_week_key" do
+    it "prefers the heading date over the effective newsletter_date" do
+      record = { newsletter_heading_date: "2026-12-08", newsletter_date: "2026-12-20" }
+
+      expect(described_class.newsletter_week_key(record)).to eq("2026-12-07")
+    end
+
+    it "falls back to the effective newsletter_date when the heading date is absent or malformed" do
+      expect(described_class.newsletter_week_key({ newsletter_date: "2026-10-21" })).to eq("2026-10-19")
+      expect(described_class.newsletter_week_key({ newsletter_heading_date: "not-a-date",
+                                                   newsletter_date: "2026-10-21" })).to eq("2026-10-19")
+    end
+
+    it "reads string-keyed records and returns nil for missing or tbd dates" do
+      expect(described_class.newsletter_week_key({ "newsletter_date" => "2026-10-21" })).to eq("2026-10-19")
+      expect(described_class.newsletter_week_key({})).to be_nil
+      expect(described_class.newsletter_week_key({ newsletter_heading_date: nil,
+                                                   newsletter_date: nil })).to be_nil
+    end
+  end
+
   describe ".value_for and .routine_value (#143)" do
     it "reads symbol keys first and falls back to string keys" do
       expect(described_class.value_for({ status: "ok" }, :status)).to eq("ok")

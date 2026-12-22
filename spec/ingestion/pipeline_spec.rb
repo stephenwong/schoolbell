@@ -232,6 +232,252 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(notice[:cal_event_id]).to eq("gcal-keep")
   end
 
+  describe "BL-025 pinned rescan/retry and sibling reconciliation" do
+    def modified_html
+      "<html><body><h1>Newsletter 8th December, Term 4 Week 9</h1><p>Body text here</p>" \
+        "<p>Extra paragraph changes the cleaned text</p></body></html>"
+    end
+
+    def content_sha_for(html)
+      html_extractor.extract!(html, source_url: source_url)[:sha256]
+    end
+
+    def first_ingest_with_event(ingesting_pipeline = pipeline)
+      allow(gemini_client).to receive(:extract).and_return(
+        "newsletter_title" => "Term 4 Week 9", "events" => [book_week_event], "routines" => []
+      )
+      ingesting_pipeline.ingest(sample_html, source_url: source_url)
+    end
+
+    def stub_same_event_extraction
+      allow(gemini_client).to receive(:extract).and_return(
+        "newsletter_title" => "Term 4 Week 9", "events" => [book_week_event], "routines" => []
+      )
+    end
+
+    def seed_sibling(sha:, source:, status: "ok", heading_date: :unset)
+      attrs = { source_url: source, status: status, newsletter_title: "Term 4 Week 9" }
+      attrs[:newsletter_heading] = "Newsletter 8th December, Term 4 Week 9"
+      attrs[:newsletter_heading_date] = heading_date unless heading_date == :unset
+      repo.save_newsletter(sha, attrs)
+    end
+
+    it "pins a changed-page rescan to the clicked newsletter sha with no content-sha document" do
+      first = first_ingest_with_event
+      keeper_sha = first[:newsletter][:sha256]
+      new_event = book_week_event.merge("title" => "Year 3 Assembly", "start_date" => "2026-08-24",
+                                        "source_quote" => "Year 3 Assembly 9am")
+      allow(gemini_client).to receive(:extract).and_return(
+        "newsletter_title" => "Term 4 Week 9 Revised", "events" => [book_week_event, new_event], "routines" => []
+      )
+
+      retried = pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
+                                               previous_sha256: keeper_sha)
+
+      expect(retried[:newsletter][:sha256]).to eq(keeper_sha)
+      expect(repo.get_newsletter(content_sha_for(modified_html))).to be_nil
+      expect(repo.list_newsletters.size).to eq(1)
+      expect(repo.get_newsletter(keeper_sha)[:newsletter_title]).to eq("Term 4 Week 9 Revised")
+      expect(retried[:notices].size).to eq(2)
+      expect(retried[:notices].map { |n| n[:newsletter_sha256] }.uniq).to eq([keeper_sha])
+    end
+
+    it "marks the clicked newsletter failed under its own sha when a changed-page rescan extraction fails" do
+      first = first_ingest_with_event
+      keeper_sha = first[:newsletter][:sha256]
+      allow(gemini_client).to receive(:extract)
+        .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+
+      expect do
+        pipeline.ingest(modified_html, source_url: source_url, force_retry: true, previous_sha256: keeper_sha)
+      end.to raise_error(SchoolBell::Extraction::ExtractionError)
+
+      expect(repo.get_newsletter(keeper_sha)[:status]).to eq("failed")
+      expect(repo.get_newsletter(content_sha_for(modified_html))).to be_nil
+    end
+
+    it "re-points sibling-stamped items and deletes the empty sibling on a pinned rescan, idempotently" do
+      first = first_ingest_with_event
+      keeper_sha = first[:newsletter][:sha256]
+      sibling_sha = "b" * 64
+      seed_sibling(sha: sibling_sha, source: source_url,
+                   heading_date: first[:newsletter][:newsletter_heading_date])
+      repo.upsert_notice("fp-sibling-new", { title: "Sibling Only Event", start_date: "2026-12-10",
+                                             all_day: true, year_groups: ["Year 3"],
+                                             newsletter_sha256: sibling_sha, status: "pending" })
+      repo.upsert_notice("fp-sibling-merged", { title: "Merged Sibling Event", start_date: "2026-12-11",
+                                                all_day: true, year_groups: ["Year 3"],
+                                                newsletter_sha256: sibling_sha, status: "merged",
+                                                merged_into: first[:notices].first[:fingerprint] })
+      repo.upsert_routine("rfp-sibling", { title: "Sibling Routine", days_of_week: ["WE"],
+                                           year_groups: ["Year 3"], newsletter_sha256: sibling_sha })
+      stub_same_event_extraction
+
+      result = pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
+                                              previous_sha256: keeper_sha)
+      # First click alone must heal the duplicate (not only after a second rescan).
+      expect(repo.get_newsletter(sibling_sha)).to be_nil
+      expect(repo.get_notice("fp-sibling-new")[:newsletter_sha256]).to eq(keeper_sha)
+      expect(repo.get_notice("fp-sibling-merged")[:newsletter_sha256]).to eq(keeper_sha)
+      expect(repo.get_routine("rfp-sibling")[:newsletter_sha256]).to eq(keeper_sha)
+      second = pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
+                                              previous_sha256: keeper_sha)
+
+      expect(result[:newsletter][:sha256]).to eq(keeper_sha)
+      expect(second[:newsletter][:sha256]).to eq(keeper_sha)
+      expect(repo.get_newsletter(sibling_sha)).to be_nil
+      expect(repo.list_newsletters.map { |n| n[:sha256] }).to eq([keeper_sha])
+      expect(repo.get_notice("fp-sibling-new")[:newsletter_sha256]).to eq(keeper_sha)
+      expect(repo.get_notice("fp-sibling-merged")[:newsletter_sha256]).to eq(keeper_sha)
+      expect(repo.get_routine("rfp-sibling")[:newsletter_sha256]).to eq(keeper_sha)
+    end
+
+    it "leaves a different-source-url, failed, or undated sibling untouched during reconciliation" do
+      first = first_ingest_with_event
+      keeper_sha = first[:newsletter][:sha256]
+      heading_date = first[:newsletter][:newsletter_heading_date]
+      diff_url_sha = "c" * 64
+      failed_sha = "d" * 64
+      undated_sha = "e" * 64
+      seed_sibling(sha: diff_url_sha, source: "https://school.example.edu.au/enews?nid=2",
+                   heading_date: heading_date)
+      seed_sibling(sha: failed_sha, source: source_url, status: "failed", heading_date: heading_date)
+      seed_sibling(sha: undated_sha, source: source_url)
+      repo.upsert_notice("fp-diff-url", { title: "Other Issue Event", start_date: "2026-12-10", all_day: true,
+                                          year_groups: ["Year 3"], newsletter_sha256: diff_url_sha,
+                                          status: "pending" })
+      stub_same_event_extraction
+
+      pipeline.ingest(modified_html, source_url: source_url, force_retry: true, previous_sha256: keeper_sha)
+
+      expect(repo.get_newsletter(diff_url_sha)[:status]).to eq("ok")
+      expect(repo.get_newsletter(failed_sha)[:status]).to eq("failed")
+      expect(repo.get_newsletter(undated_sha)[:status]).to eq("ok")
+      expect(repo.get_notice("fp-diff-url")[:newsletter_sha256]).to eq(diff_url_sha)
+    end
+
+    it "does not reconcile on a plain fetch, and treats a blank previous_sha256 as a plain fetch" do
+      first = first_ingest_with_event
+      sibling_sha = "b" * 64
+      seed_sibling(sha: sibling_sha, source: source_url,
+                   heading_date: first[:newsletter][:newsletter_heading_date])
+      stub_same_event_extraction
+
+      fetched = pipeline.ingest(modified_html, source_url: source_url)
+      blank_pinned = pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
+                                                    previous_sha256: "  ")
+
+      expect(fetched[:newsletter][:sha256]).to eq(content_sha_for(modified_html))
+      expect(blank_pinned[:newsletter][:sha256]).to eq(content_sha_for(modified_html))
+      expect(repo.get_newsletter(first[:newsletter][:sha256])).not_to be_nil
+      expect(repo.get_newsletter(sibling_sha)).not_to be_nil
+    end
+
+    it "returns ok and logs a warn when reconciliation fails, leaving the keeper ok" do
+      logger = instance_double(SchoolBell::Security::LogRedactor)
+      allow(logger).to receive(:warn)
+      failing_pipeline = build_pipeline(logger: logger)
+      first = first_ingest_with_event(failing_pipeline)
+      keeper_sha = first[:newsletter][:sha256]
+      sibling_sha = "b" * 64
+      seed_sibling(sha: sibling_sha, source: source_url,
+                   heading_date: first[:newsletter][:newsletter_heading_date])
+      allow(repo).to receive(:reassign_notice_newsletter_sha256).and_raise(RuntimeError, "firestore boom")
+      stub_same_event_extraction
+
+      result = failing_pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
+                                                      previous_sha256: keeper_sha)
+
+      expect(result[:newsletter][:status]).to eq("ok")
+      expect(result[:newsletter][:sha256]).to eq(keeper_sha)
+      expect(repo.get_newsletter(keeper_sha)[:status]).to eq("ok")
+      expect(repo.get_newsletter(sibling_sha)).not_to be_nil
+      expect(logger).to have_received(:warn).with(hash_including(event: "newsletter_duplicate_reconcile_failed"))
+    end
+
+    it "still returns ok when the reconcile-failure warn log itself raises" do
+      logger = instance_double(SchoolBell::Security::LogRedactor)
+      allow(logger).to receive(:warn).and_raise(RuntimeError, "logger boom")
+      raising_pipeline = build_pipeline(logger: logger)
+      first = first_ingest_with_event(raising_pipeline)
+      keeper_sha = first[:newsletter][:sha256]
+      seed_sibling(sha: "b" * 64, source: source_url,
+                   heading_date: first[:newsletter][:newsletter_heading_date])
+      allow(repo).to receive(:reassign_notice_newsletter_sha256).and_raise(RuntimeError, "firestore boom")
+      stub_same_event_extraction
+
+      result = raising_pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
+                                                      previous_sha256: keeper_sha)
+
+      expect(result[:newsletter][:status]).to eq("ok")
+      expect(repo.get_newsletter(keeper_sha)[:status]).to eq("ok")
+    end
+
+    it "does not serve a content-sha cache hit when pinned to a different sha" do
+      first = first_ingest_with_event
+      keeper_sha = first[:newsletter][:sha256]
+      stub_same_event_extraction
+      pipeline.ingest(modified_html, source_url: source_url)
+      expect(repo.get_newsletter(content_sha_for(modified_html))).not_to be_nil
+
+      retried = pipeline.ingest(modified_html, source_url: source_url, previous_sha256: keeper_sha)
+
+      expect(retried[:cached]).to be(false)
+      expect(retried[:newsletter][:sha256]).to eq(keeper_sha)
+      expect(repo.list_newsletters.map { |n| n[:sha256] }).to eq([keeper_sha])
+    end
+
+    it "processes every sibling and emits reconciled events through a real LogRedactor" do
+      io = StringIO.new
+      real_pipeline = build_pipeline(logger: SchoolBell::Security::LogRedactor.new(io: io))
+      first = first_ingest_with_event(real_pipeline)
+      keeper_sha = first[:newsletter][:sha256]
+      %w[b c].each do |char|
+        seed_sibling(sha: char * 64, source: source_url,
+                     heading_date: first[:newsletter][:newsletter_heading_date])
+      end
+      repo.upsert_notice("fp-second-sibling", { title: "Second Sibling Event", start_date: "2026-12-12",
+                                                all_day: true, year_groups: ["Year 3"],
+                                                newsletter_sha256: "c" * 64, status: "pending" })
+      stub_same_event_extraction
+
+      result = real_pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
+                                                   previous_sha256: keeper_sha)
+
+      expect(result[:newsletter][:sha256]).to eq(keeper_sha)
+      expect(repo.list_newsletters.map { |n| n[:sha256] }).to eq([keeper_sha])
+      expect(repo.get_notice("fp-second-sibling")[:newsletter_sha256]).to eq(keeper_sha)
+      expect(io.string).to include("newsletter_duplicate_reconciled")
+      expect(io.string).not_to include("newsletter_duplicate_reconcile_failed")
+    end
+
+    it "skips reconciliation when the deadline has expired by cleanup time" do
+      io = StringIO.new
+      real_pipeline = build_pipeline(logger: SchoolBell::Security::LogRedactor.new(io: io))
+      first = first_ingest_with_event
+      keeper_sha = first[:newsletter][:sha256]
+      sibling_sha = "b" * 64
+      seed_sibling(sha: sibling_sha, source: source_url,
+                   heading_date: first[:newsletter][:newsletter_heading_date])
+      expired = { value: false }
+      clock = -> { expired[:value] ? 1_000.0 : 0.0 }
+      deadline = SchoolBell::Ingestion::Deadline.new(50.0, clock: clock)
+      allow(repo).to receive(:save_newsletter).and_wrap_original do |original, *args, **kwargs|
+        expired[:value] = true
+        original.call(*args, **kwargs)
+      end
+      stub_same_event_extraction
+
+      result = real_pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
+                                                   previous_sha256: keeper_sha, deadline: deadline)
+
+      expect(result[:newsletter][:status]).to eq("ok")
+      expect(repo.get_newsletter(sibling_sha)).not_to be_nil
+      expect(io.string).to include("newsletter_duplicate_reconcile_skipped")
+      expect(io.string).not_to include("newsletter_duplicate_reconcile_failed")
+    end
+  end
+
   it "stops fetching candidate images once the aggregate wall-clock budget is spent" do
     ticks = [0.0, 0.0, 20.0].each
     allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { ticks.next }

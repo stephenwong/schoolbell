@@ -28,6 +28,7 @@ This directory records the significant architectural, security, and operational 
 | [020-adopt-before-insert-calendar-sync.md](020-adopt-before-insert-calendar-sync.md) | Adopt-Before-Insert Calendar Sync with Deterministic Event IDs | Accepted | 2026-12-22 |
 | [021-latest-versions-over-pinning.md](021-latest-versions-over-pinning.md) | Latest Versions Over Version Pinning | Accepted | 2026-12-22 |
 | [022-rest-clients-over-google-sdks.md](022-rest-clients-over-google-sdks.md) | Hand-Written REST Clients over the Google SDKs | Accepted | 2026-12-22 |
+| [023-rescan-document-identity-and-duplicate-week-reconciliation.md](023-rescan-document-identity-and-duplicate-week-reconciliation.md) | Rescan Document Identity and Duplicate-Week Reconciliation | Accepted | 2026-12-23 |
 
 Start new records from [000-template.md](000-template.md).
 

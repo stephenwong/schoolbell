@@ -70,6 +70,18 @@ module SchoolBell
       }
     end
 
+    # Shared newsletter issue week (BL-025): the heading-parsed date names
+    # the issue, the effective newsletter_date is the fallback, and an
+    # undated record has no week (nil, never the "tbd" group key).
+    def self.newsletter_week_key(record)
+      date = parse_iso_date(value_for(record, :newsletter_heading_date)) ||
+             parse_iso_date(value_for(record, :newsletter_date))
+      return nil unless date
+
+      key = week_group_for(date.iso8601)[:key]
+      key == "tbd" ? nil : key
+    end
+
     def self.label_for(monday, sunday)
       terms = NSW_TERMS[monday.year]
       return "Week of #{monday.strftime("%-d %b")}" unless terms

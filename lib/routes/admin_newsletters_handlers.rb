@@ -52,14 +52,15 @@ module SchoolBell
         return render_sources_error("Cannot #{action} newsletter without a source URL.")
       end
 
-      fetch_and_ingest(req, newsletter[:source_url], force_retry: true, action: action)
+      fetch_and_ingest(req, newsletter[:source_url], force_retry: true, action: action, previous_sha256: sha256)
     end
 
-    def fetch_and_ingest(req, url, force_retry: false, action: "fetch")
+    def fetch_and_ingest(req, url, force_retry: false, action: "fetch", previous_sha256: nil)
       deadline = ingestion_deadline
       fetched = deps[:url_fetcher].fetch_with_final_url(url, deadline: deadline)
       deps[:ingestion_pipeline].ingest(fetched[:data], source_url: url, final_url: fetched[:final_url],
-                                                       force_retry: force_retry, deadline: deadline)
+                                                       force_retry: force_retry, deadline: deadline,
+                                                       previous_sha256: previous_sha256)
       req.redirect "/events"
     rescue *INGESTION_ERRORS => e
       deps[:logger].warn(

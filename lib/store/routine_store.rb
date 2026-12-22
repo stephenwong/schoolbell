@@ -79,6 +79,21 @@ module SchoolBell
         true
       end
 
+      # Reconciliation-only (BL-025): move attribution for every routine
+      # stamped with +from_sha256+ to +to_sha256+, changing no other field
+      # (update_existing recomputes expires_at from the unchanged end_date).
+      # Goes through update_existing directly because update_fields slices
+      # to mutable fields only and upsert preserves the existing SHA.
+      def reassign_newsletter_sha256(from_sha256:, to_sha256:)
+        from = from_sha256.to_s
+        to = to_sha256.to_s
+        return 0 if from.empty? || to.empty? || from == to
+
+        records = list(newsletter_sha256: from)
+        records.each { |r| update_existing(r[:fingerprint], { newsletter_sha256: to }, now: Time.now.utc) }
+        records.size
+      end
+
       def normalize(id, raw)
         data = symbolize_keys(raw)
         {

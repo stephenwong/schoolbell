@@ -28,11 +28,7 @@ module SchoolBell
       end
 
       def newsletter_week_key(newsletter)
-        date = newsletter_effective_date(newsletter)
-        return nil unless date
-
-        key = TermCalendar.week_group_for(date.iso8601)[:key]
-        key == "tbd" ? nil : key
+        TermCalendar.newsletter_week_key(newsletter)
       end
 
       def sort_newsletters(newsletters)

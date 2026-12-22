@@ -217,6 +217,32 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
   end
 
+  describe "#reassign_newsletter_sha256" do
+    it "moves matching routines to another newsletter sha, recomputing TTL from the unchanged end_date" do
+      routines.upsert("fp-a", { title: "Library", days_of_week: ["TU"], end_date: "2030-01-01",
+                                newsletter_sha256: "sha-old" }, now: now)
+      routines.upsert("fp-b", { title: "Sport", days_of_week: ["FR"], newsletter_sha256: "sha-other" }, now: now)
+      expires_before = routines.get("fp-a")[:expires_at]
+
+      moved = routines.reassign_newsletter_sha256(from_sha256: "sha-old", to_sha256: "sha-new")
+
+      expect(moved).to eq(1)
+      moved_routine = routines.get("fp-a")
+      expect(moved_routine[:newsletter_sha256]).to eq("sha-new")
+      expect(moved_routine[:title]).to eq("Library")
+      expect(moved_routine[:expires_at]).to eq(expires_before)
+      expect(routines.get("fp-b")[:newsletter_sha256]).to eq("sha-other")
+    end
+
+    it "returns 0 and changes nothing for a blank or identical sha pair" do
+      routines.upsert("fp-a", { title: "Library", days_of_week: ["TU"], newsletter_sha256: "sha-old" }, now: now)
+
+      expect(routines.reassign_newsletter_sha256(from_sha256: "", to_sha256: "sha-new")).to eq(0)
+      expect(routines.reassign_newsletter_sha256(from_sha256: "sha-old", to_sha256: "sha-old")).to eq(0)
+      expect(routines.get("fp-a")[:newsletter_sha256]).to eq("sha-old")
+    end
+  end
+
   describe "#list" do
     it "lists all routines or filters by newsletter_sha256" do
       routines.upsert("fp-a", { title: "A", days_of_week: ["MO"], newsletter_sha256: "sha-1" }, now: now)

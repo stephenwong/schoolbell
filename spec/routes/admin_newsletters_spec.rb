@@ -179,13 +179,17 @@ RSpec.describe "SchoolBell /newsletters" do
 
       expect_url_fetch(url, data: sample_html)
       expect(mocks[:gemini_client]).to receive(:extract).and_return(
-        "newsletter_title" => "Term 4 Week 10",
+        "newsletter_title" => "Rescanned Title",
         "events" => []
       )
 
       post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/events")
+      # BL-025: the fetched page's content SHA differs from the seeded row's
+      # SHA, so an unpinned rescan would mint a second newsletter document.
+      expect(deps[:repo].list_newsletters.size).to eq(1)
+      expect(deps[:repo].get_newsletter(sha)[:newsletter_title]).to eq("Rescanned Title")
     end
 
     [

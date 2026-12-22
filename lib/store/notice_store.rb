@@ -80,6 +80,21 @@ module SchoolBell
         end
       end
 
+      # Reconciliation-only (BL-025): move attribution for every notice
+      # stamped with +from_sha256+ (merged included) to +to_sha256+,
+      # changing no other field. Goes through update_existing directly
+      # because update_fields filters newsletter_sha256 out of its mutable
+      # allowlist and upsert preserves the existing SHA by design.
+      def reassign_newsletter_sha256(from_sha256:, to_sha256:)
+        from = from_sha256.to_s
+        to = to_sha256.to_s
+        return 0 if from.empty? || to.empty? || from == to
+
+        records = list(newsletter_sha256: from, include_merged: true)
+        records.each { |n| update_existing(n[:fingerprint], { newsletter_sha256: to }) }
+        records.size
+      end
+
       def flag_possible_duplicate(fingerprint, target_fingerprint:, target_title:)
         update_existing(
           fingerprint,

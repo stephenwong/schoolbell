@@ -147,4 +147,19 @@ RSpec.describe SchoolBell::Store::NewsletterStore do
     expect(fake_client).to receive(:transaction).once.and_call_original
     newsletters.save("sha-tx", status: "ok")
   end
+
+  it "deletes only the target newsletter document and returns true" do
+    newsletters.save("sha-del", { newsletter_title: "Week 9", status: "ok" })
+    newsletters.save("sha-keep", { newsletter_title: "Week 10", status: "ok" })
+
+    expect(newsletters.delete("sha-del")).to be(true)
+
+    expect(newsletters.get("sha-del")).to be_nil
+    expect(newsletters.get("sha-keep")[:newsletter_title]).to eq("Week 10")
+  end
+
+  it "raises NotFoundError when deleting a missing newsletter" do
+    expect { newsletters.delete("missing-sha") }
+      .to raise_error(SchoolBell::Store::NotFoundError, /Newsletter missing-sha not found/)
+  end
 end

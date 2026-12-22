@@ -759,6 +759,35 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
   end
 
+  describe "#reassign_newsletter_sha256" do
+    it "moves matching notices (including merged) to another newsletter sha, preserving other fields" do
+      seed_immutable_notice("fp-a")
+      approve_notice("fp-a", cal_event_id: "gcal-1")
+      seed_immutable_notice("fp-merged", status: "merged", merged_into: "fp-a")
+      seed_immutable_notice("fp-other", newsletter_sha256: "sha-other")
+      expires_before = notices.get("fp-a")[:expires_at]
+
+      moved = notices.reassign_newsletter_sha256(from_sha256: "sha-orig", to_sha256: "sha-new")
+
+      expect(moved).to eq(2)
+      moved_notice = notices.get("fp-a")
+      expect(moved_notice[:newsletter_sha256]).to eq("sha-new")
+      expect(moved_notice[:status]).to eq("approved")
+      expect(moved_notice[:cal_event_id]).to eq("gcal-1")
+      expect(moved_notice[:expires_at]).to eq(expires_before)
+      expect(notices.get("fp-merged")[:newsletter_sha256]).to eq("sha-new")
+      expect(notices.get("fp-other")[:newsletter_sha256]).to eq("sha-other")
+    end
+
+    it "returns 0 and changes nothing for a blank or identical sha pair" do
+      seed_immutable_notice("fp-a")
+
+      expect(notices.reassign_newsletter_sha256(from_sha256: "", to_sha256: "sha-new")).to eq(0)
+      expect(notices.reassign_newsletter_sha256(from_sha256: "sha-orig", to_sha256: "sha-orig")).to eq(0)
+      expect(notices.get("fp-a")[:newsletter_sha256]).to eq("sha-orig")
+    end
+  end
+
   describe "#delete and #delete_skipped" do
     it "deletes a skipped notice and refuses to delete non-skipped or missing notices" do
       notices.upsert("fp-skip", title: "Bogus", status: "skipped")

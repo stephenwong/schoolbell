@@ -39,6 +39,17 @@ module SchoolBell
         normalize(sha256.to_s, transactional_upsert(col(COLLECTION).doc(sha256.to_s), payload, now))
       end
 
+      def delete(sha256) # rubocop:disable Naming/PredicateMethod
+        doc_ref = col(COLLECTION).doc(sha256.to_s)
+        @client.transaction do |tx|
+          snap = tx.get(doc_ref)
+          raise NotFoundError, "Newsletter #{sha256} not found" unless snap.exists?
+
+          tx.delete(doc_ref)
+        end
+        true
+      end
+
       def normalize(id, raw)
         data = symbolize_keys(raw)
         PASSTHROUGH_FIELDS.to_h { |field| [field, nil] }

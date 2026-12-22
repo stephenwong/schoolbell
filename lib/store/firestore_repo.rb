@@ -24,6 +24,7 @@ module SchoolBell
       def_delegator :@newsletters, :get, :get_newsletter
       def_delegator :@newsletters, :list, :list_newsletters
       def_delegator :@newsletters, :save, :save_newsletter
+      def_delegator :@newsletters, :delete, :delete_newsletter
 
       def_delegator :@notices, :get, :get_notice
       def_delegator :@notices, :list, :list_notices
@@ -31,6 +32,7 @@ module SchoolBell
       def_delegator :@notices, :update_fields, :update_notice_fields
       def_delegator :@notices, :update_sync, :update_notice_sync
       def_delegator :@notices, :bulk_update_sync, :bulk_update_notice_sync
+      def_delegator :@notices, :reassign_newsletter_sha256, :reassign_notice_newsletter_sha256
       def_delegator :@notices, :flag_possible_duplicate, :flag_notice_possible_duplicate
       # Deduper-sweep-only conditional writes: applied only when the notice
       # is still pending with no cal_event_id; return the notice or nil.
@@ -48,6 +50,7 @@ module SchoolBell
       def_delegator :@routines, :create, :create_routine
       def_delegator :@routines, :update_fields, :update_routine_fields
       def_delegator :@routines, :update_sync, :update_routine_sync
+      def_delegator :@routines, :reassign_newsletter_sha256, :reassign_routine_newsletter_sha256
       def_delegator :@routines, :delete, :delete_routine
 
       def_delegator :@oauth_tokens, :get, :get_oauth_token
