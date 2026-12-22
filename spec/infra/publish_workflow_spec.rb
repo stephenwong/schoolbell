@@ -88,8 +88,14 @@ RSpec.describe "Publish container image reusable workflow" do
     expect(inspect_step).to include("du -sh /app/tmp/cache/bootsnap")
     expect(inspect_step).to include("--user appuser")
     expect(inspect_step).to include("--env-file .env.example -e RACK_ENV=test")
+    # The blanked run must start as root or its mv fails as appuser (the
+    # precompiled cache is root-owned in the image).
+    expect(inspect_step).to include("--user root")
     expect(inspect_step).to include("mv /app/tmp/cache/bootsnap /tmp/bootsnap-cache-off")
     expect(inspect_step).to include("runuser -u appuser")
+    # The timed-require must actually interpolate (#{...}), not print source.
+    timed_puts = "require_ms=\#{((Process.clock_gettime(Process::CLOCK_MONOTONIC)-t)*1000).round}"
+    expect(inspect_step).to include(timed_puts)
     # continue-on-error is scoped to the inspection step, not the workflow.
     expect(publish_workflow.scan("continue-on-error: true").size).to eq(1)
   end
