@@ -25,7 +25,7 @@ Instructions and conventions for coding agents working in **SchoolBell**.
 
 ## Backlog (Local-Only)
 
-`working-docs/backlog/` is a local-only ranked backlog folder (gitignored — may be absent in fresh clones; treat absence as no backlog). Its `README.md` index holds entries with sequential `BL-NNN` IDs (backlog ID paired with its title) and a Status of `idea`/`triaged`/`planned`/`in-progress`/`done`/`dropped`; item detail/PRD/concept files live beside the index as `BL-NNN-<kebab-slug>.md`, linked via a Detail line. Status gates are mandatory: `planned` requires a grilled detail file (§1/§2/§5 + `Grilled: ☑`); `in-progress` additionally requires a recorded single-subagent fresh-context rubber-duck APPROVE of the plan (see the backlog README template). Check it before proposing new features, append candidates during grilling, and flip an entry's Status in the same change that implements or drops it (the file itself is never committed). Integrity is validated locally by `spec/docs/backlog_spec.rb`, which skips when the file is absent.
+`working-docs/backlog/` is a local-only ranked backlog folder (gitignored — may be absent in fresh clones; treat absence as no backlog). Its `README.md` index holds entries with sequential `BL-NNN` IDs (backlog ID paired with its title) and a Status of `idea`/`triaged`/`planned`/`in-progress`/`done`/`dropped`; item detail/PRD/concept files live beside the index as `BL-NNN-<kebab-slug>.md`, linked via a Detail line. Status gates are mandatory: `planned` requires a grilled detail file (§§1–7 + `Grilled: ☑`) with a recorded single-subagent fresh-context rubber-duck plan APPROVE **and** explicit user approval of the review findings — each review round is presented to the user and loops (address → re-review) until both the reviewer and the user approve (`Plan rubber-ducked: ☑` + `Plan user-approved: ☑` in the detail header, plus the `Code …` pair for `done`; see the backlog README template); `in-progress` requires the same gates, `done` additionally requires a code rubber-duck APPROVE with user approval in §7. Check it before proposing new features, append candidates during grilling, and flip an entry's Status in the same change that implements or drops it (the file itself is never committed). Integrity is validated locally by `spec/docs/backlog_spec.rb`, which skips when the file is absent.
 
 ## Development Workflow (Strict TDD)
 
@@ -39,7 +39,7 @@ Follow Red → Green → Refactor for all feature and bug-fix work:
    bundle exec rubocop
    bundle exec brakeman --force --no-pager
    ```
-5. **Pre-commit rubber-duck review**: Before committing, run a single fresh-context `rubber-duck-reviewer` subagent over the diff. Address `CHANGES_REQUESTED` findings (or record a user waiver) and re-review to APPROVE before committing. For backlog items, record the verdict in the detail file §7 (Code review).
+5. **Pre-commit rubber-duck review**: Before committing, run a single fresh-context `rubber-duck-reviewer` subagent over the diff. Present the findings to the user and loop (address → re-review) until the reviewer APPROVEs and the user approves (or record a user waiver); commit only after both. For backlog items, record each round and the dual approval in the detail file §7 (Code review).
 6. **Keep Documentation Up to Date**: Update `README.md`, `AGENTS.md`, and relevant ADRs in `docs/adr/` whenever architecture, ingestion/extraction behavior, routes, security invariants, or workflows change.
 
 ## ADR Policy (Mandatory)
