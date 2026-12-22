@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- Build Stage ---
-FROM ruby:4.0.10-slim@sha256:eaecebca63205af55a09292294e4d2421c20b07ae5ee7192ae6a9c3f7aff07f5 AS builder
+FROM ruby:4-slim AS builder
 
 WORKDIR /app
 
@@ -13,10 +13,9 @@ RUN apt-get update \
     pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
-COPY Gemfile Gemfile.lock .ruby-version ./
+COPY Gemfile ./
 
-RUN bundle config --global frozen 1 \
-    && bundle config --global without "development test" \
+RUN bundle config --global without "development test" \
     && bundle install --jobs 4 --retry 3 \
     && rm -rf /usr/local/bundle/cache/*.gem \
     && find /usr/local/bundle/gems/ -name "*.c" -delete \
@@ -24,7 +23,7 @@ RUN bundle config --global frozen 1 \
     && find /usr/local/bundle/gems/ -iname "*.jar" -delete
 
 # --- Runtime Stage ---
-FROM ruby:4.0.10-slim@sha256:eaecebca63205af55a09292294e4d2421c20b07ae5ee7192ae6a9c3f7aff07f5 AS runtime
+FROM ruby:4-slim AS runtime
 
 WORKDIR /app
 
@@ -37,6 +36,7 @@ RUN apt-get update \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin appuser
 
 COPY --from=builder /usr/local/bundle /usr/local/bundle
+COPY --from=builder /app/Gemfile.lock ./Gemfile.lock
 COPY --chown=root:root . .
 
 ENV RACK_ENV=production \

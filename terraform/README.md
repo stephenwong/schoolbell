@@ -152,7 +152,7 @@ Terraform's state file is stored remotely in `gs://<project-id>-schoolbell-tfsta
 
 ## Checking your changes locally (optional)
 
-GitHub Actions runs these checks on every pull request. You can also run them on your own machine first, if you have Terraform 1.17.3 or newer:
+GitHub Actions runs these checks on every pull request. You can also run them on your own machine first, if you have Terraform 1.9.0 or newer:
 
 ```bash
 terraform fmt -check -recursive terraform

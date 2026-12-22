@@ -4,18 +4,19 @@ require "spec_helper"
 require_relative "../support/repo_file_helpers"
 
 # Locks the BL-017 CI/CD contract: parallel CI jobs, buildx GHA layer caching,
-# Trivy skip-on-exact-cache-hit, docs-only deploy skip, cache keep-warm, and
-# runner/cache pinning. Actions are SHA-pinned (with version comments) so a
-# moved upstream tag cannot run inside the OIDC-bearing jobs. Publish/deploy
+# Trivy skip-on-exact-cache-hit, docs-only deploy skip, and cache keep-warm.
+# Per ADR-021 (BL-020) Actions float by major version tag and jobs run on
+# ubuntu-latest — pinning was deliberately removed; the only full-tag
+# exception is trivy-action (no floating v0 exists upstream). Publish/deploy
 # step contracts live in publish_workflow_spec.rb / deploy_workflow_spec.rb;
 # this spec owns the caller triggers, stubs, and cross-file counts.
 RSpec.describe "CI/CD workflow build speed (BL-017)" do
   include RepoFileHelpers
 
-  let(:setup_buildx_action) { "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4" }
-  let(:actions_cache) { "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6" }
+  let(:setup_buildx_action) { "docker/setup-buildx-action@v4" }
+  let(:actions_cache) { "actions/cache@v6" }
   let(:tf_plugin_cache_dir) { "${{ github.workspace }}/.terraform-plugin-cache" }
-  let(:tf_cache_key) { "${{ runner.os }}-terraform-${{ hashFiles('terraform/.terraform.lock.hcl') }}" }
+  let(:tf_cache_key) { "${{ runner.os }}-terraform-${{ hashFiles('terraform/versions.tf') }}" }
   let(:publish_if) do
     "if: github.ref == 'refs/heads/main' && github.event_name == 'push' " \
       "&& needs.changes.outputs.docs_only != 'true'"
@@ -33,29 +34,35 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     workflow_texts.join("\n")
   end
 
-  it "SHA-pins every action with a version comment, never a floating tag" do
+  it "floats every action by major version tag (ADR-021/BL-020), with only the trivy-action full-tag exception" do
     per_file = workflow_texts.map { |text| text.scan(/^\s+uses:\s*(\S+)/).flatten }
     action_refs = per_file.map { |refs| refs.reject { |ref| ref.start_with?("./") } }
     local_refs = per_file.flat_map { |refs| refs.select { |ref| ref.start_with?("./") } }
-    refs = workflow_union.scan(/uses:\s*(\S+)\s+#\s*(v\S+)/).map(&:first)
+    refs = action_refs.flatten
 
     expect(local_refs).to eq(["./.github/workflows/publish-image.yml",
                               "./.github/workflows/deploy-terraform.yml"])
     expect(action_refs.map(&:size)).to eq([11, 7, 4])
-    expect(action_refs.sum(&:size)).to eq(22)
     expect(refs.size).to eq(22)
+    trivy_refs = refs.select { |ref| ref.start_with?("aquasecurity/trivy-action@") }
+    expect(trivy_refs).to eq(["aquasecurity/trivy-action@v0.36.0"] * 2)
     refs.each do |ref|
-      expect(ref).to match(/\A[^@\s]+@[0-9a-f]{40}\z/), "#{ref} is not SHA-pinned"
+      expect(ref).not_to match(/@[0-9a-f]{40}\z/), "#{ref} is still SHA-pinned"
+      expect(ref).not_to match(/@(?:main|master)\z/), "#{ref} floats on a branch head"
     end
-    expect(workflow_union).not_to match(/uses:\s*\S+@v\d/)
+    (refs - trivy_refs).each do |ref|
+      expect(ref).to match(/\A[^@\s]+@v\d+\z/), "#{ref} is not a floating major tag"
+    end
+    # setup-ruby floats via its v1 branch (no v1 tag exists upstream).
+    expect(refs).to include("ruby/setup-ruby@v1")
   end
 
-  it "pins every job to ubuntu-24.04" do
+  it "runs every job on ubuntu-latest (ADR-021/BL-020)" do
     runners = workflow_union.scan(/runs-on:\s*(\S+)/).flatten
 
     expect(runners.size).to eq(7)
-    expect(runners.uniq).to eq(["ubuntu-24.04"])
-    expect(workflow_union).not_to include("ubuntu-latest")
+    expect(runners.uniq).to eq(["ubuntu-latest"])
+    expect(workflow_union).not_to include("ubuntu-24.04")
   end
 
   it "splits CI into parallel jobs that publish-image needs alongside changes" do
@@ -80,7 +87,7 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     expect(workflow).to include("RUBOCOP_CACHE_ROOT: ${{ github.workspace }}/.rubocop_cache")
     expect(workflow).to include(actions_cache)
     expect(workflow).to include("path: ${{ github.workspace }}/.rubocop_cache")
-    expect(workflow).to include("rubocop-${{ hashFiles('Gemfile.lock', '.rubocop.yml') }}")
+    expect(workflow).to include("rubocop-${{ hashFiles('Gemfile', '.rubocop.yml') }}")
   end
 
   it "gates the CI jobs to push/pull_request and keeps full-history checkouts where needed" do
@@ -209,16 +216,62 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     end
   end
 
-  # 2026-12-22: transient ADR-021/BL-020 pins. The emulator digest and the
-  # Gemfile.lock platform are slated for inversion with BL-020, so they stay
-  # cross-cutting here (not entrenched in the publish spec) and are deleted
-  # or inverted when BL-020 lands.
-  it "pins the emulator digest (transient ADR-021/BL-020 pin)" do
-    expect(read_repo_file("docker-compose.yml"))
-      .to match(/google-cloud-cli:emulators@sha256:[0-9a-f]{64}/)
+  # ADR-021/BL-020 (2026-12-23): version surfaces float. These cross-cutting
+  # assertions live here (not entrenched in the publish spec) because they
+  # span the Dockerfile, compose file, Gemfile, and ignore rules together.
+  it "floats the emulator image without a digest" do
+    compose = read_repo_file("docker-compose.yml")
+
+    expect(compose).to include("google-cloud-cli:emulators\n")
+    expect(compose).not_to include("@sha256:")
   end
 
-  it "normalises the generic x86_64-linux platform in Gemfile.lock (transient ADR-021/BL-020 pin)" do
-    expect(read_repo_file("Gemfile.lock")).to match(/^  x86_64-linux$/)
+  it "floats the Docker base images without digests, a patch pin, or a frozen install" do
+    dockerfile = read_repo_file("Dockerfile")
+    builder_stage = dockerfile.split("AS runtime").first
+
+    expect(dockerfile.scan(/^FROM ruby:4-slim AS /).size).to eq(2)
+    expect(dockerfile).not_to include("@sha256:")
+    expect(dockerfile).not_to include("frozen 1")
+    expect(builder_stage).to include("COPY Gemfile ./")
+    expect(builder_stage).not_to include("Gemfile.lock")
+    expect(dockerfile).to include("COPY --from=builder /app/Gemfile.lock ./Gemfile.lock")
+    # The builder lock must land before the context copy, and the host
+    # lockfile is dockerignored so the context copy cannot overwrite it.
+    expect(dockerfile.index("COPY --from=builder /app/Gemfile.lock"))
+      .to be < dockerfile.index("COPY --chown=root:root . .")
+    expect(read_repo_file(".dockerignore")).to include("\nGemfile.lock\n")
+  end
+
+  it "keeps only >= floors for gems and Terraform providers, and no Ruby directive" do
+    gemfile = read_repo_file("Gemfile")
+    versions = read_repo_file("terraform/versions.tf")
+
+    # No ruby directive at all (BL-020 implementation finding): any
+    # requirement form stamps RUBY VERSION 4.0.1 in the generated lockfile,
+    # which Brakeman flags (CVE-2026-132825); only an exact form stamps
+    # correctly, and that is the rejected pin. Major-4 alignment is owned
+    # by the Docker ruby:4-slim tag and CI setup-ruby "4" instead.
+    expect(gemfile).not_to match(/^\s*ruby\s/)
+    expect(gemfile).to include('gem "tzinfo", ">= 2.0"')
+    expect(gemfile).not_to include('", "~> ')
+    expect(versions.scan(/version\s*=\s*">= 8\.12"/).size).to eq(2)
+    expect(versions).not_to include('"~> ')
+  end
+
+  it "does not pin terraform_version in any workflow" do
+    expect(workflow_union).not_to include("terraform_version:")
+  end
+
+  it "aligns CI Ruby to the floating major 4" do
+    expect(workflow).to include('ruby-version: "4"')
+  end
+
+  it "ignores the generated lockfiles and ships no Dependabot config" do
+    gitignore = read_repo_file(".gitignore")
+
+    expect(gitignore).to include("Gemfile.lock")
+    expect(gitignore).to include("terraform/.terraform.lock.hcl")
+    expect(File).not_to exist(File.expand_path("../../.github/dependabot.yml", __dir__))
   end
 end

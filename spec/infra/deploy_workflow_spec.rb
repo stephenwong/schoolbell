@@ -20,7 +20,7 @@ RSpec.describe "Deploy Terraform reusable workflow" do
   it "is a workflow_call reusable workflow with production environment and the permissions pair" do
     expect(deploy_workflow).to match(/^on:\s*\n\s+workflow_call:/)
     expect(deploy_job).to include("name: Terraform Apply (Production)")
-    expect(deploy_job).to include("runs-on: ubuntu-24.04")
+    expect(deploy_job).to include("runs-on: ubuntu-latest")
     expect(deploy_job).to include("environment: production")
     expect(deploy_job).to include('TF_IN_AUTOMATION: "true"')
     expect(deploy_job).to include("TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache")

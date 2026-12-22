@@ -39,3 +39,6 @@ tfplan
 # Trivy scan DB cache restored by CI around the build; must never enter
 # the image (BL-023: baking it in added a ~1.17 GB layer per publish).
 .trivy-cache/
+# Locally regenerated lockfile (BL-020: uncommitted); the image uses the
+# builder-resolved lock copied from the builder stage instead.
+Gemfile.lock

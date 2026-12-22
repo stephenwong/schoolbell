@@ -2,8 +2,6 @@
 
 source "https://rubygems.org"
 
-ruby "4.0.10"
-
 gem "base64"
 gem "bigdecimal"
 gem "bootsnap", ">= 1.24.4", require: false
@@ -16,7 +14,7 @@ gem "puma"
 gem "rack-attack"
 gem "roda"
 gem "tilt"
-gem "tzinfo", "~> 2.0"
+gem "tzinfo", ">= 2.0"
 
 group :development, :test do
   gem "brakeman"

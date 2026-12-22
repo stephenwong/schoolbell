@@ -1,8 +1,8 @@
 services:
   firestore:
-    # Digest-pinned (index digest verified via the GCR registry API);
-    # bump manually. The floating :emulators tag re-rolls without warning.
-    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators@sha256:ddf9865dc8322104d50cf7b59988ca53c08c0953cee082d0536f35df51a90d38
+    # Floating latest per ADR-021/BL-020 (no digest): the :emulators tag
+    # re-rolls without warning; local test/emulator use only.
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
     command: >
       gcloud beta emulators firestore start
       --host-port=0.0.0.0:8085

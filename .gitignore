@@ -16,3 +16,5 @@ tfplan
 crash.*.log
 gha-creds-*.json
 .trivy-cache/
+Gemfile.lock
+terraform/.terraform.lock.hcl

@@ -9,8 +9,8 @@ require_relative "../support/repo_file_helpers"
 RSpec.describe "Publish container image reusable workflow" do
   include RepoFileHelpers
 
-  let(:trivy_action) { "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0" }
-  let(:setup_buildx_action) { "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4" }
+  let(:trivy_action) { "aquasecurity/trivy-action@v0.36.0" }
+  let(:setup_buildx_action) { "docker/setup-buildx-action@v4" }
   let(:trivy_cache_dir) { "${{ github.workspace }}/.trivy-cache" }
 
   def publish_workflow
@@ -24,7 +24,7 @@ RSpec.describe "Publish container image reusable workflow" do
   it "is a workflow_call reusable workflow with production environment and the permissions pair" do
     expect(publish_workflow).to match(/^on:\s*\n\s+workflow_call:/)
     expect(publish_job).to include("name: Build and Push Container Image")
-    expect(publish_job).to include("runs-on: ubuntu-24.04")
+    expect(publish_job).to include("runs-on: ubuntu-latest")
     expect(publish_job).to include("environment: production")
     expect(publish_job).to include("IMAGE_TAG: ${{ github.sha }}")
     expect(publish_job.scan("contents: read").size).to eq(1)
@@ -64,7 +64,7 @@ RSpec.describe "Publish container image reusable workflow" do
       expect(step).to include("ignore-unfixed: true")
       expect(step).to include('exit-code: "1"')
     end
-    # Both scan steps carry the pinned action, the same cache dir, and cache: false.
+    # Both scan steps carry the floating trivy exception tag (ADR-021/BL-020), the same cache dir, and cache: false.
     expect(publish_workflow.scan(trivy_action).size).to eq(2)
     expect(publish_workflow.scan("cache-dir: #{trivy_cache_dir}").size).to eq(2)
     expect(publish_workflow.scan('cache: "false"').size).to eq(2)

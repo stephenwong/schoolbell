@@ -2,7 +2,7 @@
 
 [![CI/CD](../../actions/workflows/ci-cd.yml/badge.svg)](../../actions/workflows/ci-cd.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-![Ruby](https://img.shields.io/badge/Ruby-4.0.10-CC342D?logo=ruby&logoColor=white)
+![Ruby](https://img.shields.io/badge/Ruby-4-CC342D?logo=ruby&logoColor=white)
 ![Google Cloud Run](https://img.shields.io/badge/Google%20Cloud%20Run-Deploy-4285F4?logo=googlecloud&logoColor=white)
 ![Gemini API](https://img.shields.io/badge/Gemini%20API-Structured%20JSON-8E75B2?logo=googlegemini&logoColor=white)
 
@@ -75,7 +75,7 @@ flowchart TB
 
 | Layer | Choice | Why |
 |---|---|---|
-| 🌐 **Web App** | Ruby 4.0.10, Roda, Puma, Erubi | Fast cold starts on Cloud Run, minimal memory |
+| 🌐 **Web App** | Ruby 4 (latest), Roda, Puma, Erubi | Fast cold starts on Cloud Run, minimal memory |
 | ⚡ **Frontend** | Vendored HTMX + plain CSS & JS | Zero Node/webpack build step |
 | 🧠 **Extraction** | Pure-Ruby HTML extractor + Gemini API | No headless browser or OCR binaries |
 | 🔥 **Database** | Google Cloud Firestore | Prefix-isolated (`local_`, `prod_`) |
