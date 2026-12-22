@@ -88,13 +88,9 @@
   margin-top: 0.15rem;
 }
 
-.found-link {
-  color: var(--primary);
-  text-underline-offset: 2px;
-}
-
-.found-link:hover {
-  color: var(--primary-hover);
+.found-other-years {
+  color: var(--text-muted);
+  font-size: 0.82rem;
 }
 
 /* Ingestion status */

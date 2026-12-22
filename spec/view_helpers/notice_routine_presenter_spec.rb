@@ -194,22 +194,28 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         pending: 2,
         approved: 2,
         skipped: 1,
-        past: 2
+        past: 2,
+        action_count: 0,
+        review_count: 0,
+        active_count: 4
       )
     end
 
-    it "counts unknown upcoming statuses toward upcoming only, never into a named bucket" do
+    it "excludes merged notices and counts unknown upcoming statuses toward upcoming only" do
       notices = [
         { status: "merged", start_date: "2026-09-20" },
         { status: "synced", start_date: "2026-09-21" }
       ]
 
       expect(presenter.notice_tab_counts(notices, today: today)).to eq(
-        upcoming: 2,
+        upcoming: 1,
         pending: 0,
         approved: 0,
         skipped: 0,
-        past: 0
+        past: 0,
+        action_count: 0,
+        review_count: 0,
+        active_count: 1
       )
     end
   end
@@ -232,7 +238,8 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
       ]
 
       expect(presenter.notice_tab_counts(notices, today: today)).to eq(
-        upcoming: 1, pending: 1, approved: 0, skipped: 1, past: 1
+        upcoming: 1, pending: 1, approved: 0, skipped: 1, past: 1,
+        action_count: 0, review_count: 0, active_count: 1
       )
     end
 

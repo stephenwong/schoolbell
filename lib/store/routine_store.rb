@@ -133,6 +133,9 @@ module SchoolBell
       def merge_upsert_payload(existing_data, write_payload, now, existing:)
         if existing
           preserve_existing_fields!(write_payload, existing_data, %i[status sync_status cal_event_id])
+          unless blank_value?(existing_data[:newsletter_sha256])
+            write_payload[:newsletter_sha256] = existing_data[:newsletter_sha256]
+          end
           preserve_blank_enrichable_fields!(write_payload, existing_data)
         else
           routine_state_defaults(source: "extracted").each do |field, value|

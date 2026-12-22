@@ -101,13 +101,89 @@
   color: var(--marigold-ink);
 }
 
+.toolbar-primary-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.toolbar-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--border-soft);
+}
+
+.toolbar-menu {
+  position: relative;
+}
+
+.toolbar-menu[hidden] {
+  display: none;
+}
+
+.toolbar-menu-trigger {
+  list-style: none;
+}
+
+.toolbar-menu-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.toolbar-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.35rem);
+  min-width: 12.5rem;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-riso);
+  padding: 0.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  z-index: 30;
+}
+
+.toolbar-menu-panel form {
+  margin: 0;
+  display: flex;
+}
+
+.toolbar-menu-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  padding: 0.42rem 0.65rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.toolbar-menu-item:hover {
+  background: var(--surface-muted);
+}
+
+.toolbar-menu-item[hidden] {
+  display: none;
+}
+
+.toolbar-menu-item-danger {
+  color: var(--coral-ink);
+}
+
 .year-filter-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  padding-top: 0.65rem;
-  border-top: 1px dashed var(--border-soft);
 }
 
 .year-filter-label {
@@ -139,15 +215,26 @@
 }
 
 .merge-bar {
+  position: fixed;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(34rem, calc(100vw - 2rem));
+  z-index: 40;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
-  padding: 0.55rem 0.75rem;
+  padding: 0.65rem 0.9rem;
   border: 1.5px solid var(--primary);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   background: var(--teal-soft);
+  box-shadow: var(--shadow-riso);
+}
+
+body.is-merge-mode {
+  padding-bottom: 5.5rem;
 }
 
 .merge-bar[hidden] {

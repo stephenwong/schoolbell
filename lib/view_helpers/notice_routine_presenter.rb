@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "../item_counts"
 require_relative "../term_calendar"
 require_relative "../year_groups"
 
@@ -19,8 +20,7 @@ module SchoolBell
       end
 
       def notice_action_required?(notice)
-        value = YearGroups.symbolize_keys(notice)[:action_required]
-        value ? !value.to_s.strip.empty? : false
+        ItemCounts.notice_action_required?(notice)
       end
 
       def sort_routines_by_term(routines, today: Date.today)
@@ -45,31 +45,17 @@ module SchoolBell
       end
 
       def notice_past?(notice, today: Date.today)
-        record = YearGroups.symbolize_keys(notice)
-        end_str = record[:end_date].to_s.strip
-        start_str = record[:start_date].to_s.strip
-        effective = end_str.empty? ? start_str : end_str
-        return false if effective.empty?
-
-        date = TermCalendar.parse_iso_date(effective)
-        return false unless date
-
-        date < today
+        ItemCounts.notice_past?(notice, today: today)
       end
 
-      def notice_tab_counts(notices, today: Date.today)
-        counts = { upcoming: 0, pending: 0, approved: 0, skipped: 0, past: 0 }
-        Array(notices).each do |n|
-          record = YearGroups.symbolize_keys(n)
-          if notice_past?(record, today: today)
-            counts[:past] += 1
-          else
-            status = record[:status].to_s
-            counts[:upcoming] += 1 unless status == "skipped"
-            counts[status.to_sym] += 1 if counts.key?(status.to_sym)
-          end
-        end
-        counts
+      def notice_tab_counts(notices, today: Date.today, default_year_groups: [], show_all: false)
+        ItemCounts.notice_tab_counts(
+          notices, today: today, default_year_groups: default_year_groups, show_all: show_all
+        )
+      end
+
+      def routine_tab_counts(routines, default_year_groups: [], show_all: false)
+        ItemCounts.routine_tab_counts(routines, default_year_groups: default_year_groups, show_all: show_all)
       end
 
       def notice_card_data_attrs(notice)

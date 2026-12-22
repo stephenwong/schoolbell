@@ -428,9 +428,11 @@ RSpec.describe "SchoolBell /events and /notices" do
     end
 
     describe "POST /notices/skip_remaining" do
-      it "bulk skips only remaining pending notices" do
-        seed_notice(fp1, status: "pending", sync_status: "unsynced")
-        seed_notice(fp2, title: "Cross Country", start_date: "2026-06-15",
+      let(:future_date) { (Date.today + 7).iso8601 }
+
+      it "bulk skips only remaining non-past pending notices" do
+        seed_notice(fp1, start_date: future_date, status: "pending", sync_status: "unsynced")
+        seed_notice(fp2, title: "Cross Country", start_date: future_date,
                          status: "approved", sync_status: "synced")
 
         post_with_csrf("/notices/skip_remaining", csrf: csrf, htmx: true)
@@ -439,9 +441,29 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(deps[:repo].get_notice(fp2)[:status]).to eq("approved")
       end
 
+      it "does not skip past or other-year pending notices unless all=1 is passed" do
+        deps[:repo].save_default_year_groups(["Year 3"])
+        past_fp = "3" * 64
+        other_fp = "4" * 64
+        seed_notice(fp1, start_date: future_date, year_groups: ["Year 3"], status: "pending")
+        seed_notice(past_fp, title: "Old", start_date: (Date.today - 7).iso8601, year_groups: ["Year 3"],
+                             status: "pending")
+        seed_notice(other_fp, title: "Other", start_date: future_date, year_groups: ["Year 6"], status: "pending")
+
+        post_with_csrf("/notices/skip_remaining", csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(200)
+        expect(deps[:repo].get_notice(fp1)[:status]).to eq("skipped")
+        expect(deps[:repo].get_notice(past_fp)[:status]).to eq("pending")
+        expect(deps[:repo].get_notice(other_fp)[:status]).to eq("pending")
+
+        post_with_csrf("/notices/skip_remaining?all=1", csrf: csrf, htmx: true)
+        expect(deps[:repo].get_notice(other_fp)[:status]).to eq("skipped")
+        expect(deps[:repo].get_notice(past_fp)[:status]).to eq("pending")
+      end
+
       it "does not clobber a notice approved after the skip_remaining snapshot" do
-        seed_notice(fp1, status: "pending", sync_status: "unsynced")
-        seed_notice(fp2, title: "Cross Country", start_date: "2026-06-15",
+        seed_notice(fp1, start_date: future_date, status: "pending", sync_status: "unsynced")
+        seed_notice(fp2, title: "Cross Country", start_date: future_date,
                          status: "pending", sync_status: "unsynced")
         allow(deps[:repo]).to receive(:bulk_update_notice_sync).and_wrap_original do |original, fps, **kwargs|
           deps[:repo].update_notice_sync(fp1, status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
@@ -457,7 +479,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
       it "bulk skips many pending notices via batched writes instead of per-notice update_sync calls" do
         20.times do |i|
-          seed_notice(format("%064x", i + 1), title: "Pending #{i}", start_date: "2026-06-10", status: "pending")
+          seed_notice(format("%064x", i + 1), title: "Pending #{i}", start_date: future_date, status: "pending")
         end
         expect(deps[:repo]).not_to receive(:update_notice_sync)
 
@@ -467,7 +489,7 @@ RSpec.describe "SchoolBell /events and /notices" do
       end
 
       it "handles skip_remaining with no pending notices and non-HTMX redirect" do
-        seed_notice(fp1, title: "Approved", status: "approved")
+        seed_notice(fp1, title: "Approved", start_date: future_date, status: "approved")
 
         post_with_csrf("/notices/skip_remaining", csrf: csrf)
         expect(last_response.status).to eq(302)
@@ -635,8 +657,9 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     describe "POST /notices/deduplicate" do
       it "runs POST /notices/deduplicate and renders a summary banner on /events" do
-        seed_notice(fp1, title: "Book Week Parade", start_date: "2026-12-20", status: "pending")
-        seed_notice(fp2, title: "Book Week Parade Reminder", start_date: "2026-12-20", status: "pending")
+        future = (Date.today + 7).iso8601
+        seed_notice(fp1, title: "Book Week Parade", start_date: future, status: "pending")
+        seed_notice(fp2, title: "Book Week Parade Reminder", start_date: future, status: "pending")
         allow(deps[:notice_deduplicator]).to receive(:run)
           .and_return({ merged: 2, routine_overlaps: 1, flagged: 1 })
 
@@ -859,8 +882,10 @@ RSpec.describe "SchoolBell /events and /notices" do
       end
 
       it "mentions calendar-linked skipped events were kept when some remain" do
-        seed_notice(fp1, title: "Synced Assembly", status: "skipped", sync_status: "synced", cal_event_id: "gcal-1")
-        seed_notice(fp2, title: "Plain Skip", status: "skipped")
+        future = (Date.today + 7).iso8601
+        seed_notice(fp1, title: "Synced Assembly", start_date: future, status: "skipped",
+                         sync_status: "synced", cal_event_id: "gcal-1")
+        seed_notice(fp2, title: "Plain Skip", start_date: future, status: "skipped")
 
         post_with_csrf("/notices/clear_skipped", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)

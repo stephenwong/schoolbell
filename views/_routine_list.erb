@@ -13,4 +13,7 @@
     <% end %>
     <%== render("_routine_card", locals: { routine: routine, demo_mode: demo_mode, children: children }) %>
   <% end %>
+  <div class="empty-filter-state card" data-routine-empty-filter hidden>
+    <p>No routines match this filter.</p>
+  </div>
 </section>

@@ -1,0 +1,31 @@
+<% show_all_years = defined?(show_all) && show_all %>
+<% has_year_row = show_all_years || !Array(default_year_groups).empty? %>
+<% secondary_html = defined?(secondary_controls_html) ? secondary_controls_html.to_s : "" %>
+
+<section class="toolbar" aria-label="<%= aria_label %>">
+  <div class="toolbar-top">
+    <%== pills_html %>
+    <% if defined?(primary_actions_html) && !primary_actions_html.to_s.strip.empty? %>
+      <div class="toolbar-primary-actions">
+        <%== primary_actions_html %>
+      </div>
+    <% end %>
+  </div>
+
+  <% if has_year_row || !secondary_html.strip.empty? %>
+    <div class="toolbar-secondary">
+      <% if has_year_row %>
+        <%== render("_year_filter_row", locals: { default_year_groups: default_year_groups, show_all: show_all_years, base_path: base_path }) %>
+      <% end %>
+      <% unless secondary_html.strip.empty? %>
+        <div class="toolbar-meta">
+          <%== secondary_html %>
+        </div>
+      <% end %>
+    </div>
+  <% end %>
+
+  <% if defined?(drawer_html) && !drawer_html.to_s.strip.empty? %>
+    <%== drawer_html %>
+  <% end %>
+</section>

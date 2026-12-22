@@ -2,6 +2,7 @@
 
 require_relative "../app_helpers"
 require_relative "../calendar/deduper"
+require_relative "../item_counts"
 require_relative "../term_calendar"
 require_relative "../validation_constants"
 require_relative "admin_events/merge_handlers"
@@ -121,22 +122,23 @@ module SchoolBell
     end
 
     def handle_clear_skipped(req)
-      count = deps[:repo].delete_skipped_notices
+      show_all = req.params["all"] == "1"
+      scoped_skipped = scoped_non_past_notices(deps[:repo].list_notices, status: "skipped", show_all: show_all)
+      count = deps[:repo].delete_skipped_notices(fingerprints: scoped_skipped.map { |n| n[:fingerprint] })
       msg = if count.positive?
               "Cleared #{count} skipped #{pluralize(count, "event")}."
             else
               "No skipped events to clear."
             end
-      kept = deps[:repo].list_notices.count do |n|
-        n[:status] == "skipped" && calendar_linked?(n)
-      end
+      kept = scoped_skipped.count { |n| calendar_linked?(n) }
       msg = "#{msg} Calendar-linked skipped events were kept." if kept.positive?
-      render_notice_list_or_redirect(req, redirect_to: "/events", merge_message: msg)
+      render_notice_list_or_redirect(req, redirect_to: events_redirect_path(show_all: show_all), merge_message: msg)
     end
 
     def handle_skip_remaining(req)
+      show_all = req.params["all"] == "1"
       notices = sort_notices_by_date(deps[:repo].list_notices)
-      pending_fps = notices.select { |n| n[:status] == "pending" }.map { |n| n[:fingerprint] }
+      pending_fps = scoped_non_past_notices(notices, status: "pending", show_all: show_all).map { |n| n[:fingerprint] }
       updated = if pending_fps.empty?
                   []
                 else
@@ -146,7 +148,18 @@ module SchoolBell
       notices = notices.map { |notice| updated_by_fp[notice[:fingerprint]] || notice }
       return render_notice_list_htmx(notices: notices) if htmx_request?
 
-      req.redirect "/events"
+      req.redirect events_redirect_path(show_all: show_all)
+    end
+
+    def scoped_non_past_notices(notices, status:, show_all:)
+      default_years = Array(deps[:repo].get_default_year_groups)
+      ItemCounts.filter_by_year_groups(notices, default_year_groups: default_years, show_all: show_all).select do |n|
+        n[:status] == status && !ItemCounts.notice_past?(n)
+      end
+    end
+
+    def events_redirect_path(show_all:)
+      show_all ? "/events?all=1" : "/events"
     end
 
     def sync_notice_to_calendar(notice)

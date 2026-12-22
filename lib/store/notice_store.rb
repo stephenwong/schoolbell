@@ -129,27 +129,10 @@ module SchoolBell
         true
       end
 
-      def delete_skipped
-        snaps = col(COLLECTION).where(:status, :==, "skipped").limit(MAX_LIST_LIMIT).get.to_a
+      def delete_skipped(fingerprints: nil)
         deleted = 0
-        snaps.map(&:document_id).uniq.each_slice(FIREWRITE_BATCH_LIMIT) do |ids|
-          chunk_deleted = @client.transaction do |tx|
-            entries = ids.map do |id|
-              doc_ref = col(COLLECTION).doc(id)
-              [doc_ref, tx.get(doc_ref)]
-            end
-            entries.count do |doc_ref, current|
-              next false unless current.exists?
-
-              data = symbolize_keys(current.data)
-              next false unless data[:status] == "skipped"
-              next false if calendar_linked?(data)
-
-              tx.delete(doc_ref)
-              true
-            end
-          end
-          deleted += chunk_deleted.to_i
+        skipped_ids_for_delete(fingerprints).uniq.each_slice(FIREWRITE_BATCH_LIMIT) do |slice_ids|
+          deleted += delete_skipped_chunk(slice_ids).to_i
         end
         deleted
       end
@@ -186,6 +169,34 @@ module SchoolBell
           write_payload[:category] = existing_data[:category]
         end
         Notice::MergePolicy.merge_existing_notice_fields!(write_payload, existing_data)
+        return if blank_value?(existing_data[:newsletter_sha256])
+
+        write_payload[:newsletter_sha256] = existing_data[:newsletter_sha256]
+      end
+
+      def skipped_ids_for_delete(fingerprints)
+        return Array(fingerprints).map(&:to_s).reject(&:empty?) unless fingerprints.nil?
+
+        col(COLLECTION).where(:status, :==, "skipped").limit(MAX_LIST_LIMIT).get.to_a.map(&:document_id)
+      end
+
+      def delete_skipped_chunk(slice_ids)
+        @client.transaction do |tx|
+          entries = slice_ids.map do |id|
+            doc_ref = col(COLLECTION).doc(id)
+            [doc_ref, tx.get(doc_ref)]
+          end
+          entries.count do |doc_ref, current|
+            next false unless current.exists?
+
+            data = symbolize_keys(current.data)
+            next false unless data[:status] == "skipped"
+            next false if calendar_linked?(data)
+
+            tx.delete(doc_ref)
+            true
+          end
+        end
       end
 
       def update_existing(fingerprint, updates, recalculate_ttl: false)

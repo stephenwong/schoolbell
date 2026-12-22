@@ -10,6 +10,7 @@
 
     var bar = document.querySelector("[data-merge-bar]");
     if (bar) bar.hidden = !active;
+    if (document.body) document.body.classList.toggle("is-merge-mode", active);
 
     var controls = document.querySelectorAll(".merge-select-control");
     for (var i = 0; i < controls.length; i += 1) {

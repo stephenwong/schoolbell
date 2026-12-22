@@ -3,19 +3,34 @@
 (function () {
   var filters = window.SchoolBellFilters;
 
-  var ROUTINE_STATUS_KEYS = ["all", "pending", "synced", "skipped"];
+  var ROUTINE_STATUS_KEYS = ["active", "pending", "synced", "skipped"];
+
+  function matchesRoutineStatus(status, sessionSkipped, filter) {
+    if (filter === "active") return status !== "skipped" || sessionSkipped;
+    if (filter === "pending") return status === "pending" || sessionSkipped;
+    return status === filter;
+  }
 
   function applyRoutineStatusFilter(filter) {
-    filters.syncPillGroup("[data-routine-status-filter]", "data-routine-status-filter", filter);
+    var activeFilter = filter || "active";
+    filters.syncPillGroup("[data-routine-status-filter]", "data-routine-status-filter", activeFilter);
     var selectedYears = filters.serverSelectedYears(document.querySelector("[data-default-years]"));
     var cards = document.querySelectorAll("[data-routine-list] [data-routine-status]");
+    var visibleCount = 0;
     for (var j = 0; j < cards.length; j += 1) {
-      var status = cards[j].getAttribute("data-routine-status");
+      var status = cards[j].getAttribute("data-routine-status") || "pending";
+      var sessionSkipped = cards[j].getAttribute("data-session-skipped") === "true";
       var yearMismatch = !filters.cardMatchesYears(cards[j], selectedYears);
-      cards[j].hidden = (filter !== "all" && status !== filter) || yearMismatch;
+      var visible = matchesRoutineStatus(status, sessionSkipped, activeFilter) && !yearMismatch;
+      cards[j].hidden = !visible;
+      if (visible) visibleCount += 1;
     }
     var list = document.querySelector("[data-routine-list]");
-    if (list) syncRoutineList(list);
+    if (list) {
+      var emptyState = list.querySelector("[data-routine-empty-filter]");
+      if (emptyState) emptyState.hidden = visibleCount > 0 || cards.length === 0;
+      syncRoutineList(list);
+    }
   }
 
   function parseTermSortKey(key) {
@@ -73,12 +88,11 @@
     var selectedYears = filters.serverSelectedYears(document.querySelector("[data-default-years]"));
     var counts = {};
     ROUTINE_STATUS_KEYS.forEach(function (key) { counts[key] = 0; });
-    counts.all = 0;
     for (var i = 0; i < cards.length; i += 1) {
       if (!filters.cardMatchesYears(cards[i], selectedYears)) continue;
-      counts.all += 1;
-      var st = cards[i].getAttribute("data-routine-status");
-      if (Object.prototype.hasOwnProperty.call(counts, st) && st !== "all") counts[st] += 1;
+      var st = cards[i].getAttribute("data-routine-status") || "pending";
+      if (st !== "skipped") counts.active += 1;
+      if (Object.prototype.hasOwnProperty.call(counts, st) && st !== "active") counts[st] += 1;
     }
     ROUTINE_STATUS_KEYS.forEach(function (key) {
       var el = document.querySelector('[data-routine-count="' + key + '"]');
@@ -86,8 +100,15 @@
     });
   }
 
+  function initRoutines() {
+    if (!document.querySelector("[data-routine-list]")) return;
+    syncRoutineCounts();
+    applyRoutineStatusFilter("active");
+  }
+
   window.SchoolBellRoutines = {
     applyRoutineStatusFilter: applyRoutineStatusFilter,
+    initRoutines: initRoutines,
     syncRoutineCounts: syncRoutineCounts
   };
 })();

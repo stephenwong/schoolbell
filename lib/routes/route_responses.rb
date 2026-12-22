@@ -17,9 +17,9 @@ module SchoolBell
       request.halt status, message unless AppHelpers::FINGERPRINT_REGEX.match?(value)
     end
 
-    def assign_newsletters_state(newsletters, notices, routines)
+    def assign_newsletters_state(newsletters, notices, routines, default_year_groups: [])
       @newsletters = sort_newsletters(newsletters)
-      @newsletter_yield = group_newsletter_yield(notices, routines)
+      @newsletter_yield = group_newsletter_yield(notices, routines, default_year_groups: default_year_groups)
       @duplicate_weeks = duplicate_newsletter_weeks(@newsletters)
     end
 

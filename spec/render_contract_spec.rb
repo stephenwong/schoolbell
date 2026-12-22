@@ -68,7 +68,7 @@ RSpec.describe "Server-rendered UI contracts" do
     get "/routines"
     expect(last_response.status).to eq(200)
     expect(last_response.body).to include("data-routine-status-filter")
-    expect(last_response.body).to match(/data-routine-count="all"[^>]*>\s*0\s*</)
+    expect(last_response.body).to match(/data-routine-count="active"[^>]*>\s*0\s*</)
   end
 
   # No browser harness in this repo: JS behaviour is pinned by static-content
@@ -255,24 +255,23 @@ RSpec.describe "Server-rendered UI contracts" do
       expect(app_js).to include('filters.removeElements(document.querySelectorAll("[data-htmx-error]"))')
     end
 
-    it "drives status counts, the tab allowlist, and pill groups from single owners (#80, #238)" do
+    it "drives status counts and pill groups from single owners (#80, #238)" do
       expect(filters_js).to include('var STATUS_FILTERS = ["upcoming", "pending", "approved", "skipped", "past"];')
       expect(filters_js).to include("var countKeys = STATUS_FILTERS;")
-      expect(filters_js).to include("STATUS_FILTERS.indexOf(tabParam)")
+      expect(filters_js).not_to include("tabParam")
       expect(filters_js).to include('syncPillGroup("[data-status-filter]", "data-status-filter", statusFilter)')
       expect(filters_js).to include("syncPillGroup: syncPillGroup")
       expect(routines_js).to include('filters.syncPillGroup("[data-routine-status-filter]", ' \
-                                     '"data-routine-status-filter", filter)')
+                                     '"data-routine-status-filter", activeFilter)')
       expect_ordered(routines_js, "var ROUTINE_STATUS_KEYS", "function applyRoutineStatusFilter")
       expect(filters_js).not_to include("purgeStoredYears")
       expect(filters_js).not_to include("localStorage")
     end
 
-    it "pins the ?tab= allowlist and set-before-apply order scoped to initFilters in filters.js (#160)" do
-      init_body = js_slice(filters_js, /function initFilters\(\) \{.*?\n  \}/m, "initFilters")
-      expect(init_body).to include("STATUS_FILTERS.indexOf(tabParam)")
-      expect(init_body.index("URLSearchParams")).to be < init_body.index("setStatusFilter(tabParam)")
-      expect(init_body.index("setStatusFilter(tabParam)")).to be < init_body.index("applyFilters()")
+    it "initializes routines on DOMContentLoaded and honors session-skipped in routines.js" do
+      expect(app_js).to include("routines.initRoutines();")
+      expect(routines_js).to include('var ROUTINE_STATUS_KEYS = ["active", "pending", "synced", "skipped"];')
+      expect(routines_js).to include('getAttribute("data-session-skipped") === "true"')
     end
 
     it "wires the routines module into the app hub" do

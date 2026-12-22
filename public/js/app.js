@@ -59,8 +59,23 @@
       return;
     }
 
+    var openMenus = document.querySelectorAll("[data-toolbar-actions][open]");
+    for (var m = 0; m < openMenus.length; m += 1) {
+      if (!openMenus[m].contains(event.target)) openMenus[m].removeAttribute("open");
+    }
+
+    var actionItem = event.target.closest("[data-toolbar-action-item]");
+    if (actionItem) {
+      var parentMenu = actionItem.closest("[data-toolbar-actions]");
+      if (parentMenu) parentMenu.removeAttribute("open");
+    }
+
     var routineStatusBtn = event.target.closest("[data-routine-status-filter]");
     if (routineStatusBtn) {
+      var routineSessionSkipped = document.querySelectorAll("[data-routine-list] [data-session-skipped]");
+      for (var r = 0; r < routineSessionSkipped.length; r += 1) {
+        routineSessionSkipped[r].removeAttribute("data-session-skipped");
+      }
       routines.applyRoutineStatusFilter(routineStatusBtn.getAttribute("data-routine-status-filter"));
       return;
     }
@@ -116,7 +131,18 @@
     }
   });
 
-  document.addEventListener("DOMContentLoaded", filters.initFilters);
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    var openMenus = document.querySelectorAll("[data-toolbar-actions][open]");
+    for (var i = 0; i < openMenus.length; i += 1) {
+      openMenus[i].removeAttribute("open");
+    }
+  });
+
+  document.addEventListener("DOMContentLoaded", function () {
+    filters.initFilters();
+    routines.initRoutines();
+  });
 
   function clearHtmxErrors() {
     filters.removeElements(document.querySelectorAll("[data-htmx-error]"));

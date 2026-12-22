@@ -2,13 +2,16 @@
 
 require "date"
 require "uri"
+require_relative "../item_counts"
 require_relative "../term_calendar"
 require_relative "../year_groups"
 
 module SchoolBell
   module ViewHelpers
     module NewsletterPresenter # rubocop:disable Metrics/ModuleLength
-      EVENT_FOUND_SEGMENTS = [["pending", "to review"], ["approved", "added"], ["skipped", "skipped"]].freeze
+      EVENT_FOUND_SEGMENTS = [
+        ["pending", "to review"], ["approved", "added"], ["skipped", "skipped"], ["past", "past"]
+      ].freeze
       ROUTINE_FOUND_SEGMENTS = [["pending", "to review"], ["synced", "added"], ["skipped", "skipped"]].freeze
 
       module_function
@@ -47,21 +50,14 @@ module SchoolBell
         counts.select { |_key, count| count > 1 }.keys
       end
 
-      def group_newsletter_yield(notices, routines)
-        yield_by_sha = {}
-        Array(notices).each { |notice| add_notice_to_yield(yield_by_sha, notice) }
-        Array(routines).each { |routine| add_routine_to_yield(yield_by_sha, routine) }
-        # Notices with no newsletter link still group under nil; drop it so the
-        # view only ever looks up real newsletter SHAs.
-        yield_by_sha.delete(nil)
-        yield_by_sha.delete("")
-        yield_by_sha
+      def group_newsletter_yield(notices, routines, today: Date.today, default_year_groups: [])
+        ItemCounts.newsletter_yield(notices, routines, today: today, default_year_groups: default_year_groups)
       end
 
-      def newsletter_found_lines(counts, events_path:, routines_path:)
+      def newsletter_found_lines(counts)
         [
-          newsletter_found_line(counts&.dig(:events), kind: :events, path: events_path),
-          newsletter_found_line(counts&.dig(:routines), kind: :routines, path: routines_path)
+          newsletter_found_line(counts&.dig(:events), kind: :events),
+          newsletter_found_line(counts&.dig(:routines), kind: :routines)
         ].compact
       end
 
@@ -121,61 +117,52 @@ module SchoolBell
         [date ? 0 : 1, date ? -date.jd : 0, -(parsed ? parsed.to_i : 0)]
       end
 
-      def empty_newsletter_yield
-        {
-          events: { total: 0, pending: 0, approved: 0, skipped: 0 },
-          routines: { total: 0, pending: 0, synced: 0, skipped: 0 }
-        }
-      end
-
-      def add_notice_to_yield(yield_by_sha, notice)
-        record = YearGroups.symbolize_keys(notice)
-        return if record[:status].to_s == "merged"
-
-        entry = (yield_by_sha[record[:newsletter_sha256]] ||= empty_newsletter_yield)
-        entry[:events][:total] += 1
-        tally_status(entry[:events], record[:status].to_s, allowed: %w[pending approved skipped])
-      end
-
-      def add_routine_to_yield(yield_by_sha, routine)
-        record = YearGroups.symbolize_keys(routine)
-        sha = record[:newsletter_sha256]
-        return if sha.to_s.empty?
-
-        entry = (yield_by_sha[sha] ||= empty_newsletter_yield)
-        entry[:routines][:total] += 1
-        tally_status(entry[:routines], record[:status].to_s, allowed: %w[pending synced skipped],
-                                                             default: "pending")
-      end
-
-      def tally_status(bucket, status, allowed:, default: nil)
-        status = default if default && status.empty?
-        bucket[status.to_sym] += 1 if allowed.include?(status)
-      end
-
       def newsletter_parsed_time(newsletter)
         newsletter_time(newsletter_value(newsletter, :parsed_at))
       end
 
-      def newsletter_found_line(bucket, kind:, path:)
-        total = bucket&.dig(:total).to_i
-        return nil unless bucket && total.positive?
+      def newsletter_found_line(bucket, kind:)
+        return nil unless bucket
 
+        total = bucket[:total].to_i
+        other_years = bucket[:other_years].to_i
+        return nil if total <= 0 && other_years <= 0
+
+        word = found_kind_word(kind, total.positive? ? total : other_years)
+        return other_years_only_line(kind: kind, other_years: other_years, word: word) if total <= 0
+
+        known = known_found_segments(bucket, kind: kind)
+        segments = known.map { |seg| newsletter_found_segment(seg, known_size: known.size, total: total) }
+        { kind: kind, total: total, prefix: "#{total} #{word}",
+          shorthand: segments.size == 1 && known.first[2] == total, segments: segments,
+          other_years_note: format_other_years_note(other_years) }
+      end
+
+      def found_kind_word(kind, count)
+        singular, plural = kind == :events ? %w[event events] : %w[routine routines]
+        count == 1 ? singular : plural
+      end
+
+      def other_years_only_line(kind:, other_years:, word:)
+        { kind: kind, total: 0, prefix: "#{other_years} #{word} (other years)",
+          shorthand: false, segments: [], other_years_note: nil }
+      end
+
+      def known_found_segments(bucket, kind:)
         definitions = kind == :events ? EVENT_FOUND_SEGMENTS : ROUTINE_FOUND_SEGMENTS
-        known = definitions.filter_map do |key, label|
+        definitions.filter_map do |key, label|
           count = bucket[key.to_sym].to_i
           [key, label, count] if count.positive?
         end
-        segments = known.map do |key, label, count|
-          newsletter_found_segment([key, label, count], known_size: known.size, total: total, kind: kind, path: path)
-        end
-        singular, plural = kind == :events ? %w[event events] : %w[routine routines]
-        word = total == 1 ? singular : plural
-        { kind: kind, total: total, prefix: "#{total} #{word}",
-          shorthand: segments.size == 1 && known.first[2] == total, segments: segments }
       end
 
-      def newsletter_found_segment(segment, known_size:, total:, kind:, path:)
+      def format_other_years_note(count)
+        return nil unless count.positive?
+
+        "+#{count} other #{count == 1 ? "year" : "years"}"
+      end
+
+      def newsletter_found_segment(segment, known_size:, total:)
         key, label, count = segment
         shorthand = known_size == 1 && count == total
         text = if shorthand
@@ -183,8 +170,7 @@ module SchoolBell
                else
                  "#{count} #{label}"
                end
-        href = kind == :events ? "#{path}?tab=#{key}" : path
-        { key: key, count: count, label: label, text: text, href: href }
+        { key: key, count: count, label: label, text: text }
       end
 
       def newsletter_time(value)
@@ -197,9 +183,10 @@ module SchoolBell
       end
 
       class << self
-        private :newsletter_value, :newsletter_effective_date, :newsletter_sort_key, :empty_newsletter_yield,
-                :add_notice_to_yield, :add_routine_to_yield, :tally_status, :newsletter_parsed_time,
-                :newsletter_found_line, :newsletter_found_segment, :newsletter_time
+        private :newsletter_value, :newsletter_effective_date, :newsletter_sort_key,
+                :newsletter_parsed_time, :newsletter_found_line, :found_kind_word,
+                :other_years_only_line, :known_found_segments, :format_other_years_note,
+                :newsletter_found_segment, :newsletter_time
       end
     end # rubocop:enable Metrics/ModuleLength
   end

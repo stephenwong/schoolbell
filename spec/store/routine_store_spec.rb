@@ -203,6 +203,18 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       saved = routines.upsert("fp-past", { title: "Past", days_of_week: ["MO"], end_date: "2020-01-01" }, now: now)
       expect(saved[:expires_at]).to eq(now + min_ttl_seconds)
     end
+
+    it "preserves existing non-blank newsletter_sha256 on re-upsert and adopts incoming when blank" do
+      routines.upsert("fp-sha", { title: "Library", days_of_week: ["TU"], newsletter_sha256: "sha-1" }, now: now)
+      updated = routines.upsert("fp-sha", { title: "Library", days_of_week: ["TU"], newsletter_sha256: "sha-2" },
+                                now: now + 60)
+      expect(updated[:newsletter_sha256]).to eq("sha-1")
+
+      routines.upsert("fp-nil-sha", { title: "Sport", days_of_week: ["FR"], newsletter_sha256: nil }, now: now)
+      adopted = routines.upsert("fp-nil-sha", { title: "Sport", days_of_week: ["FR"], newsletter_sha256: "sha-3" },
+                                now: now + 60)
+      expect(adopted[:newsletter_sha256]).to eq("sha-3")
+    end
   end
 
   describe "#list" do

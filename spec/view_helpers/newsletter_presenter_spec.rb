@@ -116,74 +116,79 @@ RSpec.describe SchoolBell::ViewHelpers::NewsletterPresenter do
 
       yield_by_sha = presenter.group_newsletter_yield(notices, routines)
       expect(yield_by_sha["sha1"]).to eq(
-        events: { total: 4, pending: 2, approved: 1, skipped: 1 },
-        routines: { total: 4, pending: 2, synced: 1, skipped: 1 }
+        events: { total: 4, pending: 2, approved: 1, skipped: 1, past: 0, other_years: 0 },
+        routines: { total: 4, pending: 2, synced: 1, skipped: 1, other_years: 0 }
       )
       # Cross-newsletter merge credit: the merged record linked to "other" is
       # excluded; only current links count. An "approved" routine status is
       # unknown for routines, so it counts toward the total only.
       expect(yield_by_sha["other"]).to eq(
-        events: { total: 1, pending: 1, approved: 0, skipped: 0 },
-        routines: { total: 1, pending: 0, synced: 0, skipped: 0 }
+        events: { total: 1, pending: 1, approved: 0, skipped: 0, past: 0, other_years: 0 },
+        routines: { total: 1, pending: 0, synced: 0, skipped: 0, other_years: 0 }
       )
     end
 
-    it "builds Option A found lines with per-status segment links for mixed counts" do
+    it "builds Option A plain-text found lines for mixed counts including past and other years" do
       mixed = {
-        events: { total: 4, pending: 2, approved: 1, skipped: 1 },
-        routines: { total: 2, pending: 1, synced: 1, skipped: 0 }
+        events: { total: 5, pending: 2, approved: 1, skipped: 1, past: 1, other_years: 2 },
+        routines: { total: 2, pending: 1, synced: 1, skipped: 0, other_years: 0 }
       }
-      lines = presenter.newsletter_found_lines(mixed, events_path: "/events", routines_path: "/routines")
+      lines = presenter.newsletter_found_lines(mixed)
 
-      expect(lines.map { |line| line[:prefix] }).to eq(["4 events", "2 routines"])
+      expect(lines.map { |line| line[:prefix] }).to eq(["5 events", "2 routines"])
+      expect(lines[0][:other_years_note]).to eq("+2 other years")
       expect(lines[0][:segments]).to eq([
-                                          { key: "pending", count: 2, label: "to review", text: "2 to review",
-                                            href: "/events?tab=pending" },
-                                          { key: "approved", count: 1, label: "added", text: "1 added",
-                                            href: "/events?tab=approved" },
-                                          { key: "skipped", count: 1, label: "skipped", text: "1 skipped",
-                                            href: "/events?tab=skipped" }
+                                          { key: "pending", count: 2, label: "to review", text: "2 to review" },
+                                          { key: "approved", count: 1, label: "added", text: "1 added" },
+                                          { key: "skipped", count: 1, label: "skipped", text: "1 skipped" },
+                                          { key: "past", count: 1, label: "past", text: "1 past" }
                                         ])
+      expect(lines[1][:other_years_note]).to be_nil
       expect(lines[1][:segments]).to eq([
-                                          { key: "pending", count: 1, label: "to review", text: "1 to review",
-                                            href: "/routines" },
-                                          { key: "synced", count: 1, label: "added", text: "1 added",
-                                            href: "/routines" }
+                                          { key: "pending", count: 1, label: "to review", text: "1 to review" },
+                                          { key: "synced", count: 1, label: "added", text: "1 added" }
                                         ])
     end
 
     it "uses shorthand segments when a single status accounts for the whole total" do
       shorthand = {
-        events: { total: 8, pending: 0, approved: 0, skipped: 8 },
-        routines: { total: 1, pending: 0, synced: 1, skipped: 0 }
+        events: { total: 8, pending: 0, approved: 0, skipped: 8, past: 0, other_years: 0 },
+        routines: { total: 1, pending: 0, synced: 1, skipped: 0, other_years: 1 }
       }
-      shorthand_lines = presenter.newsletter_found_lines(shorthand, events_path: "/demo",
-                                                                    routines_path: "/demo/routines")
+      shorthand_lines = presenter.newsletter_found_lines(shorthand)
       expect(shorthand_lines[0][:prefix]).to eq("8 events")
       expect(shorthand_lines[0][:segments]).to eq([
                                                     { key: "skipped", count: 8, label: "skipped",
-                                                      text: "all skipped", href: "/demo?tab=skipped" }
+                                                      text: "all skipped" }
                                                   ])
       expect(shorthand_lines[1][:prefix]).to eq("1 routine")
+      expect(shorthand_lines[1][:other_years_note]).to eq("+1 other year")
       expect(shorthand_lines[1][:segments].map { |segment| segment[:text] }).to eq(["added"])
     end
 
-    it "omits zero-total lines, renders unknown-status-only lines segmentless, and yields no lines when empty" do
-      events_only = { events: { total: 1, pending: 0, approved: 1, skipped: 0 },
-                      routines: { total: 0, pending: 0, synced: 0, skipped: 0 } }
-      events_only_lines = presenter.newsletter_found_lines(events_only, events_path: "/events",
-                                                                        routines_path: "/routines")
+    it "renders other-years-only lines instead of omitting them, and yields no lines when truly empty" do
+      events_only = { events: { total: 1, pending: 0, approved: 1, skipped: 0, past: 0, other_years: 0 },
+                      routines: { total: 0, pending: 0, synced: 0, skipped: 0, other_years: 0 } }
+      events_only_lines = presenter.newsletter_found_lines(events_only)
       expect(events_only_lines.map { |l| l[:prefix] }).to eq(["1 event"])
 
-      unknown_only = { events: { total: 0, pending: 0, approved: 0, skipped: 0 },
-                       routines: { total: 1, pending: 0, synced: 0, skipped: 0 } }
-      unknown_lines = presenter.newsletter_found_lines(unknown_only, events_path: "/events", routines_path: "/routines")
+      other_only = { events: { total: 0, pending: 0, approved: 0, skipped: 0, past: 0, other_years: 4 },
+                     routines: { total: 0, pending: 0, synced: 0, skipped: 0, other_years: 1 } }
+      other_lines = presenter.newsletter_found_lines(other_only)
+      expect(other_lines.map { |l| [l[:prefix], l[:segments]] }).to eq([
+                                                                         ["4 events (other years)", []],
+                                                                         ["1 routine (other years)", []]
+                                                                       ])
+
+      unknown_only = { events: { total: 0, pending: 0, approved: 0, skipped: 0, past: 0, other_years: 0 },
+                       routines: { total: 1, pending: 0, synced: 0, skipped: 0, other_years: 0 } }
+      unknown_lines = presenter.newsletter_found_lines(unknown_only)
       expect(unknown_lines.map { |l| [l[:prefix], l[:segments]] }).to eq([["1 routine", []]])
 
-      empty = { events: { total: 0, pending: 0, approved: 0, skipped: 0 },
-                routines: { total: 0, pending: 0, synced: 0, skipped: 0 } }
-      expect(presenter.newsletter_found_lines(empty, events_path: "/events", routines_path: "/routines")).to eq([])
-      expect(presenter.newsletter_found_lines(nil, events_path: "/events", routines_path: "/routines")).to eq([])
+      empty = { events: { total: 0, pending: 0, approved: 0, skipped: 0, past: 0, other_years: 0 },
+                routines: { total: 0, pending: 0, synced: 0, skipped: 0, other_years: 0 } }
+      expect(presenter.newsletter_found_lines(empty)).to eq([])
+      expect(presenter.newsletter_found_lines(nil)).to eq([])
     end
 
     it "counts event statuses outside the known buckets toward total only" do
@@ -193,8 +198,8 @@ RSpec.describe SchoolBell::ViewHelpers::NewsletterPresenter do
       )
 
       expect(yield_by_sha["sha1"]).to eq(
-        events: { total: 1, pending: 0, approved: 0, skipped: 0 },
-        routines: { total: 0, pending: 0, synced: 0, skipped: 0 }
+        events: { total: 1, pending: 0, approved: 0, skipped: 0, past: 0, other_years: 0 },
+        routines: { total: 0, pending: 0, synced: 0, skipped: 0, other_years: 0 }
       )
     end
 

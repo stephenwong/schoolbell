@@ -24,12 +24,14 @@ module SchoolBell
         NewsletterPresenter.duplicate_newsletter_weeks(newsletters)
       end
 
-      def group_newsletter_yield(notices, routines)
-        NewsletterPresenter.group_newsletter_yield(notices, routines)
+      def group_newsletter_yield(notices, routines, today: Date.today, default_year_groups: [])
+        NewsletterPresenter.group_newsletter_yield(
+          notices, routines, today: today, default_year_groups: default_year_groups
+        )
       end
 
-      def newsletter_found_lines(counts, events_path:, routines_path:)
-        NewsletterPresenter.newsletter_found_lines(counts, events_path: events_path, routines_path: routines_path)
+      def newsletter_found_lines(counts)
+        NewsletterPresenter.newsletter_found_lines(counts)
       end
 
       def format_newsletter_timestamp(value)

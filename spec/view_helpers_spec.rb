@@ -147,8 +147,8 @@ RSpec.describe SchoolBell::ViewHelpers do
         [{ "newsletter_sha256" => "sha1", "status" => "pending" }]
       )
       expect(yield_by_sha["sha1"]).to eq(
-        events: { total: 1, pending: 1, approved: 0, skipped: 0 },
-        routines: { total: 1, pending: 1, synced: 0, skipped: 0 }
+        events: { total: 1, pending: 1, approved: 0, skipped: 0, past: 0, other_years: 0 },
+        routines: { total: 1, pending: 1, synced: 0, skipped: 0, other_years: 0 }
       )
     end
 

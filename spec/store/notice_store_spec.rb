@@ -674,7 +674,15 @@ RSpec.describe SchoolBell::Store::NoticeStore do
         "Carols Night",
         "Carols Night starts at 6:00pm on the main oval."
       )
+      expect(updated[:mentions].map { |m| m[:newsletter_sha256] }).to include("sha-1", "sha-2")
+      expect(updated[:newsletter_sha256]).to eq("sha-1")
       expect(updated[:details_updated]).to be(true)
+    end
+
+    it "adopts incoming newsletter_sha256 on re-upsert when existing value is blank" do
+      notices.upsert("fp-blank-sha", { title: "Fair", start_date: "2026-12-03", newsletter_sha256: nil })
+      updated = notices.upsert("fp-blank-sha", { title: "Fair", start_date: "2026-12-03", newsletter_sha256: "sha-2" })
+      expect(updated[:newsletter_sha256]).to eq("sha-2")
     end
   end
 

@@ -293,9 +293,10 @@ RSpec.describe "SchoolBell /newsletters" do
         expect(body).to include("badge badge-danger")
         expect(body).to include("timeout")
         expect(body).to include(">2 events</strong>")
-        expect(body).to include(%(href="/events?tab=pending">1 to review</a>))
-        expect(body).to include(%(href="/events?tab=approved">1 added</a>))
-        expect(body).to include(%(href="/routines">to review</a>))
+        expect(body).not_to include("found-link")
+        expect(body).not_to include("?tab=")
+        expect(body).to include(%(<span class="found-segment">all past</span>))
+        expect(body).to include(%(<span class="found-segment">to review</span>))
         expect(body.scan("Nothing found").size).to eq(2)
         expect(body.scan("Duplicate week").size).to eq(1)
       end
@@ -329,7 +330,7 @@ RSpec.describe "SchoolBell /newsletters" do
       body = last_response.body
       expect(body).to include("Couldn&#39;t read")
       expect(body).to include(">1 event</strong>")
-      expect(body).to include(%(href="/events?tab=pending">to review</a>))
+      expect(body).to include(%(<span class="found-segment">past</span>))
       expect(body).to include(">1 routine</strong>")
       expect(body).not_to include("Nothing found")
     end

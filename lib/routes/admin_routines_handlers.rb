@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../app_helpers"
+require_relative "../item_counts"
 require_relative "../year_groups"
 require_relative "calendar_sync_action"
 require_relative "route_params"
@@ -29,7 +30,7 @@ module SchoolBell
       @show_all = req.params["all"] == "1"
       all_routines = Array(deps[:repo].list_routines)
       @routines = sort_routines_by_term(
-        filter_routines_for_view(all_routines, @default_year_groups, show_all: @show_all)
+        ItemCounts.filter_by_year_groups(all_routines, default_year_groups: @default_year_groups, show_all: @show_all)
       )
       view("admin/routines")
     end
@@ -75,15 +76,6 @@ module SchoolBell
     def sync_routine_to_calendar(routine)
       sync_record_to_calendar(routine, sync_method: :sync_routine, success_status: "synced") do |fingerprint, updates|
         deps[:repo].update_routine_sync(fingerprint, **updates)
-      end
-    end
-
-    def filter_routines_for_view(routines, default_year_groups, show_all:)
-      return routines if show_all || default_year_groups.empty?
-
-      selected = default_year_groups.map(&:downcase)
-      routines.select do |routine|
-        YearGroups.matches_selected_year_groups?(routine[:year_groups], selected)
       end
     end
 

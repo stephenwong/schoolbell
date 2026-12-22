@@ -129,7 +129,28 @@
     if (skipRemainingBtn) skipRemainingBtn.hidden = summary.pendingCount === 0;
 
     var clearSkippedBtn = document.querySelector("[data-clear-skipped]");
-    if (clearSkippedBtn) clearSkippedBtn.hidden = statusFilter !== "skipped" || summary.skippedCount === 0;
+    if (clearSkippedBtn) {
+      clearSkippedBtn.hidden = summary.skippedCount === 0;
+      var skippedWord = summary.skippedCount === 1 ? "event" : "events";
+      clearSkippedBtn.setAttribute(
+        "hx-confirm",
+        "Permanently delete all " + summary.skippedCount + " skipped " + skippedWord + "?"
+      );
+    }
+
+    var actionsMenu = document.querySelector("[data-toolbar-actions]");
+    if (actionsMenu) {
+      var items = actionsMenu.querySelectorAll("[data-toolbar-action-item]");
+      var anyVisible = false;
+      for (var j = 0; j < items.length; j += 1) {
+        if (!items[j].hidden) {
+          anyVisible = true;
+          break;
+        }
+      }
+      actionsMenu.hidden = !anyVisible;
+      if (!anyVisible) actionsMenu.removeAttribute("open");
+    }
 
     var hidePastSkippedBtn = document.querySelector("[data-hide-past-skipped]");
     if (hidePastSkippedBtn) {
@@ -173,24 +194,26 @@
       var effectiveEndDate = card.getAttribute("data-end-date") || card.getAttribute("data-start-date") || "";
       var isPast = effectiveEndDate !== "" && effectiveEndDate < todayIso;
 
-      if (isPast) {
-        pastCount += 1;
-      } else {
-        if (status !== "skipped") {
-          upcomingCount += 1;
-          if (card.getAttribute("data-action-required") === "true") actionCount += 1;
-          if (card.getAttribute("data-needs-review") === "true") reviewCount += 1;
+      var matchesYear = cardMatchesYears(card, years);
+
+      if (matchesYear) {
+        if (isPast) {
+          pastCount += 1;
+        } else {
+          if (status !== "skipped") {
+            upcomingCount += 1;
+            if (card.getAttribute("data-action-required") === "true") actionCount += 1;
+            if (card.getAttribute("data-needs-review") === "true") reviewCount += 1;
+          }
+          if (status === "pending") pendingCount += 1;
+          else if (status === "approved") approvedCount += 1;
+          else if (status === "skipped") skippedCount += 1;
         }
-        if (status === "pending") pendingCount += 1;
-        else if (status === "approved") approvedCount += 1;
-        else if (status === "skipped") skippedCount += 1;
       }
 
       var matchesStatus = matchesStatusFilter(
         status, sessionSkipped, isPast, statusFilter, hidePastSkipped
       );
-
-      var matchesYear = cardMatchesYears(card, years);
 
       var visible = matchesStatus && matchesYear;
       card.hidden = !visible;
@@ -375,10 +398,6 @@
 
   function initFilters() {
     selectedYears = serverSelectedYears(document.querySelector("[data-default-years]"));
-    var tabParam = new URLSearchParams(global.location.search).get("tab");
-    if (STATUS_FILTERS.indexOf(tabParam) !== -1) {
-      setStatusFilter(tabParam);
-    }
     applyFilters();
   }
 
