@@ -63,8 +63,8 @@ module SchoolBell
       def_delegator :@session_revocations, :bump!, :revoke_sessions!
 
       def initialize(client: nil, project_id: ENV.fetch("FIRESTORE_PROJECT_ID", nil),
-                     prefix: ENV.fetch("FIRESTORE_PREFIX", ""))
-        @client = client || self.class.build_default_client(project_id)
+                     prefix: ENV.fetch("FIRESTORE_PREFIX", ""), logger: nil)
+        @client = client || self.class.build_default_client(project_id, logger: logger)
         @prefix = prefix.to_s
         @newsletters = NewsletterStore.new(client: @client, prefix: @prefix)
         @notices = NoticeStore.new(client: @client, prefix: @prefix)
@@ -78,8 +78,8 @@ module SchoolBell
 
       # BL-021 Phase 3b: the default client is the REST client (ADR-022);
       # construction is network-free (credentials resolve on first request).
-      def self.build_default_client(project_id)
-        FirestoreRestClient.new(project_id: project_id)
+      def self.build_default_client(project_id, logger: nil)
+        FirestoreRestClient.new(project_id: project_id, logger: logger)
       end
     end
   end

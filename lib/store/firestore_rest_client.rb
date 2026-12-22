@@ -11,6 +11,7 @@ require "time"
 require "timeout"
 require "uri"
 require_relative "../rest_http_session"
+require_relative "../security/safe_log"
 
 # BL-021 Phase 3b (ADR-022): small Net::HTTP client for the Firestore v1
 # REST API, duck-compatible with the FakeFirestore seam the stores already
@@ -28,6 +29,12 @@ module SchoolBell
       READ_TIMEOUT = 30
       DEFAULT_PAGE_SIZE = 500
       MAX_TRANSACTION_ATTEMPTS = 5
+      # Full-jitter backoff between ABORTED retries: the sleep before
+      # attempt n+1 is uniform in [0, BACKOFF_BASE_SECONDS * 2**(n-1)]
+      # (caps 20/40/80/160ms). Spreading rival retries out lets hot-document
+      # contention (e.g. parallel static-asset rate-limit increments from
+      # one IP) clear instead of re-colliding on every immediate retry.
+      BACKOFF_BASE_SECONDS = 0.02
       DATABASE_PATH = "/databases/(default)/documents"
 
       class Error < StandardError
@@ -58,7 +65,8 @@ module SchoolBell
       attr_reader :page_size
 
       def initialize(project_id:, emulator_host: ENV.fetch("FIRESTORE_EMULATOR_HOST", nil),
-                     credentials: nil, page_size: DEFAULT_PAGE_SIZE)
+                     credentials: nil, page_size: DEFAULT_PAGE_SIZE, logger: nil)
+        @logger = logger
         @project_id = project_id
         @emulator_host = normalize_emulator_host(emulator_host)
         @credentials = credentials
@@ -84,10 +92,16 @@ module SchoolBell
       # Block transactions with client-side write buffering. The block may
       # return a value from its reads (counters, merges); that value is the
       # transaction's return. An ABORTED commit retries the whole block
-      # (begin..commit) up to MAX_TRANSACTION_ATTEMPTS times; a block
-      # exception rolls back and re-raises unchanged.
+      # (begin..commit) up to MAX_TRANSACTION_ATTEMPTS times, sleeping a
+      # full-jitter exponential backoff between attempts; a block
+      # exception rolls back and re-raises unchanged. A transaction that
+      # only succeeds after retries logs `firestore_transaction_retried`
+      # (attempts + total backoff) so contention stays measurable in prod
+      # logs alongside the downstream rate_limit_store_unavailable errors
+      # that exhausted retries produce today.
       def transaction
         attempts = 0
+        backoff_total = 0.0
         loop do
           attempts += 1
           transaction_id = nil
@@ -98,10 +112,15 @@ module SchoolBell
             result = yield tx
             commit_attempted = true
             commit_transaction(transaction_id, tx.writes)
+            log_retried_success(attempts, backoff_total) if attempts > 1
             return result
           rescue Error => e
             rollback_quietly(transaction_id) if transaction_id && !commit_attempted
             raise unless aborted_error?(e) && attempts < MAX_TRANSACTION_ATTEMPTS
+
+            delay = rand * (BACKOFF_BASE_SECONDS * (2**(attempts - 1)))
+            backoff_total += delay
+            Kernel.sleep(delay)
           rescue StandardError
             rollback_quietly(transaction_id) if transaction_id
             raise
@@ -468,6 +487,14 @@ module SchoolBell
 
       def aborted_error?(error)
         error.status_code == 409 || error.api_status == "ABORTED"
+      end
+
+      def log_retried_success(attempts, backoff_total)
+        Security::SafeLog.info(
+          @logger, event: "firestore_transaction_retried",
+                   message: "Firestore transaction succeeded after ABORTED retries",
+                   attempts: attempts, backoff_ms: (backoff_total * 1000).round
+        )
       end
 
       def basename(relative_path)

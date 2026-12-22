@@ -207,7 +207,7 @@ RSpec.describe SchoolBell::App do
   describe ".build_default_deps" do
     it "wires default production dependencies including GeminiClient and SyncService factory" do
       allow(SchoolBell::Store::FirestoreRepo).to receive(:build_default_client)
-        .with(deps[:config].firestore_project_id)
+        .with(deps[:config].firestore_project_id, logger: anything)
         .and_return(FakeFirestore::Client.new({}))
       built_deps = SchoolBell::Container.build_default_deps(deps[:config])
 

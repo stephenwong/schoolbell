@@ -71,4 +71,14 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
       expect(repo.get_notice("fp-s")[:status]).to eq("merged")
     end
   end
+
+  describe "default client wiring" do
+    it "passes the logger through to the default REST client" do
+      logger = Object.new
+      built = described_class.build_default_client("test-project", logger: logger)
+
+      expect(built).to be_a(SchoolBell::Store::FirestoreRestClient)
+      expect(built.instance_variable_get(:@logger)).to equal(logger)
+    end
+  end
 end

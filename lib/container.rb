@@ -77,8 +77,10 @@ module SchoolBell
       {
         config: ->(_deps) { cfg },
         logger: ->(_deps) { Security::LogRedactor.new },
-        repo: lambda { |_deps|
-          Store::FirestoreRepo.new(client: nil, project_id: cfg.firestore_project_id, prefix: cfg.firestore_prefix)
+        repo: lambda { |deps|
+          Store::FirestoreRepo.new(
+            client: nil, project_id: cfg.firestore_project_id, prefix: cfg.firestore_prefix, logger: deps[:logger]
+          )
         },
         token_cipher: ->(_deps) { Auth::TokenCipher.new(key: cfg.token_encryption_key, key_version: 1) },
         oauth: ->(deps) { build_oauth(cfg, deps) },

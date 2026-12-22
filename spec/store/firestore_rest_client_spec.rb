@@ -396,6 +396,70 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
       expect(result).to eq(2)
       expect(attempts[0]).to eq(2)
     end
+
+    it "sleeps with jittered backoff before an ABORTED retry and logs the retried success" do
+      logger = double("logger")
+      logged = []
+      allow(logger).to receive(:info) { |*_args, **kwargs| logged << kwargs }
+      retried_client = described_class.new(project_id: "test-project", credentials: credentials, logger: logger)
+      sleeps = []
+      allow(Kernel).to receive(:sleep) { |secs| sleeps << secs }
+      tx_ids = %w[tx-a tx-b]
+      stub_request(:post, begin_url).to_return do |_req|
+        { status: 200, body: { "transaction" => tx_ids.shift }.to_json }
+      end
+      commit_calls = [0]
+      stub_request(:post, commit_url).to_return do |_req|
+        commit_calls[0] += 1
+        if commit_calls[0] == 1
+          { status: 409, body: { "error" => { "status" => "ABORTED", "message" => "conflict" } }.to_json }
+        else
+          { status: 200, body: "{}" }
+        end
+      end
+
+      attempts = [0]
+      result = retried_client.transaction do |_tx|
+        attempts[0] += 1
+        attempts[0]
+      end
+
+      expect(result).to eq(2)
+      expect(sleeps.size).to eq(1)
+      expect(sleeps.first).to be_between(0, described_class::BACKOFF_BASE_SECONDS).inclusive
+      expect(logged).to contain_exactly(
+        hash_including(event: "firestore_transaction_retried", attempts: 2)
+      )
+      expect(logged.first[:backoff_ms]).to be_between(0, (described_class::BACKOFF_BASE_SECONDS * 1000).round).inclusive
+    end
+
+    it "neither sleeps nor logs when a transaction commits on the first attempt" do
+      logger = double("logger")
+      allow(logger).to receive(:info)
+      committed_client = described_class.new(project_id: "test-project", credentials: credentials, logger: logger)
+      allow(Kernel).to receive(:sleep)
+      stub_request(:post, begin_url).to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
+      stub_request(:post, commit_url).to_return(status: 200, body: "{}")
+
+      expect(committed_client.transaction { |_tx| :ok }).to eq(:ok)
+      expect(Kernel).not_to have_received(:sleep)
+      expect(logger).not_to have_received(:info)
+    end
+
+    it "backs off with doubling caps between attempts and raises after exhausting them" do
+      sleeps = []
+      allow(Kernel).to receive(:sleep) { |secs| sleeps << secs }
+      stub_request(:post, begin_url).to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
+      stub_request(:post, commit_url)
+        .to_return(status: 409, body: { "error" => { "status" => "ABORTED", "message" => "conflict" } }.to_json)
+
+      expect { client.transaction { |_tx| :never } }.to raise_error(described_class::Error)
+
+      expect(sleeps.size).to eq(described_class::MAX_TRANSACTION_ATTEMPTS - 1)
+      sleeps.each_with_index do |secs, index|
+        expect(secs).to be_between(0, described_class::BACKOFF_BASE_SECONDS * (2**index)).inclusive
+      end
+    end
   end
 
   describe "credentials and emulator mode" do
