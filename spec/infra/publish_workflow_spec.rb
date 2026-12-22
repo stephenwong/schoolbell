@@ -35,8 +35,10 @@ RSpec.describe "Publish container image reusable workflow" do
   end
 
   it "skips DB updates only on an exact Trivy cache hit, with both scan steps otherwise identical" do
-    # Hourly bucket: a same-day second publish must not reuse a stale DB.
-    expect(publish_workflow).to include("date=$(date -u +'%Y-%m-%d-%H')")
+    # Daily bucket (BL-023): hourly keys churned ~1 GiB entries/day and
+    # evicted the buildx layer cache via the repo cache quota. Accepted
+    # tradeoff: worst-case DB age ~48h at the UTC boundary.
+    expect(publish_workflow).to include("date=$(date -u +'%Y-%m-%d')")
     expect(publish_workflow).to include("id: trivy-cache")
     expect(publish_workflow).to include("key: trivy-db-${{ steps.trivy-date.outputs.date }}")
     expect(publish_workflow).to include("restore-keys: trivy-db-")
@@ -48,10 +50,15 @@ RSpec.describe "Publish container image reusable workflow" do
     hit_step = step_slice(publish_job, from: "Scan container image (Trivy, cached DB)",
                                        to: "Scan container image (Trivy, fresh DB)")
     fresh_step = step_slice(publish_job, from: "Scan container image (Trivy, fresh DB)",
-                                         to: "Push container image")
+                                         to: "Authenticate to Google Cloud (WIF)")
     expect(hit_step).to include('TRIVY_SKIP_DB_UPDATE: "true"')
     expect(fresh_step).not_to include("TRIVY_SKIP_DB_UPDATE")
+    # The Java DB is never downloaded (BL-023): the sole JAR trigger
+    # (concurrent_ruby.jar) is deleted in the Dockerfile builder cleanup,
+    # so the skip is safe even on a total cache miss.
+    expect(fresh_step).to include('TRIVY_SKIP_JAVA_DB_UPDATE: "true"')
     [hit_step, fresh_step].each do |step|
+      expect(step).to include('TRIVY_SKIP_JAVA_DB_UPDATE: "true"')
       expect(step).to include("severity: HIGH,CRITICAL")
       expect(step).to include("vuln-type: os,library")
       expect(step).to include("ignore-unfixed: true")
@@ -107,11 +114,22 @@ RSpec.describe "Publish container image reusable workflow" do
     auth_at = publish.index("Authenticate to Google Cloud (WIF)")
     configure_at = publish.index("gcloud auth configure-docker")
     push_at = publish.index("Push container image")
+    # BL-023: setup-gcloud installs AFTER auth (auth@v3 needs no gcloud
+    # CLI); installing it first emitted a spurious not-authenticated
+    # warning annotation on every publish.
+    setup_gcloud_at = publish.index("Set up Cloud SDK")
+    # BL-023: a restore-keys partial hit must never re-accrete a stale
+    # Java DB into the saved daily entry.
+    prune_at = publish.index("Prune Java DB from Trivy cache")
 
     expect(build_at).to be < scan_at
     expect(scan_at).to be < auth_at
-    expect(auth_at).to be < configure_at
+    expect(auth_at).to be < setup_gcloud_at
+    expect(setup_gcloud_at).to be < configure_at
     expect(configure_at).to be < push_at
+    expect(prune_at).to be > publish.index("Cache Trivy DB")
+    expect(prune_at).to be < build_at
+    expect(publish).to include('rm -rf "${{ github.workspace }}/.trivy-cache/java-db"')
     # No GCP auth is needed (or present) while the image is building.
     build_to_scan = step_slice(publish, from: "Build container image",
                                         to: "Scan container image (Trivy, fresh DB)")
@@ -132,10 +150,30 @@ RSpec.describe "Publish container image reusable workflow" do
     gitignore = read_repo_file(".gitignore")
 
     ["gha-creds-*.json", "**/credentials.json", "**/*.pem", "**/*.key",
-     "config/secrets.txt", "**/*.tfstate*", "**/tfplan", ".rubocop_cache/"].each do |pattern|
+     "config/secrets.txt", "**/*.tfstate*", "**/tfplan", ".rubocop_cache/",
+     # BL-023: the CI-restored Trivy cache (~3.5 GB unpacked) must never
+     # enter the Docker build context / image.
+     ".trivy-cache/"].each do |pattern|
       expect(dockerignore).to include(pattern), "missing #{pattern} in .dockerignore"
     end
     expect(gitignore).to include("gha-creds-*.json")
+    expect(gitignore).to include(".trivy-cache/")
+  end
+
+  it "deletes jars and runs apt noninteractively in the builder stage (BL-023)" do
+    builder_stage = read_repo_file("Dockerfile").split("AS runtime").first
+
+    # Removes concurrent_ruby.jar, the sole Trivy Java DB trigger; MRI
+    # never loads it (the require is on_jruby?-guarded).
+    expect(builder_stage).to include('find /usr/local/bundle/gems/ -iname "*.jar" -delete')
+    expect(builder_stage).to include("DEBIAN_FRONTEND=noninteractive apt-get install")
+  end
+
+  it "bounds the publish job and does not persist checkout credentials (BL-023)" do
+    expect(publish_job).to include("timeout-minutes: 20")
+    checkout = step_slice(publish_job, from: "Checkout repository",
+                                       to: "Load production settings from Terraform")
+    expect(checkout).to include("persist-credentials: false")
   end
 
   it "does not apt-get upgrade the runtime image at build time" do

@@ -5,7 +5,8 @@ FROM ruby:4.0.10-slim@sha256:eaecebca63205af55a09292294e4d2421c20b07ae5ee7192ae6
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     build-essential \
     git \
     libyaml-dev \
@@ -19,7 +20,8 @@ RUN bundle config --global frozen 1 \
     && bundle install --jobs 4 --retry 3 \
     && rm -rf /usr/local/bundle/cache/*.gem \
     && find /usr/local/bundle/gems/ -name "*.c" -delete \
-    && find /usr/local/bundle/gems/ -name "*.o" -delete
+    && find /usr/local/bundle/gems/ -name "*.o" -delete \
+    && find /usr/local/bundle/gems/ -iname "*.jar" -delete
 
 # --- Runtime Stage ---
 FROM ruby:4.0.10-slim@sha256:eaecebca63205af55a09292294e4d2421c20b07ae5ee7192ae6a9c3f7aff07f5 AS runtime

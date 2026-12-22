@@ -29,6 +29,12 @@ RSpec.describe "Deploy Terraform reusable workflow" do
     # The deploy-prod concurrency lock lives on the caller stub only.
     expect(deploy_workflow).not_to include("concurrency:")
     expect(deploy_job).to include("fetch-depth: 0")
+    # BL-023: bounded callee job, and the checkout deliberately keeps
+    # default persisted credentials — the tip-guard's live
+    # `git fetch origin` needs the token (the one carve-out from
+    # persist-credentials: false, applied to the other six checkouts).
+    expect(deploy_job).to include("timeout-minutes: 15")
+    expect(deploy_workflow).not_to include("persist-credentials: false")
   end
 
   it "guards terraform-apply with a docs-aware tip check inside the deploy lock" do

@@ -36,3 +36,6 @@ config/secrets.txt
 tfplan
 **/tfplan
 .rubocop_cache/
+# Trivy scan DB cache restored by CI around the build; must never enter
+# the image (BL-023: baking it in added a ~1.17 GB layer per publish).
+.trivy-cache/

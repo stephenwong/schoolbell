@@ -152,11 +152,33 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
       expect(stub.scan("id-token: write").size).to eq(1)
       expect(stub).not_to include("environment:")
       expect(stub).not_to include("secrets: inherit")
+      # BL-023: timeout-minutes is not a supported caller-stub keyword;
+      # the bounds live in the callee jobs (publish/deploy specs).
+      expect(stub).not_to include("timeout-minutes:")
     end
     expect(workflow_union.scan("id-token: write").size).to eq(4)
     expect(workflow_union.scan("contents: read").size).to eq(5)
     expect(workflow_union.scan("environment: production").size).to eq(2)
     expect(workflow_union).not_to include("secrets: inherit")
+  end
+
+  it "bounds direct jobs with timeouts and drops persisted credentials (BL-023)" do
+    # Defaults would allow a hung job to burn the 360-minute GitHub cap.
+    expect(job_section(text: workflow, job: "ruby-ci")).to include("timeout-minutes: 10")
+    expect(job_section(text: workflow, job: "secrets-scan")).to include("timeout-minutes: 10")
+    expect(job_section(text: workflow, job: "terraform-check")).to include("timeout-minutes: 10")
+    expect(job_section(text: workflow, job: "changes")).to include("timeout-minutes: 5")
+    expect(job_section(text: workflow, job: "keep-warm")).to include("timeout-minutes: 15")
+    # Five of the seven checkouts (all in this file) run no post-checkout
+    # git network ops; the publish callee is the sixth. The deploy callee
+    # keeps persisted credentials for its tip-guard git fetch. Bound
+    # per-job (not just file-wide count) so a misplaced occurrence
+    # cannot satisfy the count.
+    %w[ruby-ci secrets-scan terraform-check changes keep-warm].each do |job|
+      expect(job_section(text: workflow, job: job)).to include("persist-credentials: false"),
+                                                       "missing persist-credentials: false in #{job}"
+    end
+    expect(workflow.scan("persist-credentials: false").size).to eq(5)
   end
 
   it "runs terraform fmt/init/validate in the caller terraform-check job" do
