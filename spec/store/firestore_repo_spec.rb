@@ -48,11 +48,6 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
       expect(repo.session_revocations).to be_a(SchoolBell::Store::SessionRevocationStore)
     end
 
-    it "exposes NOTICE_TTL_DAYS matching NoticeStore::TTL_DAYS" do
-      expect(described_class::NOTICE_TTL_DAYS).to eq(180)
-      expect(described_class::NOTICE_TTL_DAYS).to eq(SchoolBell::Store::NoticeStore::TTL_DAYS)
-    end
-
     it "delegates merge_notices_batch, delete_notice, and delete_skipped_notices" do
       repo.upsert_notice("fp-t", title: "T", start_date: "2026-12-01")
       repo.upsert_notice("fp-s", title: "S", start_date: "2026-12-01", location: "Hall")

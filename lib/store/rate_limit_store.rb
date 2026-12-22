@@ -16,12 +16,7 @@ module SchoolBell
       include CollectionHelpers
 
       COLLECTION = "rate_limits"
-      FALLBACK_TTL_SECONDS = 7 * SECONDS_PER_DAY
-
-      def initialize(client:, prefix:)
-        @client = client
-        @prefix = prefix
-      end
+      FALLBACK_TTL_SECONDS = CollectionHelpers::WEEK_SECONDS
 
       def read(key)
         doc_ref = document_ref(key)

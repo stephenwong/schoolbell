@@ -3,20 +3,26 @@
 require "spec_helper"
 require "timeout"
 require_relative "../support/fake_firestore"
+require_relative "../support/schoolzine_fixture"
 require_relative "../../lib/security/log_redactor"
 require_relative "../../lib/calendar/duplicate_matcher"
 require_relative "../../lib/ingestion/pipeline"
 require_relative "../../lib/store/firestore_repo"
 
 RSpec.describe SchoolBell::Ingestion::Pipeline do
+  include SchoolzineFixture
+
   let(:store) { {} }
   let(:repo) { SchoolBell::Store::FirestoreRepo.new(client: FakeFirestore::Client.new(store), prefix: "test_") }
   let(:html_extractor) { SchoolBell::Ingestion::HtmlExtractor.new }
   let(:url_fetcher) { instance_double(SchoolBell::Ingestion::UrlFetcher) }
   let(:gemini_client) { instance_double(SchoolBell::Extraction::GeminiClient) }
   let(:sanitizer) { SchoolBell::Extraction::Sanitizer.new }
-  let(:sample_html) { File.read(File.expand_path("../fixtures/schoolzine_sample.html", __dir__)) }
+  let(:sample_html) { read_schoolzine_fixture }
+  let(:sample_sha256) { html_extractor.extract!(sample_html, source_url: source_url)[:sha256] }
   let(:source_url) { "https://school.example.edu.au/enews?nid=1" }
+  let(:stale_parsed_at) { Time.now.utc - (200 * 86_400) }
+  let(:recent_parsed_at) { Time.now.utc - (5 * 86_400) }
   let(:duplicate_matcher) { SchoolBell::Calendar::DuplicateMatcher.new(decisions_client: nil, enabled: false) }
   let(:book_week_event) do
     {
@@ -38,6 +44,30 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       sanitizer: sanitizer, repo: repo, model_name: "gemini-2.5-flash", duplicate_matcher: duplicate_matcher
     }
     described_class.new(**defaults, **overrides)
+  end
+
+  def stub_gemini(title:, newsletter_date: :unset, events: [])
+    payload = { "newsletter_title" => title, "events" => events }
+    payload["newsletter_date"] = newsletter_date unless newsletter_date == :unset
+    allow(gemini_client).to receive(:extract).and_return(payload)
+  end
+
+  def seed_newsletter(status:, title:, parsed_at: :unset, sha256: sample_sha256)
+    attrs = { source_url: source_url, status: status, newsletter_title: title }
+    attrs[:parsed_at] = parsed_at unless parsed_at == :unset
+    repo.save_newsletter(sha256, attrs)
+  end
+
+  def failed_newsletter_record
+    repo.get_newsletter(sample_sha256)
+  end
+
+  def stub_mark_failed_failure(logger:)
+    failing_pipeline = build_pipeline(logger: logger)
+    allow(gemini_client).to receive(:extract)
+      .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+    allow(repo).to receive(:save_newsletter).and_raise(RuntimeError, "save boom")
+    failing_pipeline
   end
 
   subject(:pipeline) { build_pipeline }
@@ -78,18 +108,13 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
 
   it "persists a valid extracted newsletter_date and falls back to the scan date for an invalid one" do
     printed = (Date.today - 21).iso8601
-    allow(gemini_client).to receive(:extract).and_return(
-      "newsletter_title" => "Term 4 Week 9", "newsletter_date" => printed, "events" => []
-    )
+    stub_gemini(title: "Term 4 Week 9", newsletter_date: printed)
 
     first = pipeline.ingest(sample_html, source_url: source_url)
     expect(first[:newsletter][:newsletter_date]).to eq(printed)
 
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    repo.save_newsletter(sha256, { source_url: source_url, status: "failed", newsletter_title: "x" })
-    allow(gemini_client).to receive(:extract).and_return(
-      "newsletter_title" => "Term 4 Week 9", "newsletter_date" => "not-a-date", "events" => []
-    )
+    seed_newsletter(status: "failed", title: "x")
+    stub_gemini(title: "Term 4 Week 9", newsletter_date: "not-a-date")
 
     retried = pipeline.ingest(sample_html, source_url: source_url, force_retry: true)
     expect(retried[:newsletter][:newsletter_date])
@@ -105,9 +130,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   end
 
   it "persists the captured h1 heading and its parsed date on ok saves" do
-    allow(gemini_client).to receive(:extract).and_return(
-      "newsletter_title" => "Term 4 Week 9", "events" => []
-    )
+    stub_gemini(title: "Term 4 Week 9")
 
     result = pipeline.ingest(sample_html, source_url: source_url)
 
@@ -122,16 +145,13 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect { pipeline.ingest(sample_html, source_url: source_url) }
       .to raise_error(SchoolBell::Extraction::ExtractionError)
 
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    record = repo.get_newsletter(sha256)
+    record = failed_newsletter_record
     expect(record[:newsletter_heading]).to eq("Newsletter 8th December, Term 4 Week 9")
     expect(record[:newsletter_heading_date]).to eq(expected_fixture_heading_date)
   end
 
   it "clears heading fields when the same cleaned text re-ingests without an h1" do
-    allow(gemini_client).to receive(:extract).and_return(
-      "newsletter_title" => "Term 4 Week 9", "events" => []
-    )
+    stub_gemini(title: "Term 4 Week 9")
     with_h1 = "<html><body><h1>Newsletter 8th December, Term 4 Week 9</h1><p>Body text here</p></body></html>"
     demoted = "<html><body><p>Newsletter 8th December, Term 4 Week 9</p><p>Body text here</p></body></html>"
 
@@ -145,16 +165,14 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   end
 
   it "does not backfill heading fields on a paste-refetch cache hit" do
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Legacy Title",
-                                   parsed_at: Time.now.utc })
+    seed_newsletter(status: "ok", title: "Legacy Title", parsed_at: Time.now.utc)
     expect(gemini_client).not_to receive(:extract)
 
     result = pipeline.ingest(sample_html, source_url: source_url)
 
     expect(result[:cached]).to be(true)
-    expect(repo.get_newsletter(sha256)[:newsletter_heading]).to be_nil
-    expect(repo.get_newsletter(sha256)[:newsletter_heading_date]).to be_nil
+    expect(repo.get_newsletter(sample_sha256)[:newsletter_heading]).to be_nil
+    expect(repo.get_newsletter(sample_sha256)[:newsletter_heading_date]).to be_nil
   end
 
   it "marks the newsletter failed and re-raises on extraction errors" do
@@ -165,8 +183,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       pipeline.ingest(sample_html, source_url: source_url)
     end.to raise_error(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
 
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    record = repo.get_newsletter(sha256)
+    record = failed_newsletter_record
     expect(record[:status]).to eq("failed")
     expect(record[:error_reason]).to eq("Gemini timeout")
   end
@@ -228,6 +245,19 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(result[:newsletter][:status]).to eq("ok")
   end
 
+  it "uses an injected clock for the ingestion deadline without stubbing Process" do
+    ticks = [0.0, 0.0, 20.0].each
+    clock_pipeline = build_pipeline(clock: -> { ticks.next })
+    expect(url_fetcher).not_to receive(:fetch_image)
+    expect(gemini_client).to receive(:extract).with(anything, images: [], deadline: kind_of(Numeric)).and_return(
+      "newsletter_title" => "Injected Clock",
+      "events" => []
+    )
+
+    result = clock_pipeline.ingest(sample_html, source_url: source_url)
+    expect(result[:newsletter][:status]).to eq("ok")
+  end
+
   it "logs auto-dropped items and skips persisting them" do
     logger = instance_double(SchoolBell::Security::LogRedactor)
     matcher = instance_double(SchoolBell::Calendar::DuplicateMatcher)
@@ -277,64 +307,68 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(repo.list_notices).to be_empty
   end
 
-  it "deduplicates a repeated routine and marks an approved event updated when new details arrive" do
+  it "still persists when dropped-item logging raises" do
+    logger = instance_double(SchoolBell::Security::LogRedactor)
+    matcher = instance_double(SchoolBell::Calendar::DuplicateMatcher)
+    raising_pipeline = build_pipeline(duplicate_matcher: matcher, logger: logger)
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Term 4 Week 10", "events" => [], "routines" => []
+    )
+    allow(matcher).to receive(:match_all).and_return(
+      events: [],
+      routines: [],
+      dropped: [
+        {
+          kind: "event",
+          title: "Local Sponsor Ad",
+          reason: "low_relevance",
+          score: 0.12,
+          matched_fingerprint: nil
+        }
+      ]
+    )
+    allow(logger).to receive(:info).and_raise(RuntimeError, "logger boom")
+
+    result = raising_pipeline.ingest(sample_html, source_url: source_url)
+
+    expect(result[:cached]).to be(false)
+    expect(result[:newsletter][:status]).to eq("ok")
+    expect(repo.list_notices).to be_empty
+  end
+
+  def ingest_two_weeks
     first_html = "<html><body><p>Newsletter Week 1</p></body></html>"
     second_html = "<html><body><p>Newsletter Week 2</p></body></html>"
     allow(gemini_client).to receive(:extract).and_return(
-      {
-        "newsletter_title" => "Week 1",
-        "events" => [
-          {
-            "title" => "Cross Country Carnival",
-            "start_date" => "2026-08-21",
-            "all_day" => false,
-            "year_groups" => ["K-6"],
-            "confidence" => 0.95,
-            "source_quote" => "Cross Country Carnival 21 Aug"
-          }
-        ],
-        "routines" => [
-          {
-            "title" => "Sports Day",
-            "year_groups" => ["Year 1"],
-            "days_of_week" => ["FR"],
-            "source_quote" => "Year 1 Sports Day every Friday."
-          }
-        ]
-      },
-      {
-        "newsletter_title" => "Week 2",
-        "events" => [
-          {
-            "title" => "Annual Cross Country Carnival",
-            "start_date" => "2026-08-21",
-            "start_time" => "09:30",
-            "location" => "Main Oval",
-            "all_day" => false,
-            "year_groups" => ["K-6"],
-            "confidence" => 0.95,
-            "source_quote" => "Annual Cross Country Carnival 9:30am Main Oval"
-          }
-        ],
-        "routines" => [
-          {
-            "title" => "Sport Uniform Day",
-            "year_groups" => ["Year 1"],
-            "days_of_week" => ["FR"],
-            "effective_label" => "Term 3",
-            "source_quote" => "Year 1 Sport Uniform Day every Friday."
-          }
-        ]
-      }
+      { "newsletter_title" => "Week 1",
+        "events" => [{ "title" => "Cross Country Carnival", "start_date" => "2026-08-21", "all_day" => false,
+                       "year_groups" => ["K-6"], "confidence" => 0.95,
+                       "source_quote" => "Cross Country Carnival 21 Aug" }],
+        "routines" => [{ "title" => "Sports Day", "year_groups" => ["Year 1"], "days_of_week" => ["FR"],
+                         "source_quote" => "Year 1 Sports Day every Friday." }] },
+      { "newsletter_title" => "Week 2",
+        "events" => [{ "title" => "Annual Cross Country Carnival", "start_date" => "2026-08-21",
+                       "start_time" => "09:30", "location" => "Main Oval", "all_day" => false,
+                       "year_groups" => ["K-6"], "confidence" => 0.95,
+                       "source_quote" => "Annual Cross Country Carnival 9:30am Main Oval" }],
+        "routines" => [{ "title" => "Sport Uniform Day", "year_groups" => ["Year 1"], "days_of_week" => ["FR"],
+                         "effective_label" => "Term 3",
+                         "source_quote" => "Year 1 Sport Uniform Day every Friday." }] }
     )
-
     first = pipeline.ingest(first_html, source_url: source_url)
     event_fp = first[:notices].first[:fingerprint]
     routine_fp = first[:routines].first[:fingerprint]
     repo.update_notice_sync(event_fp, status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
     repo.update_routine_sync(routine_fp, status: "approved", cal_event_id: "gcal-r1", sync_status: "synced")
-
     second = pipeline.ingest(second_html, source_url: source_url)
+    { second: second, event_fp: event_fp, routine_fp: routine_fp }
+  end
+
+  it "marks an approved event updated when new details arrive" do
+    result = ingest_two_weeks
+    second = result[:second]
+    event_fp = result[:event_fp]
+
     expect(second[:notices].size).to eq(1)
     updated_event = second[:notices].first
     expect(updated_event[:fingerprint]).to eq(event_fp)
@@ -342,6 +376,12 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(updated_event[:start_time]).to eq("09:30")
     expect(updated_event[:location]).to eq("Main Oval")
     expect(updated_event[:details_updated]).to be(true)
+  end
+
+  it "deduplicates a repeated routine and keeps it approved when new details arrive" do
+    result = ingest_two_weeks
+    second = result[:second]
+    routine_fp = result[:routine_fp]
 
     expect(second[:routines].size).to eq(1)
     expect(second[:routines].first[:fingerprint]).to eq(routine_fp)
@@ -365,16 +405,23 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect { pipeline.ingest(sample_html, source_url: source_url) }
       .to raise_error(SchoolBell::Extraction::ExtractionError, /budget/i)
 
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    expect(repo.get_newsletter(sha256)[:status]).to eq("failed")
+    expect(failed_newsletter_record[:status]).to eq("failed")
+  end
+
+  it "keeps the persist failure rescue list ordered and complete" do
+    expected = [
+      SchoolBell::QuotaErrors::QuotaError,
+      SchoolBell::Extraction::ExtractionError,
+      SchoolBell::Extraction::SanitizationError
+    ]
+
+    expect(SchoolBell::Ingestion::Pipeline::PERSIST_FAILURE_ERRORS).to eq(expected)
   end
 
   it "marks failed and re-raises the original error when a mid-persist upsert fails" do
     matcher = instance_double(SchoolBell::Calendar::DuplicateMatcher)
     failing_pipeline = build_pipeline(duplicate_matcher: matcher)
-    allow(gemini_client).to receive(:extract).and_return(
-      "newsletter_title" => "Term 4 Week 9", "events" => []
-    )
+    stub_gemini(title: "Term 4 Week 9")
     events = [1, 2].map do |i|
       { fingerprint: "fp-#{i}",
         event: { "title" => "Event #{i}", "start_date" => "2026-08-21", "confidence" => 0.9 } }
@@ -391,8 +438,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
       .to raise_error(Google::Cloud::UnavailableError, "firestore unavailable")
 
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    expect(repo.get_newsletter(sha256)[:status]).to eq("failed")
+    expect(failed_newsletter_record[:status]).to eq("failed")
     expect(SchoolBell::Ingestion::Pipeline::PERSIST_FAILURE_ERRORS)
       .not_to include(Google::Cloud::UnavailableError)
   end
@@ -400,10 +446,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   it "surfaces the original error when marking the newsletter failed also fails" do
     logger = instance_double(SchoolBell::Security::LogRedactor)
     allow(logger).to receive(:warn)
-    failing_pipeline = build_pipeline(logger: logger)
-    allow(gemini_client).to receive(:extract)
-      .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
-    allow(repo).to receive(:save_newsletter).and_raise(RuntimeError, "save boom")
+    failing_pipeline = stub_mark_failed_failure(logger: logger)
 
     expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
       .to raise_error(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
@@ -411,10 +454,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   end
 
   it "surfaces the original error when marking failed also fails and no logger is configured" do
-    failing_pipeline = build_pipeline(logger: nil)
-    allow(gemini_client).to receive(:extract)
-      .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
-    allow(repo).to receive(:save_newsletter).and_raise(RuntimeError, "save boom")
+    failing_pipeline = stub_mark_failed_failure(logger: nil)
 
     expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
       .to raise_error(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
@@ -423,10 +463,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   it "still surfaces the original error when failure logging itself raises" do
     logger = instance_double(SchoolBell::Security::LogRedactor)
     allow(logger).to receive(:warn).and_raise(RuntimeError, "logger boom")
-    failing_pipeline = build_pipeline(logger: logger)
-    allow(gemini_client).to receive(:extract)
-      .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
-    allow(repo).to receive(:save_newsletter).and_raise(RuntimeError, "save boom")
+    failing_pipeline = stub_mark_failed_failure(logger: logger)
 
     expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
       .to raise_error(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
@@ -435,9 +472,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   it "stops persisting at the deadline, marks failed, and attempts no upserts" do
     matcher = instance_double(SchoolBell::Calendar::DuplicateMatcher)
     deadline_pipeline = build_pipeline(duplicate_matcher: matcher)
-    allow(gemini_client).to receive(:extract).and_return(
-      "newsletter_title" => "Term 4 Week 9", "events" => []
-    )
+    stub_gemini(title: "Term 4 Week 9")
     events = Array.new(100) do |i|
       { fingerprint: "fp-#{i}",
         event: { "title" => "Event #{i}", "start_date" => "2026-08-21", "confidence" => 0.9 } }
@@ -449,8 +484,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect { deadline_pipeline.ingest(sample_html, source_url: source_url, deadline: past_deadline) }
       .to raise_error(SchoolBell::Extraction::ExtractionError)
 
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    expect(repo.get_newsletter(sha256)[:status]).to eq("failed")
+    expect(failed_newsletter_record[:status]).to eq("failed")
   end
 
   it "runs only one extraction for concurrent identical ingests and caches the second" do
@@ -485,13 +519,55 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(results.map { |r| r[:cached] }).to contain_exactly(false, true)
   end
 
+  it "mints the waiter's deadline before the SHA lock so the lock wait consumes its budget" do
+    now = 0.0
+    clock = -> { now }
+    entered = Queue.new
+    release = Queue.new
+    calls_mutex = Mutex.new
+    extract_calls = 0
+    waiter_deadline = nil
+    fake_gemini = Object.new
+    fake_gemini.define_singleton_method(:extract) do |_text, **kwargs|
+      first_call = calls_mutex.synchronize do
+        extract_calls += 1
+      end
+      if first_call == 1
+        entered << true
+        release.pop
+        raise SchoolBell::Extraction::ExtractionError, "winner failed"
+      end
+
+      waiter_deadline = kwargs[:deadline]
+      { "newsletter_title" => "Waiter", "events" => [] }
+    end
+    waiter_pipeline = build_pipeline(gemini_client: fake_gemini, clock: clock)
+    ingest_in_thread = lambda do
+      Thread.new do
+        waiter_pipeline.ingest(sample_html, source_url: source_url)
+      rescue StandardError => e
+        e
+      end
+    end
+
+    winner = ingest_in_thread.call
+    Timeout.timeout(5) { entered.pop }
+    waiter = ingest_in_thread.call
+    sleep 0.3
+    now = 40.0
+    release << true
+    winner_result = winner.value
+    waiter_result = waiter.value
+
+    expect(winner_result).to be_a(SchoolBell::Extraction::ExtractionError)
+    expect(waiter_result[:cached]).to be(false)
+    expect(waiter_result[:newsletter][:status]).to eq("ok")
+    expect(waiter_deadline).to eq(50.0)
+  end
+
   it "re-extracts a stale ok newsletter whose notices and routines have all expired" do
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Old",
-                                   parsed_at: Time.now.utc - (200 * 86_400) })
-    allow(gemini_client).to receive(:extract).and_return(
-      "newsletter_title" => "Term 4 Week 9", "events" => []
-    )
+    seed_newsletter(status: "ok", title: "Old", parsed_at: stale_parsed_at)
+    stub_gemini(title: "Term 4 Week 9")
 
     result = pipeline.ingest(sample_html, source_url: source_url)
     expect(result[:cached]).to be(false)
@@ -499,20 +575,16 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   end
 
   it "keeps a recent empty ok newsletter cached without re-extracting" do
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Recent Empty",
-                                   parsed_at: Time.now.utc - (5 * 86_400) })
+    seed_newsletter(status: "ok", title: "Recent Empty", parsed_at: recent_parsed_at)
     expect(gemini_client).not_to receive(:extract)
 
     expect(pipeline.ingest(sample_html, source_url: source_url)[:cached]).to be(true)
   end
 
   it "keeps a stale ok newsletter cached when only merged survivors remain" do
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Merged Only",
-                                   parsed_at: Time.now.utc - (200 * 86_400) })
+    seed_newsletter(status: "ok", title: "Merged Only", parsed_at: stale_parsed_at)
     repo.upsert_notice("fp-merged-only", { title: "Merged Event", start_date: "2026-08-21", all_day: true,
-                                           year_groups: ["Year 3"], newsletter_sha256: sha256,
+                                           year_groups: ["Year 3"], newsletter_sha256: sample_sha256,
                                            status: "merged", confidence: 0.9 })
     expect(gemini_client).not_to receive(:extract)
 
@@ -520,27 +592,19 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   end
 
   it "treats string and Date parsed_at values when deciding cache staleness" do
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "String Stale",
-                                   parsed_at: (Time.now.utc - (200 * 86_400)).iso8601 })
-    allow(gemini_client).to receive(:extract).and_return(
-      "newsletter_title" => "Term 4 Week 9", "events" => []
-    )
+    seed_newsletter(status: "ok", title: "String Stale", parsed_at: stale_parsed_at.iso8601)
+    stub_gemini(title: "Term 4 Week 9")
     expect(pipeline.ingest(sample_html, source_url: source_url)[:cached]).to be(false)
 
     other_html = "<html><body><p>Other newsletter body text</p></body></html>"
     other_sha = html_extractor.extract!(other_html, source_url: source_url)[:sha256]
-    repo.save_newsletter(other_sha, { source_url: source_url, status: "ok", newsletter_title: "Date Recent",
-                                      parsed_at: Date.today })
+    seed_newsletter(status: "ok", title: "Date Recent", parsed_at: Date.today, sha256: other_sha)
     expect(pipeline.ingest(other_html, source_url: source_url)[:cached]).to be(true)
   end
 
   it "re-extracts an ok newsletter with no parsed_at and no surviving items" do
-    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Undated Empty" })
-    allow(gemini_client).to receive(:extract).and_return(
-      "newsletter_title" => "Term 4 Week 9", "events" => []
-    )
+    seed_newsletter(status: "ok", title: "Undated Empty")
+    stub_gemini(title: "Term 4 Week 9")
 
     expect(pipeline.ingest(sample_html, source_url: source_url)[:cached]).to be(false)
   end
@@ -558,9 +622,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       fetched << img_url
       { mime_type: "image/webp", data: "img".b }
     end
-    allow(gemini_client).to receive(:extract).and_return(
-      "newsletter_title" => "Redirected", "events" => []
-    )
+    stub_gemini(title: "Redirected")
 
     result = pipeline.ingest(html, source_url: "https://www.school.example.edu.au/enews",
                                    final_url: "https://school.example.edu.au/enews")

@@ -10,6 +10,18 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
   let(:now) { Time.utc(2026, 5, 1, 12, 0, 0) }
   let(:future) { now + described_class::CACHE_TTL_SECONDS + 1 }
 
+  # Stubs fetch_record so a bump! lands mid-read: mode :first rebumps only on
+  # the first fetch (later fetches return the stored version), while mode
+  # :every rebumps on every fetch and always returns the stale 0.
+  def stub_race_on_fetch(counter, mode:)
+    allow(revocations).to receive(:fetch_record) do |_collection, key|
+      counter[:fetches] += 1
+      rebumped = mode == :every || counter[:fetches] == 1
+      revocations.bump!(key, now: now) if rebumped
+      rebumped ? 0 : (store.dig("test_session_revocations", key, :min_version) || 0)
+    end
+  end
+
   describe "#min_version" do
     it "returns 0 when no revocation document exists" do
       expect(revocations.min_version("sub-1", now: now)).to eq(0)
@@ -58,16 +70,8 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
     end
 
     it "re-reads once when bump! runs during a cache-miss read and returns the bumped version" do
-      fetches = 0
-      allow(revocations).to receive(:fetch_record) do |_collection, key|
-        fetches += 1
-        if fetches == 1
-          revocations.bump!(key, now: now)
-          0
-        else
-          store.dig("test_session_revocations", key, :min_version) || 0
-        end
-      end
+      counter = { fetches: 0 }
+      stub_race_on_fetch(counter, mode: :first)
 
       expect(revocations.min_version("sub-race", now: now)).to eq(1)
       allow(revocations).to receive(:fetch_record).and_call_original
@@ -75,15 +79,11 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
     end
 
     it "bounds re-reads when the epoch changes on every fetch and returns the last fetched version" do
-      fetches = 0
-      allow(revocations).to receive(:fetch_record) do |_collection, key|
-        fetches += 1
-        revocations.bump!(key, now: now)
-        0
-      end
+      counter = { fetches: 0 }
+      stub_race_on_fetch(counter, mode: :every)
 
       expect(revocations.min_version("sub-race-loop", now: now)).to eq(0)
-      expect(fetches).to eq(described_class::MAX_FETCH_ATTEMPTS)
+      expect(counter[:fetches]).to eq(described_class::MAX_FETCH_ATTEMPTS)
     end
   end
 
@@ -98,6 +98,9 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
 
       evicted_key = "sub-0"
       retained_key = "sub-#{total - 1}"
+      # Probe: rewrite both keys to 99 in the backing store. Reading the
+      # evicted key re-reads (99), while the retained key still serves its
+      # cached value (total), proving only the oldest entry was evicted.
       store["test_session_revocations"][evicted_key][:min_version] = 99
       store["test_session_revocations"][retained_key][:min_version] = 99
 

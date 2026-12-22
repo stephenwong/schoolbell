@@ -9,19 +9,26 @@ RSpec.describe SchoolBell::Store::UsageCounterStore do
   let(:usage_counters) { described_class.new(client: fake_client, prefix: "custom_") }
   let(:now) { Time.utc(2026, 5, 1, 10, 0, 0) }
 
-  it "owns quota schema helpers and stores counters with a 90-day TTL" do
+  it "names its collection usage_counters" do
     expect(described_class::COLLECTION).to eq("usage_counters")
-    expect(described_class::TTL_SECONDS).to eq(90 * 86_400)
-    expect(described_class.document_path("custom_", "2026-05-01")).to eq("custom_usage_counters/2026-05-01")
-    expect(described_class.counter_payload(3, "2026-05-01", now)).to eq(
-      gemini_calls: 3, date: "2026-05-01", expires_at: now + (90 * 86_400), updated_at: now
-    )
+  end
 
+  it "pins TTL_SECONDS to 90 days" do
+    expect(described_class::TTL_SECONDS).to eq(90 * 86_400)
+  end
+
+  it "builds counter payloads with gemini_calls, date, expires_at and updated_at" do
+    expect(described_class.counter_payload(3, "2026-05-01", now)).to eq(
+      gemini_calls: 3, date: "2026-05-01", expires_at: now + described_class::TTL_SECONDS, updated_at: now
+    )
+  end
+
+  it "stores counters with a TTL on increment" do
     expect(usage_counters.increment_bounded!("2026-05-01", max_calls: 20, now: now)).to eq(1)
     counter = store.dig("custom_usage_counters", "2026-05-01")
     expect(counter[:date]).to eq("2026-05-01")
     expect(counter[:gemini_calls]).to eq(1)
-    expect(counter[:expires_at]).to eq(now + (90 * 86_400))
+    expect(counter[:expires_at]).to eq(now + described_class::TTL_SECONDS)
   end
 
   it "increments existing counters and treats nil counts as zero" do

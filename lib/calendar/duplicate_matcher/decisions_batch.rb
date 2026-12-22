@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../dedup_policy"
 require_relative "../field_lookup"
 
 module SchoolBell
@@ -15,6 +16,7 @@ module SchoolBell
           routine_entries = build_item_entries(unmatched_routines, :routine, "r", cand_map, questions)
           referenced_ids = (event_entries + routine_entries)
                            .flat_map { |entry| entry[:shortlist].map { |cand| cand[:id] } }
+                           .to_set
           candidates = cand_map[:summaries].select { |summary| referenced_ids.include?(summary[:id]) }
 
           {
@@ -45,47 +47,35 @@ module SchoolBell
           items.each_with_index.map do |item, idx|
             id = "#{prefix}#{idx}"
             shortlist = shortlist_for(item, kind, cand_map)
-            questions["#{id}_rel"] = relevance_question(id, kind)
-            questions["#{id}_dup"] = choice_question(id, kind, shortlist) if shortlist.any?
+            questions[DedupPolicy.answer_key(id, "rel")] = relevance_question(id, kind)
+            questions[DedupPolicy.answer_key(id, "dup")] = choice_question(id, kind, shortlist) if shortlist.any?
             @enricher.add_questions(questions, id, item) if kind == :event
             { id: id, item: item, shortlist: shortlist }
           end
         end
 
+        # The item date is parsed once and threaded through both the
+        # candidate window and the shared ranker (nil for routines, #51).
         def shortlist_for(item, kind, cand_map)
+          target_date = kind == :event ? @fallback.parse_date(FieldLookup.non_empty_str(item, :start_date)) : nil
           cands =
             if kind == :event
-              date = @fallback.parse_date(FieldLookup.non_empty_str(item, :start_date))
               cand_map[:notices].select do |entry|
-                within_window?(date, entry[:cand][:start_date])
+                @fallback.within_window?(target_date, entry[:cand][:start_date])
               end + cand_map[:routines]
             else
               cand_map[:routines]
             end
-          rank_shortlist(item, kind, cands).first(DuplicateMatcher::MAX_CHOICE_OPTIONS - 1)
-        end
-
-        def rank_shortlist(item, kind, cands)
-          item_tokens = @fallback.normalize_title_tokens(FieldLookup.field(item, :title))
-          target_date = kind == :event ? @fallback.parse_date(FieldLookup.non_empty_str(item, :start_date)) : nil
-          cands.each_with_index
-               .sort_by { |entry, idx| shortlist_rank_key(entry, idx, item_tokens, target_date) }.map(&:first)
-        end
-
-        def shortlist_rank_key(entry, idx, item_tokens, target_date)
-          cand = entry[:cand]
-          similarity = @fallback.token_similarity(item_tokens, @fallback.normalize_title_tokens(cand[:title]))
-          approved_rank = cand[:status] == "approved" ? 0 : 1
-          [-similarity, approved_rank, date_distance(target_date, cand[:start_date]), idx]
-        end
-
-        def date_distance(target_date, candidate_date_str)
-          cand_date = target_date && @fallback.parse_date(candidate_date_str.to_s)
-          cand_date ? (target_date - cand_date).abs : Float::INFINITY
-        end
-
-        def within_window?(target_date, candidate_date_str)
-          @fallback.within_window?(target_date, candidate_date_str)
+          projected = cands.map do |entry|
+            cand = entry[:cand]
+            { entry: entry, title: cand[:title], status: cand[:status], start_date: cand[:start_date] }
+          end
+          ranked = DedupPolicy.rank_shortlist(
+            projected,
+            target_tokens: @fallback.normalize_title_tokens(FieldLookup.field(item, :title)),
+            target_date: target_date, fallback: @fallback
+          )
+          ranked.map { |proj| proj[:entry] }.first(DedupPolicy::SHORTLIST_LIMIT)
         end
 
         def relevance_question(id, kind)
@@ -98,14 +88,21 @@ module SchoolBell
 
         def choice_question(id, kind, shortlist)
           criteria = shortlist.to_h { |entry| [entry[:id], entry[:cand][:title]] }
-          criteria["new_item"] = "None of the above — this is a distinct new #{kind}"
+          criteria[DedupPolicy::NEW_ITEM_CHOICE_ID] = "None of the above — this is a distinct new #{kind}"
           { type: "choice", instructions: "Which existing item does #{kind} #{id} duplicate or refer to?",
             criteria: criteria }
         end
 
+        # Shared {id, kind, title, year_groups} base (#53); callers pass
+        # precomputed values, preserving each summarizer's normalization
+        # point (item fields normalized here, candidate fields as indexed).
+        def summary_base(id, kind_str, title, year_groups)
+          { id: id, kind: kind_str, title: title, year_groups: year_groups }
+        end
+
         def summarize_item(id, item, kind)
-          { id: id, kind: kind.to_s, title: FieldLookup.field(item, :title).to_s,
-            year_groups: @fallback.normalize_years(FieldLookup.field(item, :year_groups)) }.tap do |summary|
+          summary_base(id, kind.to_s, FieldLookup.field(item, :title).to_s,
+                       @fallback.normalize_years(FieldLookup.field(item, :year_groups))).tap do |summary|
             if kind == :event
               @enricher.append_event_summary(summary, item)
             else
@@ -115,7 +112,7 @@ module SchoolBell
         end
 
         def summarize_candidate(id, cand)
-          { id: id, kind: cand[:kind].to_s, title: cand[:title], year_groups: cand[:year_groups] }.tap do |summary|
+          summary_base(id, cand[:kind].to_s, cand[:title], cand[:year_groups]).tap do |summary|
             summary[:start_date] = cand[:start_date] if cand[:kind] == :event
             summary[:days_of_week] = cand[:days_of_week] if cand[:kind] == :routine
           end

@@ -4,8 +4,10 @@ require "date"
 require "digest"
 require_relative "../errors/quota_errors"
 require_relative "../extraction/decisions_client"
+require_relative "../validation_constants"
 require_relative "decision_enricher"
 require_relative "deduper"
+require_relative "dedup_policy"
 require_relative "duplicate_matcher/fallback"
 require_relative "duplicate_matcher/logging"
 require_relative "duplicate_matcher/exact_matching"
@@ -22,13 +24,13 @@ module SchoolBell
       include DuplicateMatcherDecisionsBatch
       include DuplicateMatcherDecisionsAnswers
 
-      AUTO_MERGE_THRESHOLD = 0.75
-      POSSIBLE_DUP_THRESHOLD = 0.45
-      DROP_RELEVANCE_THRESHOLD = 0.35
-      REVIEW_RELEVANCE_THRESHOLD = 0.70
-      CANDIDATE_WINDOW_DAYS = DuplicateMatcherFallback::CANDIDATE_WINDOW_DAYS
-      MAX_CHOICE_OPTIONS = 250
-      MAX_MENTIONS = 5
+      AUTO_MERGE_THRESHOLD = DedupPolicy::AUTO_MERGE_THRESHOLD
+      POSSIBLE_DUP_THRESHOLD = DedupPolicy::POSSIBLE_DUP_THRESHOLD
+      DROP_RELEVANCE_THRESHOLD = DedupPolicy::DROP_RELEVANCE_THRESHOLD
+      REVIEW_RELEVANCE_THRESHOLD = DedupPolicy::REVIEW_RELEVANCE_THRESHOLD
+      CANDIDATE_WINDOW_DAYS = DedupPolicy::CANDIDATE_WINDOW_DAYS
+      MAX_CHOICE_OPTIONS = DedupPolicy::MAX_CHOICE_OPTIONS
+      MAX_MENTIONS = ValidationConstants::MAX_MENTIONS
 
       def initialize(decisions_client: nil, enabled: true, logger: nil,
                      clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
@@ -78,11 +80,7 @@ module SchoolBell
         end
 
         batch = build_batch(unmatched_events, unmatched_routines, notice_index, routine_index)
-        answers = if deadline
-                    @decisions_client.decide(input: batch[:input], questions: batch[:questions], deadline: deadline)
-                  else
-                    @decisions_client.decide(input: batch[:input], questions: batch[:questions])
-                  end
+        answers = @decisions_client.decide(input: batch[:input], questions: batch[:questions], deadline: deadline)
         validate_core_answers!(batch[:event_entries] + batch[:routine_entries], answers)
         apply_answers(batch[:event_entries], :event, answers, result)
         apply_answers(batch[:routine_entries], :routine, answers, result)

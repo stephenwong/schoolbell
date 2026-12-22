@@ -24,7 +24,7 @@ module SchoolBell
     end
 
     def render_routines_index(req)
-      @children = deps[:repo].get_children || []
+      @children = saved_children
       @default_year_groups = Array(deps[:repo].get_default_year_groups)
       @show_all = req.params["all"] == "1"
       all_routines = Array(deps[:repo].list_routines)
@@ -42,7 +42,7 @@ module SchoolBell
     end
 
     def handle_admin_routine_action(req, fingerprint)
-      req.halt 404, "Routine not found" unless AppHelpers::FINGERPRINT_REGEX.match?(fingerprint)
+      halt_unless_valid_fingerprint!(fingerprint, status: 404, message: "Routine not found")
 
       routine = deps[:repo].get_routine(fingerprint)
       req.halt 404, "Routine not found" unless routine
@@ -65,24 +65,16 @@ module SchoolBell
     end
 
     def handle_delete_routine(req, routine)
-      req.halt 422, "Remove this routine from Google Calendar before deleting it" if calendar_linked?(routine)
-      deps[:repo].delete_routine(routine[:fingerprint])
-      return "" if htmx_request?
-
-      req.redirect "/routines"
-    rescue ArgumentError => e
-      req.halt 422, e.message
-    rescue Store::NotFoundError
-      req.halt 404, "Routine not found"
+      handle_record_delete(req, routine,
+                           linked_message: "Remove this routine from Google Calendar before deleting it",
+                           redirect_to: "/routines", not_found_message: "Routine not found") do
+        deps[:repo].delete_routine(routine[:fingerprint])
+      end
     end
 
     def sync_routine_to_calendar(routine)
-      with_calendar_sync(routine) do |sync_service|
-        payload = routine[:sync_status] == "detached" ? routine.merge(cal_event_id: nil) : routine
-        result = sync_service.sync_routine(with_matching_children(payload))
-        persist_sync_result(routine, result, success_status: "synced") do |fingerprint, updates|
-          deps[:repo].update_routine_sync(fingerprint, **updates)
-        end
+      sync_record_to_calendar(routine, sync_method: :sync_routine, success_status: "synced") do |fingerprint, updates|
+        deps[:repo].update_routine_sync(fingerprint, **updates)
       end
     end
 

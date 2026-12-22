@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "plain_text_response"
+require_relative "safe_log"
 require_relative "static_assets"
 
 module SchoolBell
@@ -43,8 +45,9 @@ module SchoolBell
         status, headers, body = @app.call(env)
         decorate(status, headers.dup, body, env["PATH_INFO"].to_s)
       rescue StandardError => e
-        safe_log(e)
-        decorate(500, { "content-type" => "text/plain" }, ["Internal Server Error"], env["PATH_INFO"].to_s)
+        SafeLog.error_event(@logger, e, event: "middleware_error", message: "Inner middleware raised")
+        response = PlainTextResponse.build(500, "Internal Server Error")
+        decorate(response[0], response[1], response[2], env["PATH_INFO"].to_s)
       end
 
       private
@@ -53,23 +56,13 @@ module SchoolBell
         SECURITY_HEADERS.each do |key, value|
           headers[key] = value
         end
-        if status == 200 && StaticAssets.include?(path)
+        if status == 200 && StaticAssets.serve_path?(path)
           headers["cache-control"] = STATIC_CACHE_CONTROL
         else
           headers["cache-control"] = NO_STORE_CACHE_CONTROL
           headers["pragma"] = NO_CACHE_PRAGMA
         end
         [status, headers, body]
-      end
-
-      def safe_log(error)
-        @logger&.error(
-          event: "middleware_error",
-          message: "Inner middleware raised",
-          error_class: error.class.name
-        )
-      rescue StandardError
-        nil
       end
     end
   end

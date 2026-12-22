@@ -22,10 +22,8 @@ module SchoolBell
         @usage_counter_store.increment_bounded!(date_key, max_calls: @max_daily_calls, now: now)
       rescue LIMIT_ERROR => e
         raise QuotaExceededError, "Daily Gemini quota exceeded (#{e.current_calls}/#{e.max_calls})"
-      rescue QuotaExceededError
-        raise
       rescue StandardError => e
-        raise QuotaError, "Firestore quota check failed: #{e.class}"
+        raise QuotaError, "Quota check failed: #{e.class}"
       end
 
       private

@@ -1,14 +1,11 @@
 # frozen_string_literal: true
 
-require_relative "../duplicate_matcher"
+require_relative "../dedup_policy"
 
 module SchoolBell
   module Calendar
     class NoticeDeduplicator
       module BatchBuilder
-        CANDIDATE_WINDOW_DAYS = DuplicateMatcher::CANDIDATE_WINDOW_DAYS
-        MAX_CHOICE_OPTIONS = DuplicateMatcher::MAX_CHOICE_OPTIONS
-
         private
 
         def build_batch(notices, routines)
@@ -23,7 +20,7 @@ module SchoolBell
             next if shortlist.empty?
 
             id = "p#{idx}"
-            questions["#{id}_dup"] = choice_question(id, shortlist)
+            questions[DedupPolicy.answer_key(id, "dup")] = choice_question(id, shortlist)
             entries << { id: id, notice: notice, shortlist: shortlist }
           end
 
@@ -42,44 +39,30 @@ module SchoolBell
           { notices: notice_cands, routines: routine_cands }
         end
 
+        # The notice date is parsed once and threaded through both the
+        # candidate window and the shared ranker (#51). Ranking is joint
+        # over earlier notices and routines before truncating to the
+        # choice-capacity limit (#33 deduper site).
         def shortlist_for(notice, idx, cand_map)
           date = @fallback.parse_date(notice[:start_date].to_s)
-          earlier = cand_map[:notices].select { |c| c[:idx] < idx && within_window?(date, c[:item][:start_date]) }
-          rank_shortlist(notice, earlier + cand_map[:routines]).first(MAX_CHOICE_OPTIONS - 1)
-        end
-
-        # Rank notices and routines jointly before truncating to the
-        # choice-capacity limit (#33 deduper site): title-token similarity
-        # desc, approved tie-break, date proximity, then original index.
-        # Mirrors DuplicateMatcherDecisionsBatch#rank_shortlist for the
-        # deduper candidate shape {id:, kind:, idx:, item:}.
-        def rank_shortlist(notice, cands)
-          item_tokens = @fallback.normalize_title_tokens(notice[:title])
-          target_date = @fallback.parse_date(notice[:start_date].to_s)
-          cands.each_with_index
-               .sort_by { |cand, idx| shortlist_rank_key(cand, idx, item_tokens, target_date) }
-               .map(&:first)
-        end
-
-        def shortlist_rank_key(cand, idx, item_tokens, target_date)
-          item = cand[:item]
-          similarity = @fallback.token_similarity(item_tokens, @fallback.normalize_title_tokens(item[:title]))
-          approved_rank = item[:status] == "approved" ? 0 : 1
-          [-similarity, approved_rank, date_distance(target_date, item[:start_date]), idx]
-        end
-
-        def date_distance(target_date, candidate_date_str)
-          cand_date = target_date && @fallback.parse_date(candidate_date_str.to_s)
-          cand_date ? (target_date - cand_date).abs : Float::INFINITY
-        end
-
-        def within_window?(target_date, candidate_date_str)
-          @fallback.within_window?(target_date, candidate_date_str)
+          earlier = cand_map[:notices].select do |c|
+            c[:idx] < idx && @fallback.within_window?(date, c[:item][:start_date])
+          end
+          projected = (earlier + cand_map[:routines]).map do |cand|
+            item = cand[:item]
+            { entry: cand, title: item[:title], status: item[:status], start_date: item[:start_date] }
+          end
+          ranked = DedupPolicy.rank_shortlist(
+            projected,
+            target_tokens: @fallback.normalize_title_tokens(notice[:title]),
+            target_date: date, fallback: @fallback
+          )
+          ranked.map { |proj| proj[:entry] }.first(DedupPolicy::SHORTLIST_LIMIT)
         end
 
         def choice_question(id, shortlist)
           criteria = shortlist.to_h { |cand| [cand[:id], cand[:item][:title].to_s] }
-          criteria["new_item"] = "None of the above — this is a distinct event"
+          criteria[DedupPolicy::NEW_ITEM_CHOICE_ID] = "None of the above — this is a distinct event"
           { type: "choice", instructions: "Which existing item does pending event #{id} duplicate or refer to?",
             criteria: criteria }
         end

@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
+require_relative "client_ip"
 require_relative "host_pattern"
-require_relative "rate_limiter"
+require_relative "plain_text_response"
+require_relative "safe_log"
 
 module SchoolBell
   module Security
@@ -26,7 +28,7 @@ module SchoolBell
       def initialize(app, allowed_hosts: [], logger: nil, trusted_proxy_cidrs: [])
         @app = app
         @allowed_hosts = Array(allowed_hosts).filter_map { |h| normalize_host(h) }.reject(&:empty?).freeze
-        @trusted_networks = RateLimiter.trusted_proxy_networks(trusted_proxy_cidrs)
+        @trusted_networks = ClientIp.trusted_proxy_networks(trusted_proxy_cidrs)
         @logger = logger
       end
 
@@ -81,17 +83,11 @@ module SchoolBell
       end
 
       def trusted_chain?(env)
-        peer = rightmost_parseable(env["HTTP_X_FORWARDED_FOR"]) ||
-               RateLimiter.parse_ip(env["REMOTE_ADDR"])
-        !peer.nil? && @trusted_networks.any? { |network| network.include?(peer) }
-      end
-
-      def rightmost_parseable(value)
-        value.to_s.b.split(",").reverse_each do |entry|
-          ip = RateLimiter.parse_ip(entry.strip)
-          return ip if ip
-        end
-        nil
+        peer = ClientIp.rightmost_ips_from_xff(env["HTTP_X_FORWARDED_FOR"], 1).first ||
+               ClientIp.parse_ip(env["REMOTE_ADDR"])
+        # Explicit nil guard: IPAddr#include?(nil) coerces to 0.0.0.0, so
+        # dropping it would let a /0 network "prove" an absent peer (#35).
+        !peer.nil? && ClientIp.trusted_proxy_ip?(peer, @trusted_networks)
       end
 
       def internal_proxy_host?(host)
@@ -105,20 +101,15 @@ module SchoolBell
       end
 
       def reject(response, reason, method, path)
-        safe_warn(
+        SafeLog.warn(
+          @logger,
           event: "request_rejected",
           message: "Request rejected by RequestGuard: #{reason}",
           reason: reason,
           method: method,
           path: path.to_s.b[0, 256]
         )
-        [response[0], response[1].dup, response[2].dup]
-      end
-
-      def safe_warn(**fields)
-        @logger&.warn(**fields)
-      rescue StandardError
-        nil
+        PlainTextResponse.dup_response(response)
       end
     end
   end

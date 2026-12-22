@@ -1,13 +1,18 @@
 # frozen_string_literal: true
 
+require "json"
 require_relative "../app_helpers"
 require_relative "../term_calendar"
 require_relative "../validation_constants"
+require_relative "../view_helpers"
 require_relative "route_params"
+require_relative "route_responses"
 
 module SchoolBell
   module DemoHandlers # rubocop:disable Metrics/ModuleLength
     include RouteParams
+    include RouteResponses
+    include ViewHelpers
 
     DEMO_STATUS_UPDATES = {
       "approve" => { status: "approved", sync_status: "demo_synced" }.freeze,
@@ -44,9 +49,41 @@ module SchoolBell
       "restore" => { status: "pending", sync_status: "unsynced" }.freeze
     }.freeze
 
+    SAMPLE_JSON_PATH = File.expand_path("../../data/sample_extracted.json", __dir__)
+
+    def self.sample_json
+      @sample_json ||= JSON.parse(File.read(SAMPLE_JSON_PATH)).freeze
+    end
+
+    def self.demo_events_template
+      @demo_events_template ||= begin
+        raw = sample_json
+        Array(raw["events"]).each_with_index.map { |ev, idx| build_demo_event(ev, idx) }.freeze
+      end
+    end
+
+    def self.build_demo_event(entry, idx)
+      status = demo_status(entry["status"], %w[pending approved skipped])
+      {
+        id: "demo-#{idx + 1}", title: entry["title"], start_date: entry["start_date"], end_date: entry["end_date"],
+        start_time: entry["start_time"], end_time: entry["end_time"], all_day: entry["all_day"] == true,
+        year_groups: Array(entry["year_groups"]).freeze, location: entry["location"],
+        action_required: entry["action_required"] == true, deadline: entry["deadline"],
+        confidence: entry["confidence"].to_f,
+        needs_review: entry["confidence"].to_f < ValidationConstants::REVIEW_THRESHOLD,
+        source_quote: entry["source_quote"], section_name: entry["section_name"],
+        newsletter_sha256: entry["newsletter_sha256"], status: status,
+        sync_status: status == "approved" ? "demo_synced" : "unsynced"
+      }.freeze
+    end
+
+    def self.demo_status(value, allowed)
+      allowed.include?(value) ? value : "pending"
+    end
+
     def self.demo_routines_template
       @demo_routines_template ||= begin
-        raw = AppHelpers.sample_json
+        raw = sample_json
         Array(raw["routines"]).each_with_index.map do |entry, idx|
           build_demo_routine(entry, idx, raw["newsletter_title"])
         end.freeze
@@ -68,7 +105,7 @@ module SchoolBell
         reminder_time: entry["reminder_time"] || ValidationConstants::DEFAULT_REMINDER_TIME,
         section_name: entry["section_name"],
         source_quote: entry["source_quote"], newsletter_sha256: entry["newsletter_sha256"],
-        status: AppHelpers.demo_status(entry["status"], %w[pending synced skipped]),
+        status: demo_status(entry["status"], %w[pending synced skipped]),
         sync_status: entry["status"] == "synced" ? "demo_synced" : "unsynced"
       }.freeze
     end
@@ -101,9 +138,7 @@ module SchoolBell
 
     def render_demo_newsletters(req)
       @show_demo_action = req.params["demo_action"] == "1"
-      @newsletters = sort_newsletters(DEMO_NEWSLETTERS)
-      @newsletter_yield = group_newsletter_yield(load_demo_events, load_demo_routines)
-      @duplicate_weeks = duplicate_newsletter_weeks(@newsletters)
+      assign_newsletters_state(DEMO_NEWSLETTERS, load_demo_events, load_demo_routines)
       view("demo_newsletters")
     end
 
@@ -111,7 +146,7 @@ module SchoolBell
       check_csrf!
       req.post "skip_remaining" do
         skipped = sort_notices_by_date(load_demo_events).map { |ev| ev.merge(status: "skipped") }
-        render("_notice_list", locals: { notices: skipped, demo_mode: true, children: DEMO_CHILDREN })
+        render_notice_list_htmx(notices: skipped, demo_mode: true, children: DEMO_CHILDREN)
       end
       req.on String do |id|
         notice = load_demo_events.find { |ev| ev[:id] == id }
@@ -159,6 +194,14 @@ module SchoolBell
 
     def render_demo_routine(routine)
       render("_routine_card", locals: { routine: routine, demo_mode: true, children: DEMO_CHILDREN })
+    end
+
+    def load_demo_events
+      DemoHandlers.demo_events_template.map { |ev| ev.merge(year_groups: ev[:year_groups].dup) }
+    end
+
+    def low_confidence?(confidence)
+      confidence.to_f < ValidationConstants::REVIEW_THRESHOLD
     end
 
     def load_demo_routines

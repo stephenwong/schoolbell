@@ -4,18 +4,25 @@ require "date"
 
 module SchoolBell
   module ValidationConstants
+    MAX_NEWSLETTER_HTML_BYTES = 5 * 1024 * 1024
+    # Broader than TextScrub::CONTROL_AND_BIDI_REGEX (the Sanitizer lane,
+    # which omits U+200E/U+200F/U+FEFF): the newsletter heading bypasses
+    # the Sanitizer, so this broader set is its sole control/bidi guard.
+    CONTROL_AND_BIDI_REGEX = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/
     MAX_TITLE_LENGTH = 200
     MAX_LOCATION_LENGTH = 200
     MAX_YEAR_GROUPS = 20
     MAX_YEAR_GROUP_LENGTH = 50
     MAX_CHILDREN = 6
     MAX_CHILD_NAME_LENGTH = 30
+    MAX_MENTIONS = 5
     ISO_DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
     TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
     WEEKDAYS = %w[MO TU WE TH FR].freeze
     WEEKDAY_TO_WDAY = { "MO" => 1, "TU" => 2, "WE" => 3, "TH" => 4, "FR" => 5 }.freeze
     WDAY_TO_WEEKDAY = { 1 => "MO", 2 => "TU", 3 => "WE", 4 => "TH", 5 => "FR" }.freeze
     DEFAULT_REMINDER_TIME = "07:00"
+    REVIEW_THRESHOLD = 0.7
     # Extracted AI output allows longer labels than the manual admin form.
     MAX_EXTRACTED_EFFECTIVE_LABEL_LENGTH = 100
     MAX_MANUAL_EFFECTIVE_LABEL_LENGTH = 80
@@ -33,6 +40,10 @@ module SchoolBell
     }xi
 
     module_function
+
+    def scrub_utf8_copy(value)
+      value.b.force_encoding(Encoding::UTF_8).scrub("")
+    end
 
     def normalize_iso_date(str)
       return nil unless ISO_DATE_REGEX.match?(str)

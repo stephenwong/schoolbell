@@ -11,15 +11,20 @@ module SchoolBell
       BEARER_PATTERN = %r{(Bearer\s+)[A-Za-z0-9\-._~+/=]+}i
       GOOGLE_API_KEY_PATTERN = /AIza[0-9A-Za-z\-_]{20,}/
       GOOGLE_ACCESS_TOKEN_PATTERN = /ya29\.[0-9A-Za-z\-_.]+/
-      QUERY_SECRET_NAMES = %w[
-        access_token refresh_token id_token api_key code code_verifier state nonce token key secret password
-      ].join("|")
+      # Shared base for both secret-name lists; the query pattern adds
+      # "code" (query-only) and the KV pattern adds "client_secret"
+      # (KV-only). The KV tail order is kept verbatim so
+      # CREDENTIAL_KV_PATTERN's source stays byte-identical.
+      BASE_SECRET_NAMES = %w[
+        access_token refresh_token id_token api_key code_verifier state nonce token key secret password
+      ].freeze
+      QUERY_SECRET_NAMES = (BASE_SECRET_NAMES.values_at(0, 1, 2, 3) + %w[code] +
+                            BASE_SECRET_NAMES.values_at(4, 5, 6, 7, 8, 9, 10)).join("|")
       QUERY_SECRET_PATTERN = Regexp.new(
         "([?&](?:#{QUERY_SECRET_NAMES})=)(?!\\[REDACTED)[^&\\s]+", Regexp::IGNORECASE
       )
-      CREDENTIAL_KV_NAMES = %w[
-        access_token refresh_token id_token api_key client_secret code_verifier password secret token nonce state key
-      ].join("|")
+      CREDENTIAL_KV_NAMES = (BASE_SECRET_NAMES.values_at(0, 1, 2, 3) + %w[client_secret] +
+                             BASE_SECRET_NAMES.values_at(4, 10, 9, 7, 6, 5, 8)).join("|")
       CREDENTIAL_KV_PATTERN = Regexp.new(
         "\\b(#{CREDENTIAL_KV_NAMES})\\s*=\\s*(?!\\[REDACTED)[^\\s&,;]+", Regexp::IGNORECASE
       )
@@ -98,27 +103,29 @@ module SchoolBell
       end
 
       def sanitize_hash(value, depth, stack)
-        return "[TRUNCATED]" if depth > MAX_DEPTH
-        return "[CIRCULAR]" if stack.key?(value)
-
-        begin
-          stack[value] = true
+        with_cycle_guard(value, depth, stack) do
           value.each_with_object({}) do |(k, v), acc|
             nested_key = normalize_string(k)
             acc[nested_key] = sanitize_value(nested_key, v, depth + 1, stack)
           end
-        ensure
-          stack.delete(value)
         end
       end
 
       def sanitize_array(key, value, depth, stack)
+        with_cycle_guard(value, depth, stack) do
+          value.map { |item| sanitize_value(key, item, depth + 1, stack) }
+        end
+      end
+
+      # Depth is checked before circularity; the shared identity stack is
+      # passed through unchanged (never reallocated) by every caller.
+      def with_cycle_guard(value, depth, stack)
         return "[TRUNCATED]" if depth > MAX_DEPTH
         return "[CIRCULAR]" if stack.key?(value)
 
         begin
           stack[value] = true
-          value.map { |item| sanitize_value(key, item, depth + 1, stack) }
+          yield
         ensure
           stack.delete(value)
         end

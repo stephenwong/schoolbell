@@ -9,32 +9,40 @@ module SchoolBell
 
     private
 
-    def handle_auth_routes(req) # rubocop:disable Metrics/AbcSize
+    def handle_auth_routes(req)
       req.get("login") { start_oauth_login(req) }
       req.get("callback") { handle_oauth_callback(req) }
-      req.post "logout" do
-        require_authenticated_mutation!(req, "Unauthenticated or revoked logout rejected")
-        deps[:repo].revoke_sessions!(current_sub)
-        deps[:logger].info(event: "auth_logout", message: "User logged out", user_sub: current_sub)
+      req.post("logout") { handle_logout(req) }
+      req.post("disconnect") { handle_disconnect(req) }
+    end
+
+    def handle_logout(req)
+      require_authenticated_mutation!(req, "Unauthenticated or revoked logout rejected")
+      deps[:repo].revoke_sessions!(current_sub)
+      deps[:logger].info(event: "auth_logout", message: "User logged out", user_sub: current_sub)
+      clear_session
+      req.redirect "/demo"
+    end
+
+    def handle_disconnect(req)
+      require_authenticated_mutation!(req, "Unauthenticated or revoked disconnect rejected")
+      begin
+        disconnect_user(current_sub)
+      ensure
+        revoke_sessions_safely
         clear_session
-        req.redirect "/demo"
       end
-      req.post "disconnect" do
-        require_authenticated_mutation!(req, "Unauthenticated or revoked disconnect rejected")
-        begin
-          disconnect_user(current_sub)
-        ensure
-          begin
-            deps[:repo].revoke_sessions!(current_sub)
-          rescue StandardError => e
-            deps[:logger].warn(event: "auth_disconnect_revoke_failed",
-                               message: "Session revocation failed during disconnect",
-                               user_sub: current_sub, error_class: e.class.name)
-          end
-          clear_session
-        end
-        req.redirect "/demo"
-      end
+      req.redirect "/demo"
+    end
+
+    # Disconnect-only: logout keeps its bare revoke above, whose failures
+    # propagate (500, session retained) instead of being swallowed here.
+    def revoke_sessions_safely
+      deps[:repo].revoke_sessions!(current_sub)
+    rescue StandardError => e
+      deps[:logger].warn(event: "auth_disconnect_revoke_failed",
+                         message: "Session revocation failed during disconnect",
+                         user_sub: current_sub, error_class: e.class.name)
     end
 
     def require_authenticated_mutation!(req, message)
@@ -67,8 +75,9 @@ module SchoolBell
 
       result = exchange_oauth_code(req)
       deps[:logger].info(event: "auth_login", message: "Authorized login", user_sub: result[:sub], authorized: true)
-      stored = deps[:repo].get_oauth_token(result[:sub])
-      return redirect_to_reconsent(req) if !result[:refresh_token_present] && stored&.dig(:encrypted_refresh_token).nil?
+      reconsent_needed = !result[:refresh_token_present] &&
+                         !deps[:oauth].refresh_token_present?(sub: result[:sub])
+      return redirect_to_reconsent(req) if reconsent_needed
 
       establish_session(result)
       req.redirect "/events"
@@ -121,12 +130,9 @@ module SchoolBell
     end
 
     def disconnect_user(sub)
-      record = deps[:repo].get_oauth_token(sub)
-      if record&.dig(:encrypted_refresh_token)
-        token = deps[:token_cipher].decrypt(record[:encrypted_refresh_token], sub: sub)
-        unless deps[:oauth].revoke(token)
-          deps[:logger].warn(event: "auth_revoke_failed", message: "OAuth token revocation failed", user_sub: sub)
-        end
+      token = deps[:oauth].decrypt_refresh_token_if_present(sub: sub)
+      if token && !deps[:oauth].revoke(token)
+        deps[:logger].warn(event: "auth_revoke_failed", message: "OAuth token revocation failed", user_sub: sub)
       end
       deps[:repo].delete_oauth_token(sub)
       deps[:logger].info(event: "auth_disconnect", message: "User disconnected OAuth", user_sub: sub)

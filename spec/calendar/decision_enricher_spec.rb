@@ -6,6 +6,20 @@ require_relative "../../lib/calendar/decision_enricher"
 RSpec.describe SchoolBell::Calendar::DecisionEnricher do
   subject(:enricher) { described_class.new }
 
+  # Unified malformed-value rows (#221): the three former subset lists
+  # behaved identically through the single safe_probability funnel, so
+  # one labelled table now drives all of them. Row names keep failures
+  # localizable to the exact bad shape.
+  bad_values = [
+    { name: "true", value: true },
+    { name: "a hash", value: { "x" => 1 } },
+    { name: "an array", value: [0.5] },
+    { name: "a non-numeric string", value: "n/a" },
+    { name: "nil", value: nil },
+    { name: "NaN", value: Float::NAN },
+    { name: "infinity", value: Float::INFINITY }
+  ]
+
   describe "#extract_noul_score" do
     it "parses numeric strings and returns nil for non-numeric strings" do
       expect(enricher.extract_noul_score("score" => "0.82")).to eq(0.82)
@@ -15,16 +29,15 @@ RSpec.describe SchoolBell::Calendar::DecisionEnricher do
   end
 
   describe "#safe_probability" do
-    it "accepts numerics and numeric strings and returns nil for malformed or non-finite values" do
+    it "accepts numerics and numeric strings" do
       expect(enricher.safe_probability("0.77")).to eq(0.77)
       expect(enricher.safe_probability(1)).to eq(1.0)
-      expect(enricher.safe_probability(true)).to be_nil
-      expect(enricher.safe_probability({ "x" => 1 })).to be_nil
-      expect(enricher.safe_probability([0.5])).to be_nil
-      expect(enricher.safe_probability("n/a")).to be_nil
-      expect(enricher.safe_probability(nil)).to be_nil
-      expect(enricher.safe_probability(Float::NAN)).to be_nil
-      expect(enricher.safe_probability(Float::INFINITY)).to be_nil
+    end
+
+    bad_values.each do |row|
+      it "returns nil for #{row[:name]}" do
+        expect(enricher.safe_probability(row[:value])).to be_nil
+      end
     end
 
     it "clamps finite numeric results to 0.0..1.0" do
@@ -53,10 +66,13 @@ RSpec.describe SchoolBell::Calendar::DecisionEnricher do
       expect(enricher.extract_choice(answer)).to eq(["sport", 0.77])
     end
 
-    it "returns 0.0 without raising for malformed confidence/probability values" do
-      [true, { "x" => 1 }, [0.5]].each do |bad|
-        expect(enricher.extract_choice("choice" => "sport", "confidence" => bad)).to eq(["sport", 0.0])
+    bad_values.each do |row|
+      it "returns 0.0 without raising for a malformed confidence of #{row[:name]}" do
+        expect(enricher.extract_choice("choice" => "sport", "confidence" => row[:value])).to eq(["sport", 0.0])
       end
+    end
+
+    it "returns 0.0 without raising for a malformed probability in the probabilities hash" do
       answer = { "choice" => "sport", "probabilities" => { "sport" => { "x" => 1 } } }
       expect(enricher.extract_choice(answer)).to eq(["sport", 0.0])
     end
@@ -72,9 +88,9 @@ RSpec.describe SchoolBell::Calendar::DecisionEnricher do
       expect(enricher.extract_duplicate_choice(answer)).to eq(["n2", 0.5])
     end
 
-    it "returns [nil, 0.0] for malformed new_item probability instead of a 0.0-probability argmax" do
-      [true, { "x" => 1 }, [0.1]].each do |bad|
-        answer = { "probabilities" => { "new_item" => bad, "n0" => 0.9 } }
+    bad_values.each do |row|
+      it "returns [nil, 0.0] for malformed new_item probability (#{row[:name]}) instead of an argmax" do
+        answer = { "probabilities" => { "new_item" => row[:value], "n0" => 0.9 } }
         expect(enricher.extract_duplicate_choice(answer)).to eq([nil, 0.0])
       end
     end
@@ -155,18 +171,25 @@ RSpec.describe SchoolBell::Calendar::DecisionEnricher do
   end
 
   describe "#apply_whole_school_check" do
+    # Exercised through the public apply_event entry point (#221) with
+    # inert action/category answers, instead of send-ing the private
+    # helper. Threshold literals stay explicit (#205 trap: enricher
+    # thresholds have no parity pin, so deriving from the constants
+    # would make these tautological).
     it "leaves item unchanged when score is between missing and whole-school thresholds" do
       item = { "title" => "Assembly", "year_groups" => [] }
-      answer = { "score" => 0.5 }
 
-      expect(enricher.send(:apply_whole_school_check, item, answer)).to eq(item)
+      result = enricher.apply_event(item, "e0", { "e0_all" => { "score" => 0.5 } })
+
+      expect(result).to eq(item)
     end
 
     it "marks needs_review when score is below MISSING_YEAR_GROUP_THRESHOLD" do
       item = { "title" => "Excursion", "year_groups" => [] }
-      answer = { "score" => 0.1 }
 
-      expect(enricher.send(:apply_whole_school_check, item, answer)["needs_review"]).to be(true)
+      result = enricher.apply_event(item, "e0", { "e0_all" => { "score" => 0.1 } })
+
+      expect(result["needs_review"]).to be(true)
     end
   end
 end

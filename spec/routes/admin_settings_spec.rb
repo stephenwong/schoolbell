@@ -6,7 +6,7 @@ require_relative "../support/fake_deps"
 RSpec.describe "SchoolBell /settings and admin redirects" do
   include_context "rack app with fake deps"
 
-  let(:csrf) { csrf_token_for("/settings") }
+  let(:csrf_path) { "/settings" }
 
   context "when authenticated" do
     before do
@@ -42,16 +42,19 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
     end
 
     it "shows Not connected for a token shell without an encrypted refresh token (#130)" do
-      allow(deps[:repo]).to receive(:get_oauth_token)
+      allow(deps[:oauth]).to receive(:oauth_token_record)
         .and_return({ sub: "sub-parent-1", encrypted_refresh_token: nil })
 
       get "/settings"
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include("Not connected")
       expect(last_response.body).not_to include("Connected")
+    end
 
-      allow(deps[:repo]).to receive(:get_oauth_token)
+    it "shows Connected for a token shell with an encrypted refresh token (#130)" do
+      allow(deps[:oauth]).to receive(:oauth_token_record)
         .and_return({ sub: "sub-parent-1", encrypted_refresh_token: "encrypted-token" })
+
       get "/settings"
       expect(last_response.body).to include("Connected")
       expect(last_response.body).not_to include("Not connected")

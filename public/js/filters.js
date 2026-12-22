@@ -1,16 +1,34 @@
 "use strict";
 
+// Data-attr contract (frozen; server renderers own these keys/values and
+// views/layout.erb owns script order — filters.js loads first):
+// this file reads data-default-years, data-show-all-years, data-year-groups,
+// data-status-filter, data-count, data-meta-action, data-meta-review,
+// data-skip-remaining, data-clear-skipped, data-hide-past-skipped,
+// data-status, data-session-skipped, data-end-date, data-start-date,
+// data-start-time, data-action-required, data-needs-review,
+// data-empty-filter, data-today-iso, data-week-key, data-week-label,
+// data-week-range, and data-week-divider. Later-loaded scripts
+// (routines.js, busy-forms.js, app.js) reuse the SchoolBellFilters exports
+// below instead of re-reading that contract themselves.
+
 (function (global) {
   var statusFilter = "upcoming";
   var sortDir = "desc";
   var hidePastSkipped = false;
   var selectedYears = [];
+  var STATUS_FILTERS = ["upcoming", "pending", "approved", "skipped", "past"];
 
   function readDefaultYears(row) {
     if (!row) return [];
     var raw = row.getAttribute("data-default-years") || "";
     if (!raw) return [];
     return raw.split("|").filter(function (v) { return v.length > 0; });
+  }
+
+  function cardTitle(card) {
+    var el = card.querySelector(".notice-title") || card.querySelector(".skipped-title");
+    return ((el || {}).textContent || "").trim().toLowerCase();
   }
 
   function sortCards(list) {
@@ -28,10 +46,8 @@
       var tb = b.getAttribute("data-start-time") || "";
       var timeCmp = ta < tb ? -1 : ta > tb ? 1 : 0;
       if (timeCmp !== 0) return timeCmp;
-      var titleA = ((a.querySelector(".notice-title") || a.querySelector(".skipped-title")) || {}).textContent || "";
-      var titleB = ((b.querySelector(".notice-title") || b.querySelector(".skipped-title")) || {}).textContent || "";
-      titleA = titleA.trim().toLowerCase();
-      titleB = titleB.trim().toLowerCase();
+      var titleA = cardTitle(a);
+      var titleB = cardTitle(b);
       return titleA < titleB ? -1 : titleA > titleB ? 1 : 0;
     });
     var emptyState = list.querySelector("[data-empty-filter]");
@@ -49,21 +65,12 @@
     return readDefaultYears(row);
   }
 
-  function purgeStoredYears() {
-    try {
-      global.localStorage.removeItem("schoolbell:yearGroups");
-      global.localStorage.removeItem("schoolbell:defaultYearsSig");
-    } catch (_err) {
-      // Ignore storage errors in restricted environments
-    }
-  }
-
   function getSelectedYears() {
     return selectedYears.slice();
   }
 
   function cardMatchesYears(card, selectedYears) {
-    if (selectedYears.length === 0) return true;
+    if (!selectedYears || selectedYears.length === 0) return true;
     var attr = card.getAttribute("data-year-groups") || "all";
     if (attr === "all") return true;
     var cardYears = attr.split("|");
@@ -73,15 +80,19 @@
     return false;
   }
 
-  function setStatusFilter(nextStatus) {
-    statusFilter = nextStatus || "upcoming";
-    var btns = document.querySelectorAll("[data-status-filter]");
+  function syncPillGroup(selector, attr, value) {
+    var btns = document.querySelectorAll(selector);
     for (var i = 0; i < btns.length; i += 1) {
       btns[i].setAttribute(
         "aria-pressed",
-        btns[i].getAttribute("data-status-filter") === statusFilter ? "true" : "false"
+        btns[i].getAttribute(attr) === value ? "true" : "false"
       );
     }
+  }
+
+  function setStatusFilter(nextStatus) {
+    statusFilter = nextStatus || "upcoming";
+    syncPillGroup("[data-status-filter]", "data-status-filter", statusFilter);
   }
 
   function toggleSortDir() {
@@ -95,7 +106,7 @@
   }
 
   function updateToolbarSummary(summary) {
-    var countKeys = ["upcoming", "pending", "approved", "skipped", "past"];
+    var countKeys = STATUS_FILTERS;
     for (var i = 0; i < countKeys.length; i += 1) {
       var key = countKeys[i];
       var el = document.querySelector('[data-count="' + key + '"]');
@@ -243,15 +254,44 @@
     };
   }
 
-  function removeElements(container, selector) {
-    var elements = container.querySelectorAll(selector);
+  function removeElements(elements) {
     for (var i = 0; i < elements.length; i += 1) {
-      elements[i].parentNode.removeChild(elements[i]);
+      if (elements[i].parentNode) elements[i].parentNode.removeChild(elements[i]);
     }
   }
 
+  function createAlert(message, attrName, attrValue) {
+    var banner = document.createElement("div");
+    banner.className = "alert alert-danger";
+    banner.setAttribute("role", "alert");
+    if (attrName) banner.setAttribute(attrName, attrValue);
+    banner.textContent = message;
+    return banner;
+  }
+
+  function buildDivider(options) {
+    var divider = document.createElement("div");
+    divider.className = "week-divider" + (options.current ? " is-current-week" : "");
+    divider.setAttribute("role", "separator");
+    divider.setAttribute("aria-label", options.label);
+    divider.setAttribute(options.attr, options.value);
+
+    var labelEl = document.createElement("span");
+    labelEl.className = "week-divider-label";
+    labelEl.textContent = options.label;
+    divider.appendChild(labelEl);
+
+    if (options.range) {
+      var rangeEl = document.createElement("span");
+      rangeEl.className = "week-divider-range";
+      rangeEl.textContent = options.range;
+      divider.appendChild(rangeEl);
+    }
+    return divider;
+  }
+
   function syncTodayMarker(list, today) {
-    removeElements(list, ".today-marker");
+    removeElements(list.querySelectorAll(".today-marker"));
     var currentToday = today || formatTodayInfo();
     var dividers = list.querySelectorAll(".week-divider");
     for (var d = 0; d < dividers.length; d += 1) {
@@ -306,7 +346,7 @@
   }
 
   function syncWeekDividers(list) {
-    removeElements(list, ".week-divider");
+    removeElements(list.querySelectorAll(".week-divider"));
 
     var cards = list.querySelectorAll(".notice-card");
     var lastWeekKey = null;
@@ -321,33 +361,22 @@
       var label = card.getAttribute("data-week-label") || "Date TBC";
       var range = card.getAttribute("data-week-range") || "";
 
-      var divider = document.createElement("div");
-      divider.className = "week-divider";
-      divider.setAttribute("role", "separator");
-      divider.setAttribute("aria-label", label);
-      divider.setAttribute("data-week-divider", weekKey);
-
-      var labelEl = document.createElement("span");
-      labelEl.className = "week-divider-label";
-      labelEl.textContent = label;
-      divider.appendChild(labelEl);
-
-      if (range) {
-        var rangeEl = document.createElement("span");
-        rangeEl.className = "week-divider-range";
-        rangeEl.textContent = range;
-        divider.appendChild(rangeEl);
-      }
+      var divider = buildDivider({
+        label: label,
+        range: range,
+        attr: "data-week-divider",
+        value: weekKey,
+        current: false
+      });
 
       list.insertBefore(divider, card);
     }
   }
 
   function initFilters() {
-    purgeStoredYears();
     selectedYears = serverSelectedYears(document.querySelector("[data-default-years]"));
     var tabParam = new URLSearchParams(global.location.search).get("tab");
-    if (["upcoming", "pending", "approved", "skipped", "past"].indexOf(tabParam) !== -1) {
+    if (STATUS_FILTERS.indexOf(tabParam) !== -1) {
       setStatusFilter(tabParam);
     }
     applyFilters();
@@ -355,9 +384,16 @@
 
   global.SchoolBellFilters = {
     applyFilters: applyFilters,
+    buildDivider: buildDivider,
+    cardMatchesYears: cardMatchesYears,
+    cardTitle: cardTitle,
+    createAlert: createAlert,
     getSelectedYears: getSelectedYears,
     initFilters: initFilters,
+    removeElements: removeElements,
+    serverSelectedYears: serverSelectedYears,
     setStatusFilter: setStatusFilter,
+    syncPillGroup: syncPillGroup,
     toggleHidePastSkipped: toggleHidePastSkipped,
     toggleSortDir: toggleSortDir,
   };

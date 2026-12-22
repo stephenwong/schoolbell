@@ -2,11 +2,10 @@
 
 require "base64"
 require "openssl"
+require_relative "errors"
 
 module SchoolBell
   module Auth
-    class DecryptionError < StandardError; end
-
     class TokenCipher
       CIPHER_ALGORITHM = "aes-256-gcm"
       IV_BYTES = 12

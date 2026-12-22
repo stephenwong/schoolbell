@@ -36,11 +36,10 @@ module SchoolBell
           same_batch_quote?(item_a, item_b)
         end
 
+        # The caller (same_batch_event?) has already rejected conflicting
+        # pairs, so no conflicting? recheck is needed here (#52).
         def same_batch_quote?(item_a, item_b)
-          shared = @fallback.normalized_quotes(item_a) & @fallback.normalized_quotes(item_b)
-          return false unless shared.any? { |q| q.split.size >= DuplicateMatcherFallback::MIN_QUOTE_TOKENS }
-
-          !Deduper.conflicting?(item_a, item_b)
+          @fallback.shared_long_quote?(@fallback.normalized_quotes(item_a), @fallback.normalized_quotes(item_b))
         end
 
         def attach_initial_mention(item)

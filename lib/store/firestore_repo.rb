@@ -18,8 +18,6 @@ module SchoolBell
     class FirestoreRepo
       extend Forwardable
 
-      NOTICE_TTL_DAYS = NoticeStore::TTL_DAYS
-
       attr_reader :prefix, :newsletters, :notices, :routines, :oauth_tokens,
                   :usage_counters, :settings, :session_revocations, :rate_limits
 

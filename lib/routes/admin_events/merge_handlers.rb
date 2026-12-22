@@ -15,9 +15,11 @@ module SchoolBell
       flagged: "dedup_flagged"
     }.freeze
 
+    private
+
     def handle_notice_merge(req, notice)
       target_fp = notice[:possible_duplicate_of].to_s
-      req.halt 422, "No merge target" unless AppHelpers::FINGERPRINT_REGEX.match?(target_fp)
+      halt_unless_valid_fingerprint!(target_fp, status: 422, message: "No merge target")
 
       run_merge_action(req) do
         merged_target = deps[:repo].merge_notice_into(notice[:fingerprint], target_fp)
@@ -28,7 +30,7 @@ module SchoolBell
 
     def handle_merge_batch(req)
       target_fp = req.params["target_fingerprint"].to_s.strip
-      req.halt 422, "Invalid merge target" unless AppHelpers::FINGERPRINT_REGEX.match?(target_fp)
+      halt_unless_valid_fingerprint!(target_fp, status: 422, message: "Invalid merge target")
 
       sources = parse_merge_sources(req.params["source_fingerprints"], target_fp)
       req.halt 422, "Select at least one other event to merge" if sources.empty?
@@ -56,9 +58,7 @@ module SchoolBell
     end
 
     def handle_deduplicate(req)
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) +
-                 Ingestion::Pipeline::INGESTION_BUDGET_SECONDS
-      result = deps[:notice_deduplicator].run(deadline: deadline)
+      result = deps[:notice_deduplicator].run(deadline: ingestion_deadline)
       query = DEDUP_QUERY_KEYS.map { |key, param| "#{param}=#{result[key].to_i}" }.join("&")
       req.redirect "/events?#{query}"
     rescue ArgumentError, Store::NotFoundError => e
@@ -75,13 +75,9 @@ module SchoolBell
       )
     end
 
-    private
-
     def run_merge_action(req)
       message = yield
-      return render_notice_list_htmx(merge_message: message) if htmx_request?
-
-      req.redirect "/events"
+      render_notice_list_or_redirect(req, redirect_to: "/events", merge_message: message)
     rescue Store::NotFoundError => e
       req.halt 404, e.message
     rescue ArgumentError => e

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "dedup_policy"
 require_relative "field_lookup"
 
 module SchoolBell
@@ -10,6 +11,10 @@ module SchoolBell
       MISSING_YEAR_GROUP_THRESHOLD = 0.35
       LIKELY_ROUTINE_THRESHOLD = 0.80
       CATEGORY_CONFIDENCE_THRESHOLD = 0.65
+      # P(new_item) must exceed this when a probabilities answer names no
+      # candidates. Coincidentally equal to ACTION_REQUIRED_THRESHOLD but
+      # a different semantic gate — never alias the two (#58).
+      NEW_ITEM_ONLY_THRESHOLD = 0.5
       MAX_QUOTE_SUMMARY_LEN = 240
       EVENT_CATEGORIES = {
         "sport" => "Sports, athletics, swimming, cross country, walkathon, or gala days.",
@@ -23,16 +28,18 @@ module SchoolBell
       }.freeze
 
       def add_questions(questions, id, item)
-        questions["#{id}_act"] = action_question(id) if FieldLookup.non_empty_str(item, :action_required)
-        questions["#{id}_all"] = whole_school_question(id) if empty_year_groups?(item)
-        questions["#{id}_rtn"] = routine_check_question(id)
-        questions["#{id}_cat"] = category_question(id)
+        if FieldLookup.non_empty_str(item, :action_required)
+          questions[DedupPolicy.answer_key(id, "act")] = action_question(id)
+        end
+        questions[DedupPolicy.answer_key(id, "all")] = whole_school_question(id) if empty_year_groups?(item)
+        questions[DedupPolicy.answer_key(id, "rtn")] = routine_check_question(id)
+        questions[DedupPolicy.answer_key(id, "cat")] = category_question(id)
       end
 
       def apply_event(item, id, answers)
-        updated = apply_action_gate(item.dup, answers["#{id}_act"])
-        updated = apply_whole_school_check(updated, answers["#{id}_all"])
-        picked_cat, cat_prob = extract_choice(answers["#{id}_cat"])
+        updated = apply_action_gate(item.dup, answers[DedupPolicy.answer_key(id, "act")])
+        updated = apply_whole_school_check(updated, answers[DedupPolicy.answer_key(id, "all")])
+        picked_cat, cat_prob = extract_choice(answers[DedupPolicy.answer_key(id, "cat")])
         if EVENT_CATEGORIES.key?(picked_cat) && cat_prob >= CATEGORY_CONFIDENCE_THRESHOLD
           updated["category"] = picked_cat
         end
@@ -76,9 +83,7 @@ module SchoolBell
         return [nil, 0.0] unless answer.is_a?(Hash)
 
         choice = answer["choice"] || answer["value"]
-        probs = answer["probabilities"]
-        prob = answer["confidence"] || answer["probability"] || (probs.is_a?(Hash) ? probs[choice] : nil)
-        [choice, safe_probability(prob) || 0.0]
+        [choice, resolved_choice_probability(answer, choice) || 0.0]
       end
 
       # Returns [candidate_id, individual_probability] for the argmax
@@ -89,8 +94,8 @@ module SchoolBell
         return [nil, 0.0] unless answer.is_a?(Hash)
 
         probs = answer["probabilities"]
-        return extract_choice(answer) unless probs.is_a?(Hash) && probs.key?("new_item")
-        return [nil, 0.0] if safe_probability(probs["new_item"]).nil?
+        return extract_choice(answer) unless probs.is_a?(Hash) && probs.key?(DedupPolicy::NEW_ITEM_CHOICE_ID)
+        return [nil, 0.0] if safe_probability(probs[DedupPolicy::NEW_ITEM_CHOICE_ID]).nil?
 
         candidates = usable_candidate_probabilities(probs)
         return [nil, 0.0] if candidates.empty?
@@ -105,9 +110,9 @@ module SchoolBell
         return nil unless answer.is_a?(Hash)
 
         probs = answer["probabilities"]
-        return nil unless probs.is_a?(Hash) && probs.key?("new_item")
+        return nil unless probs.is_a?(Hash) && probs.key?(DedupPolicy::NEW_ITEM_CHOICE_ID)
 
-        new_prob = safe_probability(probs["new_item"])
+        new_prob = safe_probability(probs[DedupPolicy::NEW_ITEM_CHOICE_ID])
         return nil if new_prob.nil? || usable_candidate_probabilities(probs).empty?
 
         (1.0 - new_prob).clamp(0.0, 1.0)
@@ -119,37 +124,48 @@ module SchoolBell
       # probability, or a probabilities hash with a usable new_item
       # probability, only allowed candidate keys, and (when candidate
       # keys are present) at least one usable candidate probability; with
-      # no candidate keys, P(new_item) must exceed 0.5.
+      # no candidate keys, P(new_item) must exceed NEW_ITEM_ONLY_THRESHOLD.
       def usable_duplicate_answer?(answer, allowed_ids)
         return false unless answer.is_a?(Hash)
 
-        allowed = Array(allowed_ids).map(&:to_s) | ["new_item"]
+        allowed = Array(allowed_ids).map(&:to_s) | [DedupPolicy::NEW_ITEM_CHOICE_ID]
         probs = answer["probabilities"]
-        return usable_probabilities_answer?(probs, allowed) if probs.is_a?(Hash) && probs.key?("new_item")
+        if probs.is_a?(Hash) && probs.key?(DedupPolicy::NEW_ITEM_CHOICE_ID)
+          return usable_probabilities_answer?(probs, allowed)
+        end
 
         choice = answer["choice"] || answer["value"]
         return false unless choice.is_a?(String) && allowed.include?(choice)
 
-        raw = answer["confidence"] || answer["probability"] || (probs.is_a?(Hash) ? probs[choice] : nil)
-        !safe_probability(raw).nil?
+        !resolved_choice_probability(answer, choice).nil?
       end
 
       private
 
+      # Raw resolved probability for a choice (confidence, else
+      # probability, else probabilities[choice]), including nil when
+      # unusable — callers decide between the 0.0 fallback (extract_choice)
+      # and the nil check (usable_duplicate_answer?), #58.
+      def resolved_choice_probability(answer, choice)
+        probs = answer["probabilities"]
+        raw = answer["confidence"] || answer["probability"] || (probs.is_a?(Hash) ? probs[choice] : nil)
+        safe_probability(raw)
+      end
+
       def usable_candidate_probabilities(probs)
-        probs.except("new_item").filter_map do |id, value|
+        probs.except(DedupPolicy::NEW_ITEM_CHOICE_ID).filter_map do |id, value|
           prob = safe_probability(value)
           [id, prob] if prob
         end
       end
 
       def usable_probabilities_answer?(probs, allowed)
-        new_prob = safe_probability(probs["new_item"])
+        new_prob = safe_probability(probs[DedupPolicy::NEW_ITEM_CHOICE_ID])
         return false if new_prob.nil?
 
-        candidates = probs.except("new_item")
+        candidates = probs.except(DedupPolicy::NEW_ITEM_CHOICE_ID)
         return false unless candidates.keys.all? { |id| allowed.include?(id.to_s) }
-        return new_prob > 0.5 if candidates.empty?
+        return new_prob > NEW_ITEM_ONLY_THRESHOLD if candidates.empty?
 
         candidates.any? { |_, value| safe_probability(value) }
       end

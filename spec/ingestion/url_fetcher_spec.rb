@@ -4,43 +4,77 @@ require "spec_helper"
 require_relative "../../lib/security/log_redactor"
 require_relative "../../lib/ingestion/url_fetcher"
 
-URL_FETCHER_NET_HTTP_SETTERS = %i[
-  use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=
-].freeze
-
 RSpec.describe SchoolBell::Ingestion::UrlFetcher do
+  # rubocop:disable-next Lint/ConstantDefinitionInBlock
+  NET_HTTP_SETTERS = %i[
+    use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=
+  ].freeze
+
   let(:public_ip) { "93.184.216.34" }
   let(:resolver) { instance_double(Resolv::DNS) }
   let(:fetcher) { described_class.new(resolver: resolver) }
 
   before do
     WebMock.disable_net_connect!
-    allow(resolver).to receive(:getaddresses).and_return([Resolv::IPv4.create(public_ip)])
+    stub_dns(public_ip)
   end
 
-  def stub_net_http_setters(http_double)
-    URL_FETCHER_NET_HTTP_SETTERS.each { |setter| allow(http_double).to receive(setter) }
+  def ipv4(addr)
+    Resolv::IPv4.create(addr)
   end
 
-  def raw_http_double
-    http_double = instance_double(Net::HTTP)
-    allow(Net::HTTP).to receive(:new).and_return(http_double)
-    stub_net_http_setters(http_double)
-    http_double
+  def stub_dns(*ips, host: nil)
+    addresses = ips.map { |ip| ipv4(ip) }
+    new_stub = allow(resolver).to receive(:getaddresses)
+    new_stub = new_stub.with(host) if host
+    new_stub.and_return(addresses)
+  end
+
+  def stub_html_get(url, body:, content_type: "text/html")
+    stub_request(:get, url).to_return(status: 200, body: body, headers: { "Content-Type" => content_type })
+  end
+
+  def stub_image_get(url, body:, content_type:)
+    stub_request(:get, url).to_return(status: 200, body: body, headers: { "Content-Type" => content_type })
+  end
+
+  def stub_redirect(url, location: nil, status: 302)
+    headers = location ? { "Location" => location } : {}
+    stub_request(:get, url).to_return(status: status, headers: headers)
+  end
+
+  def timed_fetcher(clock)
+    described_class.new(resolver: resolver, clock: clock)
+  end
+
+  def stub_net_http_setters(double)
+    NET_HTTP_SETTERS.each { |setter| allow(double).to receive(setter) }
+  end
+
+  def http_double
+    double = instance_double(Net::HTTP)
+    stub_net_http_setters(double)
+    double
+  end
+
+  def stub_http_new(*doubles)
+    remaining = doubles.dup
+    allow(Net::HTTP).to receive(:new) { remaining.shift || doubles.last }
   end
 
   def stub_streaming_http(content_type:, chunks:, headers: {}, host: nil)
-    http_double = instance_double(Net::HTTP)
-    new_stub = allow(Net::HTTP).to receive(:new)
-    new_stub = new_stub.with(host, 443) if host
-    new_stub.and_return(http_double)
-    stub_net_http_setters(http_double)
-    allow(http_double).to receive(:use_ssl=).with(true) if host
+    double = http_double
+    if host
+      allow(Net::HTTP).to receive(:new).with(host, 443).and_return(double)
+      allow(double).to receive(:use_ssl=).with(true)
+    else
+      stub_http_new(double)
+    end
 
     response = build_streaming_response(content_type: content_type, chunks: chunks, headers: headers)
-    allow(http_double).to receive(:start).and_yield(http_double)
-    allow(http_double).to receive(:request).and_yield(response)
-    http_double
+    allow(double).to receive(:start).and_yield(double)
+    allow(double).to receive(:request).and_yield(response)
+    double
   end
 
   def build_streaming_response(content_type:, chunks:, headers:)
@@ -84,7 +118,7 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
   describe "SSRF IP validation" do
     it "rejects when DNS returns no addresses" do
-      allow(resolver).to receive(:getaddresses).and_return([])
+      stub_dns
       expect { fetcher.fetch("https://example.com/a.pdf") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /resolve/i)
     end
@@ -139,10 +173,7 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     end
 
     it "rejects if any resolved IP in a multi-record response is blocked" do
-      allow(resolver).to receive(:getaddresses).and_return([
-                                                             Resolv::IPv4.create(public_ip),
-                                                             Resolv::IPv4.create("10.0.0.5")
-                                                           ])
+      stub_dns(public_ip, "10.0.0.5")
 
       expect { fetcher.fetch("https://dual.example/newsletter.pdf") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError)
@@ -188,51 +219,43 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
   describe "redirects" do
     it "follows up to 3 redirects and re-validates each hop" do
-      stub_request(:get, "https://a.example/1")
-        .to_return(status: 302, headers: { "Location" => "https://b.example/2" })
-      stub_request(:get, "https://b.example/2")
-        .to_return(status: 301, headers: { "Location" => "/3" })
-      stub_request(:get, "https://b.example/3")
-        .to_return(status: 307, headers: { "Location" => "https://c.example/enews" })
-      stub_request(:get, "https://c.example/enews")
-        .to_return(status: 200, body: "<html><body>Hi</body></html>", headers: { "Content-Type" => "text/html" })
+      stub_redirect("https://a.example/1", location: "https://b.example/2")
+      stub_redirect("https://b.example/2", location: "/3", status: 301)
+      stub_redirect("https://b.example/3", location: "https://c.example/enews", status: 307)
+      stub_html_get("https://c.example/enews", body: "<html><body>Hi</body></html>")
 
       expect(fetcher.fetch("https://a.example/1")).to eq("<html><body>Hi</body></html>")
     end
 
     it "raises when exceeding 3 redirect hops" do
-      stub_request(:get, "https://a.example/1").to_return(status: 302, headers: { "Location" => "https://a.example/2" })
-      stub_request(:get, "https://a.example/2").to_return(status: 302, headers: { "Location" => "https://a.example/3" })
-      stub_request(:get, "https://a.example/3").to_return(status: 302, headers: { "Location" => "https://a.example/4" })
-      stub_request(:get, "https://a.example/4").to_return(status: 302, headers: { "Location" => "https://a.example/5" })
+      stub_redirect("https://a.example/1", location: "https://a.example/2")
+      stub_redirect("https://a.example/2", location: "https://a.example/3")
+      stub_redirect("https://a.example/3", location: "https://a.example/4")
+      stub_redirect("https://a.example/4", location: "https://a.example/5")
 
       expect { fetcher.fetch("https://a.example/1") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /redirect/i)
     end
 
     it "rejects redirect to a private IP" do
-      stub_request(:get, "https://public.example/start")
-        .to_return(status: 302, headers: { "Location" => "https://internal.example/secret" })
+      stub_redirect("https://public.example/start", location: "https://internal.example/secret")
 
-      allow(resolver).to receive(:getaddresses).with("public.example")
-                                               .and_return([Resolv::IPv4.create(public_ip)])
-      allow(resolver).to receive(:getaddresses).with("internal.example")
-                                               .and_return([Resolv::IPv4.create("169.254.169.254")])
+      stub_dns(public_ip, host: "public.example")
+      stub_dns("169.254.169.254", host: "internal.example")
 
       expect { fetcher.fetch("https://public.example/start") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /blocked|private|disallowed/i)
     end
 
     it "rejects redirect to http://" do
-      stub_request(:get, "https://public.example/start")
-        .to_return(status: 302, headers: { "Location" => "http://public.example/insecure" })
+      stub_redirect("https://public.example/start", location: "http://public.example/insecure")
 
       expect { fetcher.fetch("https://public.example/start") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /HTTPS/)
     end
 
     it "rejects redirect without Location header" do
-      stub_request(:get, "https://public.example/start").to_return(status: 302, headers: {})
+      stub_redirect("https://public.example/start")
 
       expect { fetcher.fetch("https://public.example/start") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /Location/)
@@ -271,8 +294,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   describe "#fetch_image" do
     it "fetches a valid image over HTTPS with SSRF pinning and returns mime_type and data" do
       img_bytes = "RIFF\x12\x00\x00\x00WEBPfake-webp".b
-      stub_request(:get, "https://school.example.edu.au/_rimage/media/2/flyer.webp")
-        .to_return(status: 200, body: img_bytes, headers: { "Content-Type" => "image/webp" })
+      stub_image_get("https://school.example.edu.au/_rimage/media/2/flyer.webp", body: img_bytes,
+                                                                                 content_type: "image/webp")
 
       result = fetcher.fetch_image("https://school.example.edu.au/_rimage/media/2/flyer.webp")
       expect(result).to eq(mime_type: "image/webp", data: img_bytes)
@@ -288,8 +311,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
     it "normalizes uppercase image Content-Type to lowercase" do
       img_bytes = "\x89PNG\r\n\x1a\nfake-png".b
-      stub_request(:get, "https://school.example.edu.au/_rimage/media/2/flyer.png")
-        .to_return(status: 200, body: img_bytes, headers: { "Content-Type" => "IMAGE/PNG" })
+      stub_image_get("https://school.example.edu.au/_rimage/media/2/flyer.png", body: img_bytes,
+                                                                                content_type: "IMAGE/PNG")
 
       result = fetcher.fetch_image("https://school.example.edu.au/_rimage/media/2/flyer.png")
       expect(result).to eq(mime_type: "image/png", data: img_bytes)
@@ -308,18 +331,17 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
     it "allows same-host redirects for images" do
       img_bytes = "\x89PNG\r\n\x1a\nfake-png".b
-      stub_request(:get, "https://school.example.edu.au/old.png")
-        .to_return(status: 302, headers: { "Location" => "https://SCHOOL.EXAMPLE.EDU.AU/new.png" })
-      stub_request(:get, "https://school.example.edu.au/new.png")
-        .to_return(status: 200, body: img_bytes, headers: { "Content-Type" => "image/png" })
+      stub_redirect("https://school.example.edu.au/old.png",
+                    location: "https://SCHOOL.EXAMPLE.EDU.AU/new.png")
+      stub_image_get("https://school.example.edu.au/new.png", body: img_bytes, content_type: "image/png")
 
       result = fetcher.fetch_image("https://school.example.edu.au/old.png")
       expect(result).to eq(mime_type: "image/png", data: img_bytes)
     end
 
     it "rejects cross-origin redirects for images" do
-      stub_request(:get, "https://school.example.edu.au/flyer.png")
-        .to_return(status: 302, headers: { "Location" => "https://other.example.com/flyer.png" })
+      stub_redirect("https://school.example.edu.au/flyer.png",
+                    location: "https://other.example.com/flyer.png")
 
       expect { fetcher.fetch_image("https://school.example.edu.au/flyer.png") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Cross-origin image redirect is not permitted")
@@ -338,9 +360,10 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     it "raises UrlFetchError when total timeout is exceeded across streaming chunks" do
       now = 0.0
       clock = -> { now }
-      timed_fetcher = described_class.new(resolver: resolver, clock: clock)
+      timed_fetcher = timed_fetcher(clock)
 
-      http_double = raw_http_double
+      http = http_double
+      stub_http_new(http)
 
       response = Net::HTTPOK.new("1.1", "200", "OK")
       response["Content-Type"] = "text/html"
@@ -349,8 +372,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
         now += 16.0
         blk.call("chunk2")
       end
-      allow(http_double).to receive(:start).and_yield(http_double)
-      allow(http_double).to receive(:request).and_yield(response)
+      allow(http).to receive(:start).and_yield(http)
+      allow(http).to receive(:request).and_yield(response)
 
       expect { timed_fetcher.fetch("https://school.example.edu.au/slow") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Request exceeded total timeout")
@@ -359,12 +382,10 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     it "raises UrlFetchError when total timeout is exceeded across redirect hops" do
       ticks = [0.0, 1.0, 16.0].each
       clock = -> { ticks.next }
-      timed_fetcher = described_class.new(resolver: resolver, clock: clock)
+      timed_fetcher = timed_fetcher(clock)
 
-      stub_request(:get, "https://a.example/1")
-        .to_return(status: 302, headers: { "Location" => "https://a.example/2" })
-      stub_request(:get, "https://a.example/2")
-        .to_return(status: 200, body: "<html><body>OK</body></html>", headers: { "Content-Type" => "text/html" })
+      stub_redirect("https://a.example/1", location: "https://a.example/2")
+      stub_html_get("https://a.example/2", body: "<html><body>OK</body></html>")
 
       expect { timed_fetcher.fetch("https://a.example/1") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Request exceeded total timeout")
@@ -373,7 +394,7 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     it "recomputes remaining time after DNS and clamps timeouts to the deadline" do
       now = 0.0
       clock = -> { now }
-      timed_fetcher = described_class.new(resolver: resolver, clock: clock)
+      timed_fetcher = timed_fetcher(clock)
       allow(resolver).to receive(:getaddresses) do
         now = 10.0
         [Resolv::IPv4.create(public_ip)]
@@ -390,17 +411,18 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     it "bounds redirect response draining to the deadline and a small byte limit" do
       now = 0.0
       clock = -> { now }
-      timed_fetcher = described_class.new(resolver: resolver, clock: clock)
-      allow(resolver).to receive(:getaddresses).and_return([Resolv::IPv4.create(public_ip)])
+      timed_fetcher = timed_fetcher(clock)
+      stub_dns(public_ip)
 
-      http_double = raw_http_double
+      http = http_double
+      stub_http_new(http)
       response = Net::HTTPFound.new("1.1", "302", "Found")
       response["Location"] = "https://school.example.edu.au/next"
       allow(response).to receive(:read_body) do |&blk|
         blk.call("A" * 70_000)
       end
-      allow(http_double).to receive(:start).and_yield(http_double)
-      allow(http_double).to receive(:request).and_yield(response)
+      allow(http).to receive(:start).and_yield(http)
+      allow(http).to receive(:request).and_yield(response)
 
       expect { timed_fetcher.fetch("https://school.example.edu.au/start") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /limit/i)
@@ -409,10 +431,11 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     it "raises when the deadline expires while draining a redirect response body" do
       now = 0.0
       clock = -> { now }
-      timed_fetcher = described_class.new(resolver: resolver, clock: clock)
-      allow(resolver).to receive(:getaddresses).and_return([Resolv::IPv4.create(public_ip)])
+      timed_fetcher = timed_fetcher(clock)
+      stub_dns(public_ip)
 
-      http_double = raw_http_double
+      http = http_double
+      stub_http_new(http)
       response = Net::HTTPFound.new("1.1", "302", "Found")
       response["Location"] = "https://school.example.edu.au/next"
       allow(response).to receive(:read_body) do |&blk|
@@ -420,8 +443,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
         now += 20.0
         blk.call("chunk2")
       end
-      allow(http_double).to receive(:start).and_yield(http_double)
-      allow(http_double).to receive(:request).and_yield(response)
+      allow(http).to receive(:start).and_yield(http)
+      allow(http).to receive(:request).and_yield(response)
 
       expect { timed_fetcher.fetch("https://school.example.edu.au/start") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Request exceeded total timeout")
@@ -450,10 +473,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     it "enforces allowed_hosts for exact and suffix matches" do
       strict = described_class.new(resolver: resolver, allowed_hosts: ["school.example.edu.au", ".cdn.example"],
                                    logger: logger)
-      stub_request(:get, "https://school.example.edu.au/ok")
-        .to_return(status: 200, body: "<html><body>OK</body></html>", headers: { "Content-Type" => "text/html" })
-      stub_request(:get, "https://img.cdn.example/ok")
-        .to_return(status: 200, body: "<html><body>OK</body></html>", headers: { "Content-Type" => "text/html" })
+      stub_html_get("https://school.example.edu.au/ok", body: "<html><body>OK</body></html>")
+      stub_html_get("https://img.cdn.example/ok", body: "<html><body>OK</body></html>")
 
       expect(strict.fetch("https://school.example.edu.au/ok")).to include("OK")
       expect(strict.fetch("https://img.cdn.example/ok")).to include("OK")
@@ -487,10 +508,9 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
   describe "final URL reporting" do
     it "fetch_with_final_url returns data and the final URL after a cross-host redirect, fetch delegates" do
-      stub_request(:get, "https://www.school.example.edu.au/enews")
-        .to_return(status: 301, headers: { "Location" => "https://school.example.edu.au/enews" })
-      stub_request(:get, "https://school.example.edu.au/enews")
-        .to_return(status: 200, body: "<html><body>Final</body></html>", headers: { "Content-Type" => "text/html" })
+      stub_redirect("https://www.school.example.edu.au/enews", location: "https://school.example.edu.au/enews",
+                                                               status: 301)
+      stub_html_get("https://school.example.edu.au/enews", body: "<html><body>Final</body></html>")
 
       result = fetcher.fetch_with_final_url("https://www.school.example.edu.au/enews")
       expect(result).to eq(data: "<html><body>Final</body></html>",
@@ -502,9 +522,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   describe "declared charset transcoding (HTML profile)" do
     it "transcodes ISO-8859-1 declared bytes to UTF-8 including curly quotes" do
       body_bytes = "<html><body><p>Caf\xE9 \x93Night\x94</p></body></html>".b
-      stub_request(:get, "https://school.example.edu.au/enews-iso")
-        .to_return(status: 200, body: body_bytes,
-                   headers: { "Content-Type" => "text/html; charset=ISO-8859-1" })
+      stub_html_get("https://school.example.edu.au/enews-iso", body: body_bytes,
+                                                               content_type: "text/html; charset=ISO-8859-1")
 
       result = fetcher.fetch("https://school.example.edu.au/enews-iso")
       expect(result.encoding).to eq(Encoding::UTF_8)
@@ -513,9 +532,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
     it "tolerates quoted, spaced, uppercase charset declarations" do
       body_bytes = "<html><body><p>Caf\xE9</p></body></html>".b
-      stub_request(:get, "https://school.example.edu.au/enews-cp1252")
-        .to_return(status: 200, body: body_bytes,
-                   headers: { "Content-Type" => 'text/html; CHARSET = "Windows-1252"' })
+      stub_html_get("https://school.example.edu.au/enews-cp1252", body: body_bytes,
+                                                                  content_type: 'text/html; CHARSET = "Windows-1252"')
 
       expect(fetcher.fetch("https://school.example.edu.au/enews-cp1252"))
         .to eq("<html><body><p>Café</p></body></html>")
@@ -523,8 +541,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
     it "transcodes UTF-16LE declared bodies to UTF-8" do
       body = "<html><body><p>Hi all</p></body></html>".encode(Encoding::UTF_16LE)
-      stub_request(:get, "https://school.example.edu.au/enews-16")
-        .to_return(status: 200, body: body, headers: { "Content-Type" => "text/html; charset=UTF-16LE" })
+      stub_html_get("https://school.example.edu.au/enews-16", body: body,
+                                                              content_type: "text/html; charset=UTF-16LE")
 
       expect(fetcher.fetch("https://school.example.edu.au/enews-16"))
         .to eq("<html><body><p>Hi all</p></body></html>")
@@ -532,11 +550,11 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
     it "transcodes bare UTF-16 by BOM sniffing (BE BOM and no-BOM LE)" do
       be_body = "\xFE\xFF".b + "<html><body><p>BE</p></body></html>".encode(Encoding::UTF_16BE).b
-      stub_request(:get, "https://school.example.edu.au/enews-16be")
-        .to_return(status: 200, body: be_body, headers: { "Content-Type" => "text/html; charset=UTF-16" })
+      stub_html_get("https://school.example.edu.au/enews-16be", body: be_body,
+                                                                content_type: "text/html; charset=UTF-16")
       le_body = "<html><body><p>LE</p></body></html>".encode(Encoding::UTF_16LE)
-      stub_request(:get, "https://school.example.edu.au/enews-16le")
-        .to_return(status: 200, body: le_body, headers: { "Content-Type" => "text/html; charset=utf-16" })
+      stub_html_get("https://school.example.edu.au/enews-16le", body: le_body,
+                                                                content_type: "text/html; charset=utf-16")
 
       expect(fetcher.fetch("https://school.example.edu.au/enews-16be")).to eq("<html><body><p>BE</p></body></html>")
       expect(fetcher.fetch("https://school.example.edu.au/enews-16le")).to eq("<html><body><p>LE</p></body></html>")
@@ -544,8 +562,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
     it "transcodes bare UTF-16LE bodies identified by BOM" do
       body_bytes = "\xFF\xFE".b + "<html><body><p>LE BOM</p></body></html>".encode(Encoding::UTF_16LE).b
-      stub_request(:get, "https://school.example.edu.au/enews-16lebom")
-        .to_return(status: 200, body: body_bytes, headers: { "Content-Type" => "text/html; charset=UTF-16" })
+      stub_html_get("https://school.example.edu.au/enews-16lebom", body: body_bytes,
+                                                                   content_type: "text/html; charset=UTF-16")
 
       expect(fetcher.fetch("https://school.example.edu.au/enews-16lebom"))
         .to eq("<html><body><p>LE BOM</p></body></html>")
@@ -553,9 +571,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
 
     it "leaves bodies with absent or unsupported charsets unchanged" do
       body_bytes = "<html><body><p>Caf\xE9</p></body></html>".b
-      stub_request(:get, "https://school.example.edu.au/enews-unknown")
-        .to_return(status: 200, body: body_bytes,
-                   headers: { "Content-Type" => "text/html; charset=x-made-up-encoding" })
+      stub_html_get("https://school.example.edu.au/enews-unknown",
+                    body: body_bytes, content_type: "text/html; charset=x-made-up-encoding")
 
       expect(fetcher.fetch("https://school.example.edu.au/enews-unknown")).to eq(body_bytes)
     end
@@ -575,9 +592,10 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     end
 
     it "times out a request that never yields a response within the deadline" do
-      http_double = raw_http_double
-      allow(http_double).to receive(:start).and_yield(http_double)
-      allow(http_double).to receive(:request) { sleep 2.0 }
+      http = http_double
+      stub_http_new(http)
+      allow(http).to receive(:start).and_yield(http)
+      allow(http).to receive(:request) { sleep 2.0 }
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.3
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       expect { fetcher.fetch("https://school.example.edu.au/enews", deadline: deadline) }
@@ -589,56 +607,28 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   describe "fallback across validated IPs" do
     let(:second_ip) { "93.184.216.35" }
 
-    def pinned_http_double
-      http_double = instance_double(Net::HTTP)
-      stub_net_http_setters(http_double)
-      http_double
-    end
-
-    it "retries the next validated IP on a pre-yield connect failure with a fresh Net::HTTP" do
-      allow(resolver).to receive(:getaddresses)
-        .and_return([Resolv::IPv4.create(public_ip), Resolv::IPv4.create(second_ip)])
-      first = pinned_http_double
-      second = pinned_http_double
-      allow(first).to receive(:start).and_raise(Errno::ECONNREFUSED)
-      response = build_streaming_response(content_type: "text/html", chunks: ["<html><body>Second IP</body></html>"],
-                                          headers: {})
-      allow(second).to receive(:start).and_yield(second)
-      allow(second).to receive(:request).and_yield(response)
-      doubles = [first, second]
-      allow(Net::HTTP).to receive(:new) { doubles.shift || second }
-
-      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
-    end
-
-    it "retries the next validated IP when the first attempt times out before yielding" do
-      allow(resolver).to receive(:getaddresses)
-        .and_return([Resolv::IPv4.create(public_ip), Resolv::IPv4.create(second_ip)])
-      first = pinned_http_double
-      second = pinned_http_double
-      allow(first).to receive(:start).and_raise(Timeout::Error, "timed out")
-      response = build_streaming_response(content_type: "text/html", chunks: ["<html><body>Second IP</body></html>"],
-                                          headers: {})
-      allow(second).to receive(:start).and_yield(second)
-      allow(second).to receive(:request).and_yield(response)
-      doubles = [first, second]
-      allow(Net::HTTP).to receive(:new) { doubles.shift || second }
-
-      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
-    end
-
     def stub_first_ip_failing_with(error)
-      allow(resolver).to receive(:getaddresses)
-        .and_return([Resolv::IPv4.create(public_ip), Resolv::IPv4.create(second_ip)])
-      first = pinned_http_double
-      second = pinned_http_double
+      stub_dns(public_ip, second_ip)
+      first = http_double
+      second = http_double
       allow(first).to receive(:start).and_raise(error)
       response = build_streaming_response(content_type: "text/html", chunks: ["<html><body>Second IP</body></html>"],
                                           headers: {})
       allow(second).to receive(:start).and_yield(second)
       allow(second).to receive(:request).and_yield(response)
-      doubles = [first, second]
-      allow(Net::HTTP).to receive(:new) { doubles.shift || second }
+      stub_http_new(first, second)
+    end
+
+    it "retries the next validated IP on a pre-yield connect failure with a fresh Net::HTTP" do
+      stub_first_ip_failing_with(Errno::ECONNREFUSED)
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
+    end
+
+    it "retries the next validated IP when the first attempt times out before yielding" do
+      stub_first_ip_failing_with(Timeout::Error)
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
     end
 
     it "retries the next validated IP on a pre-yield EOFError connect failure" do
@@ -654,9 +644,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     end
 
     it "does not retry the next IP after the response block has yielded" do
-      allow(resolver).to receive(:getaddresses)
-        .and_return([Resolv::IPv4.create(public_ip), Resolv::IPv4.create(second_ip)])
-      first = pinned_http_double
+      stub_dns(public_ip, second_ip)
+      first = http_double
       allow(first).to receive(:start).and_yield(first)
       response = Net::HTTPOK.new("1.1", "200", "OK")
       response["Content-Type"] = "text/html"

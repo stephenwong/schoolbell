@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require_relative "../../../lib/store/notice_store"
+require_relative "../../../lib/store/notice/normalizer"
 
 RSpec.describe SchoolBell::Store::Notice::Normalizer do
   it "normalizes raw notice hashes with defaults and metadata" do

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../text_scrub"
+
 module SchoolBell
   module Calendar
     module FieldLookup
@@ -20,14 +22,16 @@ module SchoolBell
         val.empty? ? nil : val
       end
 
+      def calendar_linked?(record)
+        record[:cal_event_id].to_s.strip != "" && record[:sync_status].to_s != "detached"
+      end
+
       def clean_list(value)
         Array(value).map { |item| scrub_string(item).strip }.reject(&:empty?)
       end
 
       def scrub_string(value)
-        text = value.to_s
-        text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
-        text.valid_encoding? ? text : text.scrub("")
+        TextScrub.scrub_string(value)
       end
 
       def scrub_value(value)

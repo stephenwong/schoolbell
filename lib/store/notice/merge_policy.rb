@@ -1,13 +1,15 @@
 # frozen_string_literal: true
 
-require_relative "../collection_helpers"
+require_relative "../hash_helpers"
 require_relative "normalizer"
 
 module SchoolBell
   module Store
     module Notice
       module MergePolicy # rubocop:disable Metrics/ModuleLength
-        extend CollectionHelpers
+        extend HashHelpers
+
+        ENRICHABLE_FIELDS = %i[start_time end_time location action_required deadline section_name].freeze
 
         module_function
 
@@ -32,7 +34,7 @@ module SchoolBell
           end
           existing_years = Array(existing_data[:year_groups])
           incoming_years = Array(write_payload[:year_groups])
-          merged_years = (existing_years + incoming_years).uniq
+          merged_years = union_year_groups(existing_years, incoming_years)
           write_payload[:year_groups] = merged_years
           changed = true if merged_years != existing_years
           changed
@@ -40,7 +42,7 @@ module SchoolBell
 
         def preserve_blank_enrichable_fields!(write_payload, existing_data)
           changed = false
-          NoticeStore::ENRICHABLE_FIELDS.each do |field|
+          ENRICHABLE_FIELDS.each do |field|
             incoming = write_payload[field]
             if field == :action_required
               preserve_action_required!(write_payload, existing_data, incoming)
@@ -57,9 +59,8 @@ module SchoolBell
         def preserve_action_required!(write_payload, existing_data, incoming)
           existing = existing_data[:action_required]
           if Normalizer.action_required_present?(incoming)
-            if incoming == true && existing.is_a?(String) && !existing.strip.empty?
-              write_payload[:action_required] = existing
-            end
+            write_payload[:action_required] = existing if incoming == true &&
+                                                          Normalizer.text_action_required?(existing)
             return
           end
 
@@ -72,17 +73,21 @@ module SchoolBell
           return false unless Normalizer.action_required_present?(incoming)
 
           existing = existing_data[:action_required]
-          return false if incoming == true && existing.is_a?(String) && !existing.strip.empty?
+          return false if incoming == true && Normalizer.text_action_required?(existing)
           return true if existing == true && incoming.is_a?(String)
 
           incoming != existing
+        end
+
+        def union_year_groups(first, second)
+          (Array(first) + Array(second)).uniq
         end
 
         def build_merge_target_updates(source_data, target_data, now)
           updates = { updated_at: now }
           changed = enrich_target_fields!(updates, source_data, target_data)
           changed = true if apply_merge_context!(updates, target_data, source_data)
-          updates[:year_groups] = (Array(target_data[:year_groups]) + Array(source_data[:year_groups])).uniq
+          updates[:year_groups] = union_year_groups(target_data[:year_groups], source_data[:year_groups])
           changed = true if updates[:year_groups] != Array(target_data[:year_groups])
           updates[:details_updated] = true if target_data[:status] == "approved" && changed
           updates
@@ -90,7 +95,7 @@ module SchoolBell
 
         def enrich_target_fields!(updates, source_data, target_data)
           changed = false
-          NoticeStore::ENRICHABLE_FIELDS.each do |field|
+          ENRICHABLE_FIELDS.each do |field|
             source_val = source_data[field]
             if field == :action_required
               next unless !Normalizer.action_required_present?(target_data[field]) &&
@@ -118,7 +123,7 @@ module SchoolBell
           all_day_cleared
         end
 
-        def collect_mentions(*sources, max_mentions: NoticeStore::MAX_MENTIONS)
+        def collect_mentions(*sources, max_mentions: Normalizer::MAX_MENTIONS)
           combined = []
           sources.each do |source|
             combined.concat(Array(source[:mentions]))

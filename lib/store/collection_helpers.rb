@@ -1,15 +1,27 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "../calendar/field_lookup"
+require_relative "hash_helpers"
+require_relative "retention"
 
 module SchoolBell
   module Store
     class NotFoundError < StandardError; end
 
     module CollectionHelpers
-      SECONDS_PER_DAY = 86_400
-      DATE_ANCHORED_TTL_DAYS = 180
-      MIN_TTL_DAYS = 30
+      include HashHelpers
+      include Retention
+
+      SECONDS_PER_DAY = Retention::SECONDS_PER_DAY
+      DATE_ANCHORED_TTL_DAYS = Retention::DATE_ANCHORED_TTL_DAYS
+      MIN_TTL_DAYS = Retention::MIN_TTL_DAYS
+      WEEK_SECONDS = Retention::WEEK_SECONDS
+
+      def initialize(client:, prefix:)
+        @client = client
+        @prefix = prefix
+      end
 
       def collection_name(base)
         "#{@prefix}#{base}"
@@ -47,36 +59,24 @@ module SchoolBell
         payload
       end
 
-      def compute_expires_at(date_str, now, calendar_linked: false)
-        date_str = date_str.to_s.strip
-        if date_str.empty?
-          return nil if calendar_linked
-
-          return now + (DATE_ANCHORED_TTL_DAYS * SECONDS_PER_DAY)
-        end
-
-        parsed = Date.iso8601(date_str)
-        anchor = Time.utc(parsed.year, parsed.month, parsed.day) + (DATE_ANCHORED_TTL_DAYS * SECONDS_PER_DAY)
-        floor = now + (MIN_TTL_DAYS * SECONDS_PER_DAY)
-        [anchor, floor].max
-      rescue Date::Error, TypeError
-        calendar_linked ? nil : now + (DATE_ANCHORED_TTL_DAYS * SECONDS_PER_DAY)
+      def calendar_linked?(data)
+        Calendar::FieldLookup.calendar_linked?(data)
       end
 
-      def calendar_linked?(data)
-        data[:cal_event_id].to_s.strip != "" && data[:sync_status].to_s != "detached"
+      def read_in_transaction(transaction, doc_ref, not_found_message)
+        snap = transaction.get(doc_ref)
+        raise NotFoundError, not_found_message unless snap.exists?
+
+        [snap.document_id, symbolize_keys(snap.data)]
       end
 
       def transactional_update(doc_ref, updates, now:, not_found_message:)
         @client.transaction do |tx|
-          snap = tx.get(doc_ref)
-          raise NotFoundError, not_found_message unless snap.exists?
-
-          existing_data = symbolize_keys(snap.data)
+          doc_id, existing_data = read_in_transaction(tx, doc_ref, not_found_message)
           payload = updates.merge(updated_at: now)
           yield(existing_data, payload) if block_given?
           tx.update(doc_ref, payload)
-          [snap.document_id, existing_data.merge(payload)]
+          [doc_id, existing_data.merge(payload)]
         end
       end
 
@@ -88,15 +88,12 @@ module SchoolBell
       # transactional_update.
       def conditional_transactional_update(doc_ref, updates, now:, not_found_message:)
         @client.transaction do |tx|
-          snap = tx.get(doc_ref)
-          raise NotFoundError, not_found_message unless snap.exists?
-
-          existing_data = symbolize_keys(snap.data)
+          doc_id, existing_data = read_in_transaction(tx, doc_ref, not_found_message)
           next nil unless yield(existing_data)
 
           payload = updates.merge(updated_at: now)
           tx.update(doc_ref, payload)
-          [snap.document_id, existing_data.merge(payload)]
+          [doc_id, existing_data.merge(payload)]
         end
       end
 
@@ -119,14 +116,6 @@ module SchoolBell
           last_id = page.last.document_id
         end
         snapshots
-      end
-
-      def blank_value?(val)
-        val.nil? || (val.is_a?(String) && val.strip.empty?)
-      end
-
-      def symbolize_keys(hash)
-        hash.transform_keys(&:to_sym)
       end
     end
   end

@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require_relative "plain_text_response"
+require_relative "safe_log"
+
 module SchoolBell
   module Security
     # Narrow guard immediately outside Rack::Attack (#43). The limiter store
@@ -15,20 +18,10 @@ module SchoolBell
       def call(env)
         @app.call(env)
       rescue StandardError => e
-        safe_log(e)
-        [503, { "content-type" => "text/plain" }, ["Service Unavailable"]]
-      end
-
-      private
-
-      def safe_log(error)
-        @logger&.error(
-          event: "rate_limit_store_unavailable",
-          message: "Rate limiter store raised",
-          error_class: error.class.name
+        SafeLog.error_event(
+          @logger, e, event: "rate_limit_store_unavailable", message: "Rate limiter store raised"
         )
-      rescue StandardError
-        nil
+        PlainTextResponse.build(503, "Service Unavailable")
       end
     end
   end

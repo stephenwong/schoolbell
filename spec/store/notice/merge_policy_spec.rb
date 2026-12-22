@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require_relative "../../../lib/store/notice_store"
+require_relative "../../../lib/store/notice/merge_policy"
 
 RSpec.describe SchoolBell::Store::Notice::MergePolicy do
   it "preserves canonical fields and unions year_groups" do

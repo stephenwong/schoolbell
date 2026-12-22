@@ -9,6 +9,13 @@ RSpec.describe SchoolBell::Store::RoutineStore do
   include_context "fake firestore"
   let(:routines) { described_class.new(client: fake_client, prefix: "test_") }
   let(:now) { Time.utc(2026, 5, 1, 10, 0, 0) }
+  let(:ttl_seconds) { described_class::DATE_ANCHORED_TTL_DAYS * described_class::SECONDS_PER_DAY }
+  let(:min_ttl_seconds) { described_class::MIN_TTL_DAYS * described_class::SECONDS_PER_DAY }
+
+  def seed_routine(fingerprint, attrs:, cal_event_id:, status:, sync_status:)
+    routines.upsert(fingerprint, attrs, now: now)
+    routines.update_sync(fingerprint, status: status, cal_event_id: cal_event_id, sync_status: sync_status, now: now)
+  end
 
   describe "#upsert and #get" do
     it "inserts a new routine with defaults and 180-day expires_at TTL" do
@@ -29,7 +36,7 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       expect(saved[:reminder_time]).to eq("07:00")
       expect(saved[:source]).to eq("extracted")
       expect(saved[:sync_status]).to eq("unsynced")
-      expect(saved[:expires_at]).to eq(now + (180 * 86_400))
+      expect(saved[:expires_at]).to eq(now + ttl_seconds)
 
       fetched = routines.get("fp-1")
       expect(fetched[:title]).to eq("Sport Uniform")
@@ -93,6 +100,17 @@ RSpec.describe SchoolBell::Store::RoutineStore do
   end
 
   describe "#create" do
+    let(:hostile_attrs) do
+      { title: "Band", days_of_week: ["MO"], status: "approved", sync_status: "synced",
+        source: "extracted", cal_event_id: "evt-1", reminder_time: "06:45" }
+    end
+
+    def expect_forced_manual_defaults(record)
+      expect(record[:source]).to eq("manual")
+      expect(record[:status]).to eq("pending")
+      expect(record[:sync_status]).to eq("unsynced")
+    end
+
     it "generates a 64-hex fingerprint and sets manual defaults" do
       created = routines.create({
                                   title: "Swim Bag",
@@ -113,50 +131,45 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
 
     it "clears a caller-supplied cal_event_id on create (#80)" do
-      created = routines.create({
-                                  title: "Band", days_of_week: ["MO"], status: "approved",
-                                  sync_status: "synced", source: "extracted", cal_event_id: "evt-1"
-                                }, now: now)
+      created = routines.create(hostile_attrs, now: now)
 
+      expect_forced_manual_defaults(created)
       expect(created[:cal_event_id]).to be_nil
-      expect(created[:status]).to eq("pending")
-      expect(created[:sync_status]).to eq("unsynced")
     end
 
     it "forces manual/pending/unsynced state even when attrs supply other values" do
-      created = routines.create({
-                                  title: "Band", days_of_week: ["MO"], status: "approved",
-                                  sync_status: "synced", source: "extracted", reminder_time: "06:45"
-                                }, now: now)
+      created = routines.create(hostile_attrs, now: now)
 
-      expect(created[:source]).to eq("manual")
-      expect(created[:status]).to eq("pending")
-      expect(created[:sync_status]).to eq("unsynced")
+      expect_forced_manual_defaults(created)
       expect(created[:reminder_time]).to eq("06:45")
     end
   end
 
   describe "expires_at TTL calculation" do
+    it "pins the shared retention TTL to 180 days with a 30-day minimum floor" do
+      expect(described_class::DATE_ANCHORED_TTL_DAYS).to eq(180)
+      expect(described_class::MIN_TTL_DAYS).to eq(30)
+    end
+
     it "anchors expires_at to a future end_date UTC midnight + 180 days" do
       saved = routines.upsert("fp-end", {
                                 title: "Band", days_of_week: ["MO"], start_date: "2026-05-04", end_date: "2026-12-20"
                               }, now: now)
-      expect(saved[:expires_at]).to eq(Time.utc(2026, 12, 20) + (180 * 86_400))
+      expect(saved[:expires_at]).to eq(Time.utc(2026, 12, 20) + ttl_seconds)
     end
 
     it "recalculates expires_at on update_fields when end_date changes" do
       created = routines.create({ title: "Band", days_of_week: ["MO"], start_date: "2026-05-04",
                                   end_date: "2026-12-20" }, now: now)
-      expect(created[:expires_at]).to eq(Time.utc(2026, 12, 20) + (180 * 86_400))
+      expect(created[:expires_at]).to eq(Time.utc(2026, 12, 20) + ttl_seconds)
 
       updated = routines.update_fields(created[:fingerprint], { end_date: "2027-12-20" }, now: now)
-      expect(updated[:expires_at]).to eq(Time.utc(2027, 12, 20) + (180 * 86_400))
+      expect(updated[:expires_at]).to eq(Time.utc(2027, 12, 20) + ttl_seconds)
     end
 
     it "disables TTL for a calendar-linked routine with no end_date" do
-      routines.upsert("fp-synced", { title: "Assembly", days_of_week: ["FR"] }, now: now)
-      synced = routines.update_sync("fp-synced", status: "synced", cal_event_id: "cal-1", sync_status: "synced",
-                                                 now: now)
+      synced = seed_routine("fp-synced", attrs: { title: "Assembly", days_of_week: ["FR"] },
+                                         cal_event_id: "cal-1", status: "synced", sync_status: "synced")
       expect(synced[:expires_at]).to be_nil
       expect(store["test_routines"]["fp-synced"].key?(:expires_at)).to be(true)
 
@@ -165,33 +178,30 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
 
     it "keeps a finite TTL for a detached routine with no end_date" do
-      routines.upsert("fp-detached", { title: "Assembly", days_of_week: ["FR"] }, now: now)
-      detached = routines.update_sync("fp-detached", status: "synced", cal_event_id: "cal-1",
-                                                     sync_status: "detached", now: now)
-      expect(detached[:expires_at]).to eq(now + (180 * 86_400))
+      detached = seed_routine("fp-detached", attrs: { title: "Assembly", days_of_week: ["FR"] },
+                                             cal_event_id: "cal-1", status: "synced", sync_status: "detached")
+      expect(detached[:expires_at]).to eq(now + ttl_seconds)
     end
 
     it "anchors linked routines with end_date and falls back for unlinked invalid dates" do
-      routines.upsert("fp-linked-end", { title: "Band", days_of_week: ["MO"], end_date: "2027-12-20" }, now: now)
-      synced = routines.update_sync("fp-linked-end", status: "synced", cal_event_id: "cal-1",
-                                                     sync_status: "synced", now: now)
-      expect(synced[:expires_at]).to eq(Time.utc(2027, 12, 20) + (180 * 86_400))
+      synced = seed_routine("fp-linked-end", attrs: { title: "Band", days_of_week: ["MO"], end_date: "2027-12-20" },
+                                             cal_event_id: "cal-1", status: "synced", sync_status: "synced")
+      expect(synced[:expires_at]).to eq(Time.utc(2027, 12, 20) + ttl_seconds)
 
       unlinked = routines.upsert("fp-bad-unlinked", { title: "Band", days_of_week: ["MO"], end_date: "not-a-date" },
                                  now: now)
-      expect(unlinked[:expires_at]).to eq(now + (180 * 86_400))
+      expect(unlinked[:expires_at]).to eq(now + ttl_seconds)
     end
 
     it "disables TTL for a calendar-linked routine with an unparseable end_date" do
-      routines.upsert("fp-bad-date", { title: "Band", days_of_week: ["MO"], end_date: "not-a-date" }, now: now)
-      synced = routines.update_sync("fp-bad-date", status: "synced", cal_event_id: "cal-bad",
-                                                   sync_status: "synced", now: now)
+      synced = seed_routine("fp-bad-date", attrs: { title: "Band", days_of_week: ["MO"], end_date: "not-a-date" },
+                                           cal_event_id: "cal-bad", status: "synced", sync_status: "synced")
       expect(synced[:expires_at]).to be_nil
     end
 
     it "floors a past end_date at now + 30 days" do
       saved = routines.upsert("fp-past", { title: "Past", days_of_week: ["MO"], end_date: "2020-01-01" }, now: now)
-      expect(saved[:expires_at]).to eq(now + (30 * 86_400))
+      expect(saved[:expires_at]).to eq(now + min_ttl_seconds)
     end
   end
 
@@ -273,15 +283,15 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
 
     it "refuses to delete a routine still linked to Google Calendar" do
-      routines.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
-      routines.update_sync("fp-1", status: "synced", cal_event_id: "cal-r-1", sync_status: "created", now: now)
+      seed_routine("fp-1", attrs: { title: "Sport", days_of_week: ["FR"] },
+                           cal_event_id: "cal-r-1", status: "synced", sync_status: "created")
       expect { routines.delete("fp-1") }.to raise_error(ArgumentError, /Google Calendar/)
       expect(routines.get("fp-1")).not_to be_nil
     end
 
     it "allows deleting a detached routine with a stale cal_event_id" do
-      routines.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
-      routines.update_sync("fp-1", status: "synced", cal_event_id: "cal-r-1", sync_status: "detached", now: now)
+      seed_routine("fp-1", attrs: { title: "Sport", days_of_week: ["FR"] },
+                           cal_event_id: "cal-r-1", status: "synced", sync_status: "detached")
       routines.delete("fp-1")
       expect(routines.get("fp-1")).to be_nil
     end

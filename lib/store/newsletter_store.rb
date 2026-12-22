@@ -8,58 +8,50 @@ module SchoolBell
     class NewsletterStore
       include CollectionHelpers
 
+      COLLECTION = "newsletters"
       MAX_LIST_LIMIT = 100
       TTL_DAYS = 365
-
-      def initialize(client:, prefix:)
-        @client = client
-        @prefix = prefix
-      end
+      PASSTHROUGH_FIELDS = %i[
+        source_url newsletter_title newsletter_date newsletter_heading newsletter_heading_date
+        char_count byte_size model_used status error_reason parsed_at
+      ].freeze
+      CLEARABLE_FIELDS = %i[error_reason newsletter_date newsletter_heading newsletter_heading_date].freeze
 
       def get(sha256)
-        fetch_record("newsletters", sha256) { |id, data| normalize(id, data) }
+        fetch_record(COLLECTION, sha256) { |id, data| normalize(id, data) }
       end
 
       def list
-        col("newsletters").limit(MAX_LIST_LIMIT).get.map { |snap| normalize(snap.document_id, snap.data) }
+        col(COLLECTION).limit(MAX_LIST_LIMIT).get.map { |snap| normalize(snap.document_id, snap.data) }
       end
 
       def save(sha256, attrs)
         data = symbolize_keys(attrs)
         now = Time.now.utc
-        payload = {
-          sha256: sha256.to_s, source_url: data[:source_url], newsletter_title: data[:newsletter_title],
-          newsletter_date: data[:newsletter_date], newsletter_heading: data[:newsletter_heading],
-          newsletter_heading_date: data[:newsletter_heading_date],
-          char_count: data[:char_count], byte_size: data[:byte_size], model_used: data[:model_used],
-          status: data[:status], error_reason: data[:error_reason], parsed_at: data[:parsed_at],
+        payload = data.slice(*PASSTHROUGH_FIELDS).merge(
+          sha256: sha256.to_s,
           updated_at: now, expires_at: now + (TTL_DAYS * CollectionHelpers::SECONDS_PER_DAY)
-        }.compact
-        %i[error_reason newsletter_date newsletter_heading newsletter_heading_date].each do |field|
+        ).compact
+        CLEARABLE_FIELDS.each do |field|
           payload[field] = data[field] if data.key?(field)
         end
 
-        normalize(sha256.to_s, transactional_upsert(col("newsletters").doc(sha256.to_s), payload, now))
+        normalize(sha256.to_s, transactional_upsert(col(COLLECTION).doc(sha256.to_s), payload, now))
       end
 
       def normalize(id, raw)
         data = symbolize_keys(raw)
-        {
-          sha256: id,
-          source_url: data[:source_url],
-          newsletter_title: data[:newsletter_title],
-          newsletter_date: effective_newsletter_date(data),
-          newsletter_heading: normalize_heading(data[:newsletter_heading]),
-          newsletter_heading_date: normalize_heading_date(data),
-          char_count: data[:char_count],
-          byte_size: data[:byte_size],
-          model_used: data[:model_used],
-          status: data[:status] || "ok",
-          error_reason: data[:error_reason],
-          parsed_at: data[:parsed_at],
-          created_at: data[:created_at],
-          updated_at: data[:updated_at]
-        }
+        PASSTHROUGH_FIELDS.to_h { |field| [field, nil] }
+                          .merge(data.slice(*PASSTHROUGH_FIELDS))
+                          .merge(
+                            newsletter_date: effective_newsletter_date(data),
+                            newsletter_heading: normalize_heading(data[:newsletter_heading]),
+                            newsletter_heading_date: normalize_heading_date(data),
+                            status: data[:status] || "ok",
+                            sha256: id,
+                            created_at: data[:created_at],
+                            updated_at: data[:updated_at]
+                          )
       end
 
       private

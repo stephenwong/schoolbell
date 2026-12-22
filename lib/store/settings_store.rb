@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "collection_helpers"
-require_relative "../extraction/sanitizer"
+require_relative "../text_scrub"
 require_relative "../validation_constants"
 require_relative "../year_groups"
 
@@ -12,11 +12,6 @@ module SchoolBell
 
       COLLECTION = "settings"
       FAMILY_DOC_ID = "family"
-
-      def initialize(client:, prefix:)
-        @client = client
-        @prefix = prefix
-      end
 
       # Derived from the configured children once a `children` key exists on the
       # family document (even when empty); falls back to the legacy stored
@@ -30,10 +25,7 @@ module SchoolBell
       end
 
       def save_default_year_groups(groups, now: Time.now.utc)
-        sanitized = sanitize_default_year_groups(groups)
-        doc_ref = col(COLLECTION).doc(FAMILY_DOC_ID)
-        transactional_upsert(doc_ref, { default_year_groups: sanitized, updated_at: now }, now)
-        sanitized
+        save_family_field(:default_year_groups, sanitize_default_year_groups(groups), now)
       end
 
       # Returns nil when no `children` key has ever been saved (legacy settings),
@@ -46,10 +38,7 @@ module SchoolBell
       end
 
       def save_children(children, now: Time.now.utc)
-        sanitized = sanitize_children(children)
-        doc_ref = col(COLLECTION).doc(FAMILY_DOC_ID)
-        transactional_upsert(doc_ref, { children: sanitized, updated_at: now }, now)
-        sanitized
+        save_family_field(:children, sanitize_children(children), now)
       end
 
       private
@@ -58,17 +47,27 @@ module SchoolBell
         fetch_record(COLLECTION, FAMILY_DOC_ID) { |_id, data| symbolize_keys(data) }
       end
 
+      def save_family_field(field, sanitized, now)
+        doc_ref = col(COLLECTION).doc(FAMILY_DOC_ID)
+        transactional_upsert(doc_ref, { field => sanitized, updated_at: now }, now)
+        sanitized
+      end
+
+      def canonical_year_groups(groups)
+        YearGroups::PRIMARY_YEAR_GROUPS.select { |group| groups.include?(group) }
+      end
+
       # Canonical allowlist filtering shared by save and the legacy read
       # path: scrub + strip each value, then keep PRIMARY_YEAR_GROUPS in
       # canonical order (deduplicated, fail-open to []).
       def sanitize_default_year_groups(groups)
-        requested = Array(groups).map { |g| Extraction::Sanitizer.scrub_string(g).strip }.uniq
-        YearGroups::PRIMARY_YEAR_GROUPS.select { |g| requested.include?(g) }
+        requested = Array(groups).map { |g| TextScrub.scrub_string(g).strip }.uniq
+        canonical_year_groups(requested)
       end
 
       def derived_year_groups(raw_children)
         years = sanitize_children(raw_children).map { |child| child[:year_group] }
-        YearGroups::PRIMARY_YEAR_GROUPS.select { |group| years.include?(group) }
+        canonical_year_groups(years)
       end
 
       def sanitize_children(raw_children)
@@ -78,7 +77,7 @@ module SchoolBell
           next unless child.is_a?(Hash)
 
           name = sanitize_child_name(child_field(child, :name))
-          year = Extraction::Sanitizer.scrub_string(child_field(child, :year_group)).strip
+          year = TextScrub.scrub_string(child_field(child, :year_group)).strip
           next if name.empty? || !YearGroups::PRIMARY_YEAR_GROUPS.include?(year)
 
           key = [name, year]
@@ -92,11 +91,11 @@ module SchoolBell
       end
 
       def sanitize_child_name(raw_name)
-        scrubbed = Extraction::Sanitizer.scrub_string(raw_name)
-                                        .gsub(Extraction::Sanitizer::CONTROL_AND_BIDI_REGEX, "")
-        Extraction::Sanitizer.strip_html_tags(scrubbed)
-                             .strip.gsub(/\s+/, " ")
-                             .slice(0, ValidationConstants::MAX_CHILD_NAME_LENGTH).to_s.strip
+        scrubbed = TextScrub.scrub_string(raw_name)
+                            .gsub(TextScrub::CONTROL_AND_BIDI_REGEX, "")
+        TextScrub.strip_html_tags(scrubbed)
+                 .strip.gsub(/\s+/, " ")
+                 .slice(0, ValidationConstants::MAX_CHILD_NAME_LENGTH).to_s.strip
       end
 
       def child_field(child, key)

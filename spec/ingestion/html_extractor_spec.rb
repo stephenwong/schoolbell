@@ -2,12 +2,15 @@
 
 require "spec_helper"
 require "ingestion/html_extractor"
+require_relative "../support/schoolzine_fixture"
 
 RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
+  include SchoolzineFixture
+
   subject(:extractor) { described_class.new }
 
-  let(:fixture_path) { File.expand_path("../fixtures/schoolzine_sample.html", __dir__) }
-  let(:schoolzine_html) { File.read(fixture_path) }
+  let(:fixture_path) { schoolzine_fixture_path }
+  let(:schoolzine_html) { read_schoolzine_fixture }
 
   describe "#extract!" do
     it "extracts clean text and metadata from a Schoolzine-style HTML newsletter" do
@@ -27,36 +30,48 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
       expect(result[:text]).not_to include("Blueprint newsletter layout")
     end
 
-    it "captures the first h1 verbatim as :heading, stripped of inner markup and entities" do
+    it "captures the fixture h1 verbatim as :heading" do
       expect(extractor.extract!(schoolzine_html)[:heading]).to eq("Newsletter 8th December, Term 4 Week 9")
+    end
 
+    it "strips inner markup and decodes entities in the captured heading" do
       html = "<html><body><h1>Newsletter <span>24th</span> &amp; Notices</h1><p>Body text</p></body></html>"
       expect(extractor.extract!(html)[:heading]).to eq("Newsletter 24th & Notices")
+    end
 
+    it "captures the first h1 when there are multiple h1 elements" do
       html = "<html><body><h1>First Heading</h1><h1>Second Heading</h1><p>Body text</p></body></html>"
       expect(extractor.extract!(html)[:heading]).to eq("First Heading")
+    end
 
+    it "captures the heading when a quoted attribute value contains >" do
       quoted = %(<html><body><h1 title="a>b">Real Heading</h1><p>Body text</p></body></html>)
       expect(extractor.extract!(quoted)[:heading]).to eq("Real Heading")
     end
 
-    it "returns a nil heading when there is no h1, only lower headings or a title, or an empty h1" do
+    it "returns a nil heading when there is no h1, only a lower heading" do
       no_h1 = "<html><body><h2>Newsletter 8th December</h2><p>Body text</p></body></html>"
       expect(extractor.extract!(no_h1)[:heading]).to be_nil
+    end
 
+    it "returns a nil heading when there is only a title element" do
       titled = "<html><head><title>Newsletter 8th December</title></head><body><p>Body text</p></body></html>"
       expect(extractor.extract!(titled)[:heading]).to be_nil
+    end
 
+    it "returns a nil heading when the h1 is empty" do
       empty_h1 = "<html><body><h1>   </h1><p>Body text</p></body></html>"
       expect(extractor.extract!(empty_h1)[:heading]).to be_nil
     end
 
-    it "caps the captured heading and scrubs control and bidi characters" do
+    it "caps the captured heading at MAX_TITLE_LENGTH" do
       long_heading = "N" * 250
       html = "<html><body><h1>#{long_heading}</h1><p>Body text</p></body></html>"
       expect(extractor.extract!(html)[:heading].length).to eq(SchoolBell::ValidationConstants::MAX_TITLE_LENGTH)
+    end
 
-      dirty = "<html><body><h1>News\u202Eletter\u0007&nbsp;One</h1><p>Body text</p></body></html>"
+    it "scrubs control and bidi characters from the captured heading" do
+      dirty = "<html><body><h1>News\u202E\u200E\u200F\uFEFFletter\u0007&nbsp;One</h1><p>Body text</p></body></html>"
       expect(extractor.extract!(dirty)[:heading]).to eq("Newsletter One")
     end
 
@@ -121,58 +136,18 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
       expect(result[:image_urls]).not_to include(match(/sponsor-logo/))
     end
 
-    it "filters out small icons, external ad domains, and caps candidate images at MAX_IMAGES" do
-      imgs = (1..10).map { |i| %(<img src="/_rimage/media/#{i}/flyer.webp" width="600" height="400">) }.join
-      html = <<~HTML
-        <html><body>
-          <img src="/_rimage/media/icon.png" width="48" height="48">
-          <img src="https://ads.thirdparty.test/banner.jpg" width="800" height="400">
-          #{imgs}
-          <p>Upcoming events</p>
-        </body></html>
-      HTML
-
-      result = extractor.extract!(html, source_url: "https://school.example.edu.au/enews?nid=1")
-      expect(result[:image_urls].size).to eq(described_class::MAX_IMAGES)
-      expect(result[:image_urls]).not_to include(match(/icon\.png/))
-      expect(result[:image_urls]).not_to include(match(/ads\.thirdparty\.test/))
-    end
-
-    it "ignores data-width/data-height attributes and preserves flyers, and ignores src= inside quoted attributes" do
-      html = <<~HTML
-        <html><body>
-          <img src="/flyers/term4.webp" data-width="200" data-height="200">
-          <img src="/flyers/real.png" alt='src="https://evil.example/x.png"'>
-          <img src="/flyers/data-src.png" data-src="https://evil.example/y.png">
-          <p>Upcoming events</p>
-        </body></html>
-      HTML
-
-      result = extractor.extract!(html, source_url: "https://school.example.edu.au/enews?nid=1")
-      expect(result[:image_urls]).to include("https://school.example.edu.au/flyers/term4.webp")
-      expect(result[:image_urls]).to include("https://school.example.edu.au/flyers/real.png")
-      expect(result[:image_urls]).to include("https://school.example.edu.au/flyers/data-src.png")
-      expect(result[:image_urls]).not_to include(match(/evil\.example/))
-    end
-
-    it "returns no candidate images for non-HTTPS source URLs and skips non-443 image URLs" do
-      html = <<~HTML
-        <html><body>
-          <img src="/flyers/term4.webp" width="600" height="400">
-          <img src="https://school.example.edu.au:8443/flyer.png" width="600" height="400">
-          <p>Upcoming events</p>
-        </body></html>
-      HTML
-      expect(extractor.extract!(html, source_url: "http://school.example.edu.au/enews")[:image_urls]).to eq([])
-      expect(extractor.extract!(html, source_url: "https://school.example.edu.au/enews")[:image_urls])
-        .to eq(["https://school.example.edu.au/flyers/term4.webp"])
-    end
-
     it "scrubs invalid UTF-8 bytes from binary HTML payloads instead of raising ArgumentError" do
       raw_html = "<html><body><p>Parent\x92s Night &amp; Caf\xE9</p></body></html>".b
       result = extractor.extract!(raw_html)
 
       expect(result[:text]).to eq("Parents Night & Caf")
+    end
+
+    it "scrubs UTF-16LE-tagged payloads by byte-reinterpretation instead of preserving their encoding" do
+      raw_html = "<html><body><p>Hello</p></body></html>".dup.force_encoding(Encoding::UTF_16LE)
+      result = extractor.extract!(raw_html)
+
+      expect(result[:text]).to eq("Hello")
     end
 
     it "rescues Regexp::TimeoutError as HtmlExtractionError" do
@@ -197,36 +172,6 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
       expect(extractor.extract!(html)[:text]).to eq("Under 50 < 100 spots are left")
     end
 
-    it "finds images when > appears in a quoted attribute before src" do
-      html = <<~HTML
-        <html><body>
-          <img alt="a > b" src="/flyers/term4.webp" width="800" height="600">
-          <p>Upcoming events</p>
-        </body></html>
-      HTML
-      result = extractor.extract!(html, source_url: "https://school.example.edu.au/enews?nid=1")
-      expect(result[:image_urls]).to eq(["https://school.example.edu.au/flyers/term4.webp"])
-    end
-
-    it "keeps wide-short and tall-narrow flyers but still drops true small icons" do
-      html = <<~HTML
-        <html><body>
-          <img src="/flyers/wide-short.webp" width="800" height="200">
-          <img src="/flyers/tall-narrow.webp" width="200" height="800">
-          <img src="/flyers/icon.png" width="48" height="48">
-          <img src="/flyers/width-icon.png" width="48">
-          <img src="/flyers/height-icon.png" height="200">
-          <p>Upcoming events</p>
-        </body></html>
-      HTML
-      result = extractor.extract!(html, source_url: "https://school.example.edu.au/enews?nid=1")
-      expect(result[:image_urls]).to include("https://school.example.edu.au/flyers/wide-short.webp")
-      expect(result[:image_urls]).to include("https://school.example.edu.au/flyers/tall-narrow.webp")
-      expect(result[:image_urls]).not_to include(match(/icon\.png/))
-      expect(result[:image_urls]).not_to include(match(/width-icon\.png/))
-      expect(result[:image_urls]).not_to include(match(/height-icon\.png/))
-    end
-
     it "decodes curated named entities in body and heading but keeps double-encoded literals" do
       html = "<html><body><h1>News &ndash; 24th &amp; Notices</h1>" \
              "<p>Parents&rsquo; night &copy; 2026 &bull; wait&hellip;</p>" \
@@ -235,17 +180,6 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
       expect(result[:heading]).to eq("News – 24th & Notices")
       expect(result[:text]).to include("Parents’ night © 2026 • wait…")
       expect(result[:text]).to include("“Go” — done &ndash;")
-    end
-
-    it "does not apply named-entity decoding to image src attributes" do
-      html = <<~HTML
-        <html><body>
-          <img src="/flyers/range&ndash;1.webp" width="800" height="600">
-          <p>Upcoming events</p>
-        </body></html>
-      HTML
-      result = extractor.extract!(html, source_url: "https://school.example.edu.au/enews?nid=1")
-      expect(result[:image_urls]).to eq(["https://school.example.edu.au/flyers/range&ndash;1.webp"])
     end
 
     it "completes quickly with thousands of unclosed script tags and keeps readable text" do

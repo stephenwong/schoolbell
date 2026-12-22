@@ -6,12 +6,12 @@ module SchoolBell
       MERGE_CALENDAR_ERROR = "Cannot merge an event linked to Google Calendar; " \
                              "keep it as the target or remove it from Google Calendar first"
 
-      def merge_into(source_fingerprint, target_fingerprint) # rubocop:disable Metrics/AbcSize
+      def merge_into(source_fingerprint, target_fingerprint)
         source_id = source_fingerprint.to_s
         target_id = target_fingerprint.to_s
         raise ArgumentError, "Cannot merge notice into itself" if source_id == target_id
 
-        source_ref = col("notices").doc(source_id)
+        source_ref = col(NoticeStore::COLLECTION).doc(source_id)
         now = Time.now.utc
         resolved_target_id = target_id
 
@@ -29,11 +29,8 @@ module SchoolBell
           else
             assert_mergeable_source!(source_data)
             resolved_target_id, target_ref, target_data = resolve_merge_target(tx, target_id, source_id)
-            target_updates = build_merge_target_updates(source_data, target_data, now)
-            if target_data[:possible_duplicate_of].to_s == source_id
-              target_updates[:possible_duplicate_of] = nil
-              target_updates[:possible_duplicate_title] = nil
-            end
+            target_updates = Notice::MergePolicy.build_merge_target_updates(source_data, target_data, now)
+            clear_reciprocal_duplicate!(target_updates, target_data, source_id)
             source_updates = merged_source_updates(resolved_target_id, now)
 
             tx.set(target_ref, target_updates, merge: true)
@@ -77,7 +74,10 @@ module SchoolBell
 
           tx.set(target_ref, target_updates, merge: true) unless target_updates.empty?
           applicable_ids.each do |source_id|
-            tx.set(col("notices").doc(source_id), merged_source_updates(resolved_target_id, now), merge: true)
+            tx.set(
+              col(NoticeStore::COLLECTION).doc(source_id),
+              merged_source_updates(resolved_target_id, now), merge: true
+            )
           end
           combined
         end
@@ -89,7 +89,7 @@ module SchoolBell
 
       def read_merge_sources(transaction, source_ids)
         source_ids.to_h do |source_id|
-          snap = transaction.get(col("notices").doc(source_id))
+          snap = transaction.get(col(NoticeStore::COLLECTION).doc(source_id))
           raise NotFoundError, "Source notice #{source_id} not found" unless snap.exists?
 
           [source_id, symbolize_keys(snap.data)]
@@ -117,11 +117,8 @@ module SchoolBell
         combined = target_data
         target_updates = {}
         source_ids.each do |source_id|
-          updates = build_merge_target_updates(source_data_by_id[source_id], combined, now)
-          if combined[:possible_duplicate_of].to_s == source_id
-            updates[:possible_duplicate_of] = nil
-            updates[:possible_duplicate_title] = nil
-          end
+          updates = Notice::MergePolicy.build_merge_target_updates(source_data_by_id[source_id], combined, now)
+          clear_reciprocal_duplicate!(updates, combined, source_id)
           target_updates.merge!(updates)
           combined = combined.merge(updates)
         end
@@ -131,16 +128,9 @@ module SchoolBell
       def apply_merge_batch_overrides!(target_updates, combined, overrides, now)
         payload = overrides.dup
         recalculate_ttl = payload.key?(:start_date) || payload.key?(:end_date)
-        guard_action_required_text!(payload, combined)
-        combined = combined.merge(payload)
-        clamp_inverted_date_range!(payload, combined)
+        combined = apply_edit_guards!(payload, combined)
         target_updates.merge!(payload)
-        if recalculate_ttl
-          target_updates[:expires_at] = compute_expires_at(
-            combined[:end_date] || combined[:start_date], now,
-            calendar_linked: calendar_linked?(combined)
-          )
-        end
+        recalculate_notice_ttl!(target_updates, combined, now) if recalculate_ttl
         combined
       end
 
@@ -152,6 +142,19 @@ module SchoolBell
           possible_duplicate_title: nil,
           updated_at: now
         }
+      end
+
+      def merged_next_id(data)
+        next_id = data[:merged_into].to_s
+        next_id if data[:status] == "merged" && !next_id.empty?
+      end
+
+      def clear_reciprocal_duplicate!(updates, state, source_id)
+        return updates unless state[:possible_duplicate_of].to_s == source_id
+
+        updates[:possible_duplicate_of] = nil
+        updates[:possible_duplicate_title] = nil
+        updates
       end
 
       # Root id a merged source already points at (following its
@@ -166,12 +169,12 @@ module SchoolBell
           return nil if visited[root_id]
 
           visited[root_id] = true
-          snap = transaction.get(col("notices").doc(root_id))
+          snap = transaction.get(col(NoticeStore::COLLECTION).doc(root_id))
           return nil unless snap.exists?
 
           data = symbolize_keys(snap.data)
-          next_id = data[:merged_into].to_s
-          return root_id unless data[:status] == "merged" && !next_id.empty?
+          next_id = merged_next_id(data)
+          return root_id unless next_id
 
           root_id = next_id
         end
@@ -215,36 +218,16 @@ module SchoolBell
           raise ArgumentError, "Cannot merge notice into a cycle" if visited[current_id]
 
           visited[current_id] = true
-          ref = col("notices").doc(current_id)
+          ref = col(NoticeStore::COLLECTION).doc(current_id)
           snap = yield(current_id, ref)
           raise NotFoundError, not_found_message.call(current_id) unless snap.exists?
 
           data = symbolize_keys(snap.data)
-          next_id = data[:merged_into].to_s
-          return [current_id, ref, data] unless data[:status] == "merged" && !next_id.empty?
+          next_id = merged_next_id(data)
+          return [current_id, ref, data] unless next_id
 
           current_id = next_id
         end
-      end
-
-      def build_merge_target_updates(source_data, target_data, now)
-        Notice::MergePolicy.build_merge_target_updates(source_data, target_data, now)
-      end
-
-      def enrich_target_fields!(updates, source_data, target_data)
-        Notice::MergePolicy.enrich_target_fields!(updates, source_data, target_data)
-      end
-
-      def apply_merge_context!(updates, primary_data, secondary_data)
-        Notice::MergePolicy.apply_merge_context!(updates, primary_data, secondary_data)
-      end
-
-      def collect_mentions(*sources)
-        Notice::MergePolicy.collect_mentions(*sources)
-      end
-
-      def preferred_source_quote(primary_quote, secondary_quote)
-        Notice::MergePolicy.preferred_source_quote(primary_quote, secondary_quote)
       end
     end
   end

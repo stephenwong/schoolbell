@@ -47,38 +47,35 @@ module SchoolBell
     end
 
     def self.default_deps(cfg)
+      if @default_deps && @default_deps_config && !@default_deps_config.equal?(cfg)
+        raise ArgumentError, "default deps already built for a different config"
+      end
+
+      @default_deps_config = cfg if @default_deps.nil? || @default_deps_config.nil?
       @default_deps ||= build_default_deps(cfg)
     end
 
-    def self.build_default_deps(cfg) # rubocop:disable Metrics/AbcSize
+    def self.build_default_deps(cfg)
       firestore = Google::Cloud::Firestore.new(project_id: cfg.firestore_project_id)
       repo = Store::FirestoreRepo.new(client: firestore, prefix: cfg.firestore_prefix)
       cipher = Auth::TokenCipher.new(key: cfg.token_encryption_key, key_version: 1)
       oauth = build_oauth(cfg, cipher, repo)
-      quota = Ingestion::QuotaBreaker.new(
-        usage_counter_store: repo.usage_counters, max_daily_calls: cfg.max_daily_gemini_calls,
-        timezone: cfg.calendar_timezone
-      )
       logger = Security::LogRedactor.new
-      gemini = Extraction::GeminiClient.new(api_key: cfg.gemini_api_key, model: cfg.gemini_model, quota_breaker: quota)
-      decisions = Extraction::DecisionsClient.new(
-        api_key: cfg.gemini_api_key, model: cfg.gemini_decision_model, quota_breaker: quota
-      )
-      duplicate_matcher = Calendar::DuplicateMatcher.new(decisions_client: decisions, logger: logger)
-      dedup = Calendar::NoticeDeduplicator.new(repo: repo, decisions_client: decisions, logger: logger)
+      stack = build_gemini_stack(cfg, repo, logger)
       url_fetcher = build_url_fetcher(cfg, logger)
       html_extractor = Ingestion::HtmlExtractor.new
       sanitizer = Extraction::Sanitizer.new
       pipeline = Ingestion::Pipeline.new(
-        html_extractor: html_extractor, url_fetcher: url_fetcher, gemini_client: gemini,
+        html_extractor: html_extractor, url_fetcher: url_fetcher, gemini_client: stack[:gemini_client],
         sanitizer: sanitizer, repo: repo, model_name: cfg.gemini_model,
-        duplicate_matcher: duplicate_matcher, logger: logger
+        duplicate_matcher: stack[:duplicate_matcher], logger: logger
       )
 
       deps = {
         config: cfg, logger: logger, repo: repo, token_cipher: cipher, oauth: oauth,
-        url_fetcher: url_fetcher, html_extractor: html_extractor, gemini_client: gemini,
-        decisions_client: decisions, duplicate_matcher: duplicate_matcher, notice_deduplicator: dedup,
+        url_fetcher: url_fetcher, html_extractor: html_extractor, gemini_client: stack[:gemini_client],
+        decisions_client: stack[:decisions_client], duplicate_matcher: stack[:duplicate_matcher],
+        notice_deduplicator: stack[:notice_deduplicator],
         sanitizer: sanitizer, ingestion_pipeline: pipeline, sync_service_factory: build_sync_factory(cfg)
       }
       validate_deps!(deps)
@@ -110,6 +107,24 @@ module SchoolBell
         client_id: cfg.google_client_id, client_secret: cfg.google_client_secret,
         redirect_uri: cfg.oauth_redirect_uri, allowlist_gate: gate, token_cipher: cipher, repo: repo
       )
+    end
+
+    def self.build_gemini_stack(cfg, repo, logger)
+      quota = Ingestion::QuotaBreaker.new(
+        usage_counter_store: repo.usage_counters, max_daily_calls: cfg.max_daily_gemini_calls,
+        timezone: cfg.calendar_timezone
+      )
+      gemini = Extraction::GeminiClient.new(api_key: cfg.gemini_api_key, model: cfg.gemini_model, quota_breaker: quota)
+      decisions = Extraction::DecisionsClient.new(
+        api_key: cfg.gemini_api_key, model: cfg.gemini_decision_model, quota_breaker: quota
+      )
+      {
+        gemini_client: gemini, decisions_client: decisions,
+        duplicate_matcher: Calendar::DuplicateMatcher.new(decisions_client: decisions, logger: logger),
+        notice_deduplicator: Calendar::NoticeDeduplicator.new(
+          repo: repo, decisions_client: decisions, logger: logger
+        )
+      }
     end
 
     def self.build_sync_factory(cfg)

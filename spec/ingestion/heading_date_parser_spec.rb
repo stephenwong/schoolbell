@@ -53,6 +53,13 @@ RSpec.describe SchoolBell::Ingestion::HeadingDateParser do
     expect(described_class.parse("Newsletter 24th November", reference_date: nil)).to be_nil
   end
 
+  it "keeps the algorithm helpers private" do
+    expect(described_class).to respond_to(:parse)
+    expect(described_class).not_to respond_to(:safe_date)
+    expect(described_class).not_to respond_to(:date_for_match)
+    expect(described_class).not_to respond_to(:yearless_date)
+  end
+
   it "uses the first date in the heading when several appear" do
     expect(parse("Assembly 1st January — Newsletter 24th November")).to eq("2026-01-01")
   end

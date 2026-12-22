@@ -21,10 +21,6 @@ module SchoolBell
       TTL_DAYS = 90
       TTL_SECONDS = TTL_DAYS * CollectionHelpers::SECONDS_PER_DAY
 
-      def self.document_path(prefix, date_key)
-        "#{prefix}#{COLLECTION}/#{date_key}"
-      end
-
       def self.counter_payload(gemini_calls, date_key, now)
         {
           gemini_calls: gemini_calls,
@@ -32,11 +28,6 @@ module SchoolBell
           expires_at: now + TTL_SECONDS,
           updated_at: now
         }
-      end
-
-      def initialize(client:, prefix:)
-        @client = client
-        @prefix = prefix
       end
 
       def increment_bounded!(date_key, max_calls:, now:)

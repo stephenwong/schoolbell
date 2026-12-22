@@ -16,4 +16,10 @@ module RackMiddlewareHelpers
   def parsed_json(body)
     JSON.parse(body.to_s)
   end
+
+  def raising_logger(level)
+    logger = instance_double(Logger, level => nil)
+    allow(logger).to receive(level).and_raise(StandardError, "log boom")
+    logger
+  end
 end

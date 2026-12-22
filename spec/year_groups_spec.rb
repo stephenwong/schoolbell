@@ -2,8 +2,11 @@
 
 require "spec_helper"
 require_relative "../lib/year_groups"
+require_relative "support/children_fixtures"
 
 RSpec.describe SchoolBell::YearGroups do
+  include ChildrenFixtures
+
   it "owns canonical year groups, whole-school labels, and kindergarten aliases in order" do
     expect(described_class::PRIMARY_YEAR_GROUPS).to eq(
       ["Kindergarten", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6"]
@@ -33,11 +36,7 @@ RSpec.describe SchoolBell::YearGroups do
   end
 
   it "resolves matching children for a notice year groups list" do
-    children = [
-      { name: "Mia", year_group: "Year 3" },
-      { name: "Jack", year_group: "Year 5" },
-      { name: "Sam", year_group: "Kindergarten" }
-    ]
+    children = TEST_CHILDREN
 
     expect(described_class.matching_children(children, ["Year 3"])).to eq([children[0]])
     expect(described_class.matching_children(children, ["Kindy"])).to eq([children[2]])
@@ -58,12 +57,12 @@ RSpec.describe SchoolBell::YearGroups do
   end
 
   it "matches children for case- and whitespace-variant notice labels" do
-    children = [{ name: "Mia", year_group: "Year 3" }, { name: "Sam", year_group: "Kindergarten" }]
+    children = [TEST_CHILDREN[0], TEST_CHILDREN[2]]
 
-    expect(described_class.matching_children(children, ["year 3"])).to eq([{ name: "Mia", year_group: "Year 3" }])
-    expect(described_class.matching_children(children, ["YEAR 3"])).to eq([{ name: "Mia", year_group: "Year 3" }])
-    expect(described_class.matching_children(children, ["Year  3"])).to eq([{ name: "Mia", year_group: "Year 3" }])
-    expect(described_class.matching_children(children, ["kindy"])).to eq([{ name: "Sam", year_group: "Kindergarten" }])
+    expect(described_class.matching_children(children, ["year 3"])).to eq([TEST_CHILDREN[0]])
+    expect(described_class.matching_children(children, ["YEAR 3"])).to eq([TEST_CHILDREN[0]])
+    expect(described_class.matching_children(children, ["Year  3"])).to eq([TEST_CHILDREN[0]])
+    expect(described_class.matching_children(children, ["kindy"])).to eq([TEST_CHILDREN[2]])
   end
 
   it "does not duplicate primary chips for case-variant labels and matches whitespace variants in filters" do
@@ -82,11 +81,7 @@ RSpec.describe SchoolBell::YearGroups do
   end
 
   it "matches every child for a whole-school synonym label (#26)" do
-    children = [
-      { name: "Mia", year_group: "Year 3" },
-      { name: "Jack", year_group: "Year 5" },
-      { name: "Sam", year_group: "Kindergarten" }
-    ]
+    children = TEST_CHILDREN
 
     expect(described_class.matching_children(children, ["All students"])).to eq(children)
     expect(described_class.matching_children(children, ["K - 6"])).to eq(children)
@@ -100,9 +95,9 @@ RSpec.describe SchoolBell::YearGroups do
     expect(described_class.normalize_year_group("Year3")).to eq("Year 3")
     expect(described_class.normalize_year_group("year5")).to eq("Year 5")
 
-    children = [{ name: "Mia", year_group: "Year 3" }, { name: "Jack", year_group: "Year 5" }]
-    expect(described_class.matching_children(children, ["Yr 3"])).to eq([{ name: "Mia", year_group: "Year 3" }])
-    expect(described_class.matching_children(children, ["Year5"])).to eq([{ name: "Jack", year_group: "Year 5" }])
+    children = TEST_CHILDREN[0, 2]
+    expect(described_class.matching_children(children, ["Yr 3"])).to eq([TEST_CHILDREN[0]])
+    expect(described_class.matching_children(children, ["Year5"])).to eq([TEST_CHILDREN[1]])
   end
 
   it "leaves non-canonical negative labels specific (#26)" do
@@ -112,19 +107,16 @@ RSpec.describe SchoolBell::YearGroups do
       expect(described_class.notice_year_group_attr(year_groups: [label])).to eq(label)
     end
 
-    children = [{ name: "Mia", year_group: "Year 3" }]
+    children = [TEST_CHILDREN[0]]
     expect(described_class.matching_children(children, ["Years 3-6"])).to eq([])
     expect(described_class.matching_children(children, ["All Year 3 students"])).to eq([])
   end
 
   it "accepts string-keyed children and preserves settings order" do
-    children = [
-      { "name" => "Jack", "year_group" => "Year 5" },
-      { "name" => "Mia", "year_group" => "Year 3" }
-    ]
+    children = string_keyed_children([TEST_CHILDREN[1], TEST_CHILDREN[0]])
 
     expect(described_class.matching_children(children, ["Year 3", "Year 5"])).to eq(
-      [{ name: "Jack", year_group: "Year 5" }, { name: "Mia", year_group: "Year 3" }]
+      [TEST_CHILDREN[1], TEST_CHILDREN[0]]
     )
   end
 

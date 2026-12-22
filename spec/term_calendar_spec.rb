@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require_relative "../lib/term_calendar"
+require_relative "support/invalid_utf8"
 
 RSpec.describe SchoolBell::TermCalendar do
   describe ".week_group_for" do
@@ -62,7 +63,7 @@ RSpec.describe SchoolBell::TermCalendar do
     end
 
     it "recovers a valid date with a trailing invalid UTF-8 byte instead of raising" do
-      bad_utf8 = "2026-10-21\xFF".dup.force_encoding(Encoding::UTF_8)
+      bad_utf8 = invalid_utf8("2026-10-21\xFF")
 
       group = nil
       expect { group = described_class.week_group_for(bad_utf8) }.not_to raise_error
@@ -71,10 +72,26 @@ RSpec.describe SchoolBell::TermCalendar do
     end
 
     it "returns Date TBC without raising for unrecoverable invalid-encoding garbage" do
-      garbage = "\xFF\xFE".dup.force_encoding(Encoding::UTF_8)
+      garbage = invalid_utf8("\xFF\xFE")
 
-      expect { described_class.week_group_for(garbage) }.not_to raise_error
-      expect(described_class.week_group_for(garbage)).to eq(key: "tbd", label: "Date TBC", date_range: "")
+      group = nil
+      expect { group = described_class.week_group_for(garbage) }.not_to raise_error
+      expect(group).to eq(key: "tbd", label: "Date TBC", date_range: "")
+    end
+  end
+
+  describe ".value_for and .routine_value (#143)" do
+    it "reads symbol keys first and falls back to string keys" do
+      expect(described_class.value_for({ status: "ok" }, :status)).to eq("ok")
+      expect(described_class.value_for({ "status" => "ok" }, :status)).to eq("ok")
+      expect(described_class.value_for({ status: false, "status" => "ok" }, :status)).to eq("ok")
+      expect(described_class.routine_value({ "status" => "ok" }, :status)).to eq("ok")
+    end
+
+    it "returns nil for missing keys and records that do not answer []" do
+      expect(described_class.value_for({}, :status)).to be_nil
+      expect(described_class.value_for(Object.new, :status)).to be_nil
+      expect(described_class.routine_value(Object.new, :status)).to be_nil
     end
   end
 
@@ -89,8 +106,8 @@ RSpec.describe SchoolBell::TermCalendar do
     end
 
     it "scrubs invalid bytes before parsing (BINARY-labelled and frozen inputs included)" do
-      binary = "2026-10-21\xFF".dup.force_encoding(Encoding::BINARY)
-      frozen_bad = "2026-10-21\xFF".dup.force_encoding(Encoding::UTF_8).freeze
+      binary = invalid_utf8("2026-10-21\xFF", encoding: Encoding::BINARY)
+      frozen_bad = invalid_utf8("2026-10-21\xFF", freeze: true)
 
       expect(described_class.parse_iso_date(binary)).to eq(Date.new(2026, 10, 21))
       expect(described_class.parse_iso_date(frozen_bad)).to eq(Date.new(2026, 10, 21))
@@ -283,25 +300,27 @@ RSpec.describe SchoolBell::TermCalendar do
     end
 
     it "does not raise on a routine with invalid-encoding dates" do
-      bad_start = "2026-10-12\xFF".dup.force_encoding(Encoding::UTF_8)
+      bad_start = invalid_utf8("2026-10-12\xFF")
       routine = { effective_label: "Term 4", start_date: bad_start }
 
-      expect { group_for(routine) }.not_to raise_error
-      expect(group_for(routine)[:key]).to eq("term-2026-4")
+      group = nil
+      expect { group = group_for(routine) }.not_to raise_error
+      expect(group[:key]).to eq("term-2026-4")
     end
 
     it "scrubs invalid UTF-8 in effective_label before stripping (#81 residual)" do
-      bad_label = "Weekly\xFF swimming".dup.force_encoding(Encoding::UTF_8)
-      frozen_bad = "Term 4\xFF".dup.force_encoding(Encoding::UTF_8).freeze
+      bad_label = invalid_utf8("Weekly\xFF swimming")
+      frozen_bad = invalid_utf8("Term 4\xFF", freeze: true)
       term_routine = { effective_label: frozen_bad, start_date: "2026-10-12", end_date: "2026-12-18" }
 
-      expect { group_for({ effective_label: bad_label }) }.not_to raise_error
-      expect(group_for({ effective_label: bad_label })).to eq(
+      group = nil
+      expect { group = group_for({ effective_label: bad_label }) }.not_to raise_error
+      expect(group).to eq(
         key: "label-weekly swimming", label: "Weekly swimming", date_range: "",
         current: false, sort_key: [2, "weekly swimming", 0]
       )
-      expect { group_for(term_routine) }.not_to raise_error
-      expect(group_for(term_routine)[:key]).to eq("term-2026-4")
+      expect { group = group_for(term_routine) }.not_to raise_error
+      expect(group[:key]).to eq("term-2026-4")
     end
 
     it "accepts string-keyed routines" do

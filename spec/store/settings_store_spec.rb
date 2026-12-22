@@ -2,6 +2,8 @@
 
 require "spec_helper"
 require_relative "../support/fake_firestore_context"
+require_relative "../support/invalid_utf8"
+require_relative "../support/children_fixtures"
 require_relative "../../lib/store/settings_store"
 
 RSpec.describe SchoolBell::Store::SettingsStore do
@@ -22,7 +24,7 @@ RSpec.describe SchoolBell::Store::SettingsStore do
     it "filters a poisoned legacy default_year_groups document on read (#102)" do
       store["test_settings"] = {
         "family" => {
-          default_year_groups: ["Year 9", "year 3", "Year 3", " Year 2 ", "Year\xFF5".dup.force_encoding("UTF-8"), nil]
+          default_year_groups: ["Year 9", "year 3", "Year 3", " Year 2 ", invalid_utf8("Year\xFF5"), nil]
         }
       }
 
@@ -40,22 +42,38 @@ RSpec.describe SchoolBell::Store::SettingsStore do
       expect(settings.get_default_year_groups).to eq(["Year 4"])
     end
 
-    it "sanitizes names, filters invalid years, and deduplicates identical children" do
+    it "trims names and accepts string-keyed children" do
       result = settings.save_children([
                                         { name: " Mia ", year_group: "Year 3" },
-                                        { "name" => "Jack", "year_group" => "Year 5" },
-                                        { name: "Mia", year_group: "Year 3" },
-                                        { name: "", year_group: "Year 1" },
-                                        { name: "Zoe", year_group: "Year 9" },
-                                        { name: nil, year_group: "Year 2" },
-                                        "garbage",
-                                        nil
+                                        { "name" => "Jack", "year_group" => "Year 5" }
                                       ])
 
-      expected = [{ name: "Mia", year_group: "Year 3" }, { name: "Jack", year_group: "Year 5" }]
+      expected = TEST_CHILDREN[0, 2]
       expect(result).to eq(expected)
       expect(settings.get_children).to eq(expected)
       expect(store.dig("test_settings", "family", :children)).to eq(expected)
+    end
+
+    it "drops blank names, nil names, and non-hash children" do
+      result = settings.save_children([
+                                        { name: "", year_group: "Year 1" },
+                                        { name: nil, year_group: "Year 2" },
+                                        "garbage",
+                                        nil,
+                                        { name: " Mia ", year_group: "Year 3" }
+                                      ])
+
+      expect(result).to eq([TEST_CHILDREN[0]])
+    end
+
+    it "deduplicates identical children and filters invalid years" do
+      result = settings.save_children([
+                                        { name: " Mia ", year_group: "Year 3" },
+                                        { name: "Mia", year_group: "Year 3" },
+                                        { name: "Zoe", year_group: "Year 9" }
+                                      ])
+
+      expect(result).to eq([TEST_CHILDREN[0]])
     end
 
     it "strips HTML tags and control/bidi characters from names on save and read" do
@@ -67,8 +85,8 @@ RSpec.describe SchoolBell::Store::SettingsStore do
 
     it "scrubs invalid UTF-8 in names and drops invalid year groups on save" do
       result = settings.save_children([
-                                        { name: "Mia\xFFx".dup.force_encoding("UTF-8"), year_group: "Year 3" },
-                                        { name: "Jack", year_group: "Year\xFF3".dup.force_encoding("UTF-8") }
+                                        { name: invalid_utf8("Mia\xFFx"), year_group: "Year 3" },
+                                        { name: "Jack", year_group: invalid_utf8("Year\xFF3") }
                                       ])
 
       expect(result).to eq([{ name: "Miax", year_group: "Year 3" }])
@@ -79,7 +97,7 @@ RSpec.describe SchoolBell::Store::SettingsStore do
         "family" => {
           children: [
             { "name" => "<script>x</script>Ann \u202E", "year_group" => "Year 2" },
-            { "name" => "Bad\xFFName".dup.force_encoding("UTF-8"), "year_group" => "Year 4" }
+            { "name" => invalid_utf8("Bad\xFFName"), "year_group" => "Year 4" }
           ]
         }
       }
@@ -91,15 +109,18 @@ RSpec.describe SchoolBell::Store::SettingsStore do
       expect(settings.get_default_year_groups).to eq(["Year 2", "Year 4"])
     end
 
-    it "truncates child names and caps the number of children" do
-      long_name = "A" * 50
-      children = [{ name: long_name, year_group: "Year 1" }] +
-                 (2..8).map { |i| { name: "Kid#{i}", year_group: "Year 2" } }
+    it "truncates child names to MAX_CHILD_NAME_LENGTH" do
+      result = settings.save_children([{ name: "A" * 50, year_group: "Year 1" }])
+
+      expect(result.first[:name].length).to eq(SchoolBell::ValidationConstants::MAX_CHILD_NAME_LENGTH)
+    end
+
+    it "caps the number of children at MAX_CHILDREN" do
+      children = (1..(SchoolBell::ValidationConstants::MAX_CHILDREN + 1)).map { |i| { name: "Kid#{i}", year_group: "Year 2" } }
 
       result = settings.save_children(children)
 
       expect(result.size).to eq(SchoolBell::ValidationConstants::MAX_CHILDREN)
-      expect(result.first[:name].length).to eq(SchoolBell::ValidationConstants::MAX_CHILD_NAME_LENGTH)
     end
 
     it "allows the same name in different year groups" do
@@ -126,7 +147,8 @@ RSpec.describe SchoolBell::Store::SettingsStore do
 
     it "caps stored children and derived defaults at MAX_CHILDREN, dropping later years (#69 store verify)" do
       years = ["Kindergarten", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6"]
-      children = years.map.with_index { |y, i| { name: "Kid#{i}", year_group: y } }
+      children = years.first(SchoolBell::ValidationConstants::MAX_CHILDREN + 1)
+                      .map.with_index { |y, i| { name: "Kid#{i}", year_group: y } }
 
       result = settings.save_children(children)
 
@@ -137,7 +159,7 @@ RSpec.describe SchoolBell::Store::SettingsStore do
 
     it "treats an explicitly saved empty children list as configured (no legacy fallback)" do
       settings.save_default_year_groups(["Year 6"])
-      settings.save_children([{ name: "Mia", year_group: "Year 3" }])
+      settings.save_children(TEST_CHILDREN[0, 1].map(&:dup))
 
       expect(settings.save_children([])).to eq([])
       expect(settings.get_children).to eq([])

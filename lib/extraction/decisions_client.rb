@@ -14,7 +14,6 @@ module SchoolBell
 
       def initialize(api_key:, model:, quota_breaker:, connection: nil,
                      clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
-        @api_key = api_key
         @model = model
         @quota_breaker = quota_breaker
         @transport = GeminiHttpTransport.new(
@@ -23,16 +22,14 @@ module SchoolBell
       end
 
       def decide(input:, questions:, deadline: nil)
-        remaining = @transport.remaining_budget(deadline)
-        raise DecisionError, "Decisions API request timed out" if remaining && remaining <= 0
+        remaining_budget_or_raise(deadline)
 
         # Serialize and pre-validate before consume! so a payload that cannot
         # be generated (invalid UTF-8, non-finite floats) burns no quota and
         # surfaces as DecisionError for the existing pure-Ruby fallbacks (#18).
         payload = serialize_payload(input, questions)
         @quota_breaker.consume!
-        remaining = @transport.remaining_budget(deadline)
-        raise DecisionError, "Decisions API request timed out" if remaining && remaining <= 0
+        remaining = remaining_budget_or_raise(deadline)
 
         response = post_decisions(payload, remaining)
         handle_response(response)
@@ -40,9 +37,19 @@ module SchoolBell
 
       private
 
+      def remaining_budget_or_raise(deadline)
+        remaining = @transport.remaining_budget(deadline)
+        raise DecisionError, "Decisions API request timed out" if remaining && remaining <= 0
+
+        remaining
+      end
+
       def serialize_payload(input, questions)
         serialized_input = input.is_a?(String) ? input : JSON.generate(input)
         payload = { model: @model, input: serialized_input, questions: questions }
+        # Validate-only: the transport regenerates the request body, so this
+        # generated string is discarded. Do not remove — it surfaces
+        # unserializable payloads before consume! burns quota.
         JSON.generate(payload)
         payload
       rescue JSON::GeneratorError
@@ -54,7 +61,7 @@ module SchoolBell
       rescue GeminiHttpTransport::TimeoutFailure
         raise DecisionError, "Decisions API request timed out"
       rescue GeminiHttpTransport::TransportFailure => e
-        raise DecisionError, "Decisions API transport error: #{e.original_class}"
+        raise DecisionError, e.message_for("Decisions")
       end
 
       def handle_response(response)

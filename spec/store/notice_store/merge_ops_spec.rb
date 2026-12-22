@@ -1,13 +1,21 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require_relative "../../support/fake_firestore"
+require_relative "../../support/fake_firestore_context"
 require_relative "../../../lib/store/firestore_repo"
 
 RSpec.describe SchoolBell::Store::NoticeStore do
-  let(:store) { {} }
-  let(:fake_client) { FakeFirestore::Client.new(store) }
+  include_context "fake firestore"
   let(:notices) { described_class.new(client: fake_client, prefix: "custom_") }
+
+  def seed_notice(fingerprint, **overrides)
+    notices.upsert(fingerprint, overrides)
+  end
+
+  def seed_linked_notice(fingerprint, **overrides)
+    defaults = { status: "approved", cal_event_id: "gcal-1", sync_status: "synced" }
+    seed_notice(fingerprint, **defaults, **overrides)
+  end
 
   describe "merge edge cases" do
     it "rejects self-merges and cycle/namespace batch preflights" do
@@ -30,16 +38,13 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
   describe "#merge_into" do
     it "enriches target with blank enrichable fields, unions year_groups, and skips source in a transaction" do
-      notices.upsert("fp-target", {
-                       title: "Book Fair",
-                       start_date: "2026-08-20",
-                       location: "Library",
-                       start_time: "",
-                       year_groups: ["Kindy", "Year 1"],
-                       status: "approved",
-                       cal_event_id: "gcal-target",
-                       sync_status: "synced"
-                     })
+      seed_linked_notice("fp-target",
+                         title: "Book Fair",
+                         start_date: "2026-08-20",
+                         location: "Library",
+                         start_time: "",
+                         year_groups: ["Kindy", "Year 1"],
+                         cal_event_id: "gcal-target")
       notices.upsert("fp-source", {
                        title: "Annual Book Fair",
                        start_date: "2026-08-20",
@@ -100,10 +105,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
 
     it "copies non-blank string action_required from source when target lacks one" do
-      notices.upsert("fp-target", {
-                       title: "Excursion", start_date: "2026-08-20", status: "approved",
-                       cal_event_id: "gcal-t", sync_status: "synced"
-                     })
+      seed_linked_notice("fp-target", title: "Excursion", start_date: "2026-08-20", cal_event_id: "gcal-t")
       notices.upsert("fp-source", {
                        title: "Excursion", start_date: "2026-08-20", action_required: "Return permission slip"
                      })
@@ -115,12 +117,8 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
     it "refuses to merge an approved or calendar-linked source so its calendar event is not orphaned" do
       notices.upsert("fp-target", { title: "Pending Target", status: "pending" })
-      notices.upsert("fp-approved-src", {
-                       title: "Approved Source", status: "approved", cal_event_id: "gcal-1", sync_status: "synced"
-                     })
-      notices.upsert("fp-pending-linked", {
-                       title: "Linked Pending", status: "pending", cal_event_id: "gcal-2", sync_status: "synced"
-                     })
+      seed_linked_notice("fp-approved-src", title: "Approved Source")
+      seed_linked_notice("fp-pending-linked", title: "Linked Pending", status: "pending", cal_event_id: "gcal-2")
 
       expect { notices.merge_into("fp-approved-src", "fp-target") }
         .to raise_error(ArgumentError, /Google Calendar/)
@@ -131,9 +129,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
 
     it "allows merging pending sources into an approved target" do
-      notices.upsert("fp-approved-target", {
-                       title: "Approved Target", status: "approved", cal_event_id: "gcal-1", sync_status: "synced"
-                     })
+      seed_linked_notice("fp-approved-target", title: "Approved Target")
       notices.upsert("fp-pending-src", { title: "Pending Source", location: "Hall" })
 
       merged = notices.merge_into("fp-pending-src", "fp-approved-target")
@@ -171,17 +167,14 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
 
     it "clears all_day, enriches section_name, keeps longer quote, and merges mentions in #merge_into" do
-      notices.upsert("fp-t", {
-                       title: "Assembly",
-                       start_date: "2026-10-12",
-                       all_day: true,
-                       source_quote: "Assembly Monday",
-                       section_name: "",
-                       newsletter_sha256: "sha-1",
-                       status: "approved",
-                       cal_event_id: "gcal-t",
-                       sync_status: "synced"
-                     })
+      seed_linked_notice("fp-t",
+                         title: "Assembly",
+                         start_date: "2026-10-12",
+                         all_day: true,
+                         source_quote: "Assembly Monday",
+                         section_name: "",
+                         newsletter_sha256: "sha-1",
+                         cal_event_id: "gcal-t")
       notices.upsert("fp-s", {
                        title: "Whole School Assembly",
                        start_date: "2026-10-12",
@@ -200,6 +193,34 @@ RSpec.describe SchoolBell::Store::NoticeStore do
         "Assembly Monday",
         "Whole School Assembly on Monday at 9:15am in the hall."
       )
+      expect(merged[:details_updated]).to be(true)
+    end
+
+    it "allows pending detached sources with stale cal ids, blocks approved-detached (#88)" do
+      notices.upsert("fp-target", title: "Target")
+      notices.upsert("fp-detached", title: "Detached", status: "pending", cal_event_id: "gcal-old",
+                                    sync_status: "detached")
+      merged = notices.merge_into("fp-detached", "fp-target")
+      expect(merged[:fingerprint]).to eq("fp-target")
+      expect(notices.get("fp-detached")[:status]).to eq("merged")
+
+      notices.upsert("fp-approved-detached", title: "Approved Detached", status: "approved",
+                                             cal_event_id: "gcal-old", sync_status: "detached")
+      expect { notices.merge_into("fp-approved-detached", "fp-target") }
+        .to raise_error(ArgumentError, /Google Calendar/)
+    end
+
+    it "flags details_updated when a merge only unions year groups into a fully populated approved target (#128)" do
+      seed_linked_notice("fp-target",
+                         title: "Assembly", start_date: "2026-08-20", start_time: "09:00", end_time: "10:00",
+                         location: "Hall", action_required: true, deadline: "2026-08-18",
+                         section_name: "Dates", source_quote: "Assembly in the hall.", all_day: false,
+                         year_groups: ["Year 3"])
+      notices.upsert("fp-source", { title: "Assembly (again)", year_groups: ["Year 4"] })
+
+      merged = notices.merge_into("fp-source", "fp-target")
+
+      expect(merged[:year_groups]).to eq(["Year 3", "Year 4"])
       expect(merged[:details_updated]).to be(true)
     end
   end
@@ -244,6 +265,19 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect { notices.merge_into("fp-a", "fp-b") }
         .to raise_error(ArgumentError, /already merged/)
     end
+
+    it "re-merging through a two-step merged chain into its root is a no-op" do
+      notices.upsert("fp-c", title: "C", location: "Hall")
+      notices.upsert("fp-b", title: "B", status: "merged", merged_into: "fp-c")
+      notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-b")
+      before_c = notices.get("fp-c")
+
+      result = notices.merge_into("fp-a", "fp-c")
+
+      expect(result[:fingerprint]).to eq("fp-c")
+      expect(notices.get("fp-a")[:merged_into]).to eq("fp-b")
+      expect(notices.get("fp-c")).to eq(before_c)
+    end
   end
 
   describe "#merge_batch" do
@@ -268,9 +302,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(notices.get("fp-src-1")[:status]).to eq("merged")
       expect(notices.get("fp-src-2")[:status]).to eq("merged")
     end
-  end
 
-  describe "#merge_batch preflight" do
     it "names the missing source and commits no partial merges" do
       notices.upsert("fp-target", title: "Target")
       notices.upsert("fp-a", title: "Source A")
@@ -279,35 +311,6 @@ RSpec.describe SchoolBell::Store::NoticeStore do
         .to raise_error(SchoolBell::Store::NotFoundError, /Source notice fp-missing not found/)
       expect(notices.get("fp-a")[:status]).to eq("pending")
       expect(notices.get("fp-target")[:title]).to eq("Target")
-    end
-
-    it "allows pending detached sources with stale cal ids, blocks approved-detached (#88)" do
-      notices.upsert("fp-target", title: "Target")
-      notices.upsert("fp-detached", title: "Detached", status: "pending", cal_event_id: "gcal-old",
-                                    sync_status: "detached")
-      merged = notices.merge_into("fp-detached", "fp-target")
-      expect(merged[:fingerprint]).to eq("fp-target")
-      expect(notices.get("fp-detached")[:status]).to eq("merged")
-
-      notices.upsert("fp-approved-detached", title: "Approved Detached", status: "approved",
-                                             cal_event_id: "gcal-old", sync_status: "detached")
-      expect { notices.merge_into("fp-approved-detached", "fp-target") }
-        .to raise_error(ArgumentError, /Google Calendar/)
-    end
-
-    it "flags details_updated when a merge only unions year groups into a fully populated approved target (#128)" do
-      notices.upsert("fp-target", {
-                       title: "Assembly", start_date: "2026-08-20", start_time: "09:00", end_time: "10:00",
-                       location: "Hall", action_required: true, deadline: "2026-08-18",
-                       section_name: "Dates", source_quote: "Assembly in the hall.", all_day: false,
-                       year_groups: ["Year 3"], status: "approved", cal_event_id: "gcal-1", sync_status: "synced"
-                     })
-      notices.upsert("fp-source", { title: "Assembly (again)", year_groups: ["Year 4"] })
-
-      merged = notices.merge_into("fp-source", "fp-target")
-
-      expect(merged[:year_groups]).to eq(["Year 3", "Year 4"])
-      expect(merged[:details_updated]).to be(true)
     end
 
     it "names a missing target before merging any source" do
@@ -372,8 +375,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     it "refuses a batch containing an approved or calendar-linked source before merging earlier sources" do
       notices.upsert("fp-target", title: "Target")
       notices.upsert("fp-a", title: "Source A")
-      notices.upsert("fp-approved", title: "Approved", status: "approved", sync_status: "synced",
-                                    cal_event_id: "gcal-1")
+      seed_linked_notice("fp-approved", title: "Approved")
 
       expect { notices.merge_batch(%w[fp-a fp-approved], "fp-target") }
         .to raise_error(ArgumentError, /Google Calendar/)
@@ -435,19 +437,6 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(merged[:possible_duplicate_of]).to be_nil
       expect(merged[:possible_duplicate_title]).to be_nil
       expect(notices.get("fp-target")[:possible_duplicate_of]).to be_nil
-    end
-
-    it "re-merging through a two-step merged chain into its root is a no-op" do
-      notices.upsert("fp-c", title: "C", location: "Hall")
-      notices.upsert("fp-b", title: "B", status: "merged", merged_into: "fp-c")
-      notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-b")
-      before_c = notices.get("fp-c")
-
-      result = notices.merge_into("fp-a", "fp-c")
-
-      expect(result[:fingerprint]).to eq("fp-c")
-      expect(notices.get("fp-a")[:merged_into]).to eq("fp-b")
-      expect(notices.get("fp-c")).to eq(before_c)
     end
   end
 end

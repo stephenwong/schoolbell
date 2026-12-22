@@ -4,14 +4,16 @@ require "date"
 require "google/apis/calendar_v3"
 require "tzinfo"
 require_relative "../validation_constants"
-require_relative "event_builder"
 require_relative "field_lookup"
+require_relative "matching_children"
 require_relative "text_cleaner"
 require_relative "wall_clock"
 
 module SchoolBell
   module Calendar
     class RoutineBuilder
+      include MatchingChildren
+
       WEEKDAYS = ValidationConstants::WEEKDAYS
       WEEKDAY_TO_WDAY = ValidationConstants::WEEKDAY_TO_WDAY
       DEFAULT_REMINDER_TIME = ValidationConstants::DEFAULT_REMINDER_TIME
@@ -21,7 +23,6 @@ module SchoolBell
       MINUTES_PER_DAY = 24 * 60
       TRANSPARENCY = "transparent"
       COLOR_ID = "2" # Google Calendar "Sage" green
-      URL_PATTERN = EventBuilder::URL_PATTERN
 
       def initialize(calendar_timezone:, clock: -> { Time.now.utc })
         @calendar_timezone = calendar_timezone
@@ -33,7 +34,7 @@ module SchoolBell
         start_date = parse_start_date!(data)
         first_date = snap_to_weekday(start_date, days)
         end_date_str = FieldLookup.non_empty_str(data, :end_date)
-        parsed_end = parse_end_date(end_date_str)
+        parsed_end = parse_end_date(end_date_str, label: "Routine")
         if parsed_end && first_date > parsed_end
           raise InvalidEventError, "Routine end_date is before first occurrence: #{end_date_str}"
         end
@@ -41,10 +42,11 @@ module SchoolBell
         reminder_time = FieldLookup.non_empty_str(data, :reminder_time) || DEFAULT_REMINDER_TIME
         hour, minute = WallClock.parse_hour_minute(reminder_time)
         start_dt, end_dt = build_times(first_date, hour, minute)
+        children = matching_children(data)
 
         Google::Apis::CalendarV3::Event.new(
-          summary: build_summary(data),
-          description: build_description(data),
+          summary: build_summary(data, children),
+          description: build_description(data, children),
           start: start_dt,
           end: end_dt,
           recurrence: [build_rrule(days, parsed_end)],
@@ -102,12 +104,6 @@ module SchoolBell
         ]
       end
 
-      def parse_end_date(end_date_str)
-        return nil if end_date_str.nil?
-
-        WallClock.parse_iso_date!(end_date_str, error_message: "Routine end_date is invalid: #{end_date_str}")
-      end
-
       def build_rrule(days, parsed_end)
         rule = "RRULE:FREQ=WEEKLY;BYDAY=#{days.join(",")}"
         return rule unless parsed_end
@@ -130,39 +126,23 @@ module SchoolBell
         )
       end
 
-      def build_summary(data)
+      def build_summary(data, children)
         title = FieldLookup.field(data, :title).to_s.strip
-        names = matching_children(data).map { |child| child[:name] }.uniq
+        names = children.map { |child| child[:name] }.uniq
         return "#{title} (#{names.join(", ")})" if names.any?
 
         years = FieldLookup.clean_list(FieldLookup.field(data, :year_groups))
         years.empty? ? title : "#{title} (#{years.join(", ")})"
       end
 
-      def build_description(data)
+      def build_description(data, children)
         lines = []
-        children = matching_children(data)
         lines << "For: #{children.map { |child| for_line_entry(child) }.join(", ")}" if children.any?
         label = FieldLookup.non_empty_str(data, :effective_label)
         lines << label if label
         quote = TextCleaner.clean(FieldLookup.field(data, :source_quote))
         lines << "Source: \"#{quote}\"" unless quote.empty?
         lines.join("\n")
-      end
-
-      def for_line_entry(child)
-        child[:year_group].empty? ? child[:name] : "#{child[:name]} (#{child[:year_group]})"
-      end
-
-      def matching_children(data)
-        Array(FieldLookup.field(data, :matching_children)).filter_map do |child|
-          next unless child.is_a?(Hash)
-
-          name = TextCleaner.clean(child[:name] || child["name"])
-          next if name.empty?
-
-          { name: name, year_group: TextCleaner.clean(child[:year_group] || child["year_group"]) }
-        end.uniq
       end
     end
   end

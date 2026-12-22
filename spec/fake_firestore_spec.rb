@@ -7,10 +7,12 @@ RSpec.describe FakeFirestore do
   let(:data) { { "items" => { "a" => { status: "pending" }, "b" => { status: "skipped" } } } }
   let(:client) { FakeFirestore::Client.new(data) }
 
-  it "supports equality where queries and rejects unsupported operators" do
+  it "supports equality where queries" do
     expect(client.col("items").where(:status, :==, "pending").get.map(&:document_id)).to eq(["a"])
     expect(client.col("items").where(:status, "==", "skipped").get.map(&:document_id)).to eq(["b"])
+  end
 
+  it "rejects unsupported operators" do
     expect { client.col("items").where(:status, :!=, "skipped") }
       .to raise_error(ArgumentError, /Unsupported FakeFirestore where operator/)
   end
@@ -27,55 +29,50 @@ RSpec.describe FakeFirestore do
     end
   end
 
-  describe "batch commit" do
-    it "applies nothing when an update targets a missing document mid-batch" do
+  it "rejects descending order_by direction" do
+    expect { client.col("items").order_by(:status, :desc) }
+      .to raise_error(ArgumentError, /Unsupported FakeFirestore order_by direction/)
+    expect { client.col("items").order_by(:status, "descending") }
+      .to raise_error(ArgumentError, /Unsupported FakeFirestore order_by direction/)
+  end
+
+  describe "transaction rollback" do
+    it "discards writes and re-raises when the block raises" do
       expect do
-        client.batch do |batch|
-          batch.update(client.col("items").doc("a"), { status: "approved" })
-          batch.update(client.col("items").doc("missing"), { status: "approved" })
-          batch.update(client.col("items").doc("b"), { status: "approved" })
+        client.transaction do |tx|
+          tx.update(client.col("items").doc("a"), { status: "approved" })
+          tx.delete(client.col("items").doc("b"))
+          tx.set(client.col("items").doc("c"), { status: "pending" })
+          raise "boom"
         end
-      end.to raise_error(RuntimeError, "Not found")
+      end.to raise_error(RuntimeError, "boom")
 
       expect(data["items"]["a"]).to eq({ status: "pending" })
       expect(data["items"]["b"]).to eq({ status: "skipped" })
-    end
-
-    it "does not leak earlier deletes or sets when a later op fails" do
-      expect do
-        client.batch do |batch|
-          batch.delete(client.col("items").doc("a"))
-          batch.set(client.col("items").doc("c"), { status: "pending" })
-          batch.update(client.col("items").doc("missing"), { status: "approved" })
-        end
-      end.to raise_error(RuntimeError, "Not found")
-
-      expect(data["items"]["a"]).to eq({ status: "pending" })
       expect(data["items"]).not_to have_key("c")
     end
 
-    it "fails a batch that updates a document deleted earlier in the same batch, leaving it intact" do
-      expect do
-        client.batch do |batch|
-          batch.delete(client.col("items").doc("a"))
-          batch.update(client.col("items").doc("a"), { status: "approved" })
-        end
-      end.to raise_error(RuntimeError, "Not found")
+    it "rolls back nested year_groups array mutations on raise" do
+      client.col("items").doc("a").set({ year_groups: ["Year 1"] }, merge: true)
 
-      expect(data["items"]["a"]).to eq({ status: "pending" })
+      expect do
+        client.transaction do |tx|
+          tx.get(client.col("items").doc("a")).data[:year_groups] << "Year 2"
+          raise "boom"
+        end
+      end.to raise_error(RuntimeError, "boom")
+
+      expect(data["items"]["a"][:year_groups]).to eq(["Year 1"])
     end
 
-    it "applies every op when all batch ops are valid, including set-then-update of a new document" do
-      client.batch do |batch|
-        batch.update(client.col("items").doc("a"), { status: "approved" })
-        batch.set(client.col("items").doc("c"), { status: "pending" })
-        batch.update(client.col("items").doc("c"), { status: "approved" })
-        batch.delete(client.col("items").doc("b"))
+    it "returns the block value and keeps writes on success" do
+      result = client.transaction do |tx|
+        tx.update(client.col("items").doc("a"), { status: "approved" })
+        :committed
       end
 
-      expect(client.col("items").doc("a").get.data).to eq({ status: "approved" })
-      expect(client.col("items").doc("c").get.data).to eq({ status: "approved" })
-      expect(client.col("items").doc("b").get.exists?).to be(false)
+      expect(result).to eq(:committed)
+      expect(data["items"]["a"]).to eq({ status: "approved" })
     end
   end
 end

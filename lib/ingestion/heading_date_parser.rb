@@ -23,43 +23,47 @@ module SchoolBell
       DATE_REGEX = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(#{MONTH_ALTERNATION})\b(?:\s*,?\s*(\d{4}))?/i
       MAX_YEAR_WALK_BACK = 8
 
-      def self.parse(heading, reference_date:)
-        text = heading.to_s.strip
-        return nil if text.empty? || reference_date.nil?
+      class << self
+        def parse(heading, reference_date:)
+          text = heading.to_s.strip
+          return nil if text.empty? || reference_date.nil?
 
-        offset = 0
-        while (match = DATE_REGEX.match(text, offset))
-          result = date_for_match(match, reference_date)
-          return result if result
+          offset = 0
+          while (match = DATE_REGEX.match(text, offset))
+            result = date_for_match(match, reference_date)
+            return result if result
 
-          offset = match.end(0)
+            offset = match.end(0)
+          end
+          nil
         end
-        nil
-      end
 
-      def self.date_for_match(match, reference_date)
-        day = match[1].to_i
-        month = MONTH_NUMBERS[match[2].downcase]
-        return nil unless month
+        private
 
-        printed_year = match[3]
-        return safe_date(printed_year.to_i, month, day)&.iso8601 if printed_year
+        def date_for_match(match, reference_date)
+          day = match[1].to_i
+          month = MONTH_NUMBERS[match[2].downcase]
+          return nil unless month
 
-        yearless_date(day, month, reference_date)
-      end
+          printed_year = match[3]
+          return safe_date(printed_year.to_i, month, day)&.iso8601 if printed_year
 
-      def self.yearless_date(day, month, reference_date)
-        reference_date.year.downto(reference_date.year - MAX_YEAR_WALK_BACK) do |year|
-          candidate = safe_date(year, month, day)
-          return candidate.iso8601 if candidate && candidate <= reference_date
+          yearless_date(day, month, reference_date)
         end
-        nil
-      end
 
-      def self.safe_date(year, month, day)
-        Date.new(year, month, day)
-      rescue Date::Error
-        nil
+        def yearless_date(day, month, reference_date)
+          reference_date.year.downto(reference_date.year - MAX_YEAR_WALK_BACK) do |year|
+            candidate = safe_date(year, month, day)
+            return candidate.iso8601 if candidate && candidate <= reference_date
+          end
+          nil
+        end
+
+        def safe_date(year, month, day)
+          Date.new(year, month, day)
+        rescue Date::Error
+          nil
+        end
       end
     end
   end

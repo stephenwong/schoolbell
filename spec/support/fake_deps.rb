@@ -4,7 +4,7 @@ require "stringio"
 require_relative "fake_firestore"
 require_relative "../../app"
 
-module FakeDepsHelper
+module FakeDepsHelper # rubocop:disable Metrics/ModuleLength
   def build_test_deps
     mem_store = {}
     cfg = SchoolBell::Config.new(ENV)
@@ -72,9 +72,32 @@ module FakeDepsHelper
     deps[:repo].upsert_notice(fingerprint, defaults.merge(overrides))
   end
 
+  def seed_routine(fingerprint = "a" * 64, **overrides)
+    defaults = {
+      title: "Library Day", year_groups: ["Year 2"], days_of_week: ["TU"],
+      effective_label: "Term 2", start_date: "2026-04-20", end_date: "2026-06-26",
+      reminder_time: "07:00", status: "pending", sync_status: "unsynced"
+    }
+    deps[:repo].upsert_routine(fingerprint, defaults.merge(overrides))
+  end
+
   def stub_refresh_access_token(oauth, access_token: "ya29.fresh", sub: "sub-parent-1")
     allow(oauth).to receive(:refresh_access_token).with(sub: sub)
                                                   .and_return(access_token: access_token)
+  end
+
+  def expect_url_fetch(url, data:, final_url: url, times: 1)
+    expect(mocks[:url_fetcher]).to receive(:fetch_with_final_url)
+      .exactly(times).times
+      .with(url, deadline: kind_of(Numeric))
+      .and_return(data: data, final_url: final_url)
+  end
+
+  def expect_url_fetch_error(url, error_class, message, times: 1)
+    expect(mocks[:url_fetcher]).to receive(:fetch_with_final_url)
+      .exactly(times).times
+      .with(url, deadline: kind_of(Numeric))
+      .and_raise(error_class, message)
   end
 
   def post_with_csrf(path, params = {}, csrf:, htmx: false)
@@ -83,21 +106,59 @@ module FakeDepsHelper
     post path, params, headers
   end
 
-  def sign_in_via_callback(oauth, sub: "sub-parent-1", refresh_token_present: true)
-    allow(oauth).to receive(:authorization_url).and_return(
+  def stub_oauth_authorization_url(oauth, reconsent: nil, expect_call: false)
+    receiver = expect_call ? expect(oauth) : allow(oauth)
+    stub = receiver.to receive(:authorization_url)
+    stub = stub.with(reconsent: reconsent) unless reconsent.nil?
+    stub.and_return(
       url: "https://accounts.google.com/o/oauth2/v2/auth?state=s1",
       state: "s1", nonce: "n1", code_verifier: "cv1"
     )
-    allow(oauth).to receive(:exchange_code).and_return(
-      sub: sub, email: "parent1@household.test", access_token: "ya29.test",
+  end
+
+  # rubocop:disable-next Metrics/ParameterLists
+  def stub_oauth_callback(oauth, sub:, email:, refresh_token_present:, access_token:,
+                          expect_call: false, reconsent: nil)
+    stub_oauth_authorization_url(oauth, reconsent: reconsent, expect_call: expect_call)
+    receiver = expect_call ? expect(oauth) : allow(oauth)
+    receiver.to receive(:exchange_code).and_return(
+      sub: sub, email: email, access_token: access_token,
       expires_in: 3600, scope: "openid email profile https://www.googleapis.com/auth/calendar.events",
       refresh_token_present: refresh_token_present
+    )
+  end
+
+  def sign_in_via_callback(oauth, sub: "sub-parent-1", refresh_token_present: true,
+                           email: "parent1@household.test", access_token: "ya29.test")
+    stub_oauth_callback(
+      oauth, sub: sub, email: email, access_token: access_token,
+             refresh_token_present: refresh_token_present
     )
 
     get "/auth/login"
     get "/auth/callback", code: "auth-code", state: "s1"
   end
-end
+
+  def seed_oauth_token(sub: "sub-parent-1", encrypted: nil)
+    encrypted ||= deps[:token_cipher].encrypt("rt-secret", sub: sub)
+    deps[:repo].upsert_oauth_token(
+      sub: sub, email: "parent1@household.test", encrypted_refresh_token: encrypted
+    )
+  end
+
+  def revoke_sessions_from_other_instance(sub)
+    other_store = SchoolBell::Store::SessionRevocationStore.new(
+      client: FakeFirestore::Client.new(mocks[:store]), prefix: deps[:config].firestore_prefix
+    )
+    other_store.bump!(sub)
+  end
+
+  def signed_in_csrf_and_cookie(path:)
+    sign_in_via_callback(mocks[:oauth])
+    cookie = last_response.headers["set-cookie"].split(";").first
+    { csrf: csrf_token_for(path), cookie: cookie }
+  end
+end # rubocop:enable Metrics/ModuleLength
 
 RSpec.shared_context "rack app with fake deps" do
   include Rack::Test::Methods
@@ -107,4 +168,10 @@ RSpec.shared_context "rack app with fake deps" do
   let(:deps) { built[0] }
   let(:mocks) { built[1] }
   let(:app) { SchoolBell::App.rack_app(deps) }
+  let(:csrf_path) { "/events" }
+  let(:csrf) { csrf_token_for(csrf_path) }
+
+  before do
+    allow(mocks[:oauth]).to receive(:oauth_token_record).and_return(nil)
+  end
 end

@@ -4,7 +4,8 @@ require_relative "../errors/quota_errors"
 require_relative "../extraction/decisions_client"
 require_relative "decision_enricher"
 require_relative "deduper"
-require_relative "duplicate_matcher"
+require_relative "dedup_policy"
+require_relative "duplicate_matcher/fallback"
 require_relative "notice_deduplicator/batch_builder"
 require_relative "notice_deduplicator/resolution"
 require_relative "notice_deduplicator/fallback_matching"
@@ -19,6 +20,9 @@ module SchoolBell
       include Logging
 
       DETAIL_FIELDS = %i[start_time end_time location action_required deadline].freeze
+
+      CANDIDATE_WINDOW_DAYS = DedupPolicy::CANDIDATE_WINDOW_DAYS
+      MAX_CHOICE_OPTIONS = DedupPolicy::MAX_CHOICE_OPTIONS
 
       def initialize(repo:, decisions_client: nil, enabled: true, logger: nil,
                      clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
@@ -68,8 +72,13 @@ module SchoolBell
         !deadline.nil? && @clock.call >= deadline
       end
 
-      def merge_exact_canonical!(notices, counts, deadline: nil)
-        canonical_targets = {}
+      # Shared sweep skeleton for the canonical and deterministic merge
+      # phases (#8): owns the state, survivor accumulation, and the
+      # deadline tail (an expired deadline appends the unprocessed tail
+      # verbatim and stops, #13). The block decides per notice, receiving
+      # the survivors so far before the current append, and returns the
+      # merge target fingerprint or nil to survive.
+      def sweep_merge_candidates(notices, counts, deadline: nil)
         state = { merged_into: {}, skipped: Set.new, counts: counts }
 
         remaining = []
@@ -79,17 +88,29 @@ module SchoolBell
             break
           end
 
-          key = Deduper.canonical_key(notice)
-          target = canonical_target_for(key, canonical_targets)
-
-          if target && mergeable_source?(notice) && !Deduper.conflicting?(notice, target)
-            merge_duplicate(notice, target[:fingerprint], state)
+          target_fp = yield(notice, remaining)
+          if target_fp
+            merge_duplicate(notice, target_fp, state)
           else
-            canonical_targets[key] ||= notice unless key[0].empty? || key[1].empty?
             remaining << notice
           end
         end
         remaining
+      end
+
+      def merge_exact_canonical!(notices, counts, deadline: nil)
+        canonical_targets = {}
+        sweep_merge_candidates(notices, counts, deadline: deadline) do |notice|
+          key = Deduper.canonical_key(notice)
+          target = canonical_target_for(key, canonical_targets)
+
+          if target && mergeable_source?(notice) && !Deduper.conflicting?(notice, target)
+            target[:fingerprint]
+          else
+            canonical_targets[key] ||= notice unless key[0].empty? || key[1].empty?
+            nil
+          end
+        end
       end
 
       # The stored canonical target notice for a key (first non-conflicting
@@ -102,23 +123,10 @@ module SchoolBell
       end
 
       def merge_deterministic!(notices, counts, deadline: nil)
-        state = { merged_into: {}, skipped: Set.new, counts: counts }
-
-        remaining = []
-        notices.each_with_index do |notice, idx|
-          if deadline_exceeded?(deadline)
-            remaining.concat(notices[idx..])
-            break
-          end
-
+        sweep_merge_candidates(notices, counts, deadline: deadline) do |notice, remaining|
           match = mergeable_source?(notice) ? @fallback.deterministic_event_match(notice, remaining)&.first : nil
-          if match
-            merge_duplicate(notice, match[:fingerprint], state)
-          else
-            remaining << notice
-          end
+          match ? match[:fingerprint] : nil
         end
-        remaining
       end
 
       def active_notices_by_priority

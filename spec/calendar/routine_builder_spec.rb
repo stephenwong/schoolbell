@@ -2,9 +2,18 @@
 
 require "spec_helper"
 require_relative "../../lib/calendar/routine_builder"
+require_relative "../support/matching_children_examples"
+require_relative "../support/children_fixtures"
 
 RSpec.describe SchoolBell::Calendar::RoutineBuilder do
+  include UrlScrubAssertions
+
   subject(:builder) { described_class.new(calendar_timezone: "Australia/Sydney") }
+  let(:minimal_routine) { { title: "X", days_of_week: ["MO"], start_date: "2026-05-04" } }
+
+  def sydney_clock(at)
+    described_class.new(calendar_timezone: "Australia/Sydney", clock: -> { at })
+  end
 
   it "builds a recurring calendar event snapped to the first matching weekday" do
     # 2026-05-04 is a Monday; days_of_week are TU, FR -> snaps to 2026-05-05 (Tuesday)
@@ -37,61 +46,24 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     expect(event.description).not_to include("https://evil.example.com")
   end
 
-  it "uses matching child names in the summary and a For line in the description" do
-    event = builder.build(
-      title: "Library Day",
-      year_groups: ["Year 3", "Year 5"],
-      matching_children: [
-        { name: "Mia", year_group: "Year 3" },
-        { name: "Jack", year_group: "Year 5" }
-      ],
-      days_of_week: ["WE"],
-      start_date: "2026-05-06",
-      effective_label: "Term 2",
-      source_quote: "Bring library bag."
-    )
+  include_examples "matching children labelling",
+                   lambda { |builder, attrs|
+                     builder.build(
+                       { title: "Library Day", days_of_week: ["WE"], start_date: "2026-05-06" }.merge(attrs)
+                     )
+                   },
+                   "Library Day", "Library Day (Year 3, Year 5)", ""
 
-    expect(event.summary).to eq("Library Day (Mia, Jack)")
-    expect(event.description).to include("For: Mia (Year 3), Jack (Year 5)")
+  it "keeps effective_label and source lines alongside the For line" do
+    event = builder.build(minimal_routine.merge(
+                            title: "Library Day", matching_children: [TEST_CHILDREN[0]],
+                            days_of_week: ["WE"], start_date: "2026-05-06",
+                            effective_label: "Term 2", source_quote: "Bring library bag."
+                          ))
+
+    expect(event.description).to include("For: Mia (Year 3)")
     expect(event.description).to include("Term 2")
     expect(event.description).to include("Bring library bag.")
-  end
-
-  it "omits the year group from the For line when a matching child has none" do
-    event = builder.build(
-      title: "Library Day",
-      matching_children: [{ name: "Mia" }],
-      days_of_week: ["WE"],
-      start_date: "2026-05-06"
-    )
-
-    expect(event.summary).to eq("Library Day (Mia)")
-    expect(event.description).to eq("For: Mia")
-  end
-
-  it "skips non-Hash and blank-name matching children entries" do
-    event = builder.build(
-      title: "Library Day",
-      matching_children: ["Mia", nil, { name: "", year_group: "Year 3" }, { name: "Jack", year_group: "Year 5" }],
-      days_of_week: ["WE"],
-      start_date: "2026-05-06"
-    )
-
-    expect(event.summary).to eq("Library Day (Jack)")
-    expect(event.description).to eq("For: Jack (Year 5)")
-  end
-
-  it "falls back to year groups in the summary when matching_children is empty" do
-    event = builder.build(
-      title: "Library Day",
-      year_groups: ["Year 3"],
-      matching_children: [],
-      days_of_week: ["WE"],
-      start_date: "2026-05-06"
-    )
-
-    expect(event.summary).to eq("Library Day (Year 3)")
-    expect(event.description).not_to include("For:")
   end
 
   it "strips sanitizer-equivalent URL schemes from routine descriptions" do
@@ -102,9 +74,8 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
       source_quote: "Read at //cdn.example.org/book or mailto:library@example.org or data:text/plain,secret"
     )
 
-    ["//cdn.example.org/book", "mailto:library@example.org", "data:text/plain"].each do |fragment|
-      expect(event.description).not_to include(fragment)
-    end
+    expect_no_urls(event.description,
+                   ["//cdn.example.org/book", "mailto:library@example.org", "data:text/plain"])
   end
 
   it "omits year groups from summary and UNTIL from RRULE when absent" do
@@ -120,52 +91,49 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
   end
 
   it "raises InvalidEventError when start_date is malformed" do
-    expect { builder.build(title: "X", days_of_week: ["MO"], start_date: "not-a-date") }
+    expect { builder.build(minimal_routine.merge(start_date: "not-a-date")) }
       .to raise_error(SchoolBell::Calendar::InvalidEventError)
   end
 
   it "defaults a blank or nil start_date to today in the calendar timezone, snapped to a selected weekday" do
     # 2026-05-03 15:00 UTC is Monday 2026-05-04 in Australia/Sydney.
-    timed = described_class.new(calendar_timezone: "Australia/Sydney", clock: -> { Time.utc(2026, 5, 3, 15, 0, 0) })
-    event = timed.build(title: "X", days_of_week: ["FR"], start_date: nil)
+    timed = sydney_clock(Time.utc(2026, 5, 3, 15, 0, 0))
+    event = timed.build(minimal_routine.merge(days_of_week: ["FR"], start_date: nil))
     expect(event.start.date_time).to eq("2026-05-08T07:00:00")
 
-    blank_event = timed.build(title: "X", days_of_week: ["MO"], start_date: "")
+    blank_event = timed.build(minimal_routine.merge(start_date: ""))
     expect(blank_event.start.date_time).to eq("2026-05-04T07:00:00")
   end
 
   it "converts local end-of-day UNTIL in the calendar timezone to UTC (AEDT)" do
-    event = builder.build(
-      title: "Sport", days_of_week: ["FR"], start_date: "2026-02-02", end_date: "2026-04-02"
-    )
+    event = builder.build(minimal_routine.merge(days_of_week: ["FR"], start_date: "2026-02-02", end_date: "2026-04-02"))
     expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20260402T125959Z"])
   end
 
   it "raises InvalidEventError for an invalid calendar timezone with or without an explicit start_date" do
+    # Invalid-zone builder stays inline: sydney_clock cannot express a bad zone.
     bad = described_class.new(calendar_timezone: "Not/AZone", clock: -> { Time.utc(2026, 5, 4) })
-    expect { bad.build(title: "X", days_of_week: ["MO"], start_date: nil) }
+    expect { bad.build(minimal_routine.merge(start_date: nil)) }
       .to raise_error(SchoolBell::Calendar::InvalidEventError, /timezone/)
-    expect { bad.build(title: "X", days_of_week: ["MO"], start_date: "2026-05-04", end_date: "2026-06-01") }
+    expect { bad.build(minimal_routine.merge(end_date: "2026-06-01")) }
       .to raise_error(SchoolBell::Calendar::InvalidEventError, /timezone/)
   end
 
   it "raises InvalidEventError when days_of_week is empty or invalid" do
-    expect { builder.build(title: "X", days_of_week: [], start_date: "2026-05-04") }
+    expect { builder.build(minimal_routine.merge(days_of_week: [])) }
       .to raise_error(SchoolBell::Calendar::InvalidEventError)
-    expect { builder.build(title: "X", days_of_week: ["SU"], start_date: "2026-05-04") }
+    expect { builder.build(minimal_routine.merge(days_of_week: ["SU"])) }
       .to raise_error(SchoolBell::Calendar::InvalidEventError)
   end
 
   it "raises InvalidEventError when end_date is malformed" do
     expect do
-      builder.build(title: "X", days_of_week: ["MO"], start_date: "2026-05-04", end_date: "not-a-date")
+      builder.build(minimal_routine.merge(end_date: "not-a-date"))
     end.to raise_error(SchoolBell::Calendar::InvalidEventError, /Routine end_date is invalid/)
   end
 
   it "computes reminder offsets from a non-default reminder_time" do
-    event = builder.build(
-      title: "Band", days_of_week: ["MO"], start_date: "2026-05-04", reminder_time: "06:30"
-    )
+    event = builder.build(minimal_routine.merge(reminder_time: "06:30"))
 
     expect(event.reminders.overrides.map(&:minutes)).to contain_exactly(0, 660)
   end
@@ -173,27 +141,27 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
   it "raises InvalidEventError when the snapped first occurrence falls after end_date (#4)" do
     # 2026-05-04 is a Monday; FR-only snaps to Friday 2026-05-08, after the Monday end.
     expect do
-      builder.build(title: "X", days_of_week: ["FR"], start_date: "2026-05-04", end_date: "2026-05-04")
+      builder.build(minimal_routine.merge(days_of_week: ["FR"], end_date: "2026-05-04"))
     end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
   end
 
   it "builds when the snapped first occurrence equals end_date (#4 boundary)" do
-    event = builder.build(title: "X", days_of_week: ["FR"], start_date: "2026-05-04", end_date: "2026-05-08")
+    event = builder.build(minimal_routine.merge(days_of_week: ["FR"], end_date: "2026-05-08"))
 
     expect(event.start.date_time).to eq("2026-05-08T07:00:00")
     expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20260508T135959Z"])
   end
 
   it "raises InvalidEventError when a blank start defaults to today after a past end_date (#5)" do
-    timed = described_class.new(calendar_timezone: "Australia/Sydney", clock: -> { Time.utc(2026, 5, 3, 15, 0, 0) })
+    timed = sydney_clock(Time.utc(2026, 5, 3, 15, 0, 0))
     expect do
-      timed.build(title: "X", days_of_week: ["MO"], start_date: nil, end_date: "2026-05-01")
+      timed.build(minimal_routine.merge(start_date: nil, end_date: "2026-05-01"))
     end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
   end
 
   it "raises InvalidEventError for a garbage reminder_time (#86)" do
     expect do
-      builder.build(title: "X", days_of_week: ["MO"], start_date: "2026-05-04", reminder_time: "25:99")
+      builder.build(minimal_routine.merge(reminder_time: "25:99"))
     end.to raise_error(SchoolBell::Calendar::InvalidEventError)
   end
 end

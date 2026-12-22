@@ -6,11 +6,15 @@ require_relative "../../lib/ingestion/quota_breaker"
 require_relative "../../lib/extraction/decisions_client"
 require_relative "../../lib/calendar/duplicate_matcher"
 require_relative "../../lib/security/log_redactor"
+require_relative "../support/duplicate_matcher_fixtures"
+require_relative "../support/decide_capture_helper"
 
 RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
-  let(:decisions_client) { instance_double(SchoolBell::Extraction::DecisionsClient) }
-  let(:matcher) { described_class.new(decisions_client: decisions_client, enabled: true) }
+  include DecideCaptureHelper
 
+  include_context "duplicate matcher fixtures"
+
+  min_quote_tokens = SchoolBell::Calendar::DuplicateMatcherFallback::MIN_QUOTE_TOKENS
   describe "intra-batch consolidation" do
     it "collapses duplicate events within the same newsletter before matching against Firestore" do
       table_ev = {
@@ -33,16 +37,13 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         "year_groups" => ["Whole School"]
       }
 
-      expect(decisions_client).to receive(:decide).once.and_return(
-        { "e0_rel" => { "score" => 0.95 } }
-      )
+      stub_decide(decisions_client, "e0_rel" => score_answer(0.95))
 
-      result = matcher.match_all(
-        events: [table_ev, body_ev],
-        routines: [],
-        existing_notices: [],
-        existing_routines: []
-      )
+      result = run_matcher(matcher,
+                           events: [table_ev, body_ev],
+                           routines: [],
+                           existing_notices: [],
+                           existing_routines: [])
 
       expect(result[:events].size).to eq(1)
       merged = result[:events].first[:event]
@@ -57,14 +58,12 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
 
   describe "intra-batch token-overlap consolidation" do
     it "collapses same-date events whose reordered titles share every token" do
-      fallback_matcher = described_class.new(decisions_client: nil, enabled: false)
       first = { "title" => "Band Concert Semester 2", "start_date" => "2026-11-10" }
       second = { "title" => "Semester 2 Band Concert", "start_date" => "2026-11-10",
                  "location" => "School Hall", "start_time" => "19:00" }
 
-      result = fallback_matcher.match_all(
-        events: [first, second], routines: [], existing_notices: [], existing_routines: []
-      )
+      result = run_matcher(fallback_matcher,
+                           events: [first, second], routines: [], existing_notices: [], existing_routines: [])
 
       expect(result[:events].size).to eq(1)
       merged = result[:events].first[:event]
@@ -75,16 +74,19 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
   end
 
   describe "intra-batch conflict guards (#10)" do
-    let(:fallback_matcher) { described_class.new(decisions_client: nil, enabled: false) }
+    # Parameterized conflict fixture (#210): only the conflicting fields vary.
+    def notice_with(overrides = {})
+      { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
+        "year_groups" => ["Year 3"] }.merge(overrides)
+    end
 
     it "keeps token-similar distinct sessions with conflicting time and disjoint years as two events" do
-      junior = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
-                 "year_groups" => ["Year 3"] }
-      senior = { "title" => "Swimming Carnivals", "start_date" => "2026-11-10", "start_time" => "11:00",
-                 "year_groups" => ["Year 5"] }
+      junior = notice_with
+      senior = notice_with("title" => "Swimming Carnivals", "start_time" => "11:00",
+                           "year_groups" => ["Year 5"])
 
-      result = fallback_matcher.match_all(events: [junior, senior], routines: [], existing_notices: [],
-                                          existing_routines: [])
+      result = run_matcher(fallback_matcher, events: [junior, senior], routines: [], existing_notices: [],
+                                             existing_routines: [])
 
       expect(result[:events].size).to eq(2)
       expect(result[:events].map { |e| e[:event]["start_time"] }).to eq(%w[09:00 11:00])
@@ -92,33 +94,29 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
     end
 
     it "keeps canonical-equal distinct sessions with a time conflict as two events" do
-      junior = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
-                 "year_groups" => ["Year 3"] }
-      senior = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "11:00",
-                 "year_groups" => ["Year 5"] }
+      junior = notice_with
+      senior = notice_with("start_time" => "11:00", "year_groups" => ["Year 5"])
 
-      result = fallback_matcher.match_all(events: [junior, senior], routines: [], existing_notices: [],
-                                          existing_routines: [])
+      result = run_matcher(fallback_matcher, events: [junior, senior], routines: [], existing_notices: [],
+                                             existing_routines: [])
 
       expect(result[:events].size).to eq(2)
     end
 
     it "keeps distinct sessions on disjoint years alone (same time) as two events" do
-      junior = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
-                 "year_groups" => ["Year 3"] }
-      senior = { "title" => "Swimming Carnivals", "start_date" => "2026-11-10", "start_time" => "09:00",
-                 "year_groups" => ["Year 5"] }
+      junior = notice_with
+      senior = notice_with("title" => "Swimming Carnivals", "year_groups" => ["Year 5"])
 
-      result = fallback_matcher.match_all(events: [junior, senior], routines: [], existing_notices: [],
-                                          existing_routines: [])
+      result = run_matcher(fallback_matcher, events: [junior, senior], routines: [], existing_notices: [],
+                                             existing_routines: [])
 
       expect(result[:events].size).to eq(2)
     end
   end
 
   describe "intra-batch source_quote consolidation" do
-    it "collapses same-date events citing the identical >= 6-token quote under different headings" do
-      quote = "Join us for the Semester 2 Band Concert on Friday in the hall"
+    it "collapses same-date events citing the identical >= #{min_quote_tokens}-token quote under different headings" do
+      quote = band_concert_quote
       heading_ev = {
         "title" => "Band Concert", "start_date" => "2026-11-10",
         "source_quote" => quote, "year_groups" => ["Year 3"]
@@ -127,11 +125,9 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         "title" => "Evening Recital", "start_date" => "2026-11-10",
         "source_quote" => quote, "year_groups" => ["Year 3"]
       }
-      fallback_matcher = described_class.new(decisions_client: nil, enabled: false)
 
-      result = fallback_matcher.match_all(
-        events: [heading_ev, body_ev], routines: [], existing_notices: [], existing_routines: []
-      )
+      result = run_matcher(fallback_matcher,
+                           events: [heading_ev, body_ev], routines: [], existing_notices: [], existing_routines: [])
 
       expect(result[:events].size).to eq(1)
       expect(result[:events].first[:event]["title"]).to eq("Band Concert")
@@ -146,9 +142,9 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         "source_quote" => "School Camp 10 December", "year_groups" => ["Year 3"]
       }
       second = first.merge("end_date" => "2026-12-12", "source_quote" => "Camp runs 10 to 12 December")
-      expect(decisions_client).to receive(:decide).once.and_return({ "e0_rel" => { "score" => 0.95 } })
+      stub_decide(decisions_client, "e0_rel" => score_answer(0.95))
 
-      result = matcher.match_all(events: [first, second], routines: [], existing_notices: [], existing_routines: [])
+      result = run_matcher(matcher, events: [first, second], routines: [], existing_notices: [], existing_routines: [])
       expect(result[:events].first[:event]["end_date"]).to eq("2026-12-12")
     end
 
@@ -158,9 +154,9 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         "source_quote" => "School Camp 10 December", "year_groups" => ["Year 3"]
       }
       second = first.merge("end_date" => "2026-12-09", "source_quote" => "Camp runs 9 to 10 December")
-      expect(decisions_client).to receive(:decide).once.and_return({ "e0_rel" => { "score" => 0.95 } })
+      stub_decide(decisions_client, "e0_rel" => score_answer(0.95))
 
-      result = matcher.match_all(events: [first, second], routines: [], existing_notices: [], existing_routines: [])
+      result = run_matcher(matcher, events: [first, second], routines: [], existing_notices: [], existing_routines: [])
       expect(result[:events].first[:event]["end_date"]).to be_nil
     end
   end
@@ -174,15 +170,13 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       second = { "title" => "School Camp", "start_date" => "2026-12-10", "source_quote" => "Short" }
       no_quote_a = { "title" => "Library Day", "start_date" => "2026-12-11", "year_groups" => [] }
       no_quote_b = { "title" => "Library Day", "start_date" => "2026-12-11", "year_groups" => [] }
-      allow(decisions_client).to receive(:decide).and_return(
-        "e0_rel" => { "score" => 0.95 }, "e1_rel" => { "score" => 0.95 },
-        "e2_rel" => { "score" => 0.95 }
-      )
+      stub_decide(decisions_client,
+                  "e0_rel" => score_answer(0.95), "e1_rel" => score_answer(0.95),
+                  "e2_rel" => score_answer(0.95))
 
-      result = matcher.match_all(
-        events: [first, second, no_quote_a, no_quote_b], routines: [],
-        existing_notices: [], existing_routines: []
-      )
+      result = run_matcher(matcher,
+                           events: [first, second, no_quote_a, no_quote_b], routines: [],
+                           existing_notices: [], existing_routines: [])
       camp = result[:events].find { |entry| entry[:event]["title"] == "School Camp" }[:event]
       expect(camp["end_date"]).to eq("2026-12-12")
       expect(camp["source_quote"]).to eq("Longer camp quote here")
@@ -196,12 +190,10 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       events = (1..7).map do |i|
         { "title" => "School Camp", "start_date" => "2026-12-10", "source_quote" => "Quote #{i}" }
       end
-      fallback_matcher = described_class.new(decisions_client: nil, enabled: false)
       expect(decisions_client).not_to receive(:decide)
 
-      result = fallback_matcher.match_all(
-        events: events, routines: [], existing_notices: [], existing_routines: []
-      )
+      result = run_matcher(fallback_matcher,
+                           events: events, routines: [], existing_notices: [], existing_routines: [])
 
       expect(result[:events].size).to eq(1)
       expect(result[:events].first[:event]["mentions"].size).to eq(described_class::MAX_MENTIONS)

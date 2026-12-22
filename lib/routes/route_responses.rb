@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../app_helpers"
 require_relative "../view_helpers"
 
 module SchoolBell
@@ -8,10 +9,43 @@ module SchoolBell
 
     private
 
-    def render_notice_list_htmx(merge_message: nil)
-      notices = sort_notices_by_date(deps[:repo].list_notices)
-      render("_notice_list", locals: { notices: notices, demo_mode: false, merge_message: merge_message,
-                                       children: deps[:repo].get_children || [] })
+    def saved_children
+      deps[:repo].get_children || []
+    end
+
+    def halt_unless_valid_fingerprint!(value, status:, message:)
+      request.halt status, message unless AppHelpers::FINGERPRINT_REGEX.match?(value)
+    end
+
+    def assign_newsletters_state(newsletters, notices, routines)
+      @newsletters = sort_newsletters(newsletters)
+      @newsletter_yield = group_newsletter_yield(notices, routines)
+      @duplicate_weeks = duplicate_newsletter_weeks(@newsletters)
+    end
+
+    def render_notice_list_htmx(notices: nil, demo_mode: false, children: nil, merge_message: nil)
+      notices ||= sort_notices_by_date(deps[:repo].list_notices)
+      children ||= saved_children
+      render("_notice_list", locals: { notices: notices, demo_mode: demo_mode, merge_message: merge_message,
+                                       children: children })
+    end
+
+    def render_notice_list_or_redirect(req, redirect_to:, merge_message: nil)
+      return render_notice_list_htmx(merge_message: merge_message) if htmx_request?
+
+      req.redirect redirect_to
+    end
+
+    def handle_record_delete(req, record, linked_message:, redirect_to:, not_found_message:)
+      req.halt 422, linked_message if calendar_linked?(record)
+      yield
+      return "" if htmx_request?
+
+      req.redirect redirect_to
+    rescue ArgumentError => e
+      req.halt 422, e.message
+    rescue Store::NotFoundError
+      req.halt 404, not_found_message
     end
 
     def respond_card(req, record, template:, locals:, redirect_to:)
@@ -23,14 +57,13 @@ module SchoolBell
 
     def respond_notice(req, notice)
       respond_card(req, notice, template: "_notice_card",
-                                locals: { notice: notice, demo_mode: false,
-                                          children: deps[:repo].get_children || [] },
+                                locals: { notice: notice, demo_mode: false, children: saved_children },
                                 redirect_to: "/events")
     end
 
     def respond_routine(req, routine)
       respond_card(req, routine, template: "_routine_card",
-                                 locals: { routine: routine, children: deps[:repo].get_children || [] },
+                                 locals: { routine: routine, children: saved_children },
                                  redirect_to: "/routines")
     end
   end

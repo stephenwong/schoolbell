@@ -11,14 +11,17 @@ RSpec.describe SchoolBell::Store::OAuthTokenCollection do
     { ciphertext: "ct1", iv: "iv1", auth_tag: "tag1", key_version: 1 }
   end
 
-  it "stores oauth token without calendar_id or plaintext access_token fields" do
-    oauth_tokens.upsert(
+  def upsert_token(**overrides)
+    defaults = {
       sub: "sub-1",
       email: "parent1@household.test",
-      encrypted_refresh_token: encrypted_token,
-      access_token: "ya29.should-not-be-stored",
-      scope: "openid email profile https://www.googleapis.com/auth/calendar.events"
-    )
+      encrypted_refresh_token: encrypted_token
+    }
+    oauth_tokens.upsert(**defaults, **overrides)
+  end
+
+  it "stores oauth token without calendar_id or plaintext access_token fields" do
+    upsert_token(scope: "openid email profile https://www.googleapis.com/auth/calendar.events")
 
     raw = store["custom_oauth_tokens"]["sub-1"]
     expect(raw).not_to have_key(:calendar_id)
@@ -29,19 +32,10 @@ RSpec.describe SchoolBell::Store::OAuthTokenCollection do
   end
 
   it "never overwrites an existing encrypted_refresh_token with nil" do
-    oauth_tokens.upsert(
-      sub: "sub-1",
-      email: "parent1@household.test",
-      encrypted_refresh_token: encrypted_token,
-      scope: "openid email"
-    )
+    upsert_token(scope: "openid email")
 
-    oauth_tokens.upsert(
-      sub: "sub-1",
-      email: "parent1@household.test",
-      encrypted_refresh_token: nil,
-      scope: "openid email profile https://www.googleapis.com/auth/calendar.events"
-    )
+    upsert_token(encrypted_refresh_token: nil,
+                 scope: "openid email profile https://www.googleapis.com/auth/calendar.events")
 
     token = oauth_tokens.get("sub-1")
     expect(token[:encrypted_refresh_token]).to eq(encrypted_token)
@@ -57,10 +51,10 @@ RSpec.describe SchoolBell::Store::OAuthTokenCollection do
   end
 
   it "does not resurrect a deleted token when a nil-token upsert lands after delete" do
-    oauth_tokens.upsert(sub: "sub-1", email: "parent1@household.test", encrypted_refresh_token: encrypted_token)
+    upsert_token
     oauth_tokens.delete("sub-1")
 
-    oauth_tokens.upsert(sub: "sub-1", email: "parent1@household.test", encrypted_refresh_token: nil)
+    upsert_token(encrypted_refresh_token: nil)
 
     expect(oauth_tokens.get("sub-1")).to be_nil
   end
@@ -68,7 +62,7 @@ RSpec.describe SchoolBell::Store::OAuthTokenCollection do
   it "returns nil when oauth token does not exist and supports deletion" do
     expect(oauth_tokens.get("missing")).to be_nil
 
-    oauth_tokens.upsert(sub: "sub-1", email: "parent1@household.test", encrypted_refresh_token: encrypted_token)
+    upsert_token
     oauth_tokens.delete("sub-1")
     expect(oauth_tokens.get("sub-1")).to be_nil
   end

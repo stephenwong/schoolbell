@@ -12,6 +12,7 @@ module SchoolBell
       JWKS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs"
       VALID_ISSUERS = ["https://accounts.google.com", "accounts.google.com"].freeze
       JWKS_CACHE_TTL_SECONDS = 3600
+      IAT_LEEWAY_SECONDS = 300
 
       def initialize(client_id:, http_client:)
         @client_id = client_id
@@ -53,7 +54,7 @@ module SchoolBell
             aud: @client_id,
             verify_aud: true,
             verify_expiration: true,
-            verify_iat: { leeway: 300 }
+            verify_iat: { leeway: IAT_LEEWAY_SECONDS }
           }
         )
         claims
@@ -81,9 +82,14 @@ module SchoolBell
           response = @http.get(JWKS_ENDPOINT)
           raise InvalidIdTokenError, "Failed to fetch Google JWKS" unless response.status == 200
 
-          parsed = JSON.parse(response.body)
+          parsed = JSON.parse(response.body.to_s)
+          keys = parsed["keys"] if parsed.is_a?(Hash)
+          unless keys.is_a?(Array) && !keys.empty? && keys.all?(Hash)
+            raise InvalidIdTokenError, "Invalid Google JWKS response"
+          end
+
           @jwks_cache = parsed
-          @jwks_cached_at = now
+          @jwks_cached_at = Time.now.to_f
           parsed
         end
       rescue Faraday::Error => e

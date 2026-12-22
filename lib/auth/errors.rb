@@ -7,5 +7,7 @@ module SchoolBell
     class InvalidIdTokenError < OAuthError; end
     class InsufficientScopeError < OAuthError; end
     class InvalidGrantError < OAuthError; end
+    class UnauthorizedEmailError < StandardError; end
+    class DecryptionError < StandardError; end
   end
 end

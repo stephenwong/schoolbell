@@ -34,20 +34,13 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
 
   describe "#decide" do
     it "sends POST /v1beta/decisions with x-goog-api-key header (never ?key=) and returns answers" do
-      stub = stub_request(:post, endpoint)
-             .with(
-               headers: {
-                 "Content-Type" => "application/json",
-                 "x-goog-api-key" => api_key
-               }
-             ) do |req|
-               body = JSON.parse(req.body)
-               req.uri.query.nil? &&
-                 body["model"] == model &&
-                 body["input"] == JSON.generate(input) &&
-                 body["questions"] == JSON.parse(JSON.generate(questions))
-             end
-             .to_return(status: 200, body: success_body, headers: { "Content-Type" => "application/json" })
+      stub = stub_success(endpoint: endpoint, body: success_body, api_key: api_key) do |req|
+        body = JSON.parse(req.body)
+        req.uri.query.nil? &&
+          body["model"] == model &&
+          body["input"] == JSON.generate(input) &&
+          body["questions"] == JSON.parse(JSON.generate(questions))
+      end
 
       expect(quota_breaker).to receive(:consume!).once
       result = client.decide(input: input, questions: questions)
@@ -73,26 +66,18 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
     end
 
     it "raises sanitized DecisionError on non-200 HTTP without leaking API key or raw body" do
-      stub_request(:post, endpoint)
-        .to_return(status: 400, body: "Invalid key #{api_key} for parent@school.example.edu.au")
-
-      expect { client.decide(input: input, questions: questions) }
-        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
-          expect(err.message).to include("400")
-          expect(err.message).not_to include(api_key)
-          expect(err.message).not_to include("parent@school.example.edu.au")
-        end
+      expect_sanitized_http_error(
+        error_class: SchoolBell::Extraction::DecisionError, status: 400, api_key: api_key, endpoint: endpoint,
+        body: "Invalid key #{api_key} for parent@school.example.edu.au",
+        excludes: ["parent@school.example.edu.au"]
+      ) { client.decide(input: input, questions: questions) }
     end
 
     it "raises sanitized DecisionError on 500 server error" do
-      stub_request(:post, endpoint)
-        .to_return(status: 500, body: "internal stack trace with secret PII")
-
-      expect { client.decide(input: input, questions: questions) }
-        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
-          expect(err.message).to include("500")
-          expect(err.message).not_to include("secret PII")
-        end
+      expect_sanitized_http_error(
+        error_class: SchoolBell::Extraction::DecisionError, status: 500, endpoint: endpoint,
+        body: "internal stack trace with secret PII", excludes: ["secret PII"]
+      ) { client.decide(input: input, questions: questions) }
     end
 
     it "includes safe Google RPC error.status from JSON error responses without leaking error.message" do
@@ -103,54 +88,44 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
           message: "models/gemini-decision-2 is not found for key #{api_key}"
         }
       }.to_json
-      stub_request(:post, endpoint).to_return(status: 404, body: body)
 
-      expect { client.decide(input: input, questions: questions) }
-        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
-          expect(err.message).to include("HTTP 404")
-          expect(err.message).to include("NOT_FOUND")
-          expect(err.message).not_to include(api_key)
-          expect(err.message).not_to include("is not found")
-        end
+      expect_sanitized_http_error(
+        error_class: SchoolBell::Extraction::DecisionError, status: 404, api_key: api_key, endpoint: endpoint,
+        body: body, includes: ["NOT_FOUND"], excludes: ["is not found"]
+      ) { client.decide(input: input, questions: questions) }
     end
 
     it "passes string input through without double-encoding" do
       raw_input = "Event summary text"
-      stub = stub_request(:post, endpoint)
-             .with do |req|
-               body = JSON.parse(req.body)
-               body["input"] == raw_input
-             end
-             .to_return(status: 200, body: success_body, headers: { "Content-Type" => "application/json" })
+      stub = stub_success(endpoint: endpoint, body: success_body) do |req|
+        body = JSON.parse(req.body)
+        body["input"] == raw_input
+      end
 
       client.decide(input: raw_input, questions: questions)
       expect(stub).to have_been_requested.once
     end
 
-    it "includes safe error.type or error.code from JSON error responses when error.status is absent" do
+    it "includes safe error.type from JSON error responses when error.status is absent" do
       type_body = {
         error: { type: "invalid_request_error", message: "bad input #{api_key}" }
       }.to_json
-      stub_request(:post, endpoint).to_return(status: 400, body: type_body)
 
-      expect { client.decide(input: input, questions: questions) }
-        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
-          expect(err.message).to include("HTTP 400")
-          expect(err.message).to include("invalid_request_error")
-          expect(err.message).not_to include(api_key)
-        end
+      expect_sanitized_http_error(
+        error_class: SchoolBell::Extraction::DecisionError, status: 400, api_key: api_key, endpoint: endpoint,
+        body: type_body, includes: ["invalid_request_error"]
+      ) { client.decide(input: input, questions: questions) }
+    end
 
+    it "includes safe error.code from JSON error responses when error.status is absent" do
       code_body = {
         error: { code: "INVALID_ARGUMENT", message: "bad input #{api_key}" }
       }.to_json
-      stub_request(:post, endpoint).to_return(status: 400, body: code_body)
 
-      expect { client.decide(input: input, questions: questions) }
-        .to raise_error(SchoolBell::Extraction::DecisionError) do |err|
-          expect(err.message).to include("HTTP 400")
-          expect(err.message).to include("INVALID_ARGUMENT")
-          expect(err.message).not_to include(api_key)
-        end
+      expect_sanitized_http_error(
+        error_class: SchoolBell::Extraction::DecisionError, status: 400, api_key: api_key, endpoint: endpoint,
+        body: code_body, includes: ["INVALID_ARGUMENT"]
+      ) { client.decide(input: input, questions: questions) }
     end
 
     it "raises DecisionError without calling the API when deadline is already exhausted" do
@@ -164,16 +139,19 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
       expect(WebMock).not_to have_requested(:post, endpoint)
     end
 
-    it "clamps request timeouts when a future deadline is provided and ignores non-hash error bodies" do
+    it "returns answers when a future deadline is provided" do
       timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker,
                                   clock: -> { 0.0 })
-      stub = stub_request(:post, endpoint).to_return(status: 200, body: success_body)
+      stub = stub_success(endpoint: endpoint, body: success_body)
       expect(timed.decide(input: input, questions: questions, deadline: 5.0)).to eq(answers_payload)
       expect(stub).to have_been_requested.once
+    end
 
-      stub_request(:post, endpoint).to_return(status: 500, body: { error: "bad" }.to_json)
-      expect { client.decide(input: input, questions: questions) }
-        .to raise_error(SchoolBell::Extraction::DecisionError, /HTTP 500/)
+    it "raises sanitized DecisionError on a non-hash error body" do
+      expect_sanitized_http_error(
+        error_class: SchoolBell::Extraction::DecisionError, status: 500, endpoint: endpoint,
+        body: { error: "bad" }.to_json
+      ) { client.decide(input: input, questions: questions) }
     end
 
     it "raises sanitized DecisionError (not ArgumentError) on invalid UTF-8 error status" do
@@ -237,14 +215,9 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
     end
 
     it "recomputes remaining budget after consume! and does not POST when the deadline passed during consume!" do
-      now = 0.0
-      clock = -> { now }
-      allow(quota_breaker).to receive(:consume!) do
-        now = 10.0
-        1
-      end
+      clock = clock_advanced_on_consume!(quota_breaker, advanced_to: 10.0)
       timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker, clock: clock)
-      stub = stub_request(:post, endpoint).to_return(status: 200, body: success_body)
+      stub = stub_success(endpoint: endpoint, body: success_body)
 
       expect { timed.decide(input: input, questions: questions, deadline: 5.0) }
         .to raise_error(SchoolBell::Extraction::DecisionError, /timed out/i)

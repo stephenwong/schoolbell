@@ -11,6 +11,30 @@ RSpec.describe SchoolBell::Security::LogRedactor do
   let(:io) { StringIO.new }
   let(:logger) { described_class.new(io: io) }
 
+  def parsed(text = io.string)
+    parsed_json(text)
+  end
+
+  def parsed_lines(text = io.string)
+    text.lines.map { |line| parsed_json(line) }
+  end
+
+  def failing_io(*methods, error:)
+    Object.new.tap do |failing|
+      methods.each do |meth|
+        failing.define_singleton_method(meth) { |*_args| raise error, "io failure" }
+      end
+    end
+  end
+
+  def with_stderr(io)
+    original_stderr = $stderr
+    $stderr = io
+    yield
+  ensure
+    $stderr = original_stderr
+  end
+
   it "emits structured JSON and redacts emails, tokens, and sensitive keys" do
     logger.info(
       event: "auth_attempt",
@@ -22,7 +46,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
       nested: { access_token: "ya29.secret", notes: ["contact parent2@household.test"] }
     )
 
-    parsed = parsed_json(io.string)
+    parsed = parsed(io.string)
     expect(parsed["severity"]).to eq("INFO")
     expect(parsed["event"]).to eq("auth_attempt")
     expect(parsed["request_id"]).to eq("req-1")
@@ -39,7 +63,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
     logger.warn(event: "quota_high", message: "80% reached")
     logger.error(event: "fetch_failed", message: "timeout")
 
-    lines = io.string.lines.map { |l| JSON.parse(l) }
+    lines = parsed_lines
     expect(lines.map { |l| l["severity"] }).to eq(%w[WARNING ERROR])
     expect(described_class.hash_sub(nil)).to be_nil
     expect(described_class.hash_sub("")).to be_nil
@@ -53,7 +77,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
       count: 3
     )
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed(io.string)
     expect(parsed["detail"]).to eq("Bearer [REDACTED_TOKEN] for [REDACTED_EMAIL]")
     expect(parsed["count"]).to eq(3)
   end
@@ -70,7 +94,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
       encrypted_refresh_token: { ciphertext: "ct" }
     )
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed(io.string)
     expect(parsed["message"]).to eq("key=[REDACTED_API_KEY] tok=[REDACTED_TOKEN]")
     %w[code code_verifier state nonce api_key encrypted_refresh_token].each do |key|
       expect(parsed[key]).to eq("[REDACTED]")
@@ -81,46 +105,28 @@ RSpec.describe SchoolBell::Security::LogRedactor do
     invalid = "bad\xFFvalue".dup.force_encoding(Encoding::UTF_8)
     logger.warn(event: "event\xFF#{invalid}", message: invalid, "key\xFF" => invalid)
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed(io.string)
     expect(parsed["event"]).to include("badvalue")
     expect(parsed["message"]).to eq("badvalue")
     expect(parsed).to have_key("key")
   end
 
   it "does not raise when the IO fails and falls back to stderr" do
-    failing_io = Object.new
-    def failing_io.puts(*)
-      raise Errno::EPIPE, "broken pipe"
-    end
-    failing_logger = described_class.new(io: failing_io)
+    failing_logger = described_class.new(io: failing_io(:puts, error: Errno::EPIPE))
 
-    original_stderr = $stderr
-    $stderr = StringIO.new
-    begin
+    stderr_io = StringIO.new
+    with_stderr(stderr_io) do
       expect { failing_logger.info(event: "evt", message: "hello") }.not_to raise_error
-      expect($stderr.string).to include('"event":"evt"')
-    ensure
-      $stderr = original_stderr
     end
+    expect(stderr_io.string).to include('"event":"evt"')
   end
 
   it "does not raise when the IO is stderr itself and fails" do
-    failing_stderr = Object.new
-    def failing_stderr.puts(*)
-      raise IOError, "closed stream"
-    end
+    failing_stderr = failing_io(:puts, :write, error: IOError)
 
-    def failing_stderr.write(*)
-      raise IOError, "closed stream"
-    end
-
-    original_stderr = $stderr
-    $stderr = failing_stderr
-    begin
+    with_stderr(failing_stderr) do
       stderr_logger = described_class.new(io: $stderr)
       expect { stderr_logger.info(event: "evt", message: "hello") }.not_to raise_error
-    ensure
-      $stderr = original_stderr
     end
   end
 
@@ -130,7 +136,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
 
     expect { logger.info(event: "cyclic", message: "m", payload: cyclic) }.not_to raise_error
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed(io.string)
     expect(parsed["payload"]["name"]).to eq("loop")
     expect(parsed["payload"]["self"]).to eq("[CIRCULAR]")
   end
@@ -140,7 +146,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
 
     logger.info(event: "dag", message: "m", one: shared, two: shared)
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed(io.string)
     expect(parsed["one"]).to eq({ "a" => 1 })
     expect(parsed["two"]).to eq({ "a" => 1 })
   end
@@ -151,7 +157,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
 
     expect { logger.info(event: "deep", message: "m", payload: deep) }.not_to raise_error
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed(io.string)
     expect(io.string).to include("[TRUNCATED]")
     expect(parsed["event"]).to eq("deep")
   end
@@ -167,7 +173,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
       logger.info(event: "cyclic_array", message: "m", payload: cyclic_array)
     end.not_to raise_error
 
-    lines = io.string.lines.map { |line| JSON.parse(line) }
+    lines = parsed_lines
     expect(io.string).to include("[TRUNCATED]")
     expect(lines.last["payload"]).to eq(["[CIRCULAR]"])
   end
@@ -177,7 +183,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
 
     expect { logger.info(event: "enc", message: utf16, detail: utf16) }.not_to raise_error
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed(io.string)
     expect(parsed["message"]).to eq("café token")
     expect(parsed["detail"]).to eq("café token")
   end
@@ -189,9 +195,33 @@ RSpec.describe SchoolBell::Security::LogRedactor do
       request_id: "parent@schoolbell.test"
     )
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed(io.string)
     expect(parsed["event"]).not_to include("ya29.secret-token")
     expect(parsed["request_id"]).not_to include("parent@schoolbell.test")
+  end
+
+  it "keeps query/KV secret pattern sources byte-identical over the shared 11-name base" do
+    expect(described_class::BASE_SECRET_NAMES).to eq(
+      %w[access_token refresh_token id_token api_key code_verifier state nonce token key secret password]
+    )
+    expect(described_class::BASE_SECRET_NAMES).to be_frozen
+    expect(described_class::QUERY_SECRET_PATTERN.source).to eq(
+      "([?&](?:access_token|refresh_token|id_token|api_key|code|code_verifier|" \
+      "state|nonce|token|key|secret|password)=)(?!\\[REDACTED)[^&\\s]+"
+    )
+    expect(described_class::CREDENTIAL_KV_PATTERN.source).to eq(
+      "\\b(access_token|refresh_token|id_token|api_key|client_secret|code_verifier|" \
+      "password|secret|token|nonce|state|key)\\s*=\\s*(?!\\[REDACTED)[^\\s&,;]+"
+    )
+  end
+
+  it "redacts KV client_secret while leaving benign bare code pairs intact" do
+    logger.info(event: "kv", message: "client_secret=sekrit9 code=200 ok=1")
+
+    parsed = parsed(io.string)
+    expect(parsed["message"]).to include("client_secret=[REDACTED]")
+    expect(parsed["message"]).to include("code=200")
+    expect(parsed["message"]).not_to include("sekrit9")
   end
 
   it "canonicalizes keys for redaction comparison without renaming emitted keys" do
@@ -203,7 +233,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
       nested: { user_sub: "sub-123", sub: "sub-456", "client.secret" => "tok-3" }
     )
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed(io.string)
     expect(parsed["AccessToken"]).to eq("[REDACTED]")
     expect(parsed["access-token"]).to eq("[REDACTED]")
     expect(parsed["nested"]["user_sub"]).to eq("[REDACTED]")
@@ -218,7 +248,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
                "access_token=abc123 password=hunter2 code=200 ok=1"
     )
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed(io.string)
     expect(parsed["message"]).not_to include("sekrit")
     expect(parsed["message"]).not_to include("authcode99")
     expect(parsed["message"]).not_to include("abc123")
@@ -238,7 +268,7 @@ RSpec.describe SchoolBell::Security::LogRedactor do
       normal: 1.5
     )
 
-    parsed = JSON.parse(io.string)
+    parsed = parsed(io.string)
     expect(parsed["negative"]).to eq("-Infinity")
     expect(parsed["positive"]).to eq("Infinity")
     expect(parsed["nan"]).to eq("NaN")

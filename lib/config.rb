@@ -37,14 +37,15 @@ module SchoolBell
       @session_secret = validate_session_secret(fetch_non_empty(env, "SESSION_SECRET"))
       @google_client_id = fetch_non_empty(env, "GOOGLE_CLIENT_ID")
       @google_client_secret = fetch_non_empty(env, "GOOGLE_CLIENT_SECRET")
-      @oauth_redirect_uri = validate_redirect_uri(fetch_non_empty(env, "OAUTH_REDIRECT_URI"))
+      @oauth_redirect_uri, oauth_redirect_host = validate_redirect_uri(fetch_non_empty(env, "OAUTH_REDIRECT_URI"))
       @firestore_project_id = fetch_non_empty(env, "FIRESTORE_PROJECT_ID")
       @firestore_prefix = validate_pattern(env.fetch("FIRESTORE_PREFIX", ""), FIRESTORE_PREFIX_REGEX,
                                            "FIRESTORE_PREFIX")
       @calendar_timezone = validate_timezone!(env.fetch("CALENDAR_TIMEZONE", "Australia/Sydney"))
       @default_calendar_id = fetch_non_empty(env, "DEFAULT_CALENDAR_ID")
       @max_daily_gemini_calls = validate_max_daily_calls(fetch_non_empty(env, "MAX_DAILY_GEMINI_CALLS"))
-      init_security_settings(env)
+      init_security_settings(env, oauth_redirect_host)
+      @gemini_decision_model = validate_gemini_decision_model(env)
     end
 
     def production?
@@ -65,6 +66,11 @@ module SchoolBell
       raise ConfigError, "#{name} contains invalid characters" unless regex.match?(raw)
 
       raw
+    end
+
+    def validate_gemini_decision_model(env)
+      validate_pattern(env.fetch("GEMINI_DECISION_MODEL", "gemini-decision-2"),
+                       GEMINI_MODEL_REGEX, "GEMINI_DECISION_MODEL")
     end
 
     def fetch_non_empty(env, key)
@@ -125,10 +131,10 @@ module SchoolBell
       end
       raise ConfigError, "OAUTH_REDIRECT_URI must use https:// in production" if production? && uri.scheme != "https"
 
-      @oauth_redirect_host = Security::HostPattern.strip_trailing_dot(uri.host.downcase)
-      raise ConfigError, "OAUTH_REDIRECT_URI contains invalid host" unless HOST_REGEX.match?(@oauth_redirect_host)
+      host = Security::HostPattern.strip_trailing_dot(uri.host.downcase)
+      raise ConfigError, "OAUTH_REDIRECT_URI contains invalid host" unless HOST_REGEX.match?(host)
 
-      raw
+      [raw, host]
     rescue URI::InvalidURIError
       raise ConfigError, "OAUTH_REDIRECT_URI is malformed"
     end
@@ -168,7 +174,7 @@ module SchoolBell
       raise ConfigError, "CALENDAR_TIMEZONE is not a valid timezone: #{zone}"
     end
 
-    def init_security_settings(env)
+    def init_security_settings(env, oauth_redirect_host)
       @trusted_proxy_hops = validate_trusted_proxy_hops(env.fetch("TRUSTED_PROXY_HOPS", "1"))
       @trusted_proxy_cidrs = parse_trusted_proxy_cidrs(env["TRUSTED_PROXY_CIDRS"])
       if production? && @trusted_proxy_cidrs.empty?
@@ -176,10 +182,8 @@ module SchoolBell
       end
 
       @allowed_newsletter_hosts = parse_allowed_newsletter_hosts(env["ALLOWED_NEWSLETTER_HOSTS"])
-      @allowed_hosts = parse_allowed_hosts(env["ALLOWED_HOSTS"])
+      @allowed_hosts = parse_allowed_hosts(env["ALLOWED_HOSTS"], oauth_redirect_host)
       @scanner_ban_enabled = bool_default_true?(env["SCANNER_BAN_ENABLED"])
-      @gemini_decision_model = validate_pattern(env.fetch("GEMINI_DECISION_MODEL", "gemini-decision-2"),
-                                                GEMINI_MODEL_REGEX, "GEMINI_DECISION_MODEL")
     end
 
     def parse_allowed_newsletter_hosts(raw)
@@ -191,12 +195,12 @@ module SchoolBell
       )
     end
 
-    def parse_allowed_hosts(raw)
+    def parse_allowed_hosts(raw, oauth_redirect_host)
       hosts = parse_allowlist(raw, pattern: HOST_REGEX,
                                    invalid_message: "ALLOWED_HOSTS contains invalid host format",
                                    strip_trailing_dot: true)
       return hosts unless hosts.empty?
-      return [@oauth_redirect_host].freeze if production?
+      return [oauth_redirect_host].freeze if production?
 
       [].freeze
     end
@@ -204,7 +208,11 @@ module SchoolBell
     def bool_default_true?(raw)
       return true if raw.nil?
 
-      !%w[false 0].include?(raw.strip.downcase)
+      case raw.strip.downcase
+      when "true", "1" then true
+      when "false", "0" then false
+      else raise ConfigError, "SCANNER_BAN_ENABLED must be true or false"
+      end
     end
   end
 end

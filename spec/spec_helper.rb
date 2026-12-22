@@ -34,4 +34,11 @@ RSpec.configure do |config|
   config.shared_context_metadata_behavior = :apply_to_host_groups
   config.order = :random
   Kernel.srand config.seed
+
+  config.around do |example|
+    original_tz = ENV.fetch("TZ", nil)
+    example.run
+  ensure
+    original_tz ? ENV["TZ"] = original_tz : ENV.delete("TZ")
+  end
 end

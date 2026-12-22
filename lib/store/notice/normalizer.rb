@@ -1,12 +1,15 @@
 # frozen_string_literal: true
 
-require_relative "../collection_helpers"
+require_relative "../../validation_constants"
+require_relative "../hash_helpers"
 
 module SchoolBell
   module Store
     module Notice
       module Normalizer
-        extend CollectionHelpers
+        extend HashHelpers
+
+        MAX_MENTIONS = ValidationConstants::MAX_MENTIONS
 
         module_function
 
@@ -38,7 +41,7 @@ module SchoolBell
           }
         end
 
-        def normalize_mentions(raw_mentions, max_mentions: NoticeStore::MAX_MENTIONS)
+        def normalize_mentions(raw_mentions, max_mentions: MAX_MENTIONS)
           seen = {}
           result = []
           Array(raw_mentions).each do |entry|
@@ -73,6 +76,10 @@ module SchoolBell
 
         def action_required_present?(value)
           value == true || (value.is_a?(String) && !value.strip.empty?)
+        end
+
+        def text_action_required?(value)
+          value.is_a?(String) && !value.strip.empty?
         end
       end
     end

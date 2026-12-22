@@ -6,29 +6,15 @@ require_relative "../../lib/ingestion/quota_breaker"
 require_relative "../../lib/extraction/decisions_client"
 require_relative "../../lib/calendar/duplicate_matcher"
 require_relative "../../lib/security/log_redactor"
+require_relative "../support/duplicate_matcher_fixtures"
+require_relative "../support/decide_capture_helper"
 
 RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
-  let(:decisions_client) { instance_double(SchoolBell::Extraction::DecisionsClient) }
-  let(:matcher) { described_class.new(decisions_client: decisions_client, enabled: true) }
+  include DecideCaptureHelper
 
-  let(:base_event) do
-    {
-      "title" => "Swimming Carnival",
-      "start_date" => "2026-11-10",
-      "start_time" => "09:00",
-      "location" => "Aquatic Centre",
-      "year_groups" => ["Year 3", "Year 4"]
-    }
-  end
+  include_context "duplicate matcher fixtures"
 
-  let(:base_routine) do
-    {
-      "title" => "Sports Uniform Day",
-      "days_of_week" => ["TU"],
-      "year_groups" => ["Year 3", "Year 4"]
-    }
-  end
-
+  min_quote_tokens = SchoolBell::Calendar::DuplicateMatcherFallback::MIN_QUOTE_TOKENS
   describe "DuplicateMatcherFallback#decide_event" do
     let(:fallback) { SchoolBell::Calendar::DuplicateMatcherFallback.new }
     let(:notice) { { title: "Swimming Carnival", start_date: "2026-11-10", fingerprint: "n" * 64 } }
@@ -36,12 +22,24 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       { title: "Sports", days_of_week: ["TU"], year_groups: [], fingerprint: "r" * 64 }
     end
 
-    it "returns action, matched fingerprint, and score for each outcome" do
+    it "returns merge action, matched fingerprint, and score for an exact title/date match" do
       merge = fallback.decide_event(
         { "title" => "Swimming Carnival", "start_date" => "2026-11-10" }, [notice], []
       )
       expect(merge).to eq(action: :merge, matched_fingerprint: "n" * 64, score: 1.0)
+    end
 
+    it "matches a string-keyed candidate via FieldLookup title access (#48)" do
+      string_notice = { "title" => "Swimming Carnival", "start_date" => "2026-11-10",
+                        "fingerprint" => "n" * 64 }
+
+      merge = fallback.decide_event(
+        { "title" => "Swimming Carnival", "start_date" => "2026-11-10" }, [string_notice], []
+      )
+      expect(merge).to eq(action: :merge, matched_fingerprint: "n" * 64, score: 1.0)
+    end
+
+    it "returns possible_duplicate for a partial title overlap on the same date" do
       possible = fallback.decide_event(
         { "title" => "Swimming Carnival", "start_date" => "2026-11-10" },
         [notice.merge(title: "Swimming Carnival Gala Extra")], []
@@ -49,12 +47,16 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(possible[:action]).to eq(:possible_duplicate)
       expect(possible[:matched_fingerprint]).to eq("n" * 64)
       expect(possible[:score]).to be_within(0.01).of(2.0 / 3.0)
+    end
 
+    it "returns routine_overlap for an event matching an existing routine" do
       overlap = fallback.decide_event(
         { "title" => "Sports", "start_date" => "2026-11-10" }, [], [routine]
       )
       expect(overlap).to eq(action: :routine_overlap, matched_fingerprint: "r" * 64, score: 1.0)
+    end
 
+    it "returns new with a zero score when nothing matches" do
       fresh = fallback.decide_event({ "title" => "Art Show", "start_date" => "2026-11-10" }, [], [])
       expect(fresh).to eq(action: :new, matched_fingerprint: nil, score: 0.0)
     end
@@ -86,9 +88,8 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(result[:dropped]).to eq([])
     end
 
-    it "merges on identical >= 6-token source_quote with score 1.0 under different titles" do
-      fallback = SchoolBell::Calendar::DuplicateMatcherFallback.new
-      quote = "Join us for the Semester 2 Band Concert on Friday in the hall"
+    it "merges on identical >= #{min_quote_tokens}-token source_quote with score 1.0 under different titles" do
+      quote = band_concert_quote
       notice = { title: "Concert Evening", start_date: "2026-11-10", source_quote: quote,
                  fingerprint: "n" * 64 }
       event = { "title" => "Band Recital", "start_date" => "2026-11-10", "source_quote" => quote }
@@ -98,7 +99,6 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
     end
 
     it "merges stop-word-only title differences keeping the token score" do
-      fallback = SchoolBell::Calendar::DuplicateMatcherFallback.new
       notice = { title: "Mass for Year 6", start_date: "2026-11-10", fingerprint: "n" * 64 }
       event = { "title" => "Mass Year 6", "start_date" => "2026-11-10" }
 
@@ -106,8 +106,7 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         .to eq(action: :merge, matched_fingerprint: "n" * 64, score: 1.0)
     end
 
-    it "does not merge on disjoint year_groups or conflicting start_times, flagging possible_duplicate instead" do
-      fallback = SchoolBell::Calendar::DuplicateMatcherFallback.new
+    it "does not merge on disjoint year_groups, flagging possible_duplicate instead" do
       base_notice = { title: "Swimming Carnival", start_date: "2026-11-10", fingerprint: "n" * 64 }
 
       by_years = fallback.decide_event(
@@ -116,6 +115,10 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       )
       expect(by_years[:action]).to eq(:possible_duplicate)
       expect(by_years[:matched_fingerprint]).to eq("n" * 64)
+    end
+
+    it "does not merge on conflicting start_times, flagging possible_duplicate instead" do
+      base_notice = { title: "Swimming Carnival", start_date: "2026-11-10", fingerprint: "n" * 64 }
 
       by_time = fallback.decide_event(
         { "title" => "Swimming Carnivals", "start_date" => "2026-11-10", "start_time" => "10:00" },
@@ -130,22 +133,20 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
     end
 
     it "merges same-date titles differing only by plural filler words in the fallback (#55)" do
-      fallback_matcher = described_class.new(decisions_client: nil, enabled: false)
       existing_fp = "a" * 64
       existing_notices = [
         { "title" => "Band Concert", "start_date" => "2026-11-10", "fingerprint" => existing_fp }
       ]
       event = { "title" => "Band Concerts Days Reminders", "start_date" => "2026-11-10" }
 
-      result = fallback_matcher.match_all(events: [event], routines: [], existing_notices: existing_notices,
-                                          existing_routines: [])
+      result = run_matcher(fallback_matcher, events: [event], routines: [], existing_notices: existing_notices,
+                                             existing_routines: [])
 
       expect(result[:events].first[:action]).to eq(:merge)
       expect(result[:events].first[:fingerprint]).to eq(existing_fp)
     end
 
     it "does not merge single-token stop-word variants, flagging possible_duplicate instead" do
-      fallback = SchoolBell::Calendar::DuplicateMatcherFallback.new
       notice = { title: "The Mass", start_date: "2026-11-10", fingerprint: "n" * 64 }
       event = { "title" => "Mass", "start_date" => "2026-11-10" }
 
@@ -177,8 +178,6 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
   end
 
   describe "Step 4: pure-Ruby fallback" do
-    let(:fallback_matcher) { described_class.new(decisions_client: nil, enabled: false) }
-
     it "merges high-overlap events deterministically without calling Decisions API" do
       existing_fp = "f" * 64
       existing_notices = [
@@ -187,12 +186,11 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       event = { "title" => "Swimming Carnivals", "start_date" => "2026-11-10" }
 
       expect(decisions_client).not_to receive(:decide)
-      result = matcher.match_all(
-        events: [event],
-        routines: [],
-        existing_notices: existing_notices,
-        existing_routines: []
-      )
+      result = run_matcher(matcher,
+                           events: [event],
+                           routines: [],
+                           existing_notices: existing_notices,
+                           existing_routines: [])
       expect(result[:events]).to eq([{ event: event, fingerprint: existing_fp, action: :merge }])
     end
 
@@ -203,12 +201,11 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       ]
       event = { "title" => "Book Week Assembly", "start_date" => "2026-11-10" }
 
-      result = fallback_matcher.match_all(
-        events: [event],
-        routines: [],
-        existing_notices: existing_notices,
-        existing_routines: []
-      )
+      result = run_matcher(fallback_matcher,
+                           events: [event],
+                           routines: [],
+                           existing_notices: existing_notices,
+                           existing_routines: [])
 
       expect(result[:events].size).to eq(1)
       expect(result[:events].first[:action]).to eq(:possible_duplicate)
@@ -225,12 +222,11 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
           "year_groups" => ["Year 3", "Year 4"], "fingerprint" => rt_fp }
       ]
 
-      result = fallback_matcher.match_all(
-        events: [event],
-        routines: [],
-        existing_notices: [],
-        existing_routines: existing_routines
-      )
+      result = run_matcher(fallback_matcher,
+                           events: [event],
+                           routines: [],
+                           existing_notices: [],
+                           existing_routines: existing_routines)
 
       expect(result[:events]).to eq([])
       expect(result[:dropped].first[:reason]).to eq("routine_overlap")
@@ -245,9 +241,8 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
           "status" => "skipped", "fingerprint" => skipped_rt_fp }
       ]
 
-      result = fallback_matcher.match_all(
-        events: [event], routines: [], existing_notices: [], existing_routines: existing_routines
-      )
+      result = run_matcher(fallback_matcher,
+                           events: [event], routines: [], existing_notices: [], existing_routines: existing_routines)
 
       expect(result[:dropped]).to eq([])
       expect(result[:events].first[:action]).to eq(:new)
@@ -261,23 +256,21 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
           "year_groups" => ["Year 2"], "fingerprint" => rt_fp }
       ]
 
-      result = fallback_matcher.match_all(
-        events: [],
-        routines: [routine],
-        existing_notices: [],
-        existing_routines: existing_routines
-      )
+      result = run_matcher(fallback_matcher,
+                           events: [],
+                           routines: [routine],
+                           existing_notices: [],
+                           existing_routines: existing_routines)
 
       expect(result[:routines]).to eq([{ routine: routine, fingerprint: rt_fp, action: :merge }])
     end
 
     it "keeps unmatched items as :new with canonical fingerprint" do
-      result = fallback_matcher.match_all(
-        events: [base_event],
-        routines: [base_routine],
-        existing_notices: [],
-        existing_routines: []
-      )
+      result = run_matcher(fallback_matcher,
+                           events: [base_event],
+                           routines: [base_routine],
+                           existing_notices: [],
+                           existing_routines: [])
 
       expect(result[:events]).to eq(
         [
@@ -302,12 +295,11 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         { "title" => "Choir", "days_of_week" => ["TH"], "year_groups" => ["Year 5"], "fingerprint" => "5" * 64 }
       ]
 
-      result = fallback_matcher.match_all(
-        events: [event],
-        routines: [routine],
-        existing_notices: existing_notices,
-        existing_routines: existing_routines
-      )
+      result = run_matcher(fallback_matcher,
+                           events: [event],
+                           routines: [routine],
+                           existing_notices: existing_notices,
+                           existing_routines: existing_routines)
 
       expect(result[:events].first[:action]).to eq(:new)
       expect(result[:routines].first[:action]).to eq(:new)
@@ -322,19 +314,17 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         { "title" => "Library", "days_of_week" => ["FR"], "year_groups" => ["K"], "fingerprint" => "7" * 64 }
       ]
 
-      expect(decisions_client).to receive(:decide).once.and_return(
-        "e0_rel" => 0.9,
-        "e0_dup" => { "choice" => "unknown_id", "confidence" => 0.99 },
-        "r0_rel" => nil,
-        "r0_dup" => "not-a-hash"
-      )
+      stub_decide(decisions_client,
+                  "e0_rel" => 0.9,
+                  "e0_dup" => { "choice" => "unknown_id", "confidence" => 0.99 },
+                  "r0_rel" => nil,
+                  "r0_dup" => "not-a-hash")
 
-      result = matcher.match_all(
-        events: [event],
-        routines: [base_routine],
-        existing_notices: existing_notices,
-        existing_routines: existing_routines
-      )
+      result = run_matcher(matcher,
+                           events: [event],
+                           routines: [base_routine],
+                           existing_notices: existing_notices,
+                           existing_routines: existing_routines)
 
       expect(result[:events].first[:action]).to eq(:new)
       expect(result[:routines].first[:action]).to eq(:new)
@@ -346,7 +336,7 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
     let(:logged_matcher) { described_class.new(decisions_client: decisions_client, enabled: true, logger: logger) }
 
     it "logs decisions_match info when Decisions API succeeds" do
-      allow(decisions_client).to receive(:decide).and_return({ "e0_rel" => { "score" => 0.95 } })
+      stub_decide(decisions_client, "e0_rel" => score_answer(0.95))
       expect(logger).to receive(:info).with(
         hash_including(
           event: "decisions_match",
@@ -356,7 +346,7 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         )
       )
 
-      logged_matcher.match_all(events: [base_event], routines: [], existing_notices: [], existing_routines: [])
+      run_matcher(logged_matcher, events: [base_event], routines: [], existing_notices: [], existing_routines: [])
     end
 
     it "logs decisions_fallback warning with error details when Decisions API fails" do
@@ -372,9 +362,8 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         )
       )
 
-      result = logged_matcher.match_all(
-        events: [base_event], routines: [], existing_notices: [], existing_routines: []
-      )
+      result = run_matcher(logged_matcher,
+                           events: [base_event], routines: [], existing_notices: [], existing_routines: [])
       expect(result[:events].size).to eq(1)
     end
   end
@@ -388,9 +377,9 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
                                                               "e0_dup" => {
                                                                 "choice" => "new_item", "confidence" => 0.9
                                                               })
-      result = timed.match_all(
-        events: [base_event], routines: [], existing_notices: [], existing_routines: [], deadline: 100.0
-      )
+      result = run_matcher(timed,
+                           events: [base_event], routines: [], existing_notices: [], existing_routines: [],
+                           deadline: 100.0)
       expect(result[:events].first[:action]).to eq(:new)
     end
   end
@@ -400,10 +389,9 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       timed = described_class.new(decisions_client: decisions_client, enabled: true, clock: -> { 100.0 })
       expect(decisions_client).not_to receive(:decide)
 
-      result = timed.match_all(
-        events: [base_event], routines: [],
-        existing_notices: [], existing_routines: [], deadline: 50.0
-      )
+      result = run_matcher(timed,
+                           events: [base_event], routines: [],
+                           existing_notices: [], existing_routines: [], deadline: 50.0)
 
       expect(result[:events]).to eq([{ event: base_event, fingerprint: SchoolBell::Calendar::Deduper.fingerprint(base_event),
                                        action: :new }])

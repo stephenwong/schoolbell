@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "date"
 require "securerandom"
 require_relative "../validation_constants"
 require_relative "collection_helpers"
@@ -10,8 +9,7 @@ module SchoolBell
     class RoutineStore
       include CollectionHelpers
 
-      TTL_DAYS = CollectionHelpers::DATE_ANCHORED_TTL_DAYS
-      MIN_TTL_DAYS = CollectionHelpers::MIN_TTL_DAYS
+      COLLECTION = "routines"
       MAX_LIST_LIMIT = 500
       DEFAULT_REMINDER_TIME = ValidationConstants::DEFAULT_REMINDER_TIME
 
@@ -23,17 +21,12 @@ module SchoolBell
       ]).freeze
       ENRICHABLE_FIELDS = %i[effective_label start_date end_date].freeze
 
-      def initialize(client:, prefix:)
-        @client = client
-        @prefix = prefix
-      end
-
       def get(fingerprint)
-        fetch_record("routines", fingerprint) { |id, data| normalize(id, data) }
+        fetch_record(COLLECTION, fingerprint) { |id, data| normalize(id, data) }
       end
 
       def list(newsletter_sha256: nil)
-        records = fetch_all_pages("routines", page_size: MAX_LIST_LIMIT)
+        records = fetch_all_pages(COLLECTION, page_size: MAX_LIST_LIMIT)
                   .map { |snap| normalize(snap.document_id, snap.data) }
         return records unless newsletter_sha256
 
@@ -44,7 +37,7 @@ module SchoolBell
         data = symbolize_keys(attrs)
         id = fingerprint.to_s
         payload = build_routine_payload(data, id: id, now: now, source: "extracted", force_state: false)
-        doc_ref = col("routines").doc(id)
+        doc_ref = col(COLLECTION).doc(id)
         stored = transactional_upsert(doc_ref, payload, now) do |existing_data, base_payload, exists|
           merge_upsert_payload(existing_data, base_payload, now, existing: exists)
         end
@@ -55,8 +48,8 @@ module SchoolBell
         data = symbolize_keys(attrs)
         id = SecureRandom.hex(32)
         payload = build_routine_payload(data, id: id, now: now, source: "manual", force_state: true)
-        payload[:expires_at] = compute_expires_at(data[:end_date], now, calendar_linked: false)
-        col("routines").doc(id).set(payload)
+        apply_routine_ttl!(payload, data[:end_date], now, calendar_linked: false)
+        col(COLLECTION).doc(id).set(payload)
         normalize(id, payload)
       end
 
@@ -71,7 +64,7 @@ module SchoolBell
       end
 
       def delete(fingerprint) # rubocop:disable Naming/PredicateMethod
-        doc_ref = col("routines").doc(fingerprint.to_s)
+        doc_ref = col(COLLECTION).doc(fingerprint.to_s)
         @client.transaction do |tx|
           snap = tx.get(doc_ref)
           raise NotFoundError, "Routine #{fingerprint} not found" unless snap.exists?
@@ -117,14 +110,24 @@ module SchoolBell
         payload = { fingerprint: id }.merge(data.slice(*UPSERTABLE_ROUTINE_FIELDS)).merge(updated_at: now)
         return payload unless force_state
 
-        payload.merge(
-          source: source,
-          status: "pending",
-          sync_status: "unsynced",
-          cal_event_id: nil,
+        payload.merge(routine_state_defaults(source: source)).merge(
           reminder_time: data[:reminder_time] || DEFAULT_REMINDER_TIME,
+          cal_event_id: nil,
           created_at: now
         )
+      end
+
+      def routine_state_defaults(source:)
+        {
+          status: "pending",
+          sync_status: "unsynced",
+          reminder_time: DEFAULT_REMINDER_TIME,
+          source: source
+        }
+      end
+
+      def apply_routine_ttl!(payload, date, now, calendar_linked:)
+        payload[:expires_at] = compute_expires_at(date, now, calendar_linked: calendar_linked)
       end
 
       def merge_upsert_payload(existing_data, write_payload, now, existing:)
@@ -132,13 +135,12 @@ module SchoolBell
           preserve_existing_fields!(write_payload, existing_data, %i[status sync_status cal_event_id])
           preserve_blank_enrichable_fields!(write_payload, existing_data)
         else
-          write_payload[:status] ||= "pending"
-          write_payload[:sync_status] ||= "unsynced"
-          write_payload[:reminder_time] ||= DEFAULT_REMINDER_TIME
-          write_payload[:source] ||= "extracted"
+          routine_state_defaults(source: "extracted").each do |field, value|
+            write_payload[field] ||= value
+          end
         end
-        write_payload[:expires_at] = compute_expires_at(
-          write_payload[:end_date], now, calendar_linked: calendar_linked?(write_payload)
+        apply_routine_ttl!(
+          write_payload, write_payload[:end_date], now, calendar_linked: calendar_linked?(write_payload)
         )
         write_payload
       end
@@ -151,14 +153,12 @@ module SchoolBell
       end
 
       def update_existing(fingerprint, updates, now:)
-        doc_ref = col("routines").doc(fingerprint.to_s)
+        doc_ref = col(COLLECTION).doc(fingerprint.to_s)
         doc_id, merged = transactional_update(
           doc_ref, updates, now: now, not_found_message: "Routine #{fingerprint} not found"
         ) do |existing_data, payload|
           combined = existing_data.merge(payload)
-          payload[:expires_at] = compute_expires_at(
-            combined[:end_date], now, calendar_linked: calendar_linked?(combined)
-          )
+          apply_routine_ttl!(payload, combined[:end_date], now, calendar_linked: calendar_linked?(combined))
         end
         normalize(doc_id, merged)
       end

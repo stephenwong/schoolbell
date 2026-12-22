@@ -6,6 +6,8 @@ require "openssl"
 require "resolv"
 require "timeout"
 require "uri"
+require_relative "../validation_constants"
+require_relative "deadline"
 
 module SchoolBell
   module Ingestion
@@ -13,7 +15,7 @@ module SchoolBell
 
     # rubocop:disable-next Metrics/ClassLength
     class UrlFetcher
-      MAX_BYTES = 5 * 1024 * 1024
+      MAX_BYTES = ValidationConstants::MAX_NEWSLETTER_HTML_BYTES
       MAX_IMAGE_BYTES = 2 * 1024 * 1024
       MAX_REDIRECTS = 3
       MAX_REDIRECT_BODY_BYTES = 65_536
@@ -56,6 +58,12 @@ module SchoolBell
         "utf16be" => Encoding::UTF_16BE
       }.freeze
       private_constant :CHARSET_ENCODINGS
+
+      UTF16_BOMS = {
+        Encoding::UTF_16BE => "\xFE\xFF".b.freeze,
+        Encoding::UTF_16LE => "\xFF\xFE".b.freeze
+      }.freeze
+      private_constant :UTF16_BOMS
 
       FetchProfile = Data.define(:accept, :content_type_regex, :max_bytes, :expected_label,
                                  :total_timeout, :same_host_redirects, :validate_image_magic, :transcode_charset)
@@ -143,8 +151,12 @@ module SchoolBell
       def fetch_resource(url, redirects_remaining:, profile:, deadline: nil)
         current_url = url
         redirects_left = redirects_remaining
-        profile_deadline = @clock.call + profile.total_timeout
-        deadline = deadline ? [deadline, profile_deadline].min : profile_deadline
+        supplied_deadline = Deadline.coerce(deadline, clock: @clock)
+        deadline = if supplied_deadline
+                     supplied_deadline.bounded_by(profile.total_timeout)
+                   else
+                     Deadline.after(profile.total_timeout, clock: @clock)
+                   end
         initial_host = nil
 
         loop do
@@ -171,7 +183,7 @@ module SchoolBell
       end
 
       def check_deadline!(deadline)
-        remaining = deadline - @clock.call
+        remaining = deadline.remaining
         raise UrlFetchError, "Request exceeded total timeout" if remaining <= 0
 
         remaining
@@ -360,7 +372,7 @@ module SchoolBell
 
       def strip_utf16_bom(data, encoding)
         binary = data.b
-        bom = { Encoding::UTF_16BE => "\xFE\xFF".b, Encoding::UTF_16LE => "\xFF\xFE".b }[encoding]
+        bom = UTF16_BOMS[encoding]
         return binary unless bom && binary.start_with?(bom)
 
         binary.byteslice(2..) || binary
@@ -368,10 +380,7 @@ module SchoolBell
 
       def utf16_bom_encoding(data)
         binary = data.b
-        return Encoding::UTF_16BE if binary.start_with?("\xFE\xFF".b)
-        return Encoding::UTF_16LE if binary.start_with?("\xFF\xFE".b)
-
-        Encoding::UTF_16LE
+        UTF16_BOMS.find { |_encoding, bom| binary.start_with?(bom) }&.first || Encoding::UTF_16LE
       end
 
       def validate_content_type!(response, regex, label)

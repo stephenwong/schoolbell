@@ -16,6 +16,10 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     notices.upsert(fingerprint, defaults.merge(overrides))
   end
 
+  def approve_notice(fingerprint, cal_event_id:)
+    notices.update_sync(fingerprint, status: "approved", cal_event_id: cal_event_id, sync_status: "synced")
+  end
+
   it "reads notices tolerantly even if optional fields are missing or extra fields exist" do
     store["custom_notices"] = { "fp-immutable-1" => { title: "Minimal", unknown_v9_col: 123 } }
     notice = notices.get("fp-immutable-1")
@@ -74,7 +78,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
   it "updates sync metadata via explicit update_sync and raises NotFoundError if missing" do
     seed_immutable_notice
-    notices.update_sync("fp-immutable-1", status: "approved", cal_event_id: "gcal-123", sync_status: "synced")
+    approve_notice("fp-immutable-1", cal_event_id: "gcal-123")
     notice = notices.get("fp-immutable-1")
 
     expect(notice[:status]).to eq("approved")
@@ -145,7 +149,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
   it "preserves status, sync_status, and cal_event_id when upserting an existing notice" do
     seed_immutable_notice
-    notices.update_sync("fp-immutable-1", status: "approved", cal_event_id: "gcal-999", sync_status: "synced")
+    approve_notice("fp-immutable-1", cal_event_id: "gcal-999")
 
     reupserted = notices.upsert("fp-immutable-1", {
                                   title: "Book Week Re-ingested",
@@ -225,7 +229,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
 
     it "marks approved notice as details_updated when an enrichable field changes" do
-      notices.update_sync("fp-enrich", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      approve_notice("fp-enrich", cal_event_id: "gcal-1")
       expect(notices.get("fp-enrich")[:details_updated]).to be(false)
 
       updated = notices.upsert("fp-enrich", {
@@ -238,7 +242,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
 
     it "does not mark approved notice as details_updated when enrichable fields are blank or unchanged" do
-      notices.update_sync("fp-enrich", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      approve_notice("fp-enrich", cal_event_id: "gcal-1")
 
       updated = notices.upsert("fp-enrich", {
                                  title: "Sports Day",
@@ -250,7 +254,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
 
     it "preserves existing details_updated: true on subsequent re-upsert with no changes" do
-      notices.update_sync("fp-enrich", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      approve_notice("fp-enrich", cal_event_id: "gcal-1")
       notices.upsert("fp-enrich", { title: "Sports Day", location: "Top Oval" })
       expect(notices.get("fp-enrich")[:details_updated]).to be(true)
 
@@ -260,7 +264,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
     it "preserves action_required: true when re-upsert supplies false" do
       notices.upsert("fp-action", { title: "Excursion", start_date: "2026-05-01", action_required: true })
-      notices.update_sync("fp-action", status: "approved", cal_event_id: "gcal-a", sync_status: "synced")
+      approve_notice("fp-action", cal_event_id: "gcal-a")
 
       updated = notices.upsert("fp-action", { title: "Excursion", start_date: "2026-05-01", action_required: false })
 
@@ -279,7 +283,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
 
     it "clears details_updated on update_sync when status is approved unless explicitly passed" do
-      notices.update_sync("fp-enrich", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      approve_notice("fp-enrich", cal_event_id: "gcal-1")
       notices.upsert("fp-enrich", { title: "Sports Day", location: "Top Oval" })
       expect(notices.get("fp-enrich")[:details_updated]).to be(true)
 
@@ -368,7 +372,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
     it "upgrades legacy action_required true to a richer string while ignoring false" do
       notices.upsert("fp-action-up", { title: "Excursion", start_date: "2026-05-01", action_required: true })
-      notices.update_sync("fp-action-up", status: "approved", cal_event_id: "gcal-a", sync_status: "synced")
+      approve_notice("fp-action-up", cal_event_id: "gcal-a")
 
       kept = notices.upsert("fp-action-up", { title: "Excursion", start_date: "2026-05-01",
                                               action_required: false })
@@ -480,7 +484,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   describe "calendar-linked dateless TTL (#64)" do
     it "disables expires_at when a linked notice's date is cleared via update_fields" do
       notices.upsert("fp-linked-clear", title: "Fete", start_date: "2026-06-01")
-      notices.update_sync("fp-linked-clear", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      approve_notice("fp-linked-clear", cal_event_id: "gcal-1")
 
       cleared = notices.update_fields("fp-linked-clear", start_date: "")
 
@@ -493,7 +497,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(notices.get("fp-unlinked-dateless")[:expires_at]).not_to be_nil
 
       notices.upsert("fp-linked-dated", title: "Fete", start_date: "2026-06-01")
-      notices.update_sync("fp-linked-dated", status: "approved", cal_event_id: "gcal-2", sync_status: "synced")
+      approve_notice("fp-linked-dated", cal_event_id: "gcal-2")
       expect(notices.get("fp-linked-dated")[:expires_at]).to eq(Time.utc(2026, 6, 1) + (180 * 86_400))
     end
 
@@ -519,7 +523,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
     it "skip_if_pending_unlinked does not clobber an approved calendar-linked notice" do
       notices.upsert("fp-cond-approved", title: "Real", start_date: "2026-06-01")
-      notices.update_sync("fp-cond-approved", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      approve_notice("fp-cond-approved", cal_event_id: "gcal-1")
 
       expect(notices.skip_if_pending_unlinked("fp-cond-approved")).to be_nil
       expect(notices.get("fp-cond-approved")[:status]).to eq("approved")
@@ -579,7 +583,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(flagged[:possible_duplicate_of]).to eq("fp-t")
 
       notices.upsert("fp-cond-flag-approved", title: "Real", start_date: "2026-06-01")
-      notices.update_sync("fp-cond-flag-approved", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      approve_notice("fp-cond-flag-approved", cal_event_id: "gcal-1")
       expect(
         notices.flag_possible_duplicate_if_pending_unlinked(
           "fp-cond-flag-approved", target_fingerprint: "fp-t", target_title: "Target"
@@ -708,7 +712,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     it "with expected_status pending preserves non-pending docs and skips only pending (#21)" do
       notices.upsert("fp-exp-pending", title: "Pending", status: "pending")
       notices.upsert("fp-exp-approved", title: "Approved", start_date: "2026-06-01")
-      notices.update_sync("fp-exp-approved", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      approve_notice("fp-exp-approved", cal_event_id: "gcal-1")
       notices.upsert("fp-exp-target", title: "Target")
       notices.upsert("fp-exp-merged", title: "Merged")
       notices.merge_into("fp-exp-merged", "fp-exp-target")

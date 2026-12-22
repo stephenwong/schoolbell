@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "date"
+require_relative "../validation_constants"
 require_relative "collection_helpers"
 require_relative "notice/merge_policy"
 require_relative "notice/normalizer"
@@ -12,12 +12,11 @@ module SchoolBell
       include CollectionHelpers
       include NoticeStoreMergeOps
 
-      TTL_DAYS = CollectionHelpers::DATE_ANCHORED_TTL_DAYS
-      MIN_TTL_DAYS = CollectionHelpers::MIN_TTL_DAYS
+      COLLECTION = "notices"
       MAX_LIST_LIMIT = 500
       FIREWRITE_BATCH_LIMIT = 500
       MAX_MERGE_BATCH_SOURCES = 10
-      MAX_MENTIONS = 5
+      MAX_MENTIONS = ValidationConstants::MAX_MENTIONS
 
       MUTABLE_NOTICE_FIELDS = %i[
         title start_date end_date start_time end_time all_day
@@ -28,19 +27,14 @@ module SchoolBell
         details_updated possible_duplicate_of possible_duplicate_title merged_into category likely_routine
         mentions
       ]).freeze
-      ENRICHABLE_FIELDS = %i[start_time end_time location action_required deadline section_name].freeze
-
-      def initialize(client:, prefix:)
-        @client = client
-        @prefix = prefix
-      end
+      ENRICHABLE_FIELDS = Notice::MergePolicy::ENRICHABLE_FIELDS
 
       def get(fingerprint)
-        fetch_record("notices", fingerprint) { |id, data| normalize(id, data) }
+        fetch_record(COLLECTION, fingerprint) { |id, data| normalize(id, data) }
       end
 
       def list(newsletter_sha256: nil, include_merged: false)
-        records = fetch_all_pages("notices", page_size: MAX_LIST_LIMIT)
+        records = fetch_all_pages(COLLECTION, page_size: MAX_LIST_LIMIT)
                   .map { |snap| normalize(snap.document_id, snap.data) }
         records = records.select { |n| n[:newsletter_sha256] == newsletter_sha256.to_s } if newsletter_sha256
         include_merged ? records : records.reject { |n| n[:status] == "merged" }
@@ -50,7 +44,7 @@ module SchoolBell
         data = symbolize_keys(attrs)
         now = Time.now.utc
         payload = extract_notice_payload(fingerprint.to_s, data).merge(updated_at: now)
-        doc_ref = col("notices").doc(fingerprint.to_s)
+        doc_ref = col(COLLECTION).doc(fingerprint.to_s)
         stored = transactional_upsert(doc_ref, payload, now) do |existing_data, base_payload, exists|
           merge_upsert_payload(existing_data, base_payload, now, existing: exists)
         end
@@ -119,7 +113,7 @@ module SchoolBell
       end
 
       def delete(fingerprint) # rubocop:disable Naming/PredicateMethod
-        doc_ref = col("notices").doc(fingerprint.to_s)
+        doc_ref = col(COLLECTION).doc(fingerprint.to_s)
         @client.transaction do |tx|
           snap = tx.get(doc_ref)
           raise NotFoundError, "Notice #{fingerprint} not found" unless snap.exists?
@@ -136,12 +130,12 @@ module SchoolBell
       end
 
       def delete_skipped
-        snaps = col("notices").where(:status, :==, "skipped").limit(MAX_LIST_LIMIT).get.to_a
+        snaps = col(COLLECTION).where(:status, :==, "skipped").limit(MAX_LIST_LIMIT).get.to_a
         deleted = 0
         snaps.map(&:document_id).uniq.each_slice(FIREWRITE_BATCH_LIMIT) do |ids|
           chunk_deleted = @client.transaction do |tx|
             entries = ids.map do |id|
-              doc_ref = col("notices").doc(id)
+              doc_ref = col(COLLECTION).doc(id)
               [doc_ref, tx.get(doc_ref)]
             end
             entries.count do |doc_ref, current|
@@ -182,10 +176,7 @@ module SchoolBell
           write_payload[:status] ||= "pending"
           write_payload[:sync_status] ||= "unsynced"
         end
-        write_payload[:expires_at] = compute_expires_at(
-          write_payload[:end_date] || write_payload[:start_date], now,
-          calendar_linked: calendar_linked?(write_payload)
-        )
+        recalculate_notice_ttl!(write_payload, write_payload, now)
         write_payload
       end
 
@@ -197,47 +188,30 @@ module SchoolBell
         Notice::MergePolicy.merge_existing_notice_fields!(write_payload, existing_data)
       end
 
-      def preserve_canonical_fields!(write_payload, existing_data)
-        Notice::MergePolicy.preserve_canonical_fields!(write_payload, existing_data)
-      end
-
-      def preserve_blank_enrichable_fields!(write_payload, existing_data)
-        Notice::MergePolicy.preserve_blank_enrichable_fields!(write_payload, existing_data)
-      end
-
-      def preserve_action_required!(write_payload, existing_data, incoming)
-        Notice::MergePolicy.preserve_action_required!(write_payload, existing_data, incoming)
-      end
-
-      def action_required_changed?(existing_data, incoming)
-        Notice::MergePolicy.action_required_changed?(existing_data, incoming)
-      end
-
-      def normalize_metadata(data)
-        Notice::Normalizer.normalize_metadata(data)
-      end
-
-      def normalize_mentions(raw_mentions)
-        Notice::Normalizer.normalize_mentions(raw_mentions)
-      end
-
       def update_existing(fingerprint, updates, recalculate_ttl: false)
-        doc_ref = col("notices").doc(fingerprint.to_s)
+        doc_ref = col(COLLECTION).doc(fingerprint.to_s)
         now = Time.now.utc
         doc_id, merged = transactional_update(
           doc_ref, updates, now: now, not_found_message: "Notice #{fingerprint} not found"
         ) do |existing_data, payload|
-          guard_action_required_text!(payload, existing_data)
-          combined = existing_data.merge(payload)
-          clamp_inverted_date_range!(payload, combined)
-          if recalculate_ttl
-            payload[:expires_at] = compute_expires_at(
-              combined[:end_date] || combined[:start_date], now,
-              calendar_linked: calendar_linked?(combined)
-            )
-          end
+          combined = apply_edit_guards!(payload, existing_data)
+          recalculate_notice_ttl!(payload, combined, now) if recalculate_ttl
         end
         normalize(doc_id, merged)
+      end
+
+      def recalculate_notice_ttl!(dest, state, now)
+        dest[:expires_at] = compute_expires_at(
+          state[:end_date] || state[:start_date], now,
+          calendar_linked: calendar_linked?(state)
+        )
+      end
+
+      def apply_edit_guards!(payload, base)
+        guard_action_required_text!(payload, base)
+        combined = base.merge(payload)
+        clamp_inverted_date_range!(payload, combined)
+        base.merge(payload)
       end
 
       # Edit-save guard (#37): a submitted boolean true must not downgrade
@@ -246,7 +220,7 @@ module SchoolBell
       def guard_action_required_text!(payload, existing_data)
         existing = existing_data[:action_required]
         return payload unless payload[:action_required] == true &&
-                              existing.is_a?(String) && !existing.strip.empty?
+                              Notice::Normalizer.text_action_required?(existing)
 
         payload[:action_required] = existing
         payload
@@ -268,7 +242,7 @@ module SchoolBell
       def bulk_update_chunk(ids, updates, expected_status)
         @client.transaction do |tx|
           ids.filter_map do |id|
-            doc_ref = col("notices").doc(id)
+            doc_ref = col(COLLECTION).doc(id)
             snap = tx.get(doc_ref)
             next nil unless snap.exists?
 
@@ -284,7 +258,7 @@ module SchoolBell
       end
 
       def conditional_notice_update(fingerprint, updates)
-        doc_ref = col("notices").doc(fingerprint.to_s)
+        doc_ref = col(COLLECTION).doc(fingerprint.to_s)
         result = conditional_transactional_update(
           doc_ref, updates, now: Time.now.utc, not_found_message: "Notice #{fingerprint} not found"
         ) { |data| pending_unlinked?(data) }
@@ -295,14 +269,6 @@ module SchoolBell
 
       def pending_unlinked?(data)
         data[:status] == "pending" && !calendar_linked?(data)
-      end
-
-      def normalize_action_required(value)
-        Notice::Normalizer.normalize_action_required(value)
-      end
-
-      def action_required_present?(value)
-        Notice::Normalizer.action_required_present?(value)
       end
 
       def filter_mutable_fields(params)

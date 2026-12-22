@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "digest"
+require "fileutils"
+require "tmpdir"
 require_relative "../../lib/security/static_assets"
 
 RSpec.describe SchoolBell::Security::StaticAssets do
@@ -12,18 +15,33 @@ RSpec.describe SchoolBell::Security::StaticAssets do
     end
   end
 
-  describe "boot snapshot" do
-    it "excludes symlinked files from PATHS" do
-      link = File.expand_path("../../public/css/symlink-snapshot-probe.css", __dir__)
-      File.symlink("base.css", link)
-      assets_path = File.expand_path("../../lib/security/static_assets", __dir__)
-      script = "require #{assets_path.inspect}; " \
-               "print SchoolBell::Security::StaticAssets.include?('/css/symlink-snapshot-probe.css')"
-      output = IO.popen([RbConfig.ruby, "-e", script], &:read)
+  describe ".build_digests" do
+    it "builds 12-char SHA-256 digests for nested files under the given dir" do
+      Dir.mktmpdir do |dir|
+        FileUtils.mkdir_p(File.join(dir, "css", "nested"))
+        File.write(File.join(dir, "css", "base.css"), "css-body")
+        File.write(File.join(dir, "css", "nested", "app.js"), "js-body")
 
-      expect(output).to eq("false")
-    ensure
-      File.delete(link) if link && (File.symlink?(link) || File.exist?(link))
+        expect(described_class.build_digests(dir)).to eq(
+          "/css/base.css" => Digest::SHA256.hexdigest("css-body")[0, 12],
+          "/css/nested/app.js" => Digest::SHA256.hexdigest("js-body")[0, 12]
+        )
+      end
+    end
+
+    it "excludes symlinked files" do
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "real.css"), "css-body")
+        File.symlink("real.css", File.join(dir, "link.css"))
+
+        expect(described_class.build_digests(dir).keys).to eq(["/real.css"])
+      end
+    end
+
+    it "returns an empty hash for a missing dir" do
+      Dir.mktmpdir do |dir|
+        expect(described_class.build_digests(File.join(dir, "missing"))).to eq({})
+      end
     end
   end
 
@@ -70,6 +88,18 @@ RSpec.describe SchoolBell::Security::StaticAssets do
 
     it "returns the original path unchanged for unknown paths" do
       expect(described_class.versioned_path("/js/unknown.js")).to eq("/js/unknown.js")
+    end
+
+    it "resolves non-canonical paths via their canonical form by default" do
+      versioned = described_class.versioned_path("/js/app.js")
+      expect(described_class.versioned_path("//js//app.js")).to eq(versioned)
+      expect(described_class.versioned_path("/js/../js/app.js")).to eq(versioned)
+    end
+
+    it "raises KeyError in strict mode on a total miss and resolves canonical hits" do
+      expect { described_class.versioned_path("/js/unknown.js", strict: true) }.to raise_error(KeyError)
+      expect(described_class.versioned_path("//js//app.js", strict: true))
+        .to eq(described_class.versioned_path("/js/app.js"))
     end
   end
 end

@@ -63,7 +63,11 @@ module FakeFirestore
       spawn(limit_count: count)
     end
 
-    def order_by(field, _direction = nil)
+    def order_by(field, direction = nil)
+      unless direction.nil? || direction.to_s.downcase.start_with?("a")
+        raise ArgumentError, "Unsupported FakeFirestore order_by direction: #{direction.inspect}"
+      end
+
       spawn(order_field: field.to_sym)
     end
 
@@ -112,65 +116,29 @@ module FakeFirestore
     def delete(doc_ref) = doc_ref.delete
   end
 
-  class Batch
-    def initialize(store)
-      @store = store
-      @ops = []
-    end
+  class Client
+    def initialize(mem) = @mem = mem
+    def col(name) = Col.new(@mem, name)
 
-    def set(doc_ref, attrs, merge: false)
-      @ops << [:set, doc_ref, attrs, merge]
-      self
-    end
-
-    def update(doc_ref, attrs, **_opts)
-      @ops << [:update, doc_ref, attrs]
-      self
-    end
-
-    def delete(doc_ref, **_opts)
-      @ops << [:delete, doc_ref]
-      self
-    end
-
-    def commit
-      overlay = overlay_store
-      @ops.each { |operation| apply_op(operation, overlay) }
-      @store.replace(overlay)
-      self
+    def transaction
+      snapshot = deep_dup(@mem)
+      committed = false
+      result = yield Tx.new
+      committed = true
+      result
+    ensure
+      @mem.replace(snapshot) if snapshot && !committed
     end
 
     private
 
-    # Preflight the whole batch against an overlay copy so a failing op
-    # (e.g. update on a missing document) raises before the real store is
-    # touched, matching real WriteBatch atomicity.
-    def overlay_store
-      @store.each_with_object({}) do |(col_name, docs), copy|
-        copy[col_name] = (docs || {}).transform_values { |data| data.is_a?(Hash) ? data.dup : data }
+    def deep_dup(value)
+      case value
+      when Hash then value.each_with_object({}) { |(key, val), copy| copy[deep_dup(key)] = deep_dup(val) }
+      when Array then value.map { |entry| deep_dup(entry) }
+      when String then value.dup
+      else value
       end
-    end
-
-    def apply_op(operation, overlay)
-      doc_ref = Doc.new(overlay, operation[1].col_name, operation[1].doc_id)
-      case operation[0]
-      when :set then doc_ref.set(operation[2], merge: operation[3])
-      when :update then doc_ref.update(operation[2])
-      when :delete then doc_ref.delete
-      end
-    end
-  end
-
-  class Client
-    def initialize(mem) = @mem = mem
-    def col(name) = Col.new(@mem, name)
-    def transaction = yield Tx.new
-    def get_all(*docs) = docs.map(&:get)
-
-    def batch
-      batch = Batch.new(@mem)
-      yield batch
-      batch.commit
     end
   end
 end

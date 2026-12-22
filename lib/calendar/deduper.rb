@@ -41,16 +41,30 @@ module SchoolBell
              .join(" ")
       end
 
+      # Shared map/reject/uniq/sort pipeline for NON-digest canonical/set
+      # lists (#55), with every flag restated at each call site. The
+      # fingerprint paths above are deliberately NOT routed through here:
+      # their exact shapes (no reject/uniq, case handling) feed stored
+      # SHA-256 digests and would silently change them.
+      def self.normalized_list(values, transform:, sort: false, reject: false, uniq: false)
+        list = Array(values).map { |value| transform.call(value) }
+        list = list.reject(&:empty?) if reject
+        list = list.uniq if uniq
+        list = list.sort if sort
+        list
+      end
+
       # Canonical identity for routine matching only. Never feeds
       # routine_fingerprint (stored document identity): case/duplicate
       # variants map to this key, which is then merged to the stored fingerprint.
       def self.routine_canonical_key(routine)
         title = normalize_title(FieldLookup.field(routine, :title))
-        years = Array(FieldLookup.field(routine, :year_groups))
-                .map { |y| YearGroups.normalize_year_group(y) }
-                .reject(&:empty?).uniq.sort
-        days = Array(FieldLookup.field(routine, :days_of_week))
-               .map { |day| day.to_s.strip.upcase }.reject(&:empty?).uniq.sort
+        years = normalized_list(FieldLookup.field(routine, :year_groups),
+                                transform: ->(y) { YearGroups.normalize_year_group(y) },
+                                reject: true, uniq: true, sort: true)
+        days = normalized_list(FieldLookup.field(routine, :days_of_week),
+                               transform: ->(day) { day.to_s.strip.upcase },
+                               reject: true, uniq: true, sort: true)
         [title, years.join(","), days.join(",")]
       end
 
@@ -79,9 +93,9 @@ module SchoolBell
       end
 
       def self.normalized_year_set(item)
-        Array(FieldLookup.field(item, :year_groups))
-          .map { |y| YearGroups.normalize_year_group(y).to_s.strip.downcase }
-          .reject(&:empty?).uniq
+        normalized_list(FieldLookup.field(item, :year_groups),
+                        transform: ->(y) { YearGroups.normalize_year_group(y).to_s.strip.downcase },
+                        reject: true, uniq: true, sort: false)
       end
 
       def self.whole_school_years?(normalized_years)

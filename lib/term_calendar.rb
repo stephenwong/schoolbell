@@ -66,7 +66,7 @@ module SchoolBell
       {
         key: monday.iso8601,
         label: label_for(monday, sunday),
-        date_range: format_range(monday, sunday)
+        date_range: format_date_range(monday, sunday)
       }
     end
 
@@ -88,7 +88,7 @@ module SchoolBell
     # sort_key orders dated terms chronologically, then undated terms, then
     # custom labels, then no-term routines.
     def self.term_group_for(routine, today: Date.today)
-      label_text = routine_value(routine, :effective_label).to_s.dup.force_encoding(Encoding::UTF_8).scrub("").strip
+      label_text = clean_utf8_text(routine_value(routine, :effective_label))
       start_date = parse_iso_date(routine_value(routine, :start_date))
       end_date = parse_iso_date(routine_value(routine, :end_date))
 
@@ -130,10 +130,6 @@ module SchoolBell
       { range: range, current: current }
     end
 
-    def self.format_range(monday, sunday)
-      format_date_range(monday, sunday)
-    end
-
     def self.format_date_range(start_date, finish_date)
       if start_date.year != finish_date.year
         "#{start_date.strftime("%-d %b %Y")} – #{finish_date.strftime("%-d %b %Y")}"
@@ -148,8 +144,13 @@ module SchoolBell
       date - ((date.wday + 6) % 7)
     end
 
+    def self.clean_utf8_text(value)
+      value.to_s.dup.force_encoding(Encoding::UTF_8).scrub("").strip
+    end
+    private_class_method :clean_utf8_text
+
     def self.parse_iso_date(iso_date)
-      cleaned = iso_date.to_s.dup.force_encoding(Encoding::UTF_8).scrub("").strip
+      cleaned = clean_utf8_text(iso_date)
       Date.iso8601(cleaned)
     rescue Date::Error, Encoding::CompatibilityError, ArgumentError # rubocop:disable Lint/ShadowedException
       nil
@@ -166,10 +167,14 @@ module SchoolBell
       match && { term: match[:term], year: date.year }
     end
 
-    def self.routine_value(routine, key)
-      return nil unless routine.respond_to?(:[])
+    def self.value_for(record, key)
+      return nil unless record.respond_to?(:[])
 
-      routine[key] || routine[key.to_s]
+      record[key] || record[key.to_s]
+    end
+
+    class << self
+      alias routine_value value_for
     end
 
     def self.dates_cover?(start_date, end_date, today)

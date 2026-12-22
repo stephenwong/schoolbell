@@ -1,0 +1,101 @@
+name: Publish container image
+
+on:
+  workflow_call:
+
+jobs:
+  publish-image:
+    name: Build and Push Container Image
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Load production settings from Terraform
+        run: |
+          set -euo pipefail
+          PROJECT_ID="$(sed -nE 's/^[[:space:]]*project_id[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' terraform/prod.tfvars)"
+          REGION="$(sed -nE 's/^[[:space:]]*region[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' terraform/prod.tfvars)"
+          AR_REPO="$(sed -nE 's/^[[:space:]]*artifact_registry_repo[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' terraform/prod.tfvars)"
+          test -n "${PROJECT_ID}" && test -n "${REGION}" && test -n "${AR_REPO}"
+          {
+            echo "PROJECT_ID=${PROJECT_ID}"
+            echo "REGION=${REGION}"
+            echo "AR_REPO=${AR_REPO}"
+          } >> "$GITHUB_ENV"
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Get current date (UTC)
+        id: trivy-date
+        run: echo "date=$(date -u +'%Y-%m-%d-%H')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Trivy DB
+        id: trivy-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ github.workspace }}/.trivy-cache
+          key: trivy-db-${{ steps.trivy-date.outputs.date }}
+          restore-keys: trivy-db-
+
+      - name: Build container image
+        env:
+          BUILDKIT_PROGRESS: plain
+        run: |
+          IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/app:${IMAGE_TAG}"
+          echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
+          docker buildx build --cache-from type=gha,ignore-error=true --cache-to type=gha,mode=max,ignore-error=true -t "${IMAGE}" --load .
+
+      - name: Scan container image (Trivy, cached DB)
+        if: steps.trivy-cache.outputs.cache-hit == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_SKIP_DB_UPDATE: "true"
+          TRIVY_SKIP_JAVA_DB_UPDATE: "true"
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          cache-dir: ${{ github.workspace }}/.trivy-cache
+          cache: "false"
+
+      - name: Scan container image (Trivy, fresh DB)
+        if: steps.trivy-cache.outputs.cache-hit != 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          cache-dir: ${{ github.workspace }}/.trivy-cache
+          cache: "false"
+
+      # Authenticate immediately before pushing: the short-lived WIF
+      # credential file must not exist during the Docker build (see
+      # ADR-019, the least-privilege deploy identity decision).
+      - name: Authenticate to Google Cloud (WIF)
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+      - name: Push container image
+        run: docker push "${IMAGE}"

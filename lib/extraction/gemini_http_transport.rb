@@ -19,6 +19,10 @@ module SchoolBell
           @original_class = original_class
           super("transport error")
         end
+
+        def message_for(prefix)
+          "#{prefix} API transport error: #{original_class}"
+        end
       end
 
       def initialize(api_key:, read_timeout:, connection: nil,
@@ -44,8 +48,8 @@ module SchoolBell
         request = proc do
           @connection.post(path) do |req|
             if remaining_budget
-              req.options.open_timeout = [OPEN_TIMEOUT, remaining_budget].min
-              req.options.timeout = [@read_timeout, remaining_budget].min
+              req.options.open_timeout = capped_timeout(OPEN_TIMEOUT, remaining_budget)
+              req.options.timeout = capped_timeout(@read_timeout, remaining_budget)
             end
             req.headers["Content-Type"] = "application/json"
             req.headers["x-goog-api-key"] = @api_key
@@ -63,10 +67,14 @@ module SchoolBell
 
       private
 
+      def capped_timeout(limit, budget)
+        budget ? [limit, budget].min : limit
+      end
+
       def build_connection
         Faraday.new(url: BASE_URL) do |f|
-          f.options.open_timeout = OPEN_TIMEOUT
-          f.options.timeout = @read_timeout
+          f.options.open_timeout = capped_timeout(OPEN_TIMEOUT, nil)
+          f.options.timeout = capped_timeout(@read_timeout, nil)
         end
       end
     end

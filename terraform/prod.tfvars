@@ -6,6 +6,7 @@ artifact_registry_repo = "schoolbell"
 firestore_prefix       = "prod_"
 oauth_redirect_uri     = "https://schoolbell-sw01.web.app/auth/callback"
 gemini_model           = "gemini-3.5-flash-lite"
+gemini_decision_model  = "gemini-decision-2"
 calendar_timezone      = "Australia/Sydney"
 max_daily_gemini_calls = 50
 trusted_proxy_hops     = 2

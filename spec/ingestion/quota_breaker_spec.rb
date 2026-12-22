@@ -7,6 +7,7 @@ require_relative "../../lib/ingestion/quota_breaker"
 
 RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
   let(:fixed_now) { Time.utc(2026, 12, 18, 10, 30, 0) }
+  let(:date_key) { fixed_now.strftime("%Y-%m-%d") }
   let(:clock) { -> { fixed_now } }
   let(:store) { {} }
   let(:client) { FakeFirestore::Client.new(store) }
@@ -19,8 +20,8 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
     )
   end
 
-  def stub_usage_doc(date_key: "2026-12-18", gemini_calls: nil)
-    store["test_usage_counters"] = { date_key => { gemini_calls: gemini_calls } }
+  def stub_usage_doc(key: date_key, gemini_calls: nil)
+    store["test_usage_counters"] = { key => { gemini_calls: gemini_calls } }
   end
 
   describe "#consume!" do
@@ -28,9 +29,9 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
       expected_ttl = fixed_now + (90 * 86_400)
 
       expect(breaker.consume!).to eq(1)
-      expect(store.dig("test_usage_counters", "2026-12-18")).to include(
+      expect(store.dig("test_usage_counters", date_key)).to include(
         gemini_calls: 1,
-        date: "2026-12-18",
+        date: date_key,
         expires_at: expected_ttl,
         updated_at: fixed_now
       )
@@ -40,14 +41,14 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
       stub_usage_doc(gemini_calls: 19)
 
       expect(breaker.consume!).to eq(20)
-      expect(store.dig("test_usage_counters", "2026-12-18", :gemini_calls)).to eq(20)
+      expect(store.dig("test_usage_counters", date_key, :gemini_calls)).to eq(20)
     end
 
     it "handles existing document with nil gemini_calls" do
       stub_usage_doc(gemini_calls: nil)
 
       expect(breaker.consume!).to eq(1)
-      expect(store.dig("test_usage_counters", "2026-12-18", :gemini_calls)).to eq(1)
+      expect(store.dig("test_usage_counters", date_key, :gemini_calls)).to eq(1)
     end
 
     it "raises QuotaExceededError when gemini_calls >= max_daily_calls without writing" do
@@ -55,14 +56,14 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
 
       expect { breaker.consume! }
         .to raise_error(SchoolBell::Ingestion::QuotaExceededError, /exceeded/i)
-      expect(store.dig("test_usage_counters", "2026-12-18", :gemini_calls)).to eq(20)
+      expect(store.dig("test_usage_counters", date_key, :gemini_calls)).to eq(20)
     end
 
     it "fails closed with QuotaError when store transaction raises" do
       allow(client).to receive(:transaction).and_raise(StandardError, "Firestore unavailable")
 
       expect { breaker.consume! }
-        .to raise_error(SchoolBell::Ingestion::QuotaError, /Firestore/i)
+        .to raise_error(SchoolBell::Ingestion::QuotaError, /quota check/i)
     end
   end
 

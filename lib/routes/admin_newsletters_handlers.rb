@@ -1,9 +1,14 @@
 # frozen_string_literal: true
 
 require_relative "../app_helpers"
+require_relative "../view_helpers"
+require_relative "route_responses"
 
 module SchoolBell
   module AdminNewslettersHandlers
+    include RouteResponses
+    include ViewHelpers
+
     DEFAULT_ACTION_ERROR_PREFIX = "Couldn't scan newsletter"
     INGESTION_ERRORS = [
       Ingestion::UrlFetchError, Ingestion::HtmlExtractionError, *Ingestion::Pipeline::PERSIST_FAILURE_ERRORS
@@ -18,6 +23,7 @@ module SchoolBell
     private
 
     def handle_admin_sources(req)
+      @demo_mode = false
       req.is { req.get { render_sources_view } }
       req.post("fetch") { handle_fetch_post(req) }
       req.post(String, "retry") { |sha256| handle_newsletter_retry(req, sha256) }
@@ -37,7 +43,7 @@ module SchoolBell
     end
 
     def handle_newsletter_reingest(req, sha256, action:)
-      req.halt 404, "Newsletter not found" unless AppHelpers::FINGERPRINT_REGEX.match?(sha256)
+      halt_unless_valid_fingerprint!(sha256, status: 404, message: "Newsletter not found")
 
       newsletter = deps[:repo].get_newsletter(sha256)
       req.halt 404, "Newsletter not found" unless newsletter
@@ -49,7 +55,7 @@ module SchoolBell
     end
 
     def fetch_and_ingest(req, url, force_retry: false, action: "fetch")
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + Ingestion::Pipeline::INGESTION_BUDGET_SECONDS
+      deadline = ingestion_deadline
       fetched = deps[:url_fetcher].fetch_with_final_url(url, deadline: deadline)
       deps[:ingestion_pipeline].ingest(fetched[:data], source_url: url, final_url: fetched[:final_url],
                                                        force_retry: force_retry, deadline: deadline)
@@ -79,9 +85,7 @@ module SchoolBell
     end
 
     def render_sources_view
-      @newsletters = sort_newsletters(deps[:repo].list_newsletters)
-      @newsletter_yield = group_newsletter_yield(deps[:repo].list_notices, deps[:repo].list_routines)
-      @duplicate_weeks = duplicate_newsletter_weeks(@newsletters)
+      assign_newsletters_state(deps[:repo].list_newsletters, deps[:repo].list_notices, deps[:repo].list_routines)
       view("admin/sources")
     end
 

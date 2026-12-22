@@ -3,14 +3,16 @@
 require "date"
 require "google/apis/calendar_v3"
 require_relative "field_lookup"
+require_relative "matching_children"
 require_relative "text_cleaner"
 require_relative "wall_clock"
 
 module SchoolBell
   module Calendar
     class EventBuilder
+      include MatchingChildren
+
       DEFAULT_DURATION_SECONDS = 3600
-      URL_PATTERN = TextCleaner::URL_PATTERN
 
       def initialize(calendar_timezone:)
         @calendar_timezone = calendar_timezone
@@ -18,11 +20,12 @@ module SchoolBell
 
       def build(data)
         start_dt, end_dt = build_event_times(data)
+        children = matching_children(data)
 
         Google::Apis::CalendarV3::Event.new(
-          summary: build_summary(data),
+          summary: build_summary(data, children),
           location: build_location(data),
-          description: build_description(data),
+          description: build_description(data, children),
           start: start_dt,
           end: end_dt
         )
@@ -34,7 +37,7 @@ module SchoolBell
         start_date_str = FieldLookup.non_empty_str(data, :start_date)
         parsed_start = validate_start_date!(start_date_str)
         end_date_str = FieldLookup.non_empty_str(data, :end_date)
-        parsed_end = parse_end_date(end_date_str)
+        parsed_end = parse_end_date(end_date_str, label: "Event")
         if parsed_end && parsed_end < parsed_start
           raise InvalidEventError, "Event end_date is before start_date: #{end_date_str}"
         end
@@ -53,12 +56,6 @@ module SchoolBell
         raise InvalidEventError, "Event start_date is required" if start_date_str.nil?
 
         WallClock.parse_iso_date!(start_date_str, error_message: "Event start_date is invalid: #{start_date_str}")
-      end
-
-      def parse_end_date(end_date_str)
-        return nil if end_date_str.nil?
-
-        WallClock.parse_iso_date!(end_date_str, error_message: "Event end_date is invalid: #{end_date_str}")
       end
 
       def build_all_day_times(parsed_start, parsed_end)
@@ -80,10 +77,8 @@ module SchoolBell
         effective_end = (normalized_end if normalized_end && (multi_day || normalized_end > normalized_start))
         end_iso = if effective_end
                     "#{(parsed_end || parsed_start).iso8601}T#{effective_end}"
-                  elsif multi_day
-                    compute_default_end_datetime(parsed_end, start_time_str)
                   else
-                    compute_default_end_datetime(parsed_start, start_time_str)
+                    compute_default_end_datetime(parsed_end || parsed_start, start_time_str)
                   end
 
         [
@@ -110,15 +105,14 @@ module SchoolBell
         format("%<h>02d:%<m>02d:00", h: hour, m: minute)
       end
 
-      def build_summary(data)
+      def build_summary(data, children)
         title = FieldLookup.field(data, :title).to_s.strip
-        names = matching_children(data).map { |child| child[:name] }.uniq
+        names = children.map { |child| child[:name] }.uniq
         names.empty? ? title : "#{title} (#{names.join(", ")})"
       end
 
-      def build_description(data)
+      def build_description(data, children)
         lines = []
-        children = matching_children(data)
         if children.any?
           lines << "For: #{children.map { |child| for_line_entry(child) }.join(", ")}"
         else
@@ -130,21 +124,6 @@ module SchoolBell
         lines.join("\n")
       end
 
-      def for_line_entry(child)
-        child[:year_group].empty? ? child[:name] : "#{child[:name]} (#{child[:year_group]})"
-      end
-
-      def matching_children(data)
-        Array(FieldLookup.field(data, :matching_children)).filter_map do |child|
-          next unless child.is_a?(Hash)
-
-          name = TextCleaner.clean(child[:name] || child["name"])
-          next if name.empty?
-
-          { name: name, year_group: TextCleaner.clean(child[:year_group] || child["year_group"]) }
-        end.uniq
-      end
-
       def append_action_line(lines, data)
         return unless FieldLookup.field(data, :action_required)
 
@@ -153,7 +132,7 @@ module SchoolBell
       end
 
       def append_source_line(lines, data)
-        quote = sanitize_text(FieldLookup.field(data, :source_quote))
+        quote = TextCleaner.clean(FieldLookup.field(data, :source_quote))
         page = FieldLookup.field(data, :page_number)
 
         if !quote.empty? && page
@@ -163,10 +142,6 @@ module SchoolBell
         elsif page
           lines << "Source: Page #{page}"
         end
-      end
-
-      def sanitize_text(text)
-        TextCleaner.clean(text)
       end
     end
   end

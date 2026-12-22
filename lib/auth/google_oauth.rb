@@ -87,7 +87,7 @@ module SchoolBell
           access_token: token_data["access_token"],
           expires_in: token_data["expires_in"],
           scope: token_data["scope"],
-          refresh_token_present: !token_data["refresh_token"].to_s.empty?
+          refresh_token_present: !blank_value?(token_data["refresh_token"])
         }
       end
 
@@ -96,17 +96,7 @@ module SchoolBell
         token_data = request_tokens(grant_type: "refresh_token", refresh_token: stored[:refresh_token])
         verify_scope!(token_data["scope"]) if token_data.key?("scope")
 
-        if token_data["refresh_token"].to_s.strip.empty?
-          @token_store.update_access_token(sub: sub, email: stored[:email], token_data: token_data)
-        else
-          begin
-            @token_store.persist(sub: sub, email: stored[:email], token_data: token_data)
-          rescue Google::Cloud::Error
-            # Best-effort on refresh, matching update_access_token: the
-            # refreshed access token remains usable for this request.
-            nil
-          end
-        end
+        @token_store.record_refreshed_token(sub: sub, email: stored[:email], token_data: token_data)
 
         {
           access_token: token_data["access_token"],
@@ -115,8 +105,20 @@ module SchoolBell
         }
       end
 
+      def oauth_token_record(sub:)
+        @token_store.oauth_token_record(sub: sub)
+      end
+
+      def refresh_token_present?(sub:)
+        @token_store.refresh_token_present?(sub: sub)
+      end
+
+      def decrypt_refresh_token_if_present(sub:)
+        @token_store.decrypt_refresh_token_if_present(sub: sub)
+      end
+
       def revoke(token)
-        return false if token.nil? || token.to_s.strip.empty?
+        return false if blank_value?(token)
 
         response = post_form(REVOKE_ENDPOINT, token: token)
         response.status == 200
@@ -125,6 +127,10 @@ module SchoolBell
       end
 
       private
+
+      def blank_value?(value)
+        value.to_s.strip.empty?
+      end
 
       def verify_state!(state, expected_state)
         return if Security::TokenCompare.secure_match?(state, expected_state)
@@ -154,7 +160,7 @@ module SchoolBell
 
         if response.status == 200
           access_token = parsed["access_token"]
-          unless access_token.is_a?(String) && !access_token.strip.empty?
+          unless access_token.is_a?(String) && !blank_value?(access_token)
             raise OAuthError, "OAuth token endpoint response missing access_token"
           end
 

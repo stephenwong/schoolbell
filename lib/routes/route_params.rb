@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../extraction/sanitizer"
+require_relative "../text_scrub"
 require_relative "../validation_constants"
 require_relative "../year_groups"
 
@@ -10,6 +10,8 @@ module SchoolBell
     MAX_RAW_TEXT_CHARS = 2048
     MAX_YEAR_GROUP_SPLITS = 100
     MAX_CHILD_ROWS = 20
+
+    private
 
     def sanitize_notice_params(params)
       start_date, end_date = normalize_date_range(params)
@@ -80,10 +82,10 @@ module SchoolBell
 
     def clean_notice_text(val, max_length)
       cleaned = safe_utf8(val)[0, MAX_RAW_TEXT_CHARS]
-                .gsub(Extraction::Sanitizer::CONTROL_AND_BIDI_REGEX, "")
-      Extraction::Sanitizer.strip_html_tags(cleaned)
-                           .gsub(/[[:cntrl:]]/, " ")
-                           .strip[0, max_length].to_s.strip
+                .gsub(TextScrub::CONTROL_AND_BIDI_REGEX, "")
+      TextScrub.strip_html_tags(cleaned)
+               .gsub(/[[:cntrl:]]/, " ")
+               .strip[0, max_length].to_s.strip
     end
 
     def sanitize_year_groups(raw)

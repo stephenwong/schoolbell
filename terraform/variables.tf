@@ -80,7 +80,6 @@ variable "gemini_model" {
 
 variable "gemini_decision_model" {
   type        = string
-  default     = "gemini-decision-2"
   description = "Gemini model used by the Decisions stage (mirrors the GEMINI_MODEL knob)."
 
   validation {

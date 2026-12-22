@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
-require_relative "../duplicate_matcher"
+require_relative "../dedup_policy"
+require_relative "../field_lookup"
 
 module SchoolBell
   module Calendar
     class NoticeDeduplicator
       module Resolution # rubocop:disable Metrics/ModuleLength
-        AUTO_MERGE_THRESHOLD = DuplicateMatcher::AUTO_MERGE_THRESHOLD
-        POSSIBLE_DUP_THRESHOLD = DuplicateMatcher::POSSIBLE_DUP_THRESHOLD
+        AUTO_MERGE_THRESHOLD = DedupPolicy::AUTO_MERGE_THRESHOLD
+        POSSIBLE_DUP_THRESHOLD = DedupPolicy::POSSIBLE_DUP_THRESHOLD
 
         private
 
@@ -47,17 +48,18 @@ module SchoolBell
         def validate_decisions_answers!(entries, answers)
           entries.each do |entry|
             allowed_ids = entry[:shortlist].map { |cand| cand[:id] }
-            answer = answers.is_a?(Hash) ? answers["#{entry[:id]}_dup"] : nil
+            dup_key = DedupPolicy.answer_key(entry[:id], "dup")
+            answer = answers.is_a?(Hash) ? answers[dup_key] : nil
             next if @enricher.usable_duplicate_answer?(answer, allowed_ids)
 
-            raise Extraction::DecisionError, "Decisions API missing usable #{entry[:id]}_dup"
+            raise Extraction::DecisionError, "Decisions API missing usable #{dup_key}"
           end
         end
 
         def apply_decisions_entries(entries, counts, answers, deadline: nil)
           thresholds = { auto: AUTO_MERGE_THRESHOLD, flag: POSSIBLE_DUP_THRESHOLD }
           apply_entries(entries, counts, thresholds: thresholds, deadline: deadline) do |entry|
-            dup_answer = answers["#{entry[:id]}_dup"]
+            dup_answer = answers[DedupPolicy.answer_key(entry[:id], "dup")]
             picked_id, prob = @enricher.extract_duplicate_choice(dup_answer)
             # Individual argmax probability alone drives merge/skip/flag
             # in the deduper (#12); the aggregate existence probability is
@@ -112,7 +114,7 @@ module SchoolBell
         end
 
         def calendar_linked?(notice)
-          !notice[:cal_event_id].to_s.strip.empty? && notice[:sync_status].to_s != "detached"
+          FieldLookup.calendar_linked?(notice)
         end
 
         # Per-item writes (#14): a failed write is logged with the source
@@ -120,45 +122,55 @@ module SchoolBell
         # state only advance on success, and the sweep continues. This
         # also absorbs the store's already-merged-different-target
         # ArgumentError (#16 caller side).
+        # Single per-item write contract (#59): a failed write is logged
+        # with the source fingerprint and error class and reports false;
+        # callers layer their own state/count mutations inside the block
+        # only after the repo write succeeds. Return values of the flag /
+        # skip wrappers are not consumed upstream (apply_decision ignores
+        # them), so false uniformly replaces their old nil sentinels.
+        def attempt_item_write(fingerprint)
+          yield
+        rescue StandardError => e
+          log_item_failure(fingerprint, e)
+          false
+        end
+
         def merge_duplicate(source, target_fp, state)
           return unless mergeable_source?(source)
 
-          @repo.merge_notice_into(source[:fingerprint], target_fp)
-          state[:merged_into][source[:fingerprint]] = target_fp
-          state[:skipped] << source[:fingerprint]
-          state[:counts][:merged] += 1
-          true
-        rescue StandardError => e
-          log_item_failure(source[:fingerprint], e)
-          false
+          attempt_item_write(source[:fingerprint]) do
+            @repo.merge_notice_into(source[:fingerprint], target_fp)
+            state[:merged_into][source[:fingerprint]] = target_fp
+            state[:skipped] << source[:fingerprint]
+            state[:counts][:merged] += 1
+            true
+          end
         end
 
         def flag_possible_duplicate(source, target_fp, cand, state)
           # Conditional write (#15): applied only when the freshly read
           # notice is still pending and unlinked, so a stale Decisions
           # snapshot cannot annotate a concurrently approved notice.
-          applied = @repo.flag_notice_possible_duplicate_if_pending_unlinked(
-            source[:fingerprint], target_fingerprint: target_fp, target_title: cand[:item][:title]
-          )
-          return unless applied
-
-          state[:counts][:flagged] += 1
-        rescue StandardError => e
-          log_item_failure(source[:fingerprint], e)
-          nil
+          attempt_item_write(source[:fingerprint]) do
+            applied = @repo.flag_notice_possible_duplicate_if_pending_unlinked(
+              source[:fingerprint], target_fingerprint: target_fp, target_title: cand[:item][:title]
+            )
+            state[:counts][:flagged] += 1 if applied
+            applied
+          end
         end
 
         def skip_routine_overlap(source, state)
           # Conditional write (#15): never clobbers a notice approved and
           # calendar-linked after the sweep snapshot was taken.
-          applied = @repo.skip_notice_if_pending_unlinked(source[:fingerprint])
-          return unless applied
-
-          state[:skipped] << source[:fingerprint]
-          state[:counts][:routine_overlaps] += 1
-        rescue StandardError => e
-          log_item_failure(source[:fingerprint], e)
-          nil
+          attempt_item_write(source[:fingerprint]) do
+            applied = @repo.skip_notice_if_pending_unlinked(source[:fingerprint])
+            if applied
+              state[:skipped] << source[:fingerprint]
+              state[:counts][:routine_overlaps] += 1
+            end
+            applied
+          end
         end
 
         def resolve_target_fp(fingerprint, merged_into)
@@ -169,7 +181,7 @@ module SchoolBell
         end
 
         def find_candidate(shortlist, picked_id)
-          return nil if picked_id.nil? || picked_id == "new_item"
+          return nil if picked_id.nil? || picked_id == DedupPolicy::NEW_ITEM_CHOICE_ID
 
           shortlist.find { |cand| cand[:id] == picked_id }
         end

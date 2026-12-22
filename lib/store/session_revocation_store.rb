@@ -8,14 +8,13 @@ module SchoolBell
       include CollectionHelpers
 
       COLLECTION = "session_revocations"
-      TTL_SECONDS = 7 * CollectionHelpers::SECONDS_PER_DAY
+      TTL_SECONDS = CollectionHelpers::WEEK_SECONDS
       CACHE_TTL_SECONDS = 5
       MAX_CACHE_ENTRIES = 100
       MAX_FETCH_ATTEMPTS = 3
 
       def initialize(client:, prefix:)
-        @client = client
-        @prefix = prefix
+        super
         @cache = {}
         @epochs = Hash.new(0)
         @mutex = Mutex.new
@@ -30,19 +29,7 @@ module SchoolBell
           return cached unless cached.nil?
         end
 
-        # Bounded re-read (#109): if a same-process bump! lands mid-fetch,
-        # the epoch-guarded cache write fails and the fetched snapshot may
-        # be stale, so re-read (max MAX_FETCH_ATTEMPTS) instead of returning
-        # the stale version. The last fetched version is returned uncached
-        # if the epoch keeps changing.
-        version = 0
-        MAX_FETCH_ATTEMPTS.times do
-          version = fetch_record(COLLECTION, key) { |_id, data| symbolize_keys(data)[:min_version].to_i } || 0
-          return version if write_cache(key, version, now, expected_epoch)
-
-          expected_epoch = @mutex.synchronize { @epochs[key] }
-        end
-        version
+        fetch_with_epoch_retry(key, now, expected_epoch)
       end
 
       def bump!(sub, now: Time.now.utc)
@@ -63,6 +50,22 @@ module SchoolBell
       end
 
       private
+
+      # Bounded re-read (#109): if a same-process bump! lands mid-fetch,
+      # the epoch-guarded cache write fails and the fetched snapshot may
+      # be stale, so re-read (max MAX_FETCH_ATTEMPTS) instead of returning
+      # the stale version. The last fetched version is returned uncached
+      # if the epoch keeps changing.
+      def fetch_with_epoch_retry(key, now, expected_epoch)
+        version = 0
+        MAX_FETCH_ATTEMPTS.times do
+          version = fetch_record(COLLECTION, key) { |_id, data| symbolize_keys(data)[:min_version].to_i } || 0
+          return version if write_cache(key, version, now, expected_epoch)
+
+          expected_epoch = @mutex.synchronize { @epochs[key] }
+        end
+        version
+      end
 
       def read_cache_with_epoch(key, now)
         @mutex.synchronize do

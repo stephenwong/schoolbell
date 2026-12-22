@@ -1,11 +1,10 @@
 # frozen_string_literal: true
 
 require "rack/utils"
+require_relative "errors"
 
 module SchoolBell
   module Auth
-    class UnauthorizedEmailError < StandardError; end
-
     class AllowlistGate
       def initialize(allowed_emails)
         @allowed_emails = Array(allowed_emails)

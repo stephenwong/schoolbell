@@ -2,9 +2,11 @@
 
 require "roda"
 Regexp.timeout = 1.0 if Regexp.respond_to?(:timeout=)
+require_relative "lib/boot_timing"
 require_relative "lib/container"
 require_relative "lib/security/static_assets"
 require_relative "lib/security/request_guard"
+require_relative "lib/security/slow_request"
 require_relative "lib/session_keys"
 require_relative "lib/app_helpers"
 require_relative "lib/view_helpers"
@@ -30,17 +32,29 @@ module SchoolBell
       @default_config ||= Config.new
     end
 
+    def self.emit_app_boot(logger)
+      started_at, required_at = BootTiming.take
+      return if started_at.nil? || required_at.nil?
+
+      finished_at = BootTiming.now
+      require_ms = ((required_at - started_at) * 1000).round
+      deps_ms = ((finished_at - required_at) * 1000).round
+      Security::SafeLog.info(logger, event: "app_boot", message: "App boot complete",
+                                     require_ms: require_ms, deps_ms: deps_ms, boot_ms: require_ms + deps_ms)
+    end
+
     def self.default_deps
       Container.default_deps(default_config)
     end
 
-    def self.rack_app(deps_override = nil) # rubocop:disable Metrics/AbcSize
+    def self.rack_app(deps_override = nil)
       Container.validate_deps!(deps_override) if deps_override
-      cfg = deps_override&.dig(:config) || default_config
+      effective_deps = deps_override || default_deps
+      cfg = effective_deps[:config]
       ENV["TZ"] = cfg.calendar_timezone
-      logger = deps_override ? deps_override[:logger] : default_deps[:logger]
+      logger = effective_deps[:logger]
       Security::RateLimiter.configure!(
-        store: (deps_override ? deps_override[:repo] : default_deps[:repo]).rate_limits,
+        store: effective_deps[:repo].rate_limits,
         trusted_hops: cfg.trusted_proxy_hops,
         trusted_proxy_cidrs: cfg.trusted_proxy_cidrs,
         scanner_ban_enabled: cfg.scanner_ban_enabled,
@@ -48,6 +62,7 @@ module SchoolBell
       )
       app_instance = self
       builder = Rack::Builder.new do
+        use Security::SlowRequest, logger: logger
         use Security::Headers, logger: logger
         use Security::RequestGuard, allowed_hosts: cfg.allowed_hosts,
                                     trusted_proxy_cidrs: cfg.trusted_proxy_cidrs, logger: logger
@@ -57,7 +72,9 @@ module SchoolBell
         use(DepsInjector, deps_override) if deps_override
         run app_instance.freeze.app
       end
-      builder.to_app
+      rack_app = builder.to_app
+      emit_app_boot(logger)
+      rack_app
     end
 
     plugin :sessions,
@@ -142,6 +159,7 @@ module SchoolBell
       end
       check_csrf!
       r.on("routines") { handle_admin_routines(r) }
+      r.on("newsletters") { handle_admin_sources(r) }
       handle_admin_routes(r)
     end
   end

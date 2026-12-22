@@ -2,8 +2,16 @@
 
 require "date"
 require "spec_helper"
+require_relative "../support/markdown_sections"
 
 RSpec.describe "ADR integrity" do
+  include MarkdownSections
+
+  adr_dir_for_generation = File.expand_path("../../docs/adr", __dir__)
+  adr_paths = Dir.glob(File.join(adr_dir_for_generation, "[0-9][0-9][0-9]-*.md"))
+                 .reject { |path| File.basename(path) == "000-template.md" }
+                 .sort
+
   let(:adr_dir) { File.expand_path("../../docs/adr", __dir__) }
   let(:readme_path) { File.join(adr_dir, "README.md") }
   let(:template_path) { File.join(adr_dir, "000-template.md") }
@@ -12,6 +20,16 @@ RSpec.describe "ADR integrity" do
        .reject { |path| File.basename(path) == "000-template.md" }
        .sort
   end
+  let(:readme) { File.read(readme_path) }
+  let(:actual_files) { adr_files.map { |path| File.basename(path) } }
+  let(:linked_files) do
+    readme.scan(/\((\d{3}-[^)]+\.md)\)/).flatten.reject { |file| file == "000-template.md" }
+  end
+  let(:rows) do
+    readme.scan(
+      /^\|\s*\[(\d{3}-[^)]+\.md)\]\([^)]+\)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|$/
+    )
+  end
 
   let(:required_headings) do
     ["## Status", "## Date", "## Context", "## Decision", "## Rationale", "## Consequences"].freeze
@@ -19,9 +37,21 @@ RSpec.describe "ADR integrity" do
   let(:valid_status_pattern) { /\A(?:Proposed|Accepted|Deprecated|Superseded by ADR-\d{3})\z/ }
   let(:iso_date_pattern) { /\A\d{4}-\d{2}-\d{2}\z/ }
 
-  def section_body(content, heading)
-    match = content.match(/^#{Regexp.escape(heading)}\s*\n+(.+?)(?=\n## |\z)/m)
-    match ? match[1].strip : ""
+  adr_paths.each do |path|
+    basename = File.basename(path)
+    it "#{basename} has the required headings, valid status, and valid ISO date" do
+      content = File.read(path)
+      required_headings.each do |heading|
+        expect(content).to include(heading), "#{basename} is missing #{heading}"
+      end
+
+      status = markdown_section(content, heading: "## Status", stop: "## ")
+      expect(status).to match(valid_status_pattern), "#{basename} has invalid status: #{status.inspect}"
+
+      date_str = markdown_section(content, heading: "## Date", stop: "## ")
+      expect(date_str).to match(iso_date_pattern), "#{basename} has invalid date: #{date_str.inspect}"
+      expect { Date.iso8601(date_str) }.not_to raise_error, "#{basename} has invalid ISO date: #{date_str.inspect}"
+    end
   end
 
   it "includes README.md and 000-template.md" do
@@ -35,45 +65,19 @@ RSpec.describe "ADR integrity" do
     expect(numbers).to eq((1..adr_files.size).to_a)
   end
 
-  it "gives every ADR the required headings, valid status, and valid ISO date" do
-    adr_files.each do |path|
-      content = File.read(path)
-      required_headings.each do |heading|
-        expect(content).to include(heading), "#{File.basename(path)} is missing #{heading}"
-      end
-
-      status = section_body(content, "## Status")
-      expect(status).to match(valid_status_pattern), "#{File.basename(path)} has invalid status: #{status.inspect}"
-
-      date_str = section_body(content, "## Date")
-      expect(date_str).to match(iso_date_pattern), "#{File.basename(path)} has invalid date: #{date_str.inspect}"
-      expect { Date.iso8601(date_str) }.not_to raise_error
-    end
-  end
-
   it "keeps docs/adr/README.md in sync with all ADR files" do
-    readme = File.read(readme_path)
-    linked_files = readme.scan(/\((\d{3}-[^)]+\.md)\)/).flatten.reject { |f| f == "000-template.md" }
-    actual_files = adr_files.map { |path| File.basename(path) }
-
     expect(linked_files.sort).to eq(actual_files.sort)
   end
 
   it "checks README title, status, and date parity with each ADR heading and sections" do
-    readme = File.read(readme_path)
-    rows = readme.scan(
-      /^\|\s*\[(\d{3}-[^)]+\.md)\]\([^)]+\)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|$/
-    )
-    actual_files = adr_files.map { |path| File.basename(path) }
-
     expect(rows.map(&:first).sort).to eq(actual_files.sort)
 
     rows.each do |file, title, status, date|
       content = File.read(File.join(adr_dir, file))
       expect(content.lines.first.strip).to eq("# ADR #{file[0, 3]}: #{title}")
       expect(content.lines.first).to match(/\A# ADR \d{3}: .+\n?\z/)
-      expect(section_body(content, "## Status")).to eq(status)
-      expect(section_body(content, "## Date")).to eq(date)
+      expect(markdown_section(content, heading: "## Status", stop: "## ")).to eq(status)
+      expect(markdown_section(content, heading: "## Date", stop: "## ")).to eq(date)
     end
   end
 end

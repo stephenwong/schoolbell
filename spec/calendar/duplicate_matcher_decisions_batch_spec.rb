@@ -6,73 +6,76 @@ require_relative "../../lib/ingestion/quota_breaker"
 require_relative "../../lib/extraction/decisions_client"
 require_relative "../../lib/calendar/duplicate_matcher"
 require_relative "../../lib/security/log_redactor"
+require_relative "../support/duplicate_matcher_fixtures"
 require_relative "../support/decide_capture_helper"
 
 RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
   include DecideCaptureHelper
 
-  let(:decisions_client) { instance_double(SchoolBell::Extraction::DecisionsClient) }
-  let(:matcher) { described_class.new(decisions_client: decisions_client, enabled: true) }
+  include_context "duplicate matcher fixtures"
 
-  let(:base_event) do
-    {
-      "title" => "Swimming Carnival",
-      "start_date" => "2026-11-10",
-      "start_time" => "09:00",
-      "location" => "Aquatic Centre",
-      "year_groups" => ["Year 3", "Year 4"]
-    }
-  end
+  max_choice_options = SchoolBell::Calendar::DuplicateMatcher::MAX_CHOICE_OPTIONS
 
-  let(:base_routine) do
-    {
-      "title" => "Sports Uniform Day",
-      "days_of_week" => ["TU"],
-      "year_groups" => ["Year 3", "Year 4"]
-    }
+  # Ranking fixture generator (#206): counts derive from the choice cap
+  # (the default exceeds it by a small excess), and the tail title sits
+  # at the derived last index, so raising the cap cannot silently make
+  # the truncation examples vacuous.
+  def ranking_notices(count: SchoolBell::Calendar::DuplicateMatcher::MAX_CHOICE_OPTIONS + 10, tail_title: nil)
+    (0...count).map do |i|
+      title = i == count - 1 && tail_title ? tail_title : "Notice Number #{i}"
+      { "title" => title, "start_date" => "2026-11-10", "fingerprint" => format("%064d", i) }
+    end
   end
 
   describe "Step 2 & 3: Decisions API batch" do
-    it "batches unmatched items into one call with opaque IDs and never exposes raw fingerprints" do
-      existing_ev_fp = "a" * 64
-      existing_rt_fp = "b" * 64
-      far_ev_fp = "c" * 64
-
-      new_ev = base_event.merge("title" => "Annual Swim Carnival")
-      new_rt = base_routine.merge("title" => "PE Uniform")
-
-      existing_notices = [
+    let(:existing_ev_fp) { "a" * 64 }
+    let(:existing_rt_fp) { "b" * 64 }
+    let(:far_ev_fp) { "c" * 64 }
+    let(:new_ev) { base_event.merge("title" => "Annual Swim Carnival") }
+    let(:new_rt) { base_routine.merge("title" => "PE Uniform") }
+    let(:batch_existing_notices) do
+      [
         { "title" => "Swimming Carnival", "start_date" => "2026-11-12", "fingerprint" => existing_ev_fp },
         { "title" => "Term 1 Picnic", "start_date" => "2026-02-01", "fingerprint" => far_ev_fp }
       ]
-      existing_routines = [
+    end
+    let(:batch_existing_routines) do
+      [
         { "title" => "Sports Uniform", "days_of_week" => ["TU"],
           "year_groups" => ["Year 3"], "fingerprint" => existing_rt_fp }
       ]
+    end
+    let(:batch_answers) do
+      {
+        "e0_rel" => score_answer(0.95),
+        "e0_dup" => choice_answer("n0", 0.92),
+        "r0_rel" => score_answer(0.91),
+        "r0_dup" => choice_answer("x0", 0.88)
+      }
+    end
 
-      captured = capture_decide(
-        decisions_client,
-        {
-          "e0_rel" => { "score" => 0.95 },
-          "e0_dup" => { "choice" => "n0", "confidence" => 0.92 },
-          "r0_rel" => { "score" => 0.91 },
-          "r0_dup" => { "choice" => "x0", "confidence" => 0.88 }
-        }
-      )
+    # Re-arms the once-only capture_decide for each split example (#211).
+    def run_batch
+      captured = capture_decide(decisions_client, batch_answers)
+      result = run_matcher(matcher,
+                           events: [new_ev], routines: [new_rt],
+                           existing_notices: batch_existing_notices,
+                           existing_routines: batch_existing_routines)
+      [captured, result]
+    end
 
-      result = matcher.match_all(
-        events: [new_ev],
-        routines: [new_rt],
-        existing_notices: existing_notices,
-        existing_routines: existing_routines
-      )
+    it "batches unmatched items into one call and never exposes raw fingerprints (opacity)" do
+      captured, = run_batch
 
-      captured_input = captured[:input]
-      captured_questions = captured[:questions]
-      serialized = [captured_input, captured_questions].inspect
+      serialized = [captured[:input], captured[:questions]].inspect
       expect(serialized).not_to include(existing_ev_fp)
       expect(serialized).not_to include(existing_rt_fp)
       expect(serialized).not_to include(far_ev_fp)
+    end
+
+    it "asks noul/choice questions with opaque criteria ids, excluding the far notice (shape)" do
+      captured, = run_batch
+      captured_questions = captured[:questions]
 
       expect(captured_questions["e0_rel"][:type]).to eq("noul")
       expect(captured_questions["e0_dup"][:type]).to eq("choice")
@@ -82,6 +85,10 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(captured_questions["r0_rel"][:type]).to eq("noul")
       expect(captured_questions["r0_dup"][:type]).to eq("choice")
       expect(captured_questions["r0_dup"][:criteria].keys).to include("x0", "new_item")
+    end
+
+    it "merges the event and routine Decisions picks (outcome)" do
+      _, result = run_batch
 
       expect(result[:events]).to eq([{ event: new_ev, fingerprint: existing_ev_fp, action: :merge }])
       expect(result[:routines]).to eq([{ routine: new_rt, fingerprint: existing_rt_fp, action: :merge }])
@@ -93,24 +100,20 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         { "title" => "Term 1 Picnic", "start_date" => "2026-02-01", "fingerprint" => "a" * 64 },
         { "title" => "Swimming Carnival", "start_date" => "2026-11-12", "fingerprint" => "b" * 64 }
       ]
-      captured = nil
-      allow(decisions_client).to receive(:decide) do |input:, **|
-        captured = input
-        { "e0_rel" => { "score" => 0.95 }, "e0_dup" => { "choice" => "new_item", "confidence" => 0.9 } }
-      end
-
-      matcher.match_all(
-        events: [base_event], routines: [],
-        existing_notices: existing_notices, existing_routines: []
+      captured = capture_decide(
+        decisions_client,
+        "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9)
       )
 
-      expect(captured[:candidates].map { |c| c[:title] }).to eq(["Swimming Carnival"])
+      run_matcher(matcher,
+                  events: [base_event], routines: [],
+                  existing_notices: existing_notices, existing_routines: [])
+
+      expect(captured[:input][:candidates].map { |c| c[:title] }).to eq(["Swimming Carnival"])
     end
 
-    it "ranks a relevant routine into the shortlist before truncating at 260 notices (#33)" do
-      notices = (0...260).map do |i|
-        { "title" => "Notice Number #{i}", "start_date" => "2026-11-10", "fingerprint" => format("%064d", i) }
-      end
+    it "ranks a relevant routine into the shortlist before truncating at #{max_choice_options + 10} notices (#33)" do
+      notices = ranking_notices
       rt_fp = "d" * 64
       existing_routines = [
         { "title" => "Sports Uniform", "days_of_week" => ["TU"], "year_groups" => ["Year 5"],
@@ -120,14 +123,11 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
 
       captured = capture_decide(
         decisions_client,
-        {
-          "e0_rel" => { "score" => 0.95 },
-          "e0_dup" => { "choice" => "x0", "confidence" => 0.91 }
-        }
+        "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("x0", 0.91)
       )
 
-      result = matcher.match_all(events: [event], routines: [], existing_notices: notices,
-                                 existing_routines: existing_routines)
+      result = run_matcher(matcher, events: [event], routines: [], existing_notices: notices,
+                                    existing_routines: existing_routines)
 
       criteria_keys = captured[:questions]["e0_dup"][:criteria].keys
       expect(criteria_keys).to include("x0")
@@ -138,23 +138,17 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
     end
 
     it "ranks a tail matching notice into the shortlist before truncating (#33)" do
-      notices = (0...260).map do |i|
-        title = i == 259 ? "Sports Uniform Gala Evening" : "Notice Number #{i}"
-        { "title" => title, "start_date" => "2026-11-10", "fingerprint" => format("%064d", i) }
-      end
+      notices = ranking_notices(tail_title: "Sports Uniform Gala Evening")
       event = { "title" => "Sports Uniform Reminder", "start_date" => "2026-11-10", "year_groups" => ["Year 3"] }
 
       captured = capture_decide(
         decisions_client,
-        {
-          "e0_rel" => { "score" => 0.95 },
-          "e0_dup" => { "choice" => "new_item", "confidence" => 0.9 }
-        }
+        "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9)
       )
 
-      matcher.match_all(events: [event], routines: [], existing_notices: notices, existing_routines: [])
+      run_matcher(matcher, events: [event], routines: [], existing_notices: notices, existing_routines: [])
 
-      expect(captured[:questions]["e0_dup"][:criteria].keys).to include("n259")
+      expect(captured[:questions]["e0_dup"][:criteria].keys).to include("n#{notices.size - 1}")
     end
 
     it "ranks an approved notice ahead of an equal-similarity pending notice in the shortlist" do
@@ -168,33 +162,28 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
 
       captured = capture_decide(
         decisions_client,
-        {
-          "e0_rel" => { "score" => 0.95 },
-          "e0_dup" => { "choice" => "new_item", "confidence" => 0.9 }
-        }
+        "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9)
       )
 
-      result = matcher.match_all(events: [event], routines: [], existing_notices: existing_notices,
-                                 existing_routines: [])
+      result = run_matcher(matcher, events: [event], routines: [], existing_notices: existing_notices,
+                                    existing_routines: [])
 
       expect(captured[:questions]["e0_dup"][:criteria].keys).to eq(%w[n1 n0 new_item])
       expect(result[:events].first[:action]).to eq(:new)
     end
 
     it "caps choice options at MAX_CHOICE_OPTIONS" do
-      notices = (0..300).map do |i|
-        { "title" => "Event #{i}", "start_date" => "2026-11-10", "fingerprint" => format("%064d", i) }
-      end
+      notices = ranking_notices
 
       captured = capture_decide(
         decisions_client,
-        { "e0_rel" => { "score" => 0.9 }, "e0_dup" => { "choice" => "new_item", "confidence" => 0.9 } }
+        "e0_rel" => score_answer(0.9), "e0_dup" => choice_answer("new_item", 0.9)
       )
 
-      matcher.match_all(events: [base_event], routines: [], existing_notices: notices, existing_routines: [])
+      run_matcher(matcher, events: [base_event], routines: [], existing_notices: notices, existing_routines: [])
 
       captured_questions = captured[:questions]
-      expect(captured_questions["e0_dup"][:criteria].size).to be <= described_class::MAX_CHOICE_OPTIONS
+      expect(captured_questions["e0_dup"][:criteria].size).to eq(250)
     end
   end
 end

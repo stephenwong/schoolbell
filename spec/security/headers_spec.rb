@@ -11,22 +11,41 @@ RSpec.describe SchoolBell::Security::Headers do
   let(:inner_app) { pass_through_app }
   let(:app) { described_class.new(inner_app) }
 
+  def raising_headers_app(logger: nil)
+    kwargs = logger ? { logger: logger } : {}
+    described_class.new(->(_env) { raise StandardError, "boom" }, **kwargs)
+  end
+
+  def expect_decorated_500(status, headers, body) # rubocop:disable Naming/VariableNumber
+    expect(status).to eq(500)
+    expect(body.join).to eq("Internal Server Error")
+    expect(headers["content-security-policy"]).to include("default-src 'self'")
+    expect(headers["cache-control"]).to eq("no-store, private")
+  end
+
   it "sets strict CSP and security headers on responses" do
     get "/"
 
-    expect(last_response.status).to eq(200)
-    expect(last_response.headers["content-security-policy"]).to include("default-src 'self'")
-    expect(last_response.headers["content-security-policy"]).to include("frame-ancestors 'none'")
-    expect(last_response.headers["content-security-policy"]).to include("frame-src 'none'")
-    expect(last_response.headers["content-security-policy"]).to include("worker-src 'none'")
-    expect(last_response.headers["content-security-policy"]).to include("media-src 'none'")
-    expect(last_response.headers["content-security-policy"]).to include("manifest-src 'none'")
-    expect(last_response.headers["content-security-policy"]).to include("script-src 'self'")
-    expect(last_response.headers["content-security-policy"]).to include("object-src 'none'")
-    expect(last_response.headers["content-security-policy"]).to include("base-uri 'none'")
-    expect(last_response.headers["content-security-policy"]).to include("form-action 'self'")
-    expect(last_response.headers["content-security-policy"]).to include("upgrade-insecure-requests")
-    expect(last_response.headers["content-security-policy"]).not_to include("unsafe-inline")
+    csp = last_response.headers["content-security-policy"]
+    aggregate_failures do
+      expect(last_response.status).to eq(200)
+      [
+        "default-src 'self'",
+        "frame-ancestors 'none'",
+        "frame-src 'none'",
+        "worker-src 'none'",
+        "media-src 'none'",
+        "manifest-src 'none'",
+        "script-src 'self'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "upgrade-insecure-requests"
+      ].each do |directive|
+        expect(csp).to include(directive)
+      end
+    end
+    expect(csp).not_to include("unsafe-inline")
     expect(last_response.headers["x-frame-options"]).to eq("DENY")
     expect(last_response.headers["x-content-type-options"]).to eq("nosniff")
     expect(last_response.headers["x-permitted-cross-domain-policies"]).to eq("none")
@@ -47,6 +66,14 @@ RSpec.describe SchoolBell::Security::Headers do
     expect(last_response.headers["pragma"]).to be_nil
   end
 
+  it "sets public cache headers on 200 responses for duplicate-slash static asset paths" do
+    status, headers, = app.call({ "PATH_INFO" => "//css//base.css" })
+
+    expect(status).to eq(200)
+    expect(headers["cache-control"]).to eq("public, max-age=3600, s-maxage=86400")
+    expect(headers["pragma"]).to be_nil
+  end
+
   it "does not mutate downstream headers and tolerates frozen downstream hashes" do
     shared = { "content-type" => "text/plain" }
     shared_app = described_class.new(->(_env) { [200, shared, ["ok"]] })
@@ -65,35 +92,29 @@ RSpec.describe SchoolBell::Security::Headers do
 
   it "decorates a fallback 500 when the inner app raises and logs exactly once" do
     logger = instance_double(Logger, error: nil)
-    raising_app = described_class.new(->(_env) { raise StandardError, "boom" }, logger: logger)
+    raising_app = raising_headers_app(logger: logger)
 
     status, headers, body = raising_app.call({ "PATH_INFO" => "/" })
 
-    expect(status).to eq(500)
-    expect(body.join).to eq("Internal Server Error")
-    expect(headers["content-security-policy"]).to include("default-src 'self'")
-    expect(headers["cache-control"]).to eq("no-store, private")
+    expect_decorated_500(status, headers, body)
     expect(logger).to have_received(:error).once
   end
 
   it "still returns a decorated 500 when the logger itself raises" do
-    logger = instance_double(Logger, error: nil)
-    allow(logger).to receive(:error).and_raise(StandardError, "log boom")
-    raising_app = described_class.new(->(_env) { raise StandardError, "boom" }, logger: logger)
+    logger = raising_logger(:error)
+    raising_app = raising_headers_app(logger: logger)
 
-    status, headers, = raising_app.call({ "PATH_INFO" => "/" })
+    status, headers, body = raising_app.call({ "PATH_INFO" => "/" })
 
-    expect(status).to eq(500)
-    expect(headers["content-security-policy"]).to include("default-src 'self'")
+    expect_decorated_500(status, headers, body)
   end
 
   it "decorates a fallback 500 when the inner app raises and no logger is configured" do
-    raising_app = described_class.new(->(_env) { raise StandardError, "boom" })
+    raising_app = raising_headers_app
 
-    status, headers, = raising_app.call({ "PATH_INFO" => "/" })
+    status, headers, body = raising_app.call({ "PATH_INFO" => "/" })
 
-    expect(status).to eq(500)
-    expect(headers["content-security-policy"]).to include("default-src 'self'")
+    expect_decorated_500(status, headers, body)
   end
 
   it "propagates non-StandardError exceptions such as Interrupt" do

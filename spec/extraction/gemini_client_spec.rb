@@ -16,13 +16,6 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
   let(:quota_breaker) { instance_double(SchoolBell::Ingestion::QuotaBreaker) }
   let(:client) { described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker) }
   let(:newsletter_text) { "Term 4 Week 3\nSport\nSwimming Carnival 9am-2pm on 10 Nov" }
-  it "instructs the model to emit newsletter_date only for a full printed publication date" do
-    prompt = described_class::EXTRACTION_PROMPT
-    expect(prompt).to include("newsletter_date")
-    expect(prompt).to include("null")
-    expect(prompt).to match(/never (derive|infer).*newsletter_date|newsletter_date.*never (derive|infer)/i)
-    expect(prompt).to match(%r{term/week|yearless}i)
-  end
 
   let(:extracted_payload) do
     {
@@ -67,27 +60,20 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
 
   describe "#extract" do
     it "sends POST with x-goog-api-key header, newsletter text part, and responseSchema (never ?key=)" do
-      stub = stub_request(:post, endpoint)
-             .with(
-               headers: {
-                 "Content-Type" => "application/json",
-                 "x-goog-api-key" => api_key
-               }
-             ) do |req|
-               body = JSON.parse(req.body)
-               sys_inst = body.dig("systemInstruction", "parts", 0, "text")
-               parts = body.dig("contents", 0, "parts")
-               gen_cfg = body["generationConfig"]
-               req.uri.query.nil? &&
-                 sys_inst == SchoolBell::Extraction::GeminiClient::EXTRACTION_PROMPT &&
-                 parts.none? { |p| p["text"].to_s.include?(SchoolBell::Extraction::GeminiClient::EXTRACTION_PROMPT) } &&
-                 parts.none? { |p| p.key?("inline_data") } &&
-                 parts.any? { |p| p["text"].to_s.include?(newsletter_text) } &&
-                 parts.any? { |p| p["text"].to_s.include?("Current date: #{Date.today.iso8601}") } &&
-                 gen_cfg["responseMimeType"] == "application/json" &&
-                 gen_cfg["responseSchema"] == SchoolBell::Extraction::Schema::RESPONSE_SCHEMA
-             end
-             .to_return(status: 200, body: gemini_success_body, headers: { "Content-Type" => "application/json" })
+      stub = stub_success(endpoint: endpoint, body: gemini_success_body, api_key: api_key) do |req|
+        body = JSON.parse(req.body)
+        sys_inst = body.dig("systemInstruction", "parts", 0, "text")
+        parts = body.dig("contents", 0, "parts")
+        gen_cfg = body["generationConfig"]
+        req.uri.query.nil? &&
+          sys_inst == SchoolBell::Extraction::GeminiClient::EXTRACTION_PROMPT &&
+          parts.none? { |p| p["text"].to_s.include?(SchoolBell::Extraction::GeminiClient::EXTRACTION_PROMPT) } &&
+          parts.none? { |p| p.key?("inline_data") } &&
+          parts.any? { |p| p["text"].to_s.include?(newsletter_text) } &&
+          parts.any? { |p| p["text"].to_s.include?("Current date: #{Date.today.iso8601}") } &&
+          gen_cfg["responseMimeType"] == "application/json" &&
+          gen_cfg["responseSchema"] == SchoolBell::Extraction::Schema::RESPONSE_SCHEMA
+      end
 
       expect(quota_breaker).to receive(:consume!).once
       result = client.extract(newsletter_text)
@@ -98,16 +84,14 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
 
     it "attaches candidate flyer images as base64 inline_data parts when provided" do
       img_bytes = "fake-webp-flyer".b
-      stub = stub_request(:post, endpoint)
-             .with do |req|
-               body = JSON.parse(req.body)
-               parts = body.dig("contents", 0, "parts")
-               img_part = parts.find { |p| p.key?("inline_data") }
-               img_part &&
-                 img_part.dig("inline_data", "mime_type") == "image/webp" &&
-                 img_part.dig("inline_data", "data") == Base64.strict_encode64(img_bytes)
-             end
-             .to_return(status: 200, body: gemini_success_body, headers: { "Content-Type" => "application/json" })
+      stub = stub_success(endpoint: endpoint, body: gemini_success_body) do |req|
+        body = JSON.parse(req.body)
+        parts = body.dig("contents", 0, "parts")
+        img_part = parts.find { |p| p.key?("inline_data") }
+        img_part &&
+          img_part.dig("inline_data", "mime_type") == "image/webp" &&
+          img_part.dig("inline_data", "data") == Base64.strict_encode64(img_bytes)
+      end
 
       result = client.extract(newsletter_text, images: [{ mime_type: "image/webp", data: img_bytes }])
       expect(stub).to have_been_requested.once
@@ -165,15 +149,11 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
     end
 
     it "never retries non-429 4xx errors and does not leak raw response body" do
-      stub = stub_request(:post, endpoint)
-             .to_return(status: 400, body: "API key test-secret-api-key invalid for user@school.edu")
-
       expect(quota_breaker).to receive(:consume!).once
-      expect { client.extract(newsletter_text) }.to raise_error(SchoolBell::Extraction::ExtractionError) do |err|
-        expect(err.message).to include("400")
-        expect(err.message).not_to include("user@school.edu")
-        expect(err.message).not_to include(api_key)
-      end
+      stub = expect_sanitized_http_error(
+        error_class: SchoolBell::Extraction::ExtractionError, status: 400, api_key: api_key, endpoint: endpoint,
+        body: "API key test-secret-api-key invalid for user@school.edu", excludes: ["user@school.edu"]
+      ) { client.extract(newsletter_text) }
       expect(stub).to have_been_requested.once
     end
 
@@ -222,276 +202,188 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
     end
   end
 
-  it "does not retry a fast 429 when remaining budget is below the open-timeout floor" do
-    timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker, clock: -> { 0.0 })
-    stub_request(:post, endpoint).to_return(status: 429, body: '{"error":"rate limit"}')
-
-    expect(quota_breaker).to receive(:consume!).once
-    expect { timed.extract(newsletter_text, deadline: 5.0) }
-      .to raise_error(SchoolBell::Extraction::ExtractionError, /429/)
-    expect(WebMock).to have_requested(:post, endpoint).once
-  end
-
-  it "recomputes remaining budget after consume! and does not POST when the deadline passed during consume!" do
-    now = 0.0
-    clock = -> { now }
-    allow(quota_breaker).to receive(:consume!) do
-      now = 10.0
-      1
+  describe "#extract retry/deadline/backoff" do
+    let(:sleeps) { [] }
+    let(:sleeper_client) do
+      described_class.new(
+        api_key: api_key, model: model, quota_breaker: quota_breaker,
+        clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
+      )
     end
-    timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker, clock: clock)
-    stub = stub_request(:post, endpoint).to_return(status: 200, body: gemini_success_body)
 
-    expect { timed.extract(newsletter_text, deadline: 5.0) }
-      .to raise_error(SchoolBell::Extraction::ExtractionError, /timed out/i)
-    expect(quota_breaker).to have_received(:consume!).once
-    expect(stub).not_to have_been_requested
-  end
+    def stub_429_then_success(body:, headers: {}, first_status: 429, with_success_leg: true)
+      stub = stub_request(:post, endpoint).to_return(status: first_status, body: body, headers: headers)
+      stub = stub.then.to_return(status: 200, body: gemini_success_body) if with_success_leg
+      stub
+    end
 
-  it "waits the retryDelay hint from a 429 body before the single retry via the injectable sleeper" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    rate_limit_body = {
-      error: {
-        code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded",
-        details: [{ "@type" => "type.googleapis.com/google.rpc.RetryInfo", "retryDelay" => "2s" }]
-      }
-    }.to_json
-    stub = stub_request(:post, endpoint)
-           .to_return(status: 429, body: rate_limit_body)
-           .then
-           .to_return(status: 200, body: gemini_success_body)
+    it "does not retry a fast 429 when remaining budget is below the open-timeout floor" do
+      timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker, clock: -> { 0.0 })
+      stub_request(:post, endpoint).to_return(status: 429, body: '{"error":"rate limit"}')
 
-    expect(quota_breaker).to receive(:consume!).twice
-    expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
-    expect(sleeps).to eq([2.0])
-    expect(stub).to have_been_requested.twice
-  end
+      expect(quota_breaker).to receive(:consume!).once
+      expect { timed.extract(newsletter_text, deadline: 5.0) }
+        .to raise_error(SchoolBell::Extraction::ExtractionError, /429/)
+      expect(WebMock).to have_requested(:post, endpoint).once
+    end
 
-  it "prefers a numeric Retry-After header on 429 over the body hint" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    stub_request(:post, endpoint)
-      .to_return(status: 429, body: '{"error":{"message":"retry in 9s"}}', headers: { "Retry-After" => "3" })
-      .then
-      .to_return(status: 200, body: gemini_success_body)
+    it "recomputes remaining budget after consume! and does not POST when the deadline passed during consume!" do
+      clock = clock_advanced_on_consume!(quota_breaker, advanced_to: 10.0)
+      timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker, clock: clock)
+      stub = stub_success(endpoint: endpoint, body: gemini_success_body)
 
-    expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
-    expect(sleeps).to eq([3.0])
-  end
+      expect { timed.extract(newsletter_text, deadline: 5.0) }
+        .to raise_error(SchoolBell::Extraction::ExtractionError, /timed out/i)
+      expect(quota_breaker).to have_received(:consume!).once
+      expect(stub).not_to have_been_requested
+    end
 
-  it "parses a retry-in message hint on 429 when no RetryInfo detail is present" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    stub_request(:post, endpoint)
-      .to_return(status: 429, body: '{"error":{"message":"Please retry in 4s"}}')
-      .then
-      .to_return(status: 200, body: gemini_success_body)
+    it "waits the retryDelay hint from a 429 body before the single retry via the injectable sleeper" do
+      rate_limit_body = {
+        error: {
+          code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded",
+          details: [{ "@type" => "type.googleapis.com/google.rpc.RetryInfo", "retryDelay" => "2s" }]
+        }
+      }.to_json
+      stub = stub_429_then_success(body: rate_limit_body)
 
-    expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
-    expect(sleeps).to eq([4.0])
-  end
+      expect(quota_breaker).to receive(:consume!).twice
+      expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
+      expect(sleeps).to eq([2.0])
+      expect(stub).to have_been_requested.twice
+    end
 
-  it "sleeps the default 1s on a hint-less 429" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    stub_request(:post, endpoint)
-      .to_return(status: 429, body: '{"error":"rate limit"}')
-      .then
-      .to_return(status: 200, body: gemini_success_body)
+    it "prefers a numeric Retry-After header on 429 over the body hint" do
+      stub_429_then_success(body: '{"error":{"message":"retry in 9s"}}', headers: { "Retry-After" => "3" })
 
-    expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
-    expect(sleeps).to eq([1.0])
-  end
+      expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
+      expect(sleeps).to eq([3.0])
+    end
 
-  it "fails a 429 without a second consume when the hint exceeds the remaining budget" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    rate_limit_body = {
-      error: {
-        code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded",
-        details: [{ "@type" => "type.googleapis.com/google.rpc.RetryInfo", "retryDelay" => "120s" }]
-      }
-    }.to_json
-    stub = stub_request(:post, endpoint).to_return(status: 429, body: rate_limit_body)
+    it "parses a retry-in message hint on 429 when no RetryInfo detail is present" do
+      stub_429_then_success(body: '{"error":{"message":"Please retry in 4s"}}')
 
-    expect(quota_breaker).to receive(:consume!).once
-    expect { sleeper_client.extract(newsletter_text, deadline: 10.0) }
-      .to raise_error(SchoolBell::Extraction::ExtractionError, /429/)
-    expect(sleeps).to eq([])
-    expect(stub).to have_been_requested.once
-  end
+      expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
+      expect(sleeps).to eq([4.0])
+    end
 
-  it "caps a 429 hint at 60s when no deadline is given" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    rate_limit_body = {
-      error: {
-        code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded",
-        details: [{ "@type" => "type.googleapis.com/google.rpc.RetryInfo", "retryDelay" => "120s" }]
-      }
-    }.to_json
-    stub_request(:post, endpoint)
-      .to_return(status: 429, body: rate_limit_body)
-      .then
-      .to_return(status: 200, body: gemini_success_body)
+    it "sleeps the default 1s on a hint-less 429" do
+      stub_429_then_success(body: '{"error":"rate limit"}')
 
-    expect(sleeper_client.extract(newsletter_text)).to eq(extracted_payload)
-    expect(sleeps).to eq([60.0])
-  end
+      expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
+      expect(sleeps).to eq([1.0])
+    end
 
-  it "does not sleep on 5xx retries" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    stub_request(:post, endpoint)
-      .to_return(status: 503, body: "oops")
-      .then
-      .to_return(status: 200, body: gemini_success_body)
+    it "fails a 429 without a second consume when the hint exceeds the remaining budget" do
+      rate_limit_body = {
+        error: {
+          code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded",
+          details: [{ "@type" => "type.googleapis.com/google.rpc.RetryInfo", "retryDelay" => "120s" }]
+        }
+      }.to_json
+      stub = stub_429_then_success(body: rate_limit_body, with_success_leg: false)
 
-    expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
-    expect(sleeps).to eq([])
-  end
+      expect(quota_breaker).to receive(:consume!).once
+      expect { sleeper_client.extract(newsletter_text, deadline: 10.0) }
+        .to raise_error(SchoolBell::Extraction::ExtractionError, /429/)
+      expect(sleeps).to eq([])
+      expect(stub).to have_been_requested.once
+    end
 
-  it "does not consume quota or POST when the deadline has already passed before the first attempt" do
-    timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker, clock: -> { 10.0 })
+    it "caps a 429 hint at 60s when no deadline is given" do
+      rate_limit_body = {
+        error: {
+          code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded",
+          details: [{ "@type" => "type.googleapis.com/google.rpc.RetryInfo", "retryDelay" => "120s" }]
+        }
+      }.to_json
+      stub_429_then_success(body: rate_limit_body)
 
-    expect(quota_breaker).not_to receive(:consume!)
-    expect { timed.extract(newsletter_text, deadline: 5.0) }
-      .to raise_error(SchoolBell::Extraction::ExtractionError, /timed out/i)
-    expect(WebMock).not_to have_requested(:post, endpoint)
-  end
+      expect(sleeper_client.extract(newsletter_text)).to eq(extracted_payload)
+      expect(sleeps).to eq([60.0])
+    end
 
-  it "does not sleep on a 429 whose Retry-After hint is zero" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    stub_request(:post, endpoint)
-      .to_return(status: 429, body: '{"error":"rate limit"}', headers: { "Retry-After" => "0" })
-      .then
-      .to_return(status: 200, body: gemini_success_body)
+    it "does not sleep on 5xx retries" do
+      stub_429_then_success(body: "oops", first_status: 503)
 
-    expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
-    expect(sleeps).to eq([])
-  end
+      expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
+      expect(sleeps).to eq([])
+    end
 
-  it "reads a numeric retryDelay value from a 429 body" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    stub_request(:post, endpoint)
-      .to_return(status: 429, body: '{"error":{"message":"Quota exceeded","retryDelay":2}}')
-      .then
-      .to_return(status: 200, body: gemini_success_body)
+    it "does not consume quota or POST when the deadline has already passed before the first attempt" do
+      timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker, clock: -> { 10.0 })
 
-    expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
-    expect(sleeps).to eq([2.0])
-  end
+      expect(quota_breaker).not_to receive(:consume!)
+      expect { timed.extract(newsletter_text, deadline: 5.0) }
+        .to raise_error(SchoolBell::Extraction::ExtractionError, /timed out/i)
+      expect(WebMock).not_to have_requested(:post, endpoint)
+    end
 
-  it "ignores a negative numeric retryDelay and falls back to the default 429 delay" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    stub_request(:post, endpoint)
-      .to_return(status: 429, body: '{"error":{"message":"Quota exceeded","retryDelay":-5}}')
-      .then
-      .to_return(status: 200, body: gemini_success_body)
+    it "does not sleep on a 429 whose Retry-After hint is zero" do
+      stub_429_then_success(body: '{"error":"rate limit"}', headers: { "Retry-After" => "0" })
 
-    expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
-    expect(sleeps).to eq([1.0])
-  end
+      expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
+      expect(sleeps).to eq([])
+    end
 
-  it "falls back to the default 429 delay when the body is valid JSON but not an object" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    stub_request(:post, endpoint)
-      .to_return(status: 429, body: "[]")
-      .then
-      .to_return(status: 200, body: gemini_success_body)
+    it "reads a numeric retryDelay value from a 429 body" do
+      stub_429_then_success(body: '{"error":{"message":"Quota exceeded","retryDelay":2}}')
 
-    expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
-    expect(sleeps).to eq([1.0])
-  end
+      expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
+      expect(sleeps).to eq([2.0])
+    end
 
-  it "skips non-object RetryInfo details when reading a 429 retryDelay hint" do
-    sleeps = []
-    sleeper_client = described_class.new(
-      api_key: api_key, model: model, quota_breaker: quota_breaker,
-      clock: -> { 0.0 }, sleeper: ->(seconds) { sleeps << seconds }
-    )
-    rate_limit_body = {
-      error: {
-        code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded",
-        details: ["oops", { "@type" => "type.googleapis.com/google.rpc.RetryInfo", "retryDelay" => "2s" }]
-      }
-    }.to_json
-    stub_request(:post, endpoint)
-      .to_return(status: 429, body: rate_limit_body)
-      .then
-      .to_return(status: 200, body: gemini_success_body)
+    it "ignores a negative numeric retryDelay and falls back to the default 429 delay" do
+      stub_429_then_success(body: '{"error":{"message":"Quota exceeded","retryDelay":-5}}')
 
-    expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
-    expect(sleeps).to eq([2.0])
-  end
+      expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
+      expect(sleeps).to eq([1.0])
+    end
 
-  it "scrubs BINARY-encoded text to valid UTF-8" do
-    expect(client.send(:scrub_text, "Team\xFFPhoto".b)).to eq("TeamPhoto")
-    expect(client.send(:scrub_text, "Team\xFFPhoto".b).encoding).to eq(Encoding::UTF_8)
-    expect(client.send(:scrub_text, "Clean Photo".b)).to eq("Clean Photo")
-  end
+    it "falls back to the default 429 delay when the body is valid JSON but not an object" do
+      stub_429_then_success(body: "[]")
 
-  it "returns no Retry-After hint for headerless or nil-header responses instead of raising" do
-    expect(client.send(:response_header, Object.new, "Retry-After")).to be_nil
-    expect(client.send(:response_header, Struct.new(:headers).new(nil), "Retry-After")).to be_nil
-    expect(client.send(:response_header, Struct.new(:headers).new({ "Retry-After" => "3" }),
-                       "Retry-After")).to eq("3")
-  end
+      expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
+      expect(sleeps).to eq([1.0])
+    end
 
-  it "skips retry and extra quota consumption when the ingestion deadline cannot fit another attempt" do
-    now = 0.0
-    clock = -> { now }
-    stubs = Faraday::Adapter::Test::Stubs.new do |stub|
-      stub.post("/v1beta/models/#{model}:generateContent") do |_env|
-        now = 50.0
-        raise Faraday::TimeoutError, "timeout"
+    it "skips non-object RetryInfo details when reading a 429 retryDelay hint" do
+      rate_limit_body = {
+        error: {
+          code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded",
+          details: ["oops", { "@type" => "type.googleapis.com/google.rpc.RetryInfo", "retryDelay" => "2s" }]
+        }
+      }.to_json
+      stub_429_then_success(body: rate_limit_body)
+
+      expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
+      expect(sleeps).to eq([2.0])
+    end
+
+    it "scrubs a binary-encoded 429 body to valid UTF-8 before reading the retry hint" do
+      stub_429_then_success(body: "retry in 3s\xFF".b)
+
+      expect(sleeper_client.extract(newsletter_text, deadline: 50.0)).to eq(extracted_payload)
+      expect(sleeps).to eq([3.0])
+    end
+
+    it "skips retry and extra quota consumption when the ingestion deadline cannot fit another attempt" do
+      now = 0.0
+      clock = -> { now }
+      stubs = Faraday::Adapter::Test::Stubs.new do |stub|
+        stub.post("/v1beta/models/#{model}:generateContent") do |_env|
+          now = 50.0
+          raise Faraday::TimeoutError, "timeout"
+        end
       end
-    end
-    conn = Faraday.new(url: described_class::BASE_URL) { |f| f.adapter :test, stubs }
-    timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker,
-                                connection: conn, clock: clock)
+      conn = Faraday.new(url: described_class::BASE_URL) { |f| f.adapter :test, stubs }
+      timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker,
+                                  connection: conn, clock: clock)
 
-    expect(quota_breaker).to receive(:consume!).once
-    expect { timed.extract(newsletter_text, deadline: 50.0) }
-      .to raise_error(SchoolBell::Extraction::ExtractionError, /timed out/i)
+      expect(quota_breaker).to receive(:consume!).once
+      expect { timed.extract(newsletter_text, deadline: 50.0) }
+        .to raise_error(SchoolBell::Extraction::ExtractionError, /timed out/i)
+    end
   end
 
   describe "EXTRACTION_PROMPT" do
@@ -503,6 +395,14 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
       expect(prompt).to match(/canteen/i)
       expect(prompt).to match(/volunteer/i)
       expect(prompt).to match(/advertisements/i)
+    end
+
+    it "instructs the model to emit newsletter_date only for a full printed publication date" do
+      prompt = described_class::EXTRACTION_PROMPT
+      expect(prompt).to include("newsletter_date")
+      expect(prompt).to include("null")
+      expect(prompt).to match(/never (derive|infer).*newsletter_date|newsletter_date.*never (derive|infer)/i)
+      expect(prompt).to match(%r{term/week|yearless}i)
     end
   end
 end

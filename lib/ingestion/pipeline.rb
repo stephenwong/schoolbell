@@ -4,6 +4,8 @@ require "time"
 require_relative "../errors/quota_errors"
 require_relative "../extraction/gemini_client"
 require_relative "../extraction/sanitizer"
+require_relative "../store/collection_helpers"
+require_relative "deadline"
 require_relative "heading_date_parser"
 require_relative "html_extractor"
 require_relative "quota_breaker"
@@ -15,14 +17,15 @@ module SchoolBell
       MAX_ERROR_REASON_LENGTH = 200
       IMAGE_FETCH_BUDGET_SECONDS = 15
       INGESTION_BUDGET_SECONDS = 50
-      CACHE_MAX_AGE_SECONDS = 180 * 86_400
+      CACHE_MAX_AGE_SECONDS = Store::CollectionHelpers::DATE_ANCHORED_TTL_DAYS *
+                              Store::CollectionHelpers::SECONDS_PER_DAY
       PERSIST_FAILURE_ERRORS = [
         QuotaErrors::QuotaError, Extraction::ExtractionError, Extraction::SanitizationError
       ].freeze
 
       # rubocop:disable-next Metrics/ParameterLists
       def initialize(html_extractor:, url_fetcher:, gemini_client:, sanitizer:, repo:, model_name:,
-                     duplicate_matcher:, logger: nil)
+                     duplicate_matcher:, logger: nil, clock: Deadline::DEFAULT_CLOCK)
         @html_extractor = html_extractor
         @url_fetcher = url_fetcher
         @gemini_client = gemini_client
@@ -31,11 +34,17 @@ module SchoolBell
         @model_name = model_name
         @duplicate_matcher = duplicate_matcher
         @logger = logger
+        @clock = clock
         @sha_locks = {}
         @sha_locks_guard = Mutex.new
       end
 
       def ingest(html_bytes, source_url: nil, final_url: nil, force_retry: false, deadline: nil)
+        # Single budget origin: minted before extraction and the SHA-lock
+        # wait, so a lock waiter's time inside the lock consumes its budget
+        # instead of receiving a fresh budget after the winner finishes.
+        deadline = Deadline.coerce(deadline, clock: @clock) ||
+                   Deadline.after(INGESTION_BUDGET_SECONDS, clock: @clock)
         meta = @html_extractor.extract!(html_bytes, source_url: final_url || source_url)
         sha256 = meta[:sha256]
         cached = cached_result(sha256, force_retry: force_retry)
@@ -45,20 +54,11 @@ module SchoolBell
           cached = cached_result(sha256, force_retry: force_retry)
           return cached if cached
 
-          deadline ||= monotonic_now + INGESTION_BUDGET_SECONDS
           extract_and_persist(meta, source_url: source_url, deadline: deadline)
         end
       end
 
       private
-
-      def monotonic_now
-        Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      end
-
-      def bounded_deadline(deadline, budget_seconds)
-        [deadline, monotonic_now + budget_seconds].min
-      end
 
       def cached_result(sha256, force_retry:)
         return nil if force_retry
@@ -136,7 +136,7 @@ module SchoolBell
 
       def extract_and_persist(meta, deadline:, source_url: nil)
         images = fetch_candidate_images(meta[:image_urls], deadline)
-        raw = @gemini_client.extract(meta[:text], images: images, deadline: deadline)
+        raw = @gemini_client.extract(meta[:text], images: images, deadline: deadline.to_f)
         sanitized = @sanitizer.sanitize(raw)
         persist_extracted(meta, sanitized, source_url, deadline)
       rescue *PERSIST_FAILURE_ERRORS => e
@@ -145,9 +145,9 @@ module SchoolBell
       end
 
       def fetch_candidate_images(image_urls, deadline)
-        image_deadline = bounded_deadline(deadline, IMAGE_FETCH_BUDGET_SECONDS)
+        image_deadline = deadline.bounded_by(IMAGE_FETCH_BUDGET_SECONDS)
         Array(image_urls).each_with_object([]) do |img_url, images|
-          break images if monotonic_now >= image_deadline
+          break images if image_deadline.expired?
 
           img = fetch_single_image(img_url, image_deadline)
           images << img if img
@@ -155,7 +155,7 @@ module SchoolBell
       end
 
       def fetch_single_image(img_url, deadline)
-        @url_fetcher.fetch_image(img_url, deadline: deadline)
+        @url_fetcher.fetch_image(img_url, deadline: deadline.to_f)
       rescue UrlFetchError
         nil
       end
@@ -166,23 +166,15 @@ module SchoolBell
       # in extract_and_persist to mark once; every other StandardError is
       # marked failed here (best-effort) and re-raised. The list itself is
       # deliberately not widened.
+      # rubocop:disable-next Metrics/AbcSize
       def persist_extracted(meta, sanitized, source_url, deadline)
-        do_persist_extracted(meta, sanitized, source_url, deadline)
-      rescue *PERSIST_FAILURE_ERRORS
-        raise
-      rescue StandardError => e
-        mark_newsletter_failed(meta, source_url, e)
-        raise
-      end
-
-      def do_persist_extracted(meta, sanitized, source_url, deadline)
         sha256 = meta[:sha256]
         matched = @duplicate_matcher.match_all(
           events: sanitized["events"],
           routines: Array(sanitized["routines"]),
           existing_notices: @repo.list_notices(include_merged: true),
           existing_routines: @repo.list_routines,
-          deadline: deadline
+          deadline: deadline.to_f
         )
         log_dropped_items(matched[:dropped], sha256)
         notices = Array(matched[:events]).map do |entry|
@@ -201,10 +193,15 @@ module SchoolBell
                             newsletter_date: sanitized["newsletter_date"], error_reason: nil
         )
         { cached: false, newsletter: newsletter, notices: notices, routines: routines }
+      rescue *PERSIST_FAILURE_ERRORS
+        raise
+      rescue StandardError => e
+        mark_newsletter_failed(meta, source_url, e)
+        raise
       end
 
       def check_persist_deadline!(deadline)
-        return if deadline.nil? || monotonic_now < deadline
+        return unless deadline.expired?
 
         raise Extraction::ExtractionError, "Newsletter ingestion exceeded total time budget"
       end
@@ -224,6 +221,8 @@ module SchoolBell
             newsletter_sha256: sha256
           )
         end
+      rescue StandardError
+        nil
       end
 
       # Best-effort (#47): a failure to mark failed (typically the same

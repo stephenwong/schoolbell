@@ -2,28 +2,16 @@
 
 require "spec_helper"
 require_relative "../support/fake_deps"
+require_relative "../support/schoolzine_fixture"
 
 RSpec.describe "SchoolBell /newsletters" do
   include_context "rack app with fake deps"
+  include SchoolzineFixture
 
-  let(:csrf) { csrf_token_for("/events") }
-
-  let(:sample_html) { File.read(File.expand_path("../fixtures/schoolzine_sample.html", __dir__)) }
-
-  it "keeps ingestion error rescue list ordered and complete" do
-    expected = [
-      SchoolBell::Ingestion::UrlFetchError,
-      SchoolBell::Ingestion::HtmlExtractionError,
-      SchoolBell::QuotaErrors::QuotaError,
-      SchoolBell::Extraction::ExtractionError,
-      SchoolBell::Extraction::SanitizationError
-    ]
-    expect(SchoolBell::Ingestion::Pipeline::PERSIST_FAILURE_ERRORS).to eq(expected[2..])
-    expect(SchoolBell::AdminNewslettersHandlers::INGESTION_ERRORS).to eq(expected)
-  end
+  let(:sample_html) { read_schoolzine_fixture }
 
   it "pins the newsletters table CSS rules that markup alone cannot prove" do
-    css = File.read(File.expand_path("../../public/css/components.css", __dir__))
+    css = File.read(File.expand_path("../../public/css/newsletters.css", __dir__))
 
     expect(css).to include(<<~CSS.strip)
       .table {
@@ -59,16 +47,6 @@ RSpec.describe "SchoolBell /newsletters" do
     expect(css).to include(".sr-only {")
   end
 
-  it "pins the ?tab= allowlist and set-before-apply order scoped to initFilters in filters.js" do
-    js = File.read(File.expand_path("../../public/js/filters.js", __dir__))
-    init_body = js[/function initFilters\(\) \{.*?\n  \}/m].to_s
-
-    expect(init_body).not_to be_empty
-    expect(init_body).to include('["upcoming", "pending", "approved", "skipped", "past"]')
-    expect(init_body.index("URLSearchParams")).to be < init_body.index("setStatusFilter(tabParam)")
-    expect(init_body.index("setStatusFilter(tabParam)")).to be < init_body.index("applyFilters()")
-  end
-
   context "when authenticated" do
     before do
       sign_in_via_callback(mocks[:oauth])
@@ -77,11 +55,7 @@ RSpec.describe "SchoolBell /newsletters" do
 
     it "fetches an HTML eNewsletter, caches by cleaned-text SHA-256 on repeat fetch, and populates /events" do
       url = "https://school.example.edu.au/enews?nid=1"
-      fetcher = mocks[:url_fetcher]
-      expect(fetcher).to receive(:fetch_with_final_url)
-        .twice
-        .with(url, deadline: kind_of(Numeric))
-        .and_return(data: sample_html, final_url: url)
+      expect_url_fetch(url, data: sample_html, times: 2)
       expect(mocks[:gemini_client]).to receive(:extract).once.and_return(
         "newsletter_title" => "Term 4 Week 9",
         "events" => [
@@ -122,10 +96,7 @@ RSpec.describe "SchoolBell /newsletters" do
         fetched_images << img_url
         { mime_type: "image/webp", data: "img".b }
       end
-      fetcher = mocks[:url_fetcher]
-      expect(fetcher).to receive(:fetch_with_final_url)
-        .with(original_url, deadline: kind_of(Numeric))
-        .and_return(data: sample_html, final_url: final_url)
+      expect_url_fetch(original_url, data: sample_html, final_url: final_url)
       expect(mocks[:gemini_client]).to receive(:extract).and_return(
         "newsletter_title" => "Term 4 Week 9", "events" => []
       )
@@ -139,16 +110,11 @@ RSpec.describe "SchoolBell /newsletters" do
     end
 
     it "rejects non-HTML content and SSRF URL fetch cleanly with 422" do
-      fetcher = mocks[:url_fetcher]
-      expect(fetcher).to receive(:fetch_with_final_url)
-        .with("https://school.example.edu.au/bad", deadline: kind_of(Numeric))
-        .and_return(data: "not valid html", final_url: "https://school.example.edu.au/bad")
+      expect_url_fetch("https://school.example.edu.au/bad", data: "not valid html")
       post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/bad" }, csrf: csrf)
       expect(last_response.status).to eq(422)
 
-      expect(fetcher).to receive(:fetch_with_final_url)
-        .with("https://169.254.169.254/latest", deadline: kind_of(Numeric))
-        .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
+      expect_url_fetch_error("https://169.254.169.254/latest", SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
       post_with_csrf("/newsletters/fetch", { "url" => "https://169.254.169.254/latest" }, csrf: csrf)
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include("Blocked IP")
@@ -156,11 +122,7 @@ RSpec.describe "SchoolBell /newsletters" do
 
     it "persists failed extraction and allows manual Retry Extraction on /newsletters" do
       url = "https://school.example.edu.au/enews?nid=2"
-      fetcher = mocks[:url_fetcher]
-      expect(fetcher).to receive(:fetch_with_final_url)
-        .twice
-        .with(url, deadline: kind_of(Numeric))
-        .and_return(data: sample_html, final_url: url)
+      expect_url_fetch(url, data: sample_html, times: 2)
       expect(mocks[:gemini_client]).to receive(:extract)
         .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
 
@@ -180,14 +142,14 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.status).to eq(302)
     end
 
-    it "returns 404 when retrying an unknown newsletter" do
-      post_with_csrf("/newsletters/missing-sha/retry", csrf: csrf)
-      expect(last_response.status).to eq(404)
-    end
-
-    it "returns 404 when retrying a valid-format but missing newsletter" do
-      post_with_csrf("/newsletters/#{"e" * 64}/retry", csrf: csrf)
-      expect(last_response.status).to eq(404)
+    [
+      { description: "returns 404 when retrying an unknown newsletter", sha: "missing-sha" },
+      { description: "returns 404 when retrying a valid-format but missing newsletter", sha: "e" * 64 }
+    ].each do |row|
+      it row[:description] do
+        post_with_csrf("/newsletters/#{row[:sha]}/retry", csrf: csrf)
+        expect(last_response.status).to eq(404)
+      end
     end
 
     it "returns 422 when retrying a failed newsletter without a source_url" do
@@ -200,10 +162,7 @@ RSpec.describe "SchoolBell /newsletters" do
     it "returns 422 when retrying a failed newsletter hits UrlFetchError" do
       sha = "2" * 64
       deps[:repo].save_newsletter(sha, { source_url: "https://school.test/bad", status: "failed" })
-      fetcher = mocks[:url_fetcher]
-      expect(fetcher).to receive(:fetch_with_final_url)
-        .with("https://school.test/bad", deadline: kind_of(Numeric))
-        .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked")
+      expect_url_fetch_error("https://school.test/bad", SchoolBell::Ingestion::UrlFetchError, "Blocked")
       post_with_csrf("/newsletters/#{sha}/retry", csrf: csrf)
       expect(last_response.status).to eq(422)
     end
@@ -218,10 +177,7 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.body).to include("action=\"/newsletters/#{sha}/rescan\"")
       expect(last_response.body).to include("Rescan")
 
-      fetcher = mocks[:url_fetcher]
-      expect(fetcher).to receive(:fetch_with_final_url)
-        .with(url, deadline: kind_of(Numeric))
-        .and_return(data: sample_html, final_url: url)
+      expect_url_fetch(url, data: sample_html)
       expect(mocks[:gemini_client]).to receive(:extract).and_return(
         "newsletter_title" => "Term 4 Week 10",
         "events" => []
@@ -232,12 +188,14 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.headers["location"]).to end_with("/events")
     end
 
-    it "returns 404 when rescanning an invalid or missing newsletter" do
-      post_with_csrf("/newsletters/not-a-sha/rescan", csrf: csrf)
-      expect(last_response.status).to eq(404)
-
-      post_with_csrf("/newsletters/#{"d" * 64}/rescan", csrf: csrf)
-      expect(last_response.status).to eq(404)
+    [
+      { description: "returns 404 when rescanning an invalid newsletter", sha: "not-a-sha" },
+      { description: "returns 404 when rescanning a valid-format but missing newsletter", sha: "d" * 64 }
+    ].each do |row|
+      it row[:description] do
+        post_with_csrf("/newsletters/#{row[:sha]}/rescan", csrf: csrf)
+        expect(last_response.status).to eq(404)
+      end
     end
 
     it "returns 422 when rescanning a newsletter without a source_url" do
@@ -265,70 +223,94 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.body).to include("data-ingest-status")
     end
 
-    it "renders heading issue labels, Option A Found breakdown, duplicate chip, Source links, and failed-only status" do
-      url_new = "https://school.example.edu.au/enews?nid=10"
-      sha_new = "a" * 64
-      sha_dup = "b" * 64
-      sha_failed = "c" * 64
-      sha_legacy = "d" * 64
-      deps[:repo].save_newsletter(sha_new, { source_url: url_new, status: "ok", newsletter_title: "Newest Title",
-                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
-                                             newsletter_heading_date: "2026-10-12",
-                                             newsletter_date: "2026-10-12", parsed_at: Time.utc(2026, 10, 12, 1) })
-      deps[:repo].save_newsletter(sha_dup, { source_url: url_new, status: "ok", newsletter_title: "Duplicate Title",
-                                             newsletter_heading: "Newsletter 14th October, Term 4 Week 1",
-                                             newsletter_heading_date: "2026-10-14",
-                                             newsletter_date: "2026-10-14", parsed_at: Time.utc(2026, 10, 14, 1) })
-      deps[:repo].save_newsletter(sha_failed, { source_url: url_new, status: "failed", newsletter_title: "Failed Title",
-                                                newsletter_date: "2026-10-19", error_reason: "timeout",
-                                                parsed_at: Time.utc(2026, 10, 19, 1) })
-      deps[:repo].save_newsletter(sha_legacy, { source_url: "https://school.example.edu.au/enews", status: "ok",
-                                                newsletter_title: "Legacy Title",
-                                                parsed_at: Time.utc(2026, 10, 5, 12, 0) })
-      deps[:repo].upsert_notice("fp-new-1", { title: "New Event", start_date: "2026-10-20", all_day: true,
-                                              year_groups: ["Year 3"], newsletter_sha256: sha_new, status: "pending" })
-      deps[:repo].upsert_notice("fp-new-2", { title: "Added Event", start_date: "2026-10-21", all_day: true,
-                                              year_groups: ["Year 3"], newsletter_sha256: sha_new, status: "approved" })
-      deps[:repo].upsert_notice("fp-merged", { title: "Merged Event", start_date: "2026-10-22", all_day: true,
-                                               year_groups: ["Year 3"], newsletter_sha256: sha_dup, status: "merged" })
-      deps[:repo].upsert_routine("rfp-new", { title: "Library Day", days_of_week: ["WE"], year_groups: ["Year 3"],
-                                              newsletter_sha256: sha_new })
+    describe "newsletters table rendering" do
+      let(:url_new) { "https://school.example.edu.au/enews?nid=10" }
+      let(:sha_new) { "a" * 64 }
+      let(:sha_dup) { "b" * 64 }
+      let(:sha_failed) { "c" * 64 }
+      let(:sha_legacy) { "d" * 64 }
 
-      get "/newsletters"
+      def seed_newsletters_table # rubocop:disable Metrics/AbcSize
+        deps[:repo].save_newsletter(sha_new, { source_url: url_new, status: "ok", newsletter_title: "Newest Title",
+                                               newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+                                               newsletter_heading_date: "2026-10-12",
+                                               newsletter_date: "2026-10-12", parsed_at: Time.utc(2026, 10, 12, 1) })
+        deps[:repo].save_newsletter(sha_dup, { source_url: url_new, status: "ok", newsletter_title: "Duplicate Title",
+                                               newsletter_heading: "Newsletter 14th October, Term 4 Week 1",
+                                               newsletter_heading_date: "2026-10-14",
+                                               newsletter_date: "2026-10-14", parsed_at: Time.utc(2026, 10, 14, 1) })
+        deps[:repo].save_newsletter(sha_failed, { source_url: url_new, status: "failed",
+                                                  newsletter_title: "Failed Title",
+                                                  newsletter_date: "2026-10-19", error_reason: "timeout",
+                                                  parsed_at: Time.utc(2026, 10, 19, 1) })
+        deps[:repo].save_newsletter(sha_legacy, { source_url: "https://school.example.edu.au/enews", status: "ok",
+                                                  newsletter_title: "Legacy Title",
+                                                  parsed_at: Time.utc(2026, 10, 5, 12, 0) })
+        deps[:repo].upsert_notice("fp-new-1", { title: "New Event", start_date: "2026-10-20", all_day: true,
+                                                year_groups: ["Year 3"], newsletter_sha256: sha_new,
+                                                status: "pending" })
+        deps[:repo].upsert_notice("fp-new-2", { title: "Added Event", start_date: "2026-10-21", all_day: true,
+                                                year_groups: ["Year 3"], newsletter_sha256: sha_new,
+                                                status: "approved" })
+        deps[:repo].upsert_notice("fp-merged", { title: "Merged Event", start_date: "2026-10-22", all_day: true,
+                                                 year_groups: ["Year 3"], newsletter_sha256: sha_dup,
+                                                 status: "merged" })
+        deps[:repo].upsert_routine("rfp-new", { title: "Library Day", days_of_week: ["WE"], year_groups: ["Year 3"],
+                                                newsletter_sha256: sha_new })
+      end
 
-      expect(last_response.status).to eq(200)
-      body = last_response.body
-      expect(body.index("Failed Title")).to be < body.index("Newsletter 14th October, Term 4 Week 1")
-      expect(body.index("Newsletter 14th October, Term 4 Week 1"))
-        .to be < body.index("Newsletter 12th October, Term 4 Week 1")
-      expect(body.index("Newsletter 12th October, Term 4 Week 1")).to be < body.index("Legacy Title")
-      expect(body).not_to include("Mon 19 Oct 2026 · Term 4 · Week 2")
-      expect(body).not_to include("Newest Title")
-      expect(body).not_to include("Duplicate Title")
-      expect(body).not_to include("<th>Source</th>")
-      expect(body).to include("<th>Issue</th>")
-      expect(body).to include("<th>Found</th>")
-      expect(body).not_to include("<th>Result</th>")
-      expect(body).to include('<span class="sr-only">Action</span>')
-      expect(body).to include(%(class="table-wrap"))
-      expect(body).to include(%(class="table newsletters-table"))
-      expect(body).not_to include(">Ready<")
-      expect(body).to include("badge badge-danger")
-      expect(body).to include("timeout")
-      expect(body).to include(">2 events</strong>")
-      expect(body).to include(%(href="/events?tab=pending">1 to review</a>))
-      expect(body).to include(%(href="/events?tab=approved">1 added</a>))
-      expect(body).to include(%(href="/routines">to review</a>))
-      expect(body.scan("Nothing found").size).to eq(2)
-      expect(body.scan("Duplicate week").size).to eq(1)
-      expect(body.scan(">Source</a>").size).to eq(4)
-      expect(body).to include(%(href="#{url_new}" title="#{url_new}"))
-      expect(body.scan(">nid=").size).to eq(0)
-      expect(body).not_to include(">school.example.edu.au</a>")
-      expect(body).to include(%(title="12 Oct, 12:00pm"))
-      expect(body).to include(">12 Oct</span>")
-      expect(body).to include(%(class="btn btn-secondary btn-sm">Try Again</button>))
-      expect(body).to include(%(class="btn btn-ghost btn-sm">Rescan</button>))
+      before do
+        seed_newsletters_table
+        get "/newsletters"
+      end
+
+      it "orders newsletters by heading date and labels issues by their headings" do
+        expect(last_response.status).to eq(200)
+        body = last_response.body
+        expect(body.index("Failed Title")).to be < body.index("Newsletter 14th October, Term 4 Week 1")
+        expect(body.index("Newsletter 14th October, Term 4 Week 1"))
+          .to be < body.index("Newsletter 12th October, Term 4 Week 1")
+        expect(body.index("Newsletter 12th October, Term 4 Week 1")).to be < body.index("Legacy Title")
+        expect(body).not_to include("Mon 19 Oct 2026 · Term 4 · Week 2")
+        expect(body).not_to include("Newest Title")
+        expect(body).not_to include("Duplicate Title")
+      end
+
+      it "renders the table markup and headers without Source or Result columns" do
+        body = last_response.body
+        expect(body).not_to include("<th>Source</th>")
+        expect(body).to include("<th>Issue</th>")
+        expect(body).to include("<th>Found</th>")
+        expect(body).not_to include("<th>Result</th>")
+        expect(body).to include('<span class="sr-only">Action</span>')
+        expect(body).to include(%(class="table-wrap"))
+        expect(body).to include(%(class="table newsletters-table"))
+      end
+
+      it "shows the failed-only status and Found breakdown with the duplicate-week chip" do
+        body = last_response.body
+        expect(body).not_to include(">Ready<")
+        expect(body).to include("badge badge-danger")
+        expect(body).to include("timeout")
+        expect(body).to include(">2 events</strong>")
+        expect(body).to include(%(href="/events?tab=pending">1 to review</a>))
+        expect(body).to include(%(href="/events?tab=approved">1 added</a>))
+        expect(body).to include(%(href="/routines">to review</a>))
+        expect(body.scan("Nothing found").size).to eq(2)
+        expect(body.scan("Duplicate week").size).to eq(1)
+      end
+
+      it "renders Source links, scanned dates, and row buttons" do
+        body = last_response.body
+        expect(body.scan(">Source</a>").size).to eq(4)
+        expect(body).to include(%(href="#{url_new}" title="#{url_new}"))
+        expect(body.scan(">nid=").size).to eq(0)
+        expect(body).not_to include(">school.example.edu.au</a>")
+        expect(body).to include(%(title="12 Oct, 12:00pm"))
+        expect(body).to include(">12 Oct</span>")
+        expect(body).to include(%(class="btn btn-secondary btn-sm">Try Again</button>))
+        expect(body).to include(%(class="btn btn-ghost btn-sm">Rescan</button>))
+      end
     end
 
     it "renders found counts alongside the failed badge for a failed row with linked yield (#76)" do
@@ -392,10 +374,7 @@ RSpec.describe "SchoolBell /newsletters" do
         error_class: "SchoolBell::Ingestion::UrlFetchError",
         message: "Blocked IP"
       )
-      fetcher = mocks[:url_fetcher]
-      expect(fetcher).to receive(:fetch_with_final_url)
-        .with(url, deadline: kind_of(Numeric))
-        .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
+      expect_url_fetch_error(url, SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
       post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include("Rescan failed: Blocked IP")
@@ -412,10 +391,7 @@ RSpec.describe "SchoolBell /newsletters" do
         error_class: "RuntimeError",
         message: "boom"
       )
-      fetcher = mocks[:url_fetcher]
-      expect(fetcher).to receive(:fetch_with_final_url)
-        .with(url, deadline: kind_of(Numeric))
-        .and_raise(RuntimeError, "boom")
+      expect_url_fetch_error(url, RuntimeError, "boom")
       post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include(

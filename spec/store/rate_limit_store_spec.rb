@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require "spec_helper"
 require_relative "../support/fake_firestore_context"
 require_relative "../../lib/store/rate_limit_store"
@@ -7,6 +8,8 @@ require_relative "../../lib/store/rate_limit_store"
 RSpec.describe SchoolBell::Store::RateLimitStore do
   include_context "fake firestore"
 
+  # expires_in: -1 stamps an expires_at in the past, so the entry reads as expired.
+  let(:already_expired_ttl) { -1 }
   let(:store_a) { described_class.new(client: fake_client, prefix: "custom_") }
   let(:store_b) { described_class.new(client: fake_client, prefix: "custom_") }
   let(:other_prefix_store) { described_class.new(client: fake_client, prefix: "other_") }
@@ -36,8 +39,8 @@ RSpec.describe SchoolBell::Store::RateLimitStore do
   end
 
   it "expires entries on read and resets them on the next increment from any instance" do
-    store_a.write("exp", "old", expires_in: -1)
-    store_b.write("exp-inc", 5, expires_in: -1)
+    store_a.write("exp", "old", expires_in: already_expired_ttl)
+    store_b.write("exp-inc", 5, expires_in: already_expired_ttl)
 
     expect(store_b.read("exp")).to be_nil
     expect(store_b.increment("exp", 1, expires_in: 60)).to eq(1)
@@ -46,10 +49,12 @@ RSpec.describe SchoolBell::Store::RateLimitStore do
 
   it "preserves a live entry's expiry when another instance increments it" do
     store_a.write("k", 1, expires_in: 60)
-    original_expiry = store["custom_rate_limits"].values.first[:expires_at]
+    # Raw document ids are the SHA256 hexdigest of the key (see RateLimitStore).
+    doc_id = Digest::SHA256.hexdigest("k")
+    original_expiry = store["custom_rate_limits"][doc_id][:expires_at]
 
     expect(store_b.increment("k", 1, expires_in: 3600)).to eq(2)
-    expect(store["custom_rate_limits"].values.first[:expires_at]).to eq(original_expiry)
+    expect(store["custom_rate_limits"][doc_id][:expires_at]).to eq(original_expiry)
   end
 
   it "keeps deliberate transactional increment semantics (ADR-017 acceptance for finding #45)" do
@@ -70,7 +75,7 @@ RSpec.describe SchoolBell::Store::RateLimitStore do
     store_a.write("perm", "forever")
     store_a.increment("cnt", 1)
 
-    [store["custom_rate_limits"].values].flatten.each do |doc|
+    store["custom_rate_limits"].each_value do |doc|
       expect(doc[:expires_at]).to be_a(Time)
       expect(doc[:expires_at]).to be > Time.now.utc
     end

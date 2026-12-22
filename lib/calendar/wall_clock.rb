@@ -25,6 +25,11 @@ module SchoolBell
         wall_time.strftime("%Y-%m-%dT%H:%M:00")
       end
 
+      # Lenient-but-raising date parse: despite the name, this delegates to
+      # Date.parse (accepting legacy formats such as "Oct 12 2026") rather
+      # than strict ISO8601, and converts unparseable input to
+      # InvalidEventError with the caller-supplied message. Do not tighten
+      # to strict ISO without migrating legacy stored dates first.
       def parse_iso_date!(value, error_message:)
         Date.parse(value)
       rescue Date::Error, TypeError

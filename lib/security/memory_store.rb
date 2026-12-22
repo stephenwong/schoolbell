@@ -29,8 +29,7 @@ module SchoolBell
         @mutex.synchronize do
           now = Time.now.to_f
           maybe_prune_expired(now)
-          enforce_cap(key)
-          @data[key] = build_entry(value, now, expires_in)
+          create_entry(key, value, now, expires_in)
           true
         end
       end
@@ -40,9 +39,8 @@ module SchoolBell
           now = Time.now.to_f
           maybe_prune_expired(now)
           entry = @data[key]
-          if entry.nil? || expired?(entry, now)
-            enforce_cap(key)
-            @data[key] = build_entry(amount, now, expires_in)
+          unless live_entry?(entry, now)
+            create_entry(key, amount, now, expires_in)
             return amount
           end
           entry[:value] += amount
@@ -58,6 +56,21 @@ module SchoolBell
       end
 
       private
+
+      # Caller holds @mutex (these helpers must not re-synchronize).
+      # Non-deleting liveness check for the increment path: an expired
+      # entry is left in place so create_entry's enforce_cap(key) stays a
+      # no-op for a present key and assignment preserves FIFO position.
+      def live_entry?(entry, now)
+        !entry.nil? && !expired?(entry, now)
+      end
+
+      # Caller holds @mutex (must not re-synchronize). Wraps cap + build +
+      # assign; assigning an existing key preserves its FIFO position.
+      def create_entry(key, value, now, expires_in)
+        enforce_cap(key)
+        @data[key] = build_entry(value, now, expires_in)
+      end
 
       def maybe_prune_expired(now)
         return unless (now - @last_prune_at) >= PRUNE_INTERVAL

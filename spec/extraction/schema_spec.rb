@@ -39,16 +39,33 @@ RSpec.describe SchoolBell::Extraction::Schema do
       expect(schema["properties"]["routines"]["type"]).to eq("ARRAY")
     end
 
-    it "defines all 13 event properties with expected types" do
+    it "defines all 13 event properties" do
       item = schema.dig("properties", "events", "items")
       expect(item["type"]).to eq("OBJECT")
-      props = item["properties"]
-      expect(props.keys).to match_array(expected_event_fields)
+      expect(item["properties"].keys).to match_array(expected_event_fields)
+    end
 
-      expect(props["all_day"]["type"]).to eq("BOOLEAN")
-      expect(props["confidence"]["type"]).to eq("NUMBER")
-      expect(props["section_name"]["type"]).to eq("STRING")
+    {
+      "all_day" => "BOOLEAN",
+      "confidence" => "NUMBER",
+      "section_name" => "STRING"
+    }.each do |field, type|
+      it "defines event property #{field} as #{type}" do
+        props = schema.dig("properties", "events", "items", "properties")
+
+        expect(props[field]["type"]).to eq(type)
+      end
+    end
+
+    it "marks event section_name as nullable" do
+      props = schema.dig("properties", "events", "items", "properties")
+
       expect(props["section_name"]["nullable"]).to be(true)
+    end
+
+    it "defines event year_groups as an ARRAY of STRING" do
+      props = schema.dig("properties", "events", "items", "properties")
+
       expect(props["year_groups"]).to include("type" => "ARRAY", "items" => { "type" => "STRING" })
     end
 
@@ -58,23 +75,41 @@ RSpec.describe SchoolBell::Extraction::Schema do
       expect(required).not_to include("page_number")
     end
 
-    it "defines all routine properties with expected types and required fields" do
+    it "defines all routine properties with expected required fields" do
       item = schema.dig("properties", "routines", "items")
       expect(item["type"]).to eq("OBJECT")
-      props = item["properties"]
-      expect(props.keys).to match_array(expected_routine_fields)
-      expect(props["title"]["type"]).to eq("STRING")
-      expect(props["year_groups"]).to include("type" => "ARRAY", "items" => { "type" => "STRING" })
-      expect(props["days_of_week"]).to include("type" => "ARRAY", "items" => { "type" => "STRING" })
-      expect(props["effective_label"]).to include("type" => "STRING", "nullable" => true)
-      expect(props["start_date"]).to include("type" => "STRING", "nullable" => true)
-      expect(props["end_date"]).to include("type" => "STRING", "nullable" => true)
-      expect(props["source_quote"]["type"]).to eq("STRING")
-      expect(props["section_name"]).to include("type" => "STRING", "nullable" => true)
-      expect(props["confidence"]["type"]).to eq("NUMBER")
+      expect(item["properties"].keys).to match_array(expected_routine_fields)
 
       required = item["required"]
       expect(required).to contain_exactly("title", "year_groups", "days_of_week", "source_quote", "confidence")
+    end
+
+    {
+      "title" => "STRING",
+      "source_quote" => "STRING",
+      "confidence" => "NUMBER"
+    }.each do |field, type|
+      it "defines routine property #{field} as #{type}" do
+        props = schema.dig("properties", "routines", "items", "properties")
+
+        expect(props[field]["type"]).to eq(type)
+      end
+    end
+
+    %w[effective_label start_date end_date section_name].each do |field|
+      it "defines routine #{field} as a nullable STRING" do
+        props = schema.dig("properties", "routines", "items", "properties")
+
+        expect(props[field]).to include("type" => "STRING", "nullable" => true)
+      end
+    end
+
+    %w[year_groups days_of_week].each do |field|
+      it "defines routine #{field} as an ARRAY of STRING" do
+        props = schema.dig("properties", "routines", "items", "properties")
+
+        expect(props[field]).to include("type" => "ARRAY", "items" => { "type" => "STRING" })
+      end
     end
 
     it "keeps sanitized event and routine keys in parity with schema properties plus needs_review" do
