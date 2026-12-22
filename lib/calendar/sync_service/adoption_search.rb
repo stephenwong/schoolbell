@@ -15,7 +15,7 @@ module SchoolBell
           existing = find_existing_event(gcal_event, kind: kind, fingerprint: fingerprint)
           return nil unless existing
 
-          existing_id = existing.id.to_s.strip
+          existing_id = existing["id"].to_s.strip
           return nil if existing_id.empty?
 
           patch_adopted_event(existing_id, gcal_event)
@@ -26,7 +26,7 @@ module SchoolBell
         # around the built start catches pre-stamp legacy events, including
         # the TTL-rescan case (#65) where the Firestore record was recreated
         # without cal_event_id years after the Google event was inserted.
-        # A Google error from either list fails closed as a wrapped SyncError
+        # A Calendar error from either list fails closed as a wrapped SyncError
         # (status carried for downstream mapping): falling through to insert
         # could duplicate a pre-stamp legacy event, which was inserted with a
         # server-assigned id and so can never trigger the deterministic-id
@@ -36,7 +36,7 @@ module SchoolBell
         # possible", so no error case degrades to nil.
         def find_existing_event(gcal_event, kind:, fingerprint:)
           find_by_fingerprint(fingerprint, kind) || find_by_summary_and_start(gcal_event)
-        rescue Google::Apis::Error => e
+        rescue CalendarClient::Error => e
           raise_sync_error(e)
         end
 
@@ -49,7 +49,7 @@ module SchoolBell
         def fingerprint_match?(item, fingerprint, kind)
           return false if cancelled?(item)
 
-          properties = item.extended_properties&.private
+          properties = item["extendedProperties"]&.dig("private")
           return false unless properties.is_a?(Hash)
           return false unless properties["fingerprint"] == fingerprint
 
@@ -58,17 +58,17 @@ module SchoolBell
         end
 
         def find_by_summary_and_start(gcal_event)
-          time_min, time_max = search_window(gcal_event.start)
+          time_min, time_max = search_window(gcal_event["start"])
           items = list_items(time_min: time_min, time_max: time_max,
                              time_zone: @calendar_timezone, max_results: LIST_MAX_RESULTS)
           items.find { |item| summary_start_match?(item, gcal_event) }
         end
 
         # Both builders always produce a start with a valid date or
-        # date_time (they raise InvalidEventError otherwise), so the window
+        # dateTime (they raise InvalidEventError otherwise), so the window
         # derivation needs no nil guards.
         def search_window(start)
-          base_date = Date.iso8601(start.date || start.date_time[0, 10])
+          base_date = Date.iso8601(start["date"] || start["dateTime"][0, 10])
 
           ["#{(base_date - SEARCH_WINDOW_DAYS).iso8601}T00:00:00Z",
            "#{(base_date + SEARCH_WINDOW_DAYS).iso8601}T00:00:00Z"]
@@ -76,25 +76,25 @@ module SchoolBell
 
         def summary_start_match?(item, gcal_event)
           return false if cancelled?(item)
-          return false unless item.summary == gcal_event.summary
-          return false unless start_match?(item.start, gcal_event.start)
+          return false unless item["summary"] == gcal_event["summary"]
+          return false unless start_match?(item["start"], gcal_event["start"])
 
-          recurrence_match?(item.recurrence, gcal_event.recurrence)
+          recurrence_match?(item["recurrence"], gcal_event["recurrence"])
         end
 
-        # Compare wall-clock components: built date_times carry no offset,
+        # Compare wall-clock components: built dateTimes carry no offset,
         # Google returns offset-suffixed values in the calendar timezone
         # (requested via time_zone: on the list call), so the first 19
         # characters are the comparable local start.
         def start_match?(candidate_start, built_start)
           return false unless candidate_start
 
-          if built_start.date
-            candidate_start.date == built_start.date
-          elsif built_start.date_time
-            !candidate_start.date_time.nil? &&
-              candidate_start.date_time[0, WALL_CLOCK_PREFIX_LEN] ==
-                built_start.date_time[0, WALL_CLOCK_PREFIX_LEN]
+          if built_start["date"]
+            candidate_start["date"] == built_start["date"]
+          elsif built_start["dateTime"]
+            !candidate_start["dateTime"].nil? &&
+              candidate_start["dateTime"][0, WALL_CLOCK_PREFIX_LEN] ==
+                built_start["dateTime"][0, WALL_CLOCK_PREFIX_LEN]
           else
             false
           end
@@ -114,16 +114,16 @@ module SchoolBell
         end
 
         def cancelled?(item)
-          item.status == "cancelled"
+          item["status"] == "cancelled"
         end
 
         def list_items(**)
           items = []
           page_token = nil
           LIST_PAGE_LIMIT.times do
-            page = @service.list_events(@calendar_id, **, page_token: page_token)
-            items.concat(Array(page.items))
-            page_token = page.next_page_token
+            page = @client.list_events(@calendar_id, **, page_token: page_token)
+            items.concat(Array(page["items"]))
+            page_token = page["nextPageToken"]
             break if page_token.nil? || page_token.empty?
           end
           items

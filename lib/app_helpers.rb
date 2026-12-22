@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "ingestion/pipeline_constants"
 require_relative "routes/route_params"
 require_relative "validation_constants"
 

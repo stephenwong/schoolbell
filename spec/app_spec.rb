@@ -126,11 +126,12 @@ RSpec.describe SchoolBell::App do
   end
 
   describe "Rate limiter store wiring" do
-    it "backs Rack::Attack with the repo's shared Firestore rate-limit store" do
+    it "backs Rack::Attack with a lazy store delegating to the repo's shared rate-limit store" do
       _app = app
 
-      expect(Rack::Attack.cache.store).to be_a(SchoolBell::Store::RateLimitStore)
-      expect(Rack::Attack.cache.store).to equal(deps[:repo].rate_limits)
+      expect(Rack::Attack.cache.store).to be_a(SchoolBell::Security::LazyStore)
+      expect(Rack::Attack.cache.store.increment("k", 1, expires_in: 60)).to eq(1)
+      expect(deps[:repo].rate_limits.read("k")).to eq(1)
     end
 
     it "passes trusted proxy CIDRs to RequestGuard so forged forwarded-host requests are rejected" do
@@ -201,7 +202,8 @@ RSpec.describe SchoolBell::App do
 
   describe ".build_default_deps" do
     it "wires default production dependencies including GeminiClient and SyncService factory" do
-      allow(Google::Cloud::Firestore).to receive(:new)
+      allow(SchoolBell::Store::FirestoreRepo).to receive(:build_default_client)
+        .with(deps[:config].firestore_project_id)
         .and_return(FakeFirestore::Client.new({}))
       built_deps = SchoolBell::Container.build_default_deps(deps[:config])
 

@@ -6,10 +6,10 @@ ruby "4.0.10"
 
 gem "base64"
 gem "bigdecimal"
+gem "bootsnap", ">= 1.24.4", require: false
 gem "erubi"
 gem "faraday"
-gem "google-apis-calendar_v3"
-gem "google-cloud-firestore"
+gem "googleauth"
 gem "jwt"
 gem "logger"
 gem "puma"

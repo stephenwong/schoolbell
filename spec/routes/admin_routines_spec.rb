@@ -434,14 +434,15 @@ RSpec.describe "SchoolBell /routines routes" do
       [
         { description: "returns 401 reconnect when routine SyncError carries a 401 status_code",
           error: lambda {
-            SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::AuthorizationError",
+            SchoolBell::Calendar::SyncError.new("Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error",
                                                 status_code: 401)
           },
           status: 401, includes: ["Reconnect Google Calendar"], excludes: [] },
         { description: "returns 422 asking to check the routine details when SyncError carries a 400 status_code " \
                        "(#126)",
           error: lambda {
-            SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::ClientError", status_code: 400)
+            SchoolBell::Calendar::SyncError.new("Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error",
+                                                status_code: 400)
           },
           status: 422, includes: ["check its details"],
           excludes: ["Reconnect Google Calendar", "/auth/login?reconsent=1"] }

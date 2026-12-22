@@ -16,6 +16,7 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
   let(:sub) { AuthTestHelpers::TEST_SUB }
   let(:email) { AuthTestHelpers::TEST_EMAIL }
   let(:scope) { AuthTestHelpers::TEST_REQUIRED_SCOPE }
+  let(:firestore_unavailable) { SchoolBell::Store::FirestoreRestClient::Error.new("transient", status_code: 503) }
 
   describe "#persist" do
     it "encrypts refresh token with sub-bound AAD and upserts record" do
@@ -101,7 +102,7 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
 
     it "wraps Firestore read failures in OAuthError" do
       allow(repo).to receive(:get_oauth_token).with(sub)
-                                              .and_raise(Google::Cloud::UnavailableError.new("transient"))
+                                              .and_raise(firestore_unavailable)
 
       expect { store.decrypt_refresh_token(sub: sub) }
         .to raise_error(SchoolBell::Auth::OAuthError, /Failed to load stored refresh token/)
@@ -178,7 +179,7 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
 
     it "is best-effort when the metadata upsert fails with a Firestore error" do
       allow(repo).to receive(:upsert_oauth_token)
-        .and_raise(Google::Cloud::UnavailableError.new("transient"))
+        .and_raise(firestore_unavailable)
 
       expect do
         store.record_refreshed_token(sub: sub, email: email, token_data: refreshed_token_data)
@@ -187,7 +188,7 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
 
     it "is best-effort when the rotated-token persist fails with a Firestore error" do
       allow(repo).to receive(:upsert_oauth_token)
-        .and_raise(Google::Cloud::UnavailableError.new("transient"))
+        .and_raise(firestore_unavailable)
 
       expect do
         store.record_refreshed_token(sub: sub, email: email, token_data: rotated_token_data)
@@ -220,10 +221,10 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
 
     it "propagates Firestore load failures raw" do
       allow(repo).to receive(:get_oauth_token).with(sub)
-                                              .and_raise(Google::Cloud::UnavailableError.new("transient"))
+                                              .and_raise(firestore_unavailable)
 
       expect { store.oauth_token_record(sub: sub) }
-        .to raise_error(Google::Cloud::UnavailableError)
+        .to raise_error(SchoolBell::Store::FirestoreRestClient::Error)
     end
   end
 
@@ -256,10 +257,10 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
 
     it "propagates Firestore load failures raw (preserving the callback 500)" do
       allow(repo).to receive(:get_oauth_token).with(sub)
-                                              .and_raise(Google::Cloud::UnavailableError.new("transient"))
+                                              .and_raise(firestore_unavailable)
 
       expect { store.refresh_token_present?(sub: sub) }
-        .to raise_error(Google::Cloud::UnavailableError)
+        .to raise_error(SchoolBell::Store::FirestoreRestClient::Error)
     end
   end
 
@@ -300,10 +301,10 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
 
     it "propagates Firestore load failures raw (preserving the disconnect 500)" do
       allow(repo).to receive(:get_oauth_token).with(sub)
-                                              .and_raise(Google::Cloud::UnavailableError.new("transient"))
+                                              .and_raise(firestore_unavailable)
 
       expect { store.decrypt_refresh_token_if_present(sub: sub) }
-        .to raise_error(Google::Cloud::UnavailableError)
+        .to raise_error(SchoolBell::Store::FirestoreRestClient::Error)
     end
 
     it "raises OAuthError when a token is stored but no cipher is configured" do

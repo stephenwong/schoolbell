@@ -3,23 +3,18 @@
 require "date"
 require_relative "sync_service/adoption_search"
 require "digest"
-require "google/apis/calendar_v3"
+require_relative "calendar_client"
 require_relative "deduper"
 require_relative "event_builder"
 require_relative "field_lookup"
+require_relative "errors"
 require_relative "routine_builder"
 
 module SchoolBell
   module Calendar
-    class SyncError < StandardError
-      attr_reader :status_code
-
-      def initialize(message = nil, status_code: nil)
-        super(message)
-        @status_code = status_code
-      end
-    end
-
+    # Idempotent Google Calendar sync over plain camelCase hash payloads
+    # (BL-021 Phase 3a, ADR-022). The injected client is a CalendarClient
+    # (or a duck-compatible stand-in in specs).
     class SyncService
       include AdoptionSearch
 
@@ -28,10 +23,10 @@ module SchoolBell
       LIST_PAGE_LIMIT = 5
       LIST_MAX_RESULTS = 250
 
-      def initialize(calendar_id:, calendar_timezone:, service:)
+      def initialize(calendar_id:, calendar_timezone:, client:)
         @calendar_id = calendar_id
         @calendar_timezone = calendar_timezone
-        @service = service
+        @client = client
         @event_builder = EventBuilder.new(calendar_timezone: calendar_timezone)
         @routine_builder = RoutineBuilder.new(calendar_timezone: calendar_timezone)
       end
@@ -72,9 +67,7 @@ module SchoolBell
       # record_fingerprint always yields a non-empty string (stored value
       # or a Deduper hexdigest), so the stamp is unconditional.
       def stamp_extended_properties(gcal_event, kind:, fingerprint:)
-        gcal_event.extended_properties = Google::Apis::CalendarV3::Event::ExtendedProperties.new(
-          private: { "fingerprint" => fingerprint, "kind" => kind }
-        )
+        gcal_event["extendedProperties"] = { "private" => { "fingerprint" => fingerprint, "kind" => kind } }
       end
 
       # Google accepts client-supplied event ids on insert in base32hex
@@ -93,19 +86,17 @@ module SchoolBell
         return adopted if adopted
 
         deterministic_id = deterministic_event_id(kind, fingerprint)
-        gcal_event.id = deterministic_id
+        gcal_event["id"] = deterministic_id
         perform_insert(gcal_event, deterministic_id)
       end
 
       def perform_insert(gcal_event, deterministic_id)
-        result = @service.insert_event(@calendar_id, gcal_event)
+        result = @client.insert_event(@calendar_id, gcal_event)
         sync_result("synced", result)
-      rescue Google::Apis::ClientError => e
+      rescue CalendarClient::Error => e
         raise_sync_error(e) unless conflict?(e)
 
         adopt_after_conflict(gcal_event, deterministic_id)
-      rescue Google::Apis::Error => e
-        raise_sync_error(e)
       end
 
       def conflict?(error)
@@ -121,21 +112,21 @@ module SchoolBell
         adopted = patch_adopted_event(deterministic_id, gcal_event)
         return adopted if adopted
 
-        gcal_event.id = nil
-        result = @service.insert_event(@calendar_id, gcal_event)
+        gcal_event.delete("id")
+        result = @client.insert_event(@calendar_id, gcal_event)
         sync_result("synced", result)
-      rescue Google::Apis::Error => e
+      rescue CalendarClient::Error => e
         raise_sync_error(e)
       end
 
       # Patch an adopted event with the freshly built payload. Returns nil
       # when the event vanished (404/410) or is a cancelled tombstone, so
-      # callers fall through to insert; other Google errors are wrapped.
+      # callers fall through to insert; other Calendar errors are wrapped.
       def patch_adopted_event(existing_id, gcal_event)
-        gcal_event.id = existing_id
-        gcal_event.status = "confirmed"
+        gcal_event["id"] = existing_id
+        gcal_event["status"] = "confirmed"
         result = patch_with_detached(existing_id, gcal_event)
-        return nil if result == :detached || result.status == "cancelled"
+        return nil if result == :detached || result["status"] == "cancelled"
 
         sync_result("updated", result, fallback_cal_event_id: existing_id)
       end
@@ -148,27 +139,23 @@ module SchoolBell
       end
 
       def patch_with_detached(event_id, gcal_event)
-        @service.patch_event(@calendar_id, event_id, gcal_event)
-      rescue Google::Apis::ClientError => e
+        @client.patch_event(@calendar_id, event_id, gcal_event)
+      rescue CalendarClient::Error => e
         return :detached if DETACHED_STATUS_CODES.include?(e.status_code)
 
-        raise_sync_error(e)
-      rescue Google::Apis::Error => e
         raise_sync_error(e)
       end
 
       def sync_result(status, result, fallback_cal_event_id: nil)
         {
           sync_status: status,
-          cal_event_id: result.id || fallback_cal_event_id,
-          html_link: result.html_link
+          cal_event_id: result["id"] || fallback_cal_event_id,
+          html_link: result["htmlLink"]
         }
       end
 
-      # Finding #52: carry the Google status_code (nil when the Google
-      # error carries none) so routes can map 401/400 precisely; message
-      # format is unchanged. All Google::Apis::Error subclasses expose
-      # status_code, and every wrap site passes one of those.
+      # Finding #52: carry the Calendar status_code (nil for transport
+      # failures) so routes can map 401/400 precisely.
       def raise_sync_error(error)
         raise SyncError.new("Calendar sync failed: #{error.class}", status_code: error.status_code)
       end

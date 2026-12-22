@@ -1,11 +1,10 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "errors"
 
 module SchoolBell
   module Calendar
-    class InvalidEventError < StandardError; end
-
     module WallClock
       module_function
 

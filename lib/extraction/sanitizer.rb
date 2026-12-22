@@ -5,14 +5,13 @@ require "uri"
 require_relative "../term_calendar"
 require_relative "../validation_constants"
 require_relative "../text_scrub"
+require_relative "errors"
 require_relative "sanitizer/text_cleaning"
 require_relative "sanitizer/year_drift"
 require_relative "sanitizer/items"
 
 module SchoolBell
   module Extraction
-    class SanitizationError < StandardError; end
-
     class Sanitizer
       include SanitizerTextCleaning
       include SanitizerYearDrift

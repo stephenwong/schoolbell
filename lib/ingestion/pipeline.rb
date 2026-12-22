@@ -8,6 +8,7 @@ require_relative "../store/collection_helpers"
 require_relative "deadline"
 require_relative "heading_date_parser"
 require_relative "html_extractor"
+require_relative "pipeline_constants"
 require_relative "quota_breaker"
 require_relative "url_fetcher"
 
@@ -16,12 +17,8 @@ module SchoolBell
     class Pipeline
       MAX_ERROR_REASON_LENGTH = 200
       IMAGE_FETCH_BUDGET_SECONDS = 15
-      INGESTION_BUDGET_SECONDS = 50
       CACHE_MAX_AGE_SECONDS = Store::CollectionHelpers::DATE_ANCHORED_TTL_DAYS *
                               Store::CollectionHelpers::SECONDS_PER_DAY
-      PERSIST_FAILURE_ERRORS = [
-        QuotaErrors::QuotaError, Extraction::ExtractionError, Extraction::SanitizationError
-      ].freeze
 
       # rubocop:disable-next Metrics/ParameterLists
       def initialize(html_extractor:, url_fetcher:, gemini_client:, sanitizer:, repo:, model_name:,

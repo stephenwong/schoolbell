@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../app_helpers"
+require_relative "../ingestion/pipeline_constants"
 require_relative "../view_helpers"
 require_relative "route_responses"
 

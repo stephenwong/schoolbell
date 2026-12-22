@@ -279,18 +279,19 @@ RSpec.describe "SchoolBell /events and /notices" do
           includes: ["Could not sync to Google Calendar. Please try again."], check_logger: false },
         { description: "returns 401 reconnect when SyncError carries a 401 status_code",
           error: lambda {
-            SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::AuthorizationError",
+            SchoolBell::Calendar::SyncError.new("Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error",
                                                 status_code: 401)
           },
           status: 401, includes: ["Reconnect Google Calendar"], check_logger: true },
         { description: "returns 422 asking to check the event details when SyncError carries a 400 status_code",
           error: lambda {
-            SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::ClientError", status_code: 400)
+            SchoolBell::Calendar::SyncError.new("Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error",
+                                                status_code: 400)
           },
           status: 422, includes: ["Google Calendar rejected this event", "check its details"], check_logger: false },
         { description: "returns 502 when SyncError carries any other status_code",
           error: lambda {
-            SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::RateLimitError",
+            SchoolBell::Calendar::SyncError.new("Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error",
                                                 status_code: 429)
           },
           status: 502, includes: ["Could not sync to Google Calendar. Please try again."], check_logger: false }

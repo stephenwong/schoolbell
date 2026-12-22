@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../auth/errors"
+require_relative "../calendar/errors"
 require_relative "../calendar/field_lookup"
 require_relative "../year_groups"
 

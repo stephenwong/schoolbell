@@ -2,22 +2,22 @@
 
 require "spec_helper"
 require "digest"
-require "google/apis/calendar_v3"
+require_relative "../../lib/calendar/calendar_client"
 require_relative "../../lib/calendar/sync_service"
 
 RSpec.describe SchoolBell::Calendar::SyncService do
-  let(:calendar_service) { instance_double(Google::Apis::CalendarV3::CalendarService) }
+  let(:calendar_client) { instance_double(SchoolBell::Calendar::CalendarClient) }
   let(:sync_service) do
     described_class.new(
       calendar_id: "shared-family@group.calendar.google.com",
       calendar_timezone: "Australia/Sydney",
-      service: calendar_service
+      client: calendar_client
     )
   end
 
   before do
-    allow(calendar_service).to receive(:list_events)
-      .and_return(Google::Apis::CalendarV3::Events.new(items: []))
+    allow(calendar_client).to receive(:list_events)
+      .and_return({ "items" => [] })
   end
 
   describe SchoolBell::Calendar::SyncError do
@@ -28,19 +28,16 @@ RSpec.describe SchoolBell::Calendar::SyncService do
     end
 
     it "carries an explicit status_code keyword" do
-      error = SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::ClientError",
+      error = SchoolBell::Calendar::SyncError.new("Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error",
                                                   status_code: 401)
-      expect(error.message).to eq("Calendar sync failed: Google::Apis::ClientError")
+      expect(error.message).to eq("Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error")
       expect(error.status_code).to eq(401)
     end
   end
 
   describe "#sync_event" do
     let(:created_event) do
-      Google::Apis::CalendarV3::Event.new(
-        id: "gcal-evt-123",
-        html_link: "https://calendar.google.com/event?eid=123"
-      )
+      { "id" => "gcal-evt-123", "htmlLink" => "https://calendar.google.com/event?eid=123" }
     end
 
     it "inserts a new all-day event built by EventBuilder" do
@@ -54,7 +51,7 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         page_number: 2
       }
       captured_event = nil
-      expect(calendar_service).to receive(:insert_event) do |cal_id, gcal_event, **kwargs|
+      expect(calendar_client).to receive(:insert_event) do |cal_id, gcal_event, **kwargs|
         expect(cal_id).to eq("shared-family@group.calendar.google.com")
         expect(kwargs).not_to have_key(:send_updates)
         captured_event = gcal_event
@@ -68,10 +65,10 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         cal_event_id: "gcal-evt-123",
         html_link: "https://calendar.google.com/event?eid=123"
       )
-      expect(captured_event.summary).to eq("Pupil Free Day")
-      expect(captured_event.start.date).to eq("2026-10-12")
-      expect(captured_event.end.date).to eq("2026-10-13")
-      expect(captured_event.description).not_to include("https://evil.example.com")
+      expect(captured_event["summary"]).to eq("Pupil Free Day")
+      expect(captured_event["start"]["date"]).to eq("2026-10-12")
+      expect(captured_event["end"]["date"]).to eq("2026-10-13")
+      expect(captured_event["description"]).not_to include("https://evil.example.com")
     end
 
     it "inserts a new timed event with calendar timezone" do
@@ -82,10 +79,10 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         end_time: "20:30",
         all_day: false
       }
-      expect(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
-        expect(gcal_event.start.date_time).to eq("2026-09-22T19:00:00")
-        expect(gcal_event.start.time_zone).to eq("Australia/Sydney")
-        expect(gcal_event.end.date_time).to eq("2026-09-22T20:30:00")
+      expect(calendar_client).to receive(:insert_event) do |_cal_id, gcal_event|
+        expect(gcal_event["start"]["dateTime"]).to eq("2026-09-22T19:00:00")
+        expect(gcal_event["start"]["timeZone"]).to eq("Australia/Sydney")
+        expect(gcal_event["end"]["dateTime"]).to eq("2026-09-22T20:30:00")
         created_event
       end
 
@@ -103,14 +100,11 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       end
 
       it "calls patch_event instead of insert_event" do
-        updated = Google::Apis::CalendarV3::Event.new(
-          id: "gcal-existing-99",
-          html_link: "https://calendar.google.com/event?eid=99"
-        )
-        expect(calendar_service).to receive(:patch_event) do |cal_id, event_id, gcal_event, **kwargs|
+        updated = { "id" => "gcal-existing-99", "htmlLink" => "https://calendar.google.com/event?eid=99" }
+        expect(calendar_client).to receive(:patch_event) do |cal_id, event_id, gcal_event, **kwargs|
           expect(cal_id).to eq("shared-family@group.calendar.google.com")
           expect(event_id).to eq("gcal-existing-99")
-          expect(gcal_event.summary).to eq("Book Week Parade")
+          expect(gcal_event["summary"]).to eq("Book Week Parade")
           expect(kwargs).not_to have_key(:send_updates)
           updated
         end
@@ -124,56 +118,56 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       end
 
       it "returns detached status on 404 without auto-recreating" do
-        error = Google::Apis::ClientError.new("Not Found", status_code: 404)
-        expect(calendar_service).to receive(:patch_event).and_raise(error)
-        expect(calendar_service).not_to receive(:insert_event)
+        error = SchoolBell::Calendar::CalendarClient::Error.new("Not Found", status_code: 404)
+        expect(calendar_client).to receive(:patch_event).and_raise(error)
+        expect(calendar_client).not_to receive(:insert_event)
 
         result = sync_service.sync_event(existing_event)
         expect(result).to eq(sync_status: "detached", cal_event_id: "gcal-existing-99")
       end
 
       it "returns detached status on 410 without auto-recreating" do
-        error = Google::Apis::ClientError.new("Gone", status_code: 410)
-        expect(calendar_service).to receive(:patch_event).and_raise(error)
-        expect(calendar_service).not_to receive(:insert_event)
+        error = SchoolBell::Calendar::CalendarClient::Error.new("Gone", status_code: 410)
+        expect(calendar_client).to receive(:patch_event).and_raise(error)
+        expect(calendar_client).not_to receive(:insert_event)
 
         result = sync_service.sync_event(existing_event)
         expect(result).to eq(sync_status: "detached", cal_event_id: "gcal-existing-99")
       end
 
-      it "wraps other ClientError status codes in SyncError" do
-        error = Google::Apis::ClientError.new("Bad Request", status_code: 400)
-        expect(calendar_service).to receive(:patch_event).and_raise(error)
+      it "wraps other Calendar error status codes in SyncError" do
+        error = SchoolBell::Calendar::CalendarClient::Error.new("Bad Request", status_code: 400)
+        expect(calendar_client).to receive(:patch_event).and_raise(error)
 
         expect { sync_service.sync_event(existing_event) }.to raise_error(SchoolBell::Calendar::SyncError)
       end
 
-      it "carries the Google status_code on SyncError from patch failures (finding #52)" do
-        expect(calendar_service).to receive(:patch_event)
-          .and_raise(Google::Apis::ClientError.new("Bad Request", status_code: 400))
+      it "carries the Calendar status_code on SyncError from patch failures (finding #52)" do
+        expect(calendar_client).to receive(:patch_event)
+          .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("Bad Request", status_code: 400))
 
         expect { sync_service.sync_event(existing_event) }.to raise_error(
-          SchoolBell::Calendar::SyncError, "Calendar sync failed: Google::Apis::ClientError"
+          SchoolBell::Calendar::SyncError, "Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error"
         ) { |error| expect(error.status_code).to eq(400) }
       end
     end
 
-    it "carries Google status_code on SyncError from insert failures, message unchanged (finding #52)" do
+    it "carries Calendar status_code on SyncError from insert failures, message unchanged (finding #52)" do
       [401, 403].each do |code|
-        expect(calendar_service).to receive(:insert_event)
-          .and_raise(Google::Apis::ClientError.new("api error", status_code: code))
+        expect(calendar_client).to receive(:insert_event)
+          .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("api error", status_code: code))
 
         expect { sync_service.sync_event(title: "New", start_date: "2026-10-12", all_day: true) }
           .to raise_error(SchoolBell::Calendar::SyncError,
-                          "Calendar sync failed: Google::Apis::ClientError") do |error|
+                          "Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error") do |error|
           expect(error.status_code).to eq(code)
         end
       end
     end
 
-    it "leaves status_code nil when the Google error carries none (finding #52)" do
-      expect(calendar_service).to receive(:insert_event)
-        .and_raise(Google::Apis::RateLimitError.new("rate limited"))
+    it "leaves status_code nil for transport failures carrying none (finding #52)" do
+      expect(calendar_client).to receive(:insert_event)
+        .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("transport failure"))
 
       expect { sync_service.sync_event(title: "New", start_date: "2026-10-12", all_day: true) }
         .to raise_error(SchoolBell::Calendar::SyncError, /Calendar sync failed/) do |error|
@@ -181,24 +175,25 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       end
     end
 
-    it "wraps Google authorization/rate-limit API errors in SyncError on insert and patch" do
-      [Google::Apis::RateLimitError, Google::Apis::AuthorizationError].each do |error_class|
-        expect(calendar_service).to receive(:insert_event).and_raise(error_class.new("api error"))
+    it "wraps authorization/rate-limit Calendar errors in SyncError on insert and patch" do
+      [401, 429].each do |code|
+        expect(calendar_client).to receive(:insert_event)
+          .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("api error", status_code: code))
         expect { sync_service.sync_event(title: "New", start_date: "2026-10-12", all_day: true) }
           .to raise_error(SchoolBell::Calendar::SyncError, /Calendar sync failed/)
       end
 
       existing = { cal_event_id: "gcal-existing-99", title: "Existing", start_date: "2026-08-21", all_day: true }
-      expect(calendar_service).to receive(:patch_event)
-        .and_raise(Google::Apis::RateLimitError.new("rate limited"))
+      expect(calendar_client).to receive(:patch_event)
+        .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("rate limited", status_code: 429))
       expect { sync_service.sync_event(existing) }
         .to raise_error(SchoolBell::Calendar::SyncError, /Calendar sync failed/)
     end
 
-    it "requires explicit calendar_id, calendar_timezone, and service injection" do
+    it "requires explicit calendar_id, calendar_timezone, and client injection" do
       expect { described_class.new }.to raise_error(ArgumentError)
       expect { described_class.new(calendar_id: "primary", calendar_timezone: "Australia/Sydney") }
-        .to raise_error(ArgumentError, /service/)
+        .to raise_error(ArgumentError, /client/)
     end
 
     it "keeps backward-compatible constants" do
@@ -218,14 +213,11 @@ RSpec.describe SchoolBell::Calendar::SyncService do
     end
 
     it "inserts a new recurring routine event built by RoutineBuilder" do
-      created = Google::Apis::CalendarV3::Event.new(
-        id: "gcal-rt-1",
-        html_link: "https://calendar.google.com/event?eid=rt1"
-      )
-      expect(calendar_service).to receive(:insert_event) do |cal_id, gcal_event|
+      created = { "id" => "gcal-rt-1", "htmlLink" => "https://calendar.google.com/event?eid=rt1" }
+      expect(calendar_client).to receive(:insert_event) do |cal_id, gcal_event|
         expect(cal_id).to eq("shared-family@group.calendar.google.com")
-        expect(gcal_event.summary).to eq("Sport Uniform (Year 3)")
-        expect(gcal_event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=TU,FR"])
+        expect(gcal_event["summary"]).to eq("Sport Uniform (Year 3)")
+        expect(gcal_event["recurrence"]).to eq(["RRULE:FREQ=WEEKLY;BYDAY=TU,FR"])
         created
       end
 
@@ -239,8 +231,8 @@ RSpec.describe SchoolBell::Calendar::SyncService do
 
     it "patches an existing routine event and returns detached on 404/410" do
       existing = routine_data.merge(cal_event_id: "gcal-rt-99")
-      error = Google::Apis::ClientError.new("Not Found", status_code: 404)
-      expect(calendar_service).to receive(:patch_event).with(
+      error = SchoolBell::Calendar::CalendarClient::Error.new("Not Found", status_code: 404)
+      expect(calendar_client).to receive(:patch_event).with(
         "shared-family@group.calendar.google.com", "gcal-rt-99", anything
       ).and_raise(error)
 
@@ -261,37 +253,35 @@ RSpec.describe SchoolBell::Calendar::SyncService do
     let(:deterministic_id) { Digest::SHA256.hexdigest("event:#{fingerprint}") }
 
     def stamped_event(id:, fingerprint:, kind:, summary: "Pupil Free Day", date: "2026-10-12")
-      Google::Apis::CalendarV3::Event.new(
-        id: id,
-        summary: summary,
-        start: Google::Apis::CalendarV3::EventDateTime.new(date: date),
-        extended_properties: Google::Apis::CalendarV3::Event::ExtendedProperties.new(
-          private: { "fingerprint" => fingerprint, "kind" => kind }
-        ),
-        html_link: "https://calendar.google.com/event?eid=#{id}"
-      )
+      {
+        "id" => id,
+        "summary" => summary,
+        "start" => { "date" => date },
+        "extendedProperties" => { "private" => { "fingerprint" => fingerprint, "kind" => kind } },
+        "htmlLink" => "https://calendar.google.com/event?eid=#{id}"
+      }
     end
 
     it "stamps fingerprint+kind and a deterministic base32hex id on insert" do
       captured = nil
-      expect(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
+      expect(calendar_client).to receive(:insert_event) do |_cal_id, gcal_event|
         captured = gcal_event
-        Google::Apis::CalendarV3::Event.new(id: gcal_event.id, html_link: "x")
+        { "id" => gcal_event["id"], "htmlLink" => "x" }
       end
 
       sync_service.sync_event(event_data)
 
-      expect(captured.extended_properties.private)
+      expect(captured["extendedProperties"]["private"])
         .to eq({ "fingerprint" => fingerprint, "kind" => "event" })
-      expect(captured.id).to eq(deterministic_id)
-      expect(captured.id).to match(/\A[0-9a-v]{5,1024}\z/)
+      expect(captured["id"]).to eq(deterministic_id)
+      expect(captured["id"]).to match(/\A[0-9a-v]{5,1024}\z/)
     end
 
     it "stamps kind=routine and a kind-scoped deterministic id on routine insert" do
       captured = nil
-      expect(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
+      expect(calendar_client).to receive(:insert_event) do |_cal_id, gcal_event|
         captured = gcal_event
-        Google::Apis::CalendarV3::Event.new(id: gcal_event.id, html_link: "x")
+        { "id" => gcal_event["id"], "htmlLink" => "x" }
       end
 
       routine_fp = "b" * 64
@@ -300,16 +290,16 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         days_of_week: %w[TU FR], start_date: "2026-05-04", reminder_time: "07:00"
       )
 
-      expect(captured.extended_properties.private)
+      expect(captured["extendedProperties"]["private"])
         .to eq({ "fingerprint" => routine_fp, "kind" => "routine" })
-      expect(captured.id).to eq(Digest::SHA256.hexdigest("routine:#{routine_fp}"))
+      expect(captured["id"]).to eq(Digest::SHA256.hexdigest("routine:#{routine_fp}"))
     end
 
     it "adopts on a 409 duplicate insert by patching the deterministic id" do
-      updated = Google::Apis::CalendarV3::Event.new(id: deterministic_id, html_link: "https://x")
-      expect(calendar_service).to receive(:insert_event)
-        .and_raise(Google::Apis::ClientError.new("duplicate", status_code: 409))
-      expect(calendar_service).to receive(:patch_event)
+      updated = { "id" => deterministic_id, "htmlLink" => "https://x" }
+      expect(calendar_client).to receive(:insert_event)
+        .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("duplicate", status_code: 409))
+      expect(calendar_client).to receive(:patch_event)
         .with("shared-family@group.calendar.google.com", deterministic_id, anything)
         .and_return(updated)
 
@@ -323,28 +313,28 @@ RSpec.describe SchoolBell::Calendar::SyncService do
                year_groups: ["K-6"], location: "School Campus" }
       expected_fingerprint = SchoolBell::Calendar::Deduper.fingerprint(data)
       captured = nil
-      expect(calendar_service).to receive(:list_events)
+      expect(calendar_client).to receive(:list_events)
         .with(anything, hash_including(private_extended_property: "fingerprint=#{expected_fingerprint}"))
-        .and_return(Google::Apis::CalendarV3::Events.new(items: []))
-      expect(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
+        .and_return({ "items" => [] })
+      expect(calendar_client).to receive(:insert_event) do |_cal_id, gcal_event|
         captured = gcal_event
-        Google::Apis::CalendarV3::Event.new(id: gcal_event.id, html_link: "x")
+        { "id" => gcal_event["id"], "htmlLink" => "x" }
       end
 
       sync_service.sync_event(data)
 
-      expect(captured.extended_properties.private["fingerprint"]).to eq(expected_fingerprint)
+      expect(captured["extendedProperties"]["private"]["fingerprint"]).to eq(expected_fingerprint)
     end
 
     it "falls through to insert when the adopted event vanishes before patch (404)" do
       existing = stamped_event(id: "gcal-pre-existing", fingerprint: fingerprint, kind: "event")
-      allow(calendar_service).to receive(:list_events)
+      allow(calendar_client).to receive(:list_events)
         .with(anything, hash_including(private_extended_property: "fingerprint=#{fingerprint}"))
-        .and_return(Google::Apis::CalendarV3::Events.new(items: [existing]))
-      expect(calendar_service).to receive(:patch_event)
-        .and_raise(Google::Apis::ClientError.new("Not Found", status_code: 404))
-      expect(calendar_service).to receive(:insert_event)
-        .and_return(Google::Apis::CalendarV3::Event.new(id: deterministic_id, html_link: "x"))
+        .and_return({ "items" => [existing] })
+      expect(calendar_client).to receive(:patch_event)
+        .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("Not Found", status_code: 404))
+      expect(calendar_client).to receive(:insert_event)
+        .and_return({ "id" => deterministic_id, "htmlLink" => "x" })
 
       result = sync_service.sync_event(event_data)
 
@@ -354,13 +344,13 @@ RSpec.describe SchoolBell::Calendar::SyncService do
 
     it "falls through to insert when the adopted patch returns a cancelled event" do
       existing = stamped_event(id: "gcal-pre-existing", fingerprint: fingerprint, kind: "event")
-      cancelled = Google::Apis::CalendarV3::Event.new(id: "gcal-pre-existing", status: "cancelled")
-      allow(calendar_service).to receive(:list_events)
+      cancelled = { "id" => "gcal-pre-existing", "status" => "cancelled" }
+      allow(calendar_client).to receive(:list_events)
         .with(anything, hash_including(private_extended_property: "fingerprint=#{fingerprint}"))
-        .and_return(Google::Apis::CalendarV3::Events.new(items: [existing]))
-      expect(calendar_service).to receive(:patch_event).and_return(cancelled)
-      expect(calendar_service).to receive(:insert_event)
-        .and_return(Google::Apis::CalendarV3::Event.new(id: deterministic_id, html_link: "x"))
+        .and_return({ "items" => [existing] })
+      expect(calendar_client).to receive(:patch_event).and_return(cancelled)
+      expect(calendar_client).to receive(:insert_event)
+        .and_return({ "id" => deterministic_id, "htmlLink" => "x" })
 
       result = sync_service.sync_event(event_data)
 
@@ -369,15 +359,15 @@ RSpec.describe SchoolBell::Calendar::SyncService do
 
     it "inserts once with a server id when a 409 id proves unpatchable (tombstone)" do
       captured_ids = []
-      allow(calendar_service).to receive(:insert_event) do |_cal_id, gcal_event|
-        captured_ids << gcal_event.id
-        raise Google::Apis::ClientError.new("duplicate", status_code: 409) if captured_ids.size == 1
+      allow(calendar_client).to receive(:insert_event) do |_cal_id, gcal_event|
+        captured_ids << gcal_event["id"]
+        raise SchoolBell::Calendar::CalendarClient::Error.new("duplicate", status_code: 409) if captured_ids.size == 1
 
-        Google::Apis::CalendarV3::Event.new(id: "gcal-fresh-server-id", html_link: "x")
+        { "id" => "gcal-fresh-server-id", "htmlLink" => "x" }
       end
-      expect(calendar_service).to receive(:patch_event)
+      expect(calendar_client).to receive(:patch_event)
         .with(anything, deterministic_id, anything)
-        .and_raise(Google::Apis::ClientError.new("Gone", status_code: 410))
+        .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("Gone", status_code: 410))
 
       result = sync_service.sync_event(event_data)
 
@@ -387,15 +377,15 @@ RSpec.describe SchoolBell::Calendar::SyncService do
 
     it "wraps a non-detached patch failure on an adopted event instead of falling through to insert" do
       existing = stamped_event(id: "gcal-pre-existing", fingerprint: fingerprint, kind: "event")
-      allow(calendar_service).to receive(:list_events)
+      allow(calendar_client).to receive(:list_events)
         .with(anything, hash_including(private_extended_property: "fingerprint=#{fingerprint}"))
-        .and_return(Google::Apis::CalendarV3::Events.new(items: [existing]))
-      expect(calendar_service).to receive(:patch_event)
-        .and_raise(Google::Apis::ClientError.new("Bad Request", status_code: 400))
-      expect(calendar_service).not_to receive(:insert_event)
+        .and_return({ "items" => [existing] })
+      expect(calendar_client).to receive(:patch_event)
+        .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("Bad Request", status_code: 400))
+      expect(calendar_client).not_to receive(:insert_event)
 
       expect { sync_service.sync_event(event_data) }.to raise_error(
-        SchoolBell::Calendar::SyncError, "Calendar sync failed: Google::Apis::ClientError"
+        SchoolBell::Calendar::SyncError, "Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error"
       ) { |error| expect(error.status_code).to eq(400) }
     end
   end

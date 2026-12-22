@@ -294,7 +294,7 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
 
     it "still returns the refreshed access token when the metadata upsert fails" do
       allow(repo).to receive(:upsert_oauth_token)
-        .and_raise(Google::Cloud::UnavailableError.new("transient"))
+        .and_raise(SchoolBell::Store::FirestoreRestClient::Error.new("transient", status_code: 503))
       stub_token_response(body: refresh_response)
 
       result = oauth.refresh_access_token(sub: AuthTestHelpers::TEST_SUB)
@@ -304,7 +304,7 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
 
     it "still returns the refreshed access token when the rotated-token persist fails" do
       allow(repo).to receive(:upsert_oauth_token)
-        .and_raise(Google::Cloud::UnavailableError.new("transient"))
+        .and_raise(SchoolBell::Store::FirestoreRestClient::Error.new("transient", status_code: 503))
       stub_token_response(body: refresh_response.merge(refresh_token: AuthTestHelpers::TEST_ROTATED_REFRESH_TOKEN))
 
       result = oauth.refresh_access_token(sub: AuthTestHelpers::TEST_SUB)

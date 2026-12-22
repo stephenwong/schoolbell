@@ -28,22 +28,22 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
       source_quote: "Wear sport uniform. See https://evil.example.com"
     )
 
-    expect(event.summary).to eq("Sport Uniform (Year 3, Year 4)")
-    expect(event.start.date_time).to eq("2026-05-05T07:00:00")
-    expect(event.start.time_zone).to eq("Australia/Sydney")
-    expect(event.end.date_time).to eq("2026-05-05T07:15:00")
-    expect(event.end.time_zone).to eq("Australia/Sydney")
-    expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=TU,FR;UNTIL=20260626T135959Z"])
-    expect(event.transparency).to eq("transparent")
-    expect(event.color_id).to eq("2")
-    expect(event.reminders.use_default).to be(false)
-    expect(event.reminders.overrides.map { |o| [o.reminder_method, o.minutes] }).to contain_exactly(
+    expect(event["summary"]).to eq("Sport Uniform (Year 3, Year 4)")
+    expect(event["start"]["dateTime"]).to eq("2026-05-05T07:00:00")
+    expect(event["start"]["timeZone"]).to eq("Australia/Sydney")
+    expect(event["end"]["dateTime"]).to eq("2026-05-05T07:15:00")
+    expect(event["end"]["timeZone"]).to eq("Australia/Sydney")
+    expect(event["recurrence"]).to eq(["RRULE:FREQ=WEEKLY;BYDAY=TU,FR;UNTIL=20260626T135959Z"])
+    expect(event["transparency"]).to eq("transparent")
+    expect(event["colorId"]).to eq("2")
+    expect(event["reminders"]["useDefault"]).to be(false)
+    expect(event["reminders"]["overrides"].map { |o| [o["reminderMethod"], o["minutes"]] }).to contain_exactly(
       ["popup", 0],
       ["popup", 690] # 19:30 prev day -> 07:00 = 11h30m = 690 min
     )
-    expect(event.description).to include("Term 2")
-    expect(event.description).to include("Wear sport uniform.")
-    expect(event.description).not_to include("https://evil.example.com")
+    expect(event["description"]).to include("Term 2")
+    expect(event["description"]).to include("Wear sport uniform.")
+    expect(event["description"]).not_to include("https://evil.example.com")
   end
 
   include_examples "matching children labelling",
@@ -61,9 +61,9 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
                             effective_label: "Term 2", source_quote: "Bring library bag."
                           ))
 
-    expect(event.description).to include("For: Mia (Year 3)")
-    expect(event.description).to include("Term 2")
-    expect(event.description).to include("Bring library bag.")
+    expect(event["description"]).to include("For: Mia (Year 3)")
+    expect(event["description"]).to include("Term 2")
+    expect(event["description"]).to include("Bring library bag.")
   end
 
   it "strips sanitizer-equivalent URL schemes from routine descriptions" do
@@ -74,7 +74,7 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
       source_quote: "Read at //cdn.example.org/book or mailto:library@example.org or data:text/plain,secret"
     )
 
-    expect_no_urls(event.description,
+    expect_no_urls(event["description"],
                    ["//cdn.example.org/book", "mailto:library@example.org", "data:text/plain"])
   end
 
@@ -85,9 +85,12 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
       start_date: "2026-05-06" # already Wednesday
     )
 
-    expect(event.summary).to eq("Library Bag")
-    expect(event.start.date_time).to eq("2026-05-06T07:00:00")
-    expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=WE"])
+    expect(event["summary"]).to eq("Library Bag")
+    expect(event["start"]["dateTime"]).to eq("2026-05-06T07:00:00")
+    expect(event["recurrence"]).to eq(["RRULE:FREQ=WEEKLY;BYDAY=WE"])
+    # Always present (even when empty): on PATCH an omitted description
+    # means "leave unchanged", while "" clears it (ADR-022).
+    expect(event["description"]).to eq("")
   end
 
   it "raises InvalidEventError when start_date is malformed" do
@@ -99,15 +102,15 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     # 2026-05-03 15:00 UTC is Monday 2026-05-04 in Australia/Sydney.
     timed = sydney_clock(Time.utc(2026, 5, 3, 15, 0, 0))
     event = timed.build(minimal_routine.merge(days_of_week: ["FR"], start_date: nil))
-    expect(event.start.date_time).to eq("2026-05-08T07:00:00")
+    expect(event["start"]["dateTime"]).to eq("2026-05-08T07:00:00")
 
     blank_event = timed.build(minimal_routine.merge(start_date: ""))
-    expect(blank_event.start.date_time).to eq("2026-05-04T07:00:00")
+    expect(blank_event["start"]["dateTime"]).to eq("2026-05-04T07:00:00")
   end
 
   it "converts local end-of-day UNTIL in the calendar timezone to UTC (AEDT)" do
     event = builder.build(minimal_routine.merge(days_of_week: ["FR"], start_date: "2026-02-02", end_date: "2026-04-02"))
-    expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20260402T125959Z"])
+    expect(event["recurrence"]).to eq(["RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20260402T125959Z"])
   end
 
   it "raises InvalidEventError for an invalid calendar timezone with or without an explicit start_date" do
@@ -135,7 +138,7 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
   it "computes reminder offsets from a non-default reminder_time" do
     event = builder.build(minimal_routine.merge(reminder_time: "06:30"))
 
-    expect(event.reminders.overrides.map(&:minutes)).to contain_exactly(0, 660)
+    expect(event["reminders"]["overrides"].map { |o| o["minutes"] }).to contain_exactly(0, 660)
   end
 
   it "raises InvalidEventError when the snapped first occurrence falls after end_date (#4)" do
@@ -148,8 +151,8 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
   it "builds when the snapped first occurrence equals end_date (#4 boundary)" do
     event = builder.build(minimal_routine.merge(days_of_week: ["FR"], end_date: "2026-05-08"))
 
-    expect(event.start.date_time).to eq("2026-05-08T07:00:00")
-    expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20260508T135959Z"])
+    expect(event["start"]["dateTime"]).to eq("2026-05-08T07:00:00")
+    expect(event["recurrence"]).to eq(["RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20260508T135959Z"])
   end
 
   it "raises InvalidEventError when a blank start defaults to today after a past end_date (#5)" do

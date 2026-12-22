@@ -1,5 +1,15 @@
 # frozen_string_literal: true
 
+require "bootsnap"
+Bootsnap.setup(
+  cache_dir: File.expand_path("tmp/cache", __dir__),
+  app_root: __dir__,
+  development_mode: ENV["RACK_ENV"] == "development",
+  load_path_cache: true,
+  compile_cache_iseq: true,
+  compile_cache_yaml: true,
+  readonly: ENV["RACK_ENV"] == "production"
+)
 require "roda"
 Regexp.timeout = 1.0 if Regexp.respond_to?(:timeout=)
 require_relative "lib/boot_timing"
@@ -53,8 +63,11 @@ module SchoolBell
       cfg = effective_deps[:config]
       ENV["TZ"] = cfg.calendar_timezone
       logger = effective_deps[:logger]
+      # Lazy store (BL-021 Phase 1): the Firestore-backed rate-limit store
+      # resolves on first non-/healthz request, so boot and /healthz never
+      # build the repo. Fail-visible ADR-017 semantics are unchanged.
       Security::RateLimiter.configure!(
-        store: effective_deps[:repo].rate_limits,
+        store: Security::LazyStore.new(-> { effective_deps[:repo].rate_limits }),
         trusted_hops: cfg.trusted_proxy_hops,
         trusted_proxy_cidrs: cfg.trusted_proxy_cidrs,
         scanner_ban_enabled: cfg.scanner_ban_enabled,

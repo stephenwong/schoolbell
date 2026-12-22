@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "date"
-require "google/apis/calendar_v3"
 require "tzinfo"
 require_relative "../validation_constants"
 require_relative "field_lookup"
@@ -44,16 +43,20 @@ module SchoolBell
         start_dt, end_dt = build_times(first_date, hour, minute)
         children = matching_children(data)
 
-        Google::Apis::CalendarV3::Event.new(
-          summary: build_summary(data, children),
-          description: build_description(data, children),
-          start: start_dt,
-          end: end_dt,
-          recurrence: [build_rrule(days, parsed_end)],
-          transparency: TRANSPARENCY,
-          color_id: COLOR_ID,
-          reminders: build_reminders(hour, minute)
-        )
+        event = {
+          "summary" => build_summary(data, children),
+          "start" => start_dt,
+          "end" => end_dt,
+          "recurrence" => [build_rrule(days, parsed_end)],
+          "transparency" => TRANSPARENCY,
+          "colorId" => COLOR_ID,
+          "reminders" => build_reminders(hour, minute)
+        }
+        # Always present (even when empty): on PATCH an omitted description
+        # means "leave unchanged" in the Calendar API, while "" clears it —
+        # matching the pre-REST payloads (ADR-022).
+        event["description"] = build_description(data, children)
+        event
       end
 
       private
@@ -93,14 +96,14 @@ module SchoolBell
 
       def build_times(first_date, hour, minute)
         [
-          Google::Apis::CalendarV3::EventDateTime.new(
-            date_time: WallClock.format(first_date, hour, minute),
-            time_zone: @calendar_timezone
-          ),
-          Google::Apis::CalendarV3::EventDateTime.new(
-            date_time: WallClock.format(first_date, hour, minute, offset_seconds: DURATION_SECONDS),
-            time_zone: @calendar_timezone
-          )
+          {
+            "dateTime" => WallClock.format(first_date, hour, minute),
+            "timeZone" => @calendar_timezone
+          },
+          {
+            "dateTime" => WallClock.format(first_date, hour, minute, offset_seconds: DURATION_SECONDS),
+            "timeZone" => @calendar_timezone
+          }
         ]
       end
 
@@ -117,13 +120,13 @@ module SchoolBell
         night_before_minutes = (NIGHT_BEFORE_HOUR * 60) + NIGHT_BEFORE_MINUTE
         offset_minutes = reminder_minutes + (MINUTES_PER_DAY - night_before_minutes)
 
-        Google::Apis::CalendarV3::Event::Reminders.new(
-          use_default: false,
-          overrides: [
-            Google::Apis::CalendarV3::EventReminder.new(reminder_method: "popup", minutes: 0),
-            Google::Apis::CalendarV3::EventReminder.new(reminder_method: "popup", minutes: offset_minutes)
+        {
+          "useDefault" => false,
+          "overrides" => [
+            { "reminderMethod" => "popup", "minutes" => 0 },
+            { "reminderMethod" => "popup", "minutes" => offset_minutes }
           ]
-        )
+        }
       end
 
       def build_summary(data, children)

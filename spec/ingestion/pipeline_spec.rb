@@ -430,17 +430,17 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     upsert_calls = 0
     allow(repo).to receive(:upsert_notice) do |fp, _payload|
       upsert_calls += 1
-      raise Google::Cloud::UnavailableError, "firestore unavailable" if upsert_calls == 2
+      raise SchoolBell::Store::FirestoreRestClient::Error, "firestore unavailable" if upsert_calls == 2
 
       { fingerprint: fp }
     end
 
     expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
-      .to raise_error(Google::Cloud::UnavailableError, "firestore unavailable")
+      .to raise_error(SchoolBell::Store::FirestoreRestClient::Error, "firestore unavailable")
 
     expect(failed_newsletter_record[:status]).to eq("failed")
     expect(SchoolBell::Ingestion::Pipeline::PERSIST_FAILURE_ERRORS)
-      .not_to include(Google::Cloud::UnavailableError)
+      .not_to include(SchoolBell::Store::FirestoreRestClient::Error)
   end
 
   it "surfaces the original error when marking the newsletter failed also fails" do

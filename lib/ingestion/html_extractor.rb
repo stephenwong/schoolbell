@@ -4,11 +4,10 @@ require "cgi"
 require "digest"
 require_relative "../validation_constants"
 require_relative "candidate_image_extractor"
+require_relative "errors"
 
 module SchoolBell
   module Ingestion
-    class HtmlExtractionError < StandardError; end
-
     class HtmlExtractor
       MAX_BYTES = ValidationConstants::MAX_NEWSLETTER_HTML_BYTES
       MAX_TEXT_CHARS = 120_000

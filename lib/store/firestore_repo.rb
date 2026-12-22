@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "forwardable"
-require "google/cloud/firestore"
+require_relative "firestore_rest_client"
 
 require_relative "collection_helpers"
 require_relative "newsletter_store"
@@ -64,7 +64,7 @@ module SchoolBell
 
       def initialize(client: nil, project_id: ENV.fetch("FIRESTORE_PROJECT_ID", nil),
                      prefix: ENV.fetch("FIRESTORE_PREFIX", ""))
-        @client = client || Google::Cloud::Firestore.new(project_id: project_id)
+        @client = client || self.class.build_default_client(project_id)
         @prefix = prefix.to_s
         @newsletters = NewsletterStore.new(client: @client, prefix: @prefix)
         @notices = NoticeStore.new(client: @client, prefix: @prefix)
@@ -74,6 +74,12 @@ module SchoolBell
         @settings = SettingsStore.new(client: @client, prefix: @prefix)
         @session_revocations = SessionRevocationStore.new(client: @client, prefix: @prefix)
         @rate_limits = RateLimitStore.new(client: @client, prefix: @prefix)
+      end
+
+      # BL-021 Phase 3b: the default client is the REST client (ADR-022);
+      # construction is network-free (credentials resolve on first request).
+      def self.build_default_client(project_id)
+        FirestoreRestClient.new(project_id: project_id)
       end
     end
   end

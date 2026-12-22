@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "date"
-require "google/apis/calendar_v3"
 require_relative "field_lookup"
 require_relative "matching_children"
 require_relative "text_cleaner"
@@ -18,17 +17,24 @@ module SchoolBell
         @calendar_timezone = calendar_timezone
       end
 
+      # Returns a plain camelCase hash (BL-021 Phase 3a); nil fields are
+      # omitted so the wire payload never carries nulls.
       def build(data)
         start_dt, end_dt = build_event_times(data)
         children = matching_children(data)
 
-        Google::Apis::CalendarV3::Event.new(
-          summary: build_summary(data, children),
-          location: build_location(data),
-          description: build_description(data, children),
-          start: start_dt,
-          end: end_dt
-        )
+        event = {
+          "summary" => build_summary(data, children),
+          "start" => start_dt,
+          "end" => end_dt
+        }
+        location = build_location(data)
+        event["location"] = location if location
+        # Always present (even when empty): on PATCH an omitted description
+        # means "leave unchanged" in the Calendar API, while "" clears it —
+        # matching the pre-REST payloads (ADR-022).
+        event["description"] = build_description(data, children)
+        event
       end
 
       private
@@ -64,8 +70,8 @@ module SchoolBell
         raise InvalidEventError, "Event end_date is invalid: #{target_date.iso8601}" if exclusive_end.year > 9999
 
         [
-          Google::Apis::CalendarV3::EventDateTime.new(date: parsed_start.iso8601),
-          Google::Apis::CalendarV3::EventDateTime.new(date: exclusive_end.iso8601)
+          { "date" => parsed_start.iso8601 },
+          { "date" => exclusive_end.iso8601 }
         ]
       end
 
@@ -82,8 +88,8 @@ module SchoolBell
                   end
 
         [
-          Google::Apis::CalendarV3::EventDateTime.new(date_time: start_iso, time_zone: @calendar_timezone),
-          Google::Apis::CalendarV3::EventDateTime.new(date_time: end_iso, time_zone: @calendar_timezone)
+          { "dateTime" => start_iso, "timeZone" => @calendar_timezone },
+          { "dateTime" => end_iso, "timeZone" => @calendar_timezone }
         ]
       end
 

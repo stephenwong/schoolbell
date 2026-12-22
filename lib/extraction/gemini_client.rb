@@ -4,14 +4,13 @@ require "base64"
 require "date"
 require "json"
 require "securerandom"
+require_relative "errors"
 require_relative "gemini_http_transport"
 require_relative "schema"
 require_relative "../text_scrub"
 
 module SchoolBell
   module Extraction
-    class ExtractionError < StandardError; end
-
     class GeminiClient
       BASE_URL = GeminiHttpTransport::BASE_URL
       MAX_RETRIES = 1

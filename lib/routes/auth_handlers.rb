@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../auth/errors"
 require_relative "../session_keys"
 
 module SchoolBell

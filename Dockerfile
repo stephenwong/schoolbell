@@ -41,6 +41,11 @@ ENV RACK_ENV=production \
     PORT=8080 \
     BUNDLE_WITHOUT="development:test"
 
+ENV BOOTSNAP_APP_ROOT=/app \
+    BOOTSNAP_CACHE_DIR=/app/tmp/cache
+
+RUN bundle exec bootsnap precompile --gemfile lib/ config/ app.rb
+
 USER appuser
 
 EXPOSE 8080

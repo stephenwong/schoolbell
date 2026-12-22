@@ -27,6 +27,7 @@ This directory records the significant architectural, security, and operational 
 | [019-least-privilege-deploy-identity-and-separated-wif-workflows.md](019-least-privilege-deploy-identity-and-separated-wif-workflows.md) | Least-Privilege Deploy Identity and Separated WIF Workflows | Accepted | 2026-12-22 |
 | [020-adopt-before-insert-calendar-sync.md](020-adopt-before-insert-calendar-sync.md) | Adopt-Before-Insert Calendar Sync with Deterministic Event IDs | Accepted | 2026-12-22 |
 | [021-latest-versions-over-pinning.md](021-latest-versions-over-pinning.md) | Latest Versions Over Version Pinning | Accepted | 2026-12-22 |
+| [022-rest-clients-over-google-sdks.md](022-rest-clients-over-google-sdks.md) | Hand-Written REST Clients over the Google SDKs | Accepted | 2026-12-22 |
 
 Start new records from [000-template.md](000-template.md).
 

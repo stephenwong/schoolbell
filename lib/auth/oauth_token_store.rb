@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "google/cloud/errors"
+require_relative "../store/firestore_rest_client"
 require_relative "errors"
 
 module SchoolBell
@@ -28,7 +28,7 @@ module SchoolBell
       def decrypt_refresh_token(sub:)
         begin
           record = @repo&.get_oauth_token(sub)
-        rescue Google::Cloud::Error => e
+        rescue Store::FirestoreRestClient::Error => e
           raise OAuthError, "Failed to load stored refresh token: #{e.class}"
         end
         encrypted = record&.dig(:encrypted_refresh_token)
@@ -75,7 +75,7 @@ module SchoolBell
         else
           persist(sub: sub, email: email, token_data: token_data)
         end
-      rescue Google::Cloud::Error
+      rescue Store::FirestoreRestClient::Error
         # Best-effort on refresh: the access token already obtained from
         # Google remains usable for this request. Encrypt ArgumentError
         # (not a Google error) still propagates from persist.

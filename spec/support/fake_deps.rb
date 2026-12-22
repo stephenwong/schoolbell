@@ -3,6 +3,18 @@
 require "stringio"
 require_relative "fake_firestore"
 require_relative "../../app"
+# BL-021 Phase 1: app boot no longer loads the heavy service classes, so the
+# test doubles here require their files explicitly.
+require_relative "../../lib/auth/google_oauth"
+require_relative "../../lib/calendar/duplicate_matcher"
+require_relative "../../lib/calendar/notice_deduplicator"
+require_relative "../../lib/calendar/sync_service"
+require_relative "../../lib/extraction/decisions_client"
+require_relative "../../lib/extraction/gemini_client"
+require_relative "../../lib/extraction/sanitizer"
+require_relative "../../lib/ingestion/html_extractor"
+require_relative "../../lib/ingestion/pipeline"
+require_relative "../../lib/ingestion/url_fetcher"
 
 module FakeDepsHelper # rubocop:disable Metrics/ModuleLength
   def build_test_deps

@@ -8,11 +8,10 @@ require "timeout"
 require "uri"
 require_relative "../validation_constants"
 require_relative "deadline"
+require_relative "errors"
 
 module SchoolBell
   module Ingestion
-    class UrlFetchError < StandardError; end
-
     # rubocop:disable-next Metrics/ClassLength
     class UrlFetcher
       MAX_BYTES = ValidationConstants::MAX_NEWSLETTER_HTML_BYTES
