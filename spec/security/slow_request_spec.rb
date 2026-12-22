@@ -176,8 +176,17 @@ RSpec.describe "app_boot timing line" do
 
   it "emits one app_boot line on a real config.ru boot in a subprocess" do
     repo_root = File.expand_path("../..", __dir__)
+    # A real config.ru boot builds the default Firestore client, which
+    # raises without credentials on credential-less CI runners. The
+    # emulator host makes client construction credential-free; no RPC
+    # happens at boot, so nothing needs to listen on that port.
+    child_env = TEST_ENV.merge(
+      "BUNDLE_GEMFILE" => File.join(repo_root, "Gemfile"),
+      "FIRESTORE_EMULATOR_HOST" => "127.0.0.1:8085",
+      "GOOGLE_APPLICATION_CREDENTIALS" => nil
+    )
     stdout, stderr, status = Open3.capture3(
-      { "BUNDLE_GEMFILE" => File.join(repo_root, "Gemfile") },
+      child_env,
       "bundle", "exec", "ruby", "-e",
       'require "rack"; Rack::Builder.parse_file("config.ru")',
       chdir: repo_root
