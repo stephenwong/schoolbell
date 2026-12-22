@@ -68,6 +68,14 @@ every push to `main`.
    fetch, token encryption, Trivy gating, WIF late authentication) are
    untouched by this decision.
 
+> **Amended (2026-12-23, BL-020 follow-up):** `.ruby-version` carries an
+> exact dev-selection pin (a current Ruby 4.x patch) so local version
+> managers select a current Ruby; this does not re-pin builds — CI passes
+> setup-ruby an explicit `ruby-version: "4"` (which overrides the file)
+> and the Docker build copies only the Gemfile. The Gemfile keeps its
+> `>= 4.0` floor, and the generated lockfile's RUBY VERSION stamp follows
+> the running Ruby, keeping Brakeman's CVE-2026-132825 check truthful.
+
 ## Rationale
 
 - **Manual pin maintenance is the cost being removed**: every pinned

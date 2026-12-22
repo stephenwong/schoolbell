@@ -243,16 +243,21 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     expect(read_repo_file(".dockerignore")).to include("\nGemfile.lock\n")
   end
 
-  it "keeps only >= floors for gems and Terraform providers, and no Ruby directive" do
+  it "keeps only >= floors for Ruby, gems, and Terraform providers" do
     gemfile = read_repo_file("Gemfile")
     versions = read_repo_file("terraform/versions.tf")
 
-    # No ruby directive at all (BL-020 implementation finding): any
-    # requirement form stamps RUBY VERSION 4.0.1 in the generated lockfile,
-    # which Brakeman flags (CVE-2026-132825); only an exact form stamps
-    # correctly, and that is the rejected pin. Major-4 alignment is owned
-    # by the Docker ruby:4-slim tag and CI setup-ruby "4" instead.
-    expect(gemfile).not_to match(/^\s*ruby\s/)
+    # The generated lockfile's RUBY VERSION stamp follows the running Ruby,
+    # so the >= 4.0 floor stays truthful: CI (setup-ruby "4") and local devs
+    # (selected via the exact .ruby-version dev pin below) stamp their real
+    # 4.x, and Brakeman correctly flags only a genuinely old local Ruby
+    # (CVE-2026-132825 affects <= 4.0.9) on the supported paths (CI, and
+    # local with this .ruby-version present — Brakeman is the runtime
+    # guard against a stale pin here). Build paths float regardless:
+    # setup-ruby's explicit "4" input overrides .ruby-version in CI, and
+    # the Dockerfile copies only the Gemfile.
+    expect(gemfile).to include('ruby ">= 4.0"')
+    expect(read_repo_file(".ruby-version")).to match(/\A4\.\d+\.\d+\n\z/)
     expect(gemfile).to include('gem "tzinfo", ">= 2.0"')
     expect(gemfile).not_to include('", "~> ')
     expect(versions.scan(/version\s*=\s*">= 8\.12"/).size).to eq(2)

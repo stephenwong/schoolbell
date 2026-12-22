@@ -2,6 +2,8 @@
 
 source "https://rubygems.org"
 
+ruby ">= 4.0"
+
 gem "base64"
 gem "bigdecimal"
 gem "bootsnap", ">= 1.24.4", require: false
