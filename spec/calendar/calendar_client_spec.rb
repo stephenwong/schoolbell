@@ -61,6 +61,42 @@ RSpec.describe SchoolBell::Calendar::CalendarClient do
       expect { client.insert_event(calendar_id, event_payload) }.to raise_error(described_class::Error)
       expect(stub).to have_been_requested.once
     end
+
+    it "never retries an insert on transport failure (ambiguous outcome)" do
+      stub = stub_request(:post, events_url).to_timeout
+
+      expect { client.insert_event(calendar_id, event_payload) }
+        .to raise_error(described_class::Error) { |error| expect(error.status_code).to be_nil }
+      expect(stub).to have_been_requested.once
+    end
+
+    it "retries a patch once on a stale-connection transport failure" do
+      calls = [0]
+      stub_request(:patch, "#{events_url}/evt-1").to_return do |_req|
+        calls[0] += 1
+        raise Timeout::Error if calls[0] == 1
+
+        { status: 200, body: { "id" => "evt-1" }.to_json }
+      end
+
+      result = client.patch_event(calendar_id, "evt-1", event_payload)
+
+      expect(result["id"]).to eq("evt-1")
+      expect(calls[0]).to eq(2)
+    end
+
+    it "retries a list once on a stale-connection transport failure" do
+      calls = [0]
+      stub_request(:get, events_url).to_return do |_req|
+        calls[0] += 1
+        raise Timeout::Error if calls[0] == 1
+
+        { status: 200, body: { "items" => [] }.to_json }
+      end
+
+      expect(client.list_events(calendar_id)["items"]).to eq([])
+      expect(calls[0]).to eq(2)
+    end
   end
 
   describe "requests" do
@@ -117,14 +153,20 @@ RSpec.describe SchoolBell::Calendar::CalendarClient do
   end
 
   describe "timeouts" do
-    it "passes explicit open/read timeouts to Net::HTTP" do
+    it "passes explicit open/read timeouts to Net::HTTP with internal retries disabled and keep-alive set" do
       http = instance_double(Net::HTTP)
       response = instance_double(Net::HTTPResponse, code: "200", body: "{}")
       allow(http).to receive(:request).and_return(response)
       expect(Net::HTTP).to receive(:start)
-        .with("www.googleapis.com", 443, use_ssl: true, open_timeout: described_class::OPEN_TIMEOUT,
-                                         read_timeout: described_class::READ_TIMEOUT)
-        .and_yield(http)
+        .with(
+          "www.googleapis.com", 443,
+          use_ssl: true,
+          open_timeout: described_class::OPEN_TIMEOUT,
+          read_timeout: described_class::READ_TIMEOUT,
+          max_retries: 0,
+          keep_alive_timeout: 30
+        )
+        .and_return(http)
 
       client.insert_event(calendar_id, event_payload)
     end

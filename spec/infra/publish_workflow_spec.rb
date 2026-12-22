@@ -74,6 +74,26 @@ RSpec.describe "Publish container image reusable workflow" do
     expect(publish_job).to include(setup_buildx_action)
   end
 
+  it "inspects the Bootsnap cache in the built image before scanning (BL-022 Gate 0, non-blocking)" do
+    publish = publish_job
+    build_at = publish.index("Build container image")
+    inspect_at = publish.index("Inspect Bootsnap cache in built image")
+    scan_at = publish.index("Scan container image (Trivy, cached DB)")
+
+    expect(inspect_at).to be > build_at
+    expect(inspect_at).to be < scan_at
+    inspect_step = step_slice(publish, from: "Inspect Bootsnap cache in built image",
+                                       to: "Scan container image (Trivy, cached DB)")
+    expect(inspect_step).to include("continue-on-error: true")
+    expect(inspect_step).to include("du -sh /app/tmp/cache/bootsnap")
+    expect(inspect_step).to include("--user appuser")
+    expect(inspect_step).to include("--env-file .env.example -e RACK_ENV=test")
+    expect(inspect_step).to include("mv /app/tmp/cache/bootsnap /tmp/bootsnap-cache-off")
+    expect(inspect_step).to include("runuser -u appuser")
+    # continue-on-error is scoped to the inspection step, not the workflow.
+    expect(publish_workflow.scan("continue-on-error: true").size).to eq(1)
+  end
+
   it "authenticates publish WIF only after the build and scans, just before push" do
     publish = publish_job
     build_at = publish.index("Build container image")

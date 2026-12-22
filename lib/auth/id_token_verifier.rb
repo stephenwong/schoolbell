@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-require "faraday"
 require "json"
 require "jwt"
 require_relative "../security/token_compare"
 require_relative "errors"
+require_relative "http_transport"
 
 module SchoolBell
   module Auth

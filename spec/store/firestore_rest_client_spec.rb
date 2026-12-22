@@ -142,7 +142,7 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
         captured_request = request
         instance_double(Net::HTTPResponse, code: "200", body: "{}")
       end
-      allow(Net::HTTP).to receive(:start).and_yield(http)
+      allow(Net::HTTP).to receive(:start).and_return(http)
 
       collection("notices").doc("fp1").set({ status: "merged", merged_into: nil }, merge: true)
 
@@ -356,6 +356,22 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
       expect(rollback_body["transaction"]).to eq("tx-1")
     end
 
+    it "drops the session even when the rollback itself fails transport-wise" do
+      stub_request(:get, doc_url).to_return(status: 404, body: "{}")
+      collection("notices").doc("fp1").get # establishes the thread-local session
+      key = client.send(:session_key, URI(doc_url))
+      expect(Thread.current[key]).not_to be_nil
+
+      stub_request(:post, begin_url).to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
+      stub_request(:post, rollback_url).to_timeout
+
+      expect do
+        client.transaction { raise ArgumentError, "boom" }
+      end.to raise_error(ArgumentError, "boom")
+
+      expect(Thread.current[key]).to be_nil
+    end
+
     it "retries the whole block on an ABORTED commit" do
       tx_ids = %w[tx-a tx-b]
       stub_request(:post, begin_url).to_return do |_req|
@@ -474,6 +490,57 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
       end
 
       expect(captured_auth).to eq("Bearer ya29.sa-token")
+    end
+  end
+
+  describe "stale-connection retry taxonomy" do
+    it "retries a document GET once on a stale-connection failure" do
+      calls = [0]
+      stub_request(:get, doc_url).to_return do |_req|
+        calls[0] += 1
+        raise Timeout::Error if calls[0] == 1
+
+        { status: 200,
+          body: { "name" => doc_name, "fields" => { "title" => { "stringValue" => "Recovered" } } }.to_json }
+      end
+
+      snap = collection("notices").doc("fp1").get
+
+      expect(snap.data[:title]).to eq("Recovered")
+      expect(calls[0]).to eq(2)
+    end
+
+    it "retries an absolute-value PATCH set once on a stale-connection failure" do
+      calls = [0]
+      stub_request(:patch, doc_url).to_return do |_req|
+        calls[0] += 1
+        raise Timeout::Error if calls[0] == 1
+
+        { status: 200, body: "{}" }
+      end
+
+      expect { collection("notices").doc("fp1").set({ status: "merged" }) }.not_to raise_error
+      expect(calls[0]).to eq(2)
+    end
+
+    it "never retries a transaction commit on transport failure" do
+      stub_request(:post, "#{base}:beginTransaction").to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
+      stub_request(:post, "#{base}:batchGet")
+        .to_return(status: 200, body: [{ "found" => { "name" => doc_name, "fields" => {} } }].to_json)
+      commit_stub = stub_request(:post, "#{base}:commit").to_timeout
+      attempts = [0]
+
+      expect do
+        client.transaction do |tx|
+          attempts[0] += 1
+          ref = collection("notices").doc("fp1")
+          tx.get(ref)
+          tx.set(ref, { status: "approved" }, merge: true)
+        end
+      end.to raise_error(described_class::Error) { |error| expect(error.status_code).to be_nil }
+
+      expect(attempts[0]).to eq(1)
+      expect(commit_stub).to have_been_requested.once
     end
   end
 

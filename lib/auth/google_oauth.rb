@@ -2,12 +2,12 @@
 
 require "base64"
 require "digest"
-require "faraday"
 require "json"
 require "securerandom"
 require "uri"
 require_relative "../security/token_compare"
 require_relative "errors"
+require_relative "http_transport"
 require_relative "id_token_verifier"
 require_relative "oauth_token_store"
 
@@ -29,7 +29,9 @@ module SchoolBell
         @client_secret = client_secret
         @redirect_uri = redirect_uri
         @allowlist_gate = allowlist_gate
-        @http = http_client || Faraday.new { |f| f.options.timeout = DEFAULT_HTTP_TIMEOUT }
+        @http = http_client || PersistentHttpTransport.new(
+          open_timeout: DEFAULT_HTTP_TIMEOUT, read_timeout: DEFAULT_HTTP_TIMEOUT
+        )
         @id_token_verifier = id_token_verifier || IdTokenVerifier.new(client_id: client_id, http_client: @http)
         @token_store = token_store || OAuthTokenStore.new(repo: repo, token_cipher: token_cipher)
       end

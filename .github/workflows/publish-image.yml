@@ -56,6 +56,22 @@ jobs:
           echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
           docker buildx build --cache-from type=gha,ignore-error=true --cache-to type=gha,mode=max,ignore-error=true -t "${IMAGE}" --load .
 
+      # BL-022 Gate 0 evidence: proves the Bootsnap cache baked into the
+      # image is present and actually speeds the boot require. Diagnostic
+      # only — never blocks the publish (continue-on-error).
+      - name: Inspect Bootsnap cache in built image
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          echo "Bootsnap cache presence/size:"
+          docker run --rm "${IMAGE}" sh -c 'du -sh /app/tmp/cache/bootsnap && find /app/tmp/cache/bootsnap -type f | wc -l'
+          TIMED='t=Process.clock_gettime(Process::CLOCK_MONOTONIC); require "/app/app"; puts "require_ms=#(((Process.clock_gettime(Process::CLOCK_MONOTONIC)-t)*1000).round)"'
+          echo "Timed require as appuser (cache present):"
+          docker run --rm --user appuser --env-file .env.example -e RACK_ENV=test "${IMAGE}" ruby -e "${TIMED}"
+          echo "Timed require as appuser (cache blanked by root):"
+          docker run --rm --env-file .env.example -e RACK_ENV=test "${IMAGE}" \
+            sh -c "mv /app/tmp/cache/bootsnap /tmp/bootsnap-cache-off && runuser -u appuser -- ruby -e '${TIMED}'"
+
       - name: Scan container image (Trivy, cached DB)
         if: steps.trivy-cache.outputs.cache-hit == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

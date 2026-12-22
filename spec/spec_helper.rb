@@ -8,6 +8,7 @@ SimpleCov.start do
 end
 
 require_relative "support/test_env"
+require_relative "../lib/rest_http_session"
 
 ENV["RACK_ENV"] = "test"
 TEST_ENV.each do |key, value|
@@ -40,5 +41,7 @@ RSpec.configure do |config|
     example.run
   ensure
     original_tz ? ENV["TZ"] = original_tz : ENV.delete("TZ")
+    # Thread-local REST sessions (BL-022) must not leak across examples.
+    SchoolBell::RestHttpSession.clear_prefix!("schoolbell_http_")
   end
 end

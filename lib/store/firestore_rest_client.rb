@@ -10,6 +10,7 @@ require "socket"
 require "time"
 require "timeout"
 require "uri"
+require_relative "../rest_http_session"
 
 # BL-021 Phase 3b (ADR-022): small Net::HTTP client for the Firestore v1
 # REST API, duck-compatible with the FakeFirestore seam the stores already
@@ -42,8 +43,8 @@ module SchoolBell
       class UnavailableError < Error; end
 
       TRANSPORT_ERRORS = [
-        SocketError, Timeout::Error, EOFError, Errno::ECONNREFUSED, Errno::ECONNRESET,
-        Errno::ETIMEDOUT, Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::EPIPE,
+        SocketError, Timeout::Error, EOFError, IOError, Errno::ECONNREFUSED, Errno::ECONNRESET,
+        Errno::ECONNABORTED, Errno::ETIMEDOUT, Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::EPIPE,
         OpenSSL::SSL::SSLError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError, Net::ProtocolError
       ].freeze
       private_constant :TRANSPORT_ERRORS
@@ -68,6 +69,16 @@ module SchoolBell
 
       def col(name)
         Collection.new(self, name.to_s)
+      end
+
+      # Drop this instance's thread-local sessions (test seam; sessions are
+      # otherwise dropped automatically on transport errors).
+      def clear_sessions!
+        RestHttpSession.clear_prefix!("schoolbell_http_firestore_#{object_id}_")
+      end
+
+      def self.clear_all_sessions!
+        RestHttpSession.clear_prefix!("schoolbell_http_firestore_")
       end
 
       # Block transactions with client-side write buffering. The block may
@@ -107,7 +118,7 @@ module SchoolBell
       def get_document(relative_path, transaction: nil)
         return get_document_in_transaction(relative_path, transaction) if transaction
 
-        parsed = perform(:get, document_url(relative_path))
+        parsed = perform(:get, document_url(relative_path), nil, nil, retry_on_stale: true)
         Snapshot.new(decode_fields(parsed["fields"] || {}), basename(relative_path))
       rescue Error => e
         raise unless e.status_code == 404
@@ -121,7 +132,7 @@ module SchoolBell
       # emulator and the real API.
       def get_document_in_transaction(relative_path, transaction_id)
         body = { "documents" => [document_name(relative_path)], "transaction" => transaction_id }
-        entries = perform(:post, "#{documents_base_url}:batchGet", body)
+        entries = perform(:post, "#{documents_base_url}:batchGet", body, nil, retry_on_stale: true)
         entry = Array(entries).first || {}
         found = entry["found"]
         return Snapshot.new(nil, basename(relative_path)) unless found
@@ -131,7 +142,8 @@ module SchoolBell
 
       def write_document(name, attrs, merge:)
         query = merge ? attrs.keys.map { |k| ["updateMask.fieldPaths", k.to_s] } : nil
-        perform(:patch, document_url_by_name(name), { "fields" => encode_fields(attrs) }, query)
+        perform(:patch, document_url_by_name(name), { "fields" => encode_fields(attrs) }, query,
+                retry_on_stale: true)
         nil
       end
 
@@ -142,7 +154,7 @@ module SchoolBell
       end
 
       def delete_document(name)
-        perform(:delete, document_url_by_name(name))
+        perform(:delete, document_url_by_name(name), nil, nil, retry_on_stale: true)
         nil
       rescue Error => e
         raise unless e.status_code == 404
@@ -177,7 +189,7 @@ module SchoolBell
       # --- transactions ------------------------------------------------------
 
       def begin_transaction
-        perform(:post, "#{documents_base_url}:beginTransaction", {})["transaction"]
+        perform(:post, "#{documents_base_url}:beginTransaction", {}, nil, retry_on_stale: true)["transaction"]
       end
 
       def commit_transaction(transaction_id, writes)
@@ -395,7 +407,7 @@ module SchoolBell
       def run_query_once(collection_name, filters:, order_field:, limit_count:, start_after:)
         body = { "structuredQuery" => structured_query(collection_name, filters, order_field, limit_count,
                                                        start_after) }
-        entries = perform(:post, "#{documents_base_url}:runQuery", body)
+        entries = perform(:post, "#{documents_base_url}:runQuery", body, nil, retry_on_stale: true)
         Array(entries).filter_map do |entry|
           document = entry["document"]
           next unless document
@@ -485,8 +497,16 @@ module SchoolBell
         document_url(name.delete_prefix(prefix))
       end
 
-      def perform(method, url, body = nil, query = nil)
-        response = http_request(method, url, body, query)
+      def perform(method, url, body = nil, query = nil, retry_on_stale: false)
+        uri = URI(url)
+        uri.query = URI.encode_www_form(query) if query && !query.empty?
+        response = RestHttpSession.perform(
+          { key: session_key(uri), host: uri.host, port: uri.port, use_ssl: uri.scheme == "https",
+            open_timeout: OPEN_TIMEOUT, read_timeout: READ_TIMEOUT },
+          retry_on_stale: retry_on_stale, transport_errors: TRANSPORT_ERRORS
+        ) do |http|
+          http.request(build_request(method, uri, body))
+        end
         status = response.code.to_i
         return parse_body(response.body) if (200..299).cover?(status)
 
@@ -495,6 +515,10 @@ module SchoolBell
         raise
       rescue *TRANSPORT_ERRORS => e
         raise Error.new("Firestore transport failure: #{e.class}", status_code: nil)
+      end
+
+      def session_key(uri)
+        "schoolbell_http_firestore_#{object_id}_#{uri.scheme}://#{uri.host}:#{uri.port}"
       end
 
       def raise_http_error(status, body)
@@ -523,20 +547,10 @@ module SchoolBell
         raise Error.new("Firestore returned invalid JSON", status_code: nil)
       end
 
-      def http_request(method, url, body, query)
-        uri = URI(url)
-        uri.query = URI.encode_www_form(query) if query && !query.empty?
+      def build_request(method, uri, body)
         headers = {}
         headers["Content-Type"] = "application/json" unless body.nil?
         apply_credentials(headers) unless @emulator_host
-        request = build_request(method, uri, headers, body)
-        Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",
-                                            open_timeout: OPEN_TIMEOUT, read_timeout: READ_TIMEOUT) do |http|
-          http.request(request)
-        end
-      end
-
-      def build_request(method, uri, headers, body)
         request = case method
                   when :get then Net::HTTP::Get.new(uri, headers)
                   when :post then Net::HTTP::Post.new(uri, headers)
