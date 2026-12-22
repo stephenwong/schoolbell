@@ -148,10 +148,6 @@ module SchoolBell
 
     route do |r|
       r.public if Security::StaticAssets.serve_path?(r.remaining_path)
-      r.get("favicon.ico") do
-        response.status = 204
-        ""
-      end
       r.root { r.redirect(authenticated_session? ? "/events" : "/demo") }
       r.get("healthz") { { "status" => "ok" } }
       r.on("demo") { handle_demo_routes(r) }

@@ -13,7 +13,11 @@ RSpec.describe SchoolBell::App do
       expect(last_response.body).to eq("")
 
       head "/favicon.ico"
-      expect(last_response.status).to eq(204)
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to eq("")
+
+      head "/favicon.svg"
+      expect(last_response.status).to eq(200)
       expect(last_response.body).to eq("")
 
       head "/css/base.css"

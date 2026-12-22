@@ -311,9 +311,23 @@ RSpec.describe SchoolBell::App do
       expect(last_response.status).to eq(401)
     end
 
-    it "returns 204 for GET /favicon.ico without redirecting" do
+    it "serves GET /favicon.ico and /favicon.svg with 200 without redirecting" do
       get "/favicon.ico"
-      expect(last_response.status).to eq(204)
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).not_to be_empty
+
+      get "/favicon.svg"
+      expect(last_response.status).to eq(200)
+      expect(last_response.headers["content-type"]).to include("image/svg+xml")
+      expect(last_response.body).to include("<svg")
+    end
+
+    it "links versioned favicon assets in the layout head" do
+      get "/demo"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body)
+        .to match(%r{<link rel="icon" href="/favicon\.svg\?v=[0-9a-f]{12}" type="image/svg\+xml">})
+      expect(last_response.body).to match(%r{<link rel="icon" href="/favicon\.ico\?v=[0-9a-f]{12}" sizes="32x32">})
     end
 
     it "rejects unauthenticated POST /auth/logout and /auth/disconnect without touching repo" do

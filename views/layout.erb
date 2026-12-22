@@ -6,6 +6,8 @@
   <meta name="csrf-token" content="<%= csrf_token %>">
   <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowScriptTags": false, "allowEval": false, "selfRequestsOnly": true, "historyCacheSize": 0, "historyEnabled": false, "allowNestedOobSwaps": false}'>
   <title>SchoolBell</title>
+  <link rel="icon" href="<%= asset_path("/favicon.svg") %>" type="image/svg+xml">
+  <link rel="icon" href="<%= asset_path("/favicon.ico") %>" sizes="32x32">
   <link rel="stylesheet" href="<%= asset_path("/css/base.css") %>">
   <link rel="stylesheet" href="<%= asset_path("/css/header.css") %>">
   <link rel="stylesheet" href="<%= asset_path("/css/components.css") %>">
