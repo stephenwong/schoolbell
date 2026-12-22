@@ -3,6 +3,8 @@
 
   var MIN_MERGE = 2;
   var MAX_MERGE = 10;
+  var MERGE_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  var MERGE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   function setMode(active) {
     var toggle = document.querySelector("[data-merge-mode-toggle]");
@@ -55,7 +57,7 @@
     return fieldset;
   }
 
-  function createRadioOption(name, value, text, checked) {
+  function createRadioOption(name, value, text, checked, detailLines) {
     var label = document.createElement("label");
     label.className = "merge-option";
     var radio = document.createElement("input");
@@ -65,7 +67,16 @@
     radio.checked = checked;
     label.appendChild(radio);
     var span = document.createElement("span");
-    span.textContent = text;
+    span.className = "merge-option-text";
+    var titleSpan = document.createElement("span");
+    titleSpan.textContent = text;
+    span.appendChild(titleSpan);
+    (detailLines || []).forEach(function (line, idx) {
+      var detail = document.createElement("span");
+      detail.className = idx === 0 ? "merge-option-detail" : "merge-option-quote";
+      detail.textContent = line;
+      span.appendChild(detail);
+    });
     label.appendChild(span);
     return label;
   }
@@ -77,7 +88,12 @@
         title: card.getAttribute("data-merge-title") || "",
         date: card.getAttribute("data-merge-date") || "",
         location: card.getAttribute("data-merge-location") || "",
-        status: card.getAttribute("data-merge-status") || ""
+        status: card.getAttribute("data-merge-status") || "",
+        startTime: card.getAttribute("data-start-time") || "",
+        endDate: card.getAttribute("data-end-date") || "",
+        years: card.getAttribute("data-year-groups") || "",
+        quote: card.getAttribute("data-merge-source-quote") || "",
+        allDay: card.getAttribute("data-all-day") || ""
       };
     });
 
@@ -92,14 +108,91 @@
     return { items: items, approvedCount: approvedCount, defaultTargetIdx: defaultTargetIdx };
   }
 
+  function formatDateLabel(iso) {
+    var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+    if (!match) return iso || "";
+    var date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    return MERGE_WEEKDAYS[date.getDay()] + " " + Number(match[3]) + " " + MERGE_MONTHS[Number(match[2]) - 1];
+  }
+
+  function formatDateRangeLabel(item) {
+    var start = formatDateLabel(item.date);
+    if (item.endDate && item.endDate !== item.date) {
+      var end = formatDateLabel(item.endDate);
+      if (end && end !== start) return start + " \u2013 " + end;
+    }
+    return start;
+  }
+
+  function formatTimeLabel(item) {
+    // Mirrors the card truth (format_time_range): the all_day flag decides,
+    // never the presence of a leftover start time (the two are stored
+    // independently, so timed-with-blank-time and all-day-with-time both occur).
+    if (item.allDay === "true") return "All day";
+    var match = /^(\d{1,2}):([0-5]\d)$/.exec((item.startTime || "").trim());
+    if (!match) return "Time TBC";
+    var hour = Number(match[1]);
+    if (hour > 23) return "Time TBC";
+    var suffix = hour < 12 ? "am" : "pm";
+    var hour12 = hour % 12;
+    if (hour12 === 0) hour12 = 12;
+    return hour12 + ":" + match[2] + suffix;
+  }
+
+  function todayIsoLabel() {
+    var list = document.getElementById("notice-list");
+    var value = list ? (list.getAttribute("data-today-iso") || "") : "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    var now = new Date();
+    var month = String(now.getMonth() + 1).padStart(2, "0");
+    var day = String(now.getDate()).padStart(2, "0");
+    return now.getFullYear() + "-" + month + "-" + day;
+  }
+
+  function statusLabelFor(item) {
+    var base = item.status === "approved" ? "Added" : item.status === "skipped" ? "Skipped" : "To review";
+    var effectiveEnd = item.endDate || item.date;
+    if (effectiveEnd && effectiveEnd < todayIsoLabel()) {
+      return item.status === "pending" || !item.status ? "Past" : "Past \u00b7 " + base;
+    }
+    return base;
+  }
+
+  function yearsLabelFor(item) {
+    if (!item.years || item.years === "all") return "All years";
+    var years = item.years.split("|").filter(Boolean);
+    return years.length ? years.join(", ") : "All years";
+  }
+
+  function quoteLabelFor(item) {
+    var quote = (item.quote || "").replace(/\s+/g, " ").trim();
+    if (!quote) return "";
+    return quote.length > 110 ? quote.slice(0, 107).trim() + "\u2026" : quote;
+  }
+
+  function mergeDetailLines(item) {
+    var parts = [
+      formatDateRangeLabel(item),
+      formatTimeLabel(item),
+      item.location,
+      yearsLabelFor(item),
+      statusLabelFor(item)
+    ].map(function (part) { return (part || "").trim(); }).filter(Boolean);
+    var lines = [];
+    if (parts.length) lines.push(parts.join(" \u00b7 "));
+    var quote = quoteLabelFor(item);
+    if (quote) lines.push(quote);
+    return lines;
+  }
+
   function buildTargetSection(items, approvedCount, defaultTargetIdx, hidden) {
     var hasApproved = approvedCount > 0;
     var targetFieldset = createFieldset("Event to keep");
     items.forEach(function (item, idx) {
       if (!hasApproved || item.status === "approved") {
-        var text = item.title + (item.date ? " (" + item.date + ")" : "");
         targetFieldset.appendChild(
-          createRadioOption("target_fingerprint", item.fp, text, idx === defaultTargetIdx)
+          createRadioOption("target_fingerprint", item.fp, item.title, idx === defaultTargetIdx,
+                            mergeDetailLines(item))
         );
       }
 

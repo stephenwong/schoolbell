@@ -51,7 +51,8 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         start_time: "09:00",
         year_groups: ["Year 3", "Year 4"],
         action_required: "Sign permission note",
-        needs_review: true
+        needs_review: true,
+        all_day: true
       }
 
       expect(presenter.notice_card_data_attrs(notice)).to eq(
@@ -62,6 +63,7 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         "data-year-groups" => "Year 3|Year 4",
         "data-action-required" => "true",
         "data-needs-review" => "true",
+        "data-all-day" => "true",
         "data-week-key" => "2026-09-14",
         "data-week-label" => "Term 3 · Week 9",
         "data-week-range" => "14–20 Sep 2026"
@@ -82,6 +84,7 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         "data-year-groups" => "all",
         "data-action-required" => "false",
         "data-needs-review" => "false",
+        "data-all-day" => "false",
         "data-week-key" => "tbd",
         "data-week-label" => "Date TBC",
         "data-week-range" => ""

@@ -51,6 +51,59 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(last_response.body).to include('hx-confirm="Permanently delete this skipped event?"')
       end
 
+      it "offers merge for past and skipped events, with merge controls on skipped cards" do
+        seed_notice(fp1, title: "Past Fete", start_date: (Date.today - 7).iso8601, status: "pending")
+        seed_notice(fp2, title: "Skipped Fete", start_date: (Date.today + 7).iso8601, status: "skipped")
+
+        get "/events"
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include("Select to merge")
+        expect(last_response.body).not_to include('action="/notices/deduplicate"')
+        expect(last_response.body).to include(%(data-merge-fp="#{fp2}"))
+        expect(last_response.body).to include(%(data-merge-status="skipped"))
+        expect(last_response.body).to include(%(data-merge-select value="#{fp2}"))
+        expect(last_response.body).to include(%(data-merge-select value="#{fp1}"))
+      end
+
+      it "exposes source quotes for merge differentiation on normal and skipped cards" do
+        seed_notice(fp1, title: "Parade", start_date: (Date.today + 7).iso8601, status: "pending",
+                         source_quote: "Hall parade, gold coin donation")
+        seed_notice(fp2, title: "Assembly", start_date: (Date.today + 7).iso8601, status: "skipped",
+                         source_quote: "Year 3 only assembly")
+
+        get "/events"
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include('data-merge-source-quote="Hall parade, gold coin donation"')
+        expect(last_response.body).to include('data-merge-source-quote="Year 3 only assembly"')
+      end
+
+      it "does not offer merge when only one past or skipped event exists" do
+        seed_notice(fp1, title: "Past Fete", start_date: (Date.today - 7).iso8601, status: "pending")
+
+        get "/events"
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).not_to include("Select to merge")
+      end
+
+      it "does not offer merge when only one skipped event exists" do
+        seed_notice(fp1, title: "Skipped Fete", start_date: (Date.today + 7).iso8601, status: "skipped")
+
+        get "/events"
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).not_to include("Select to merge")
+      end
+
+      it "offers merge for two past skipped events via the past bucket alone" do
+        seed_notice(fp1, title: "Past Skipped One", start_date: (Date.today - 7).iso8601, status: "skipped")
+        seed_notice(fp2, title: "Past Skipped Two", start_date: (Date.today - 6).iso8601, status: "skipped")
+
+        get "/events"
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include("Select to merge")
+        expect(last_response.body).to include(%(data-merge-select value="#{fp1}"))
+        expect(last_response.body).to include(%(data-merge-select value="#{fp2}"))
+      end
+
       it "guards the merge-batch form against double-submit replay (#122)" do
         seed_notice
         seed_notice(fp2, title: "Cross Country", start_date: "2026-06-15")
@@ -726,6 +779,22 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(merged[:location]).to eq("Oval")
         expect(deps[:repo].get_notice(fp2)[:status]).to eq("merged")
         expect(deps[:repo].get_notice(fp3)[:status]).to eq("merged")
+      end
+
+      it "merges a skipped source into a past pending target" do
+        seed_notice(fp1, title: "Past Fete", start_date: (Date.today - 7).iso8601, status: "pending")
+        seed_notice(fp2, title: "Skipped Fete Copy", start_date: (Date.today - 7).iso8601, status: "skipped")
+
+        post_with_csrf(
+          "/notices/merge_batch",
+          { "target_fingerprint" => fp1, "source_fingerprints" => [fp2] },
+          csrf: csrf, htmx: true
+        )
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include("Merged 1 event into Past Fete.")
+        expect(deps[:repo].get_notice(fp2)[:status]).to eq("merged")
+        expect(deps[:repo].get_notice(fp2)[:merged_into]).to eq(fp1)
+        expect(deps[:repo].get_notice(fp1)[:status]).to eq("pending")
       end
 
       it "redirects to /events on non-HTMX batch merge" do

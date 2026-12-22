@@ -309,6 +309,30 @@ RSpec.describe "Server-rendered UI contracts" do
       expect(merge_js).not_to include("hasApproved = true")
     end
 
+    it "shows time, years, status, and source quote differentiators in merge options" do
+      collected = js_slice(merge_js, /function collectItems\(cards\) \{.*?\n  \}/m, "collectItems")
+      expect(collected).to include('card.getAttribute("data-start-time")')
+      expect(collected).to include('card.getAttribute("data-end-date")')
+      expect(collected).to include('card.getAttribute("data-year-groups")')
+      expect(collected).to include('card.getAttribute("data-merge-source-quote")')
+      expect(collected).to include('card.getAttribute("data-all-day")')
+      expect(merge_js).to include("function formatDateLabel")
+      expect(merge_js).to include("function formatDateRangeLabel")
+      expect(merge_js).to include("function formatTimeLabel")
+      expect(merge_js).to include("function todayIsoLabel")
+      expect(merge_js).to include("function statusLabelFor")
+      expect(merge_js).to include("function yearsLabelFor")
+      expect(merge_js).to include("function quoteLabelFor")
+      expect(merge_js).to include("function mergeDetailLines")
+      expect(merge_js).to include('item.allDay === "true"')
+      expect(merge_js).to include('"Time TBC"')
+      target_section = js_slice(
+        merge_js, /function buildTargetSection\(items, approvedCount, defaultTargetIdx, hidden\) \{.*?\n  \}/m,
+        "buildTargetSection"
+      )
+      expect(target_section).to include("mergeDetailLines(item)")
+    end
+
     it "dispatches clicks by selector branch in order (#234)" do
       click_handler = js_slice(app_js, /document\.addEventListener\("click", function \(event\) \{.*?\n  \}\);/m,
                                "click handler")

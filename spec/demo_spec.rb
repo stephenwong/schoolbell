@@ -33,6 +33,9 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.body).to include("Show upcoming events")
         expect(last_response.body).not_to include("sample_newsletter.pdf")
         expect(last_response.body).not_to include("stateless HTMX")
+        expect(last_response.body).not_to include("Select to merge")
+        expect(last_response.body).not_to include("data-merge-fp")
+        expect(last_response.body).not_to include("data-merge-select")
       end
 
       it "groups demo events under term-week dividers including the 2030 sample dates" do
@@ -160,6 +163,9 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("status-skipped")
         expect(last_response.body).to include("Undo")
+        expect(last_response.body).not_to include("data-merge-fp")
+        expect(last_response.body).not_to include("data-merge-select")
+        expect(last_response.body).not_to include("data-merge-source-quote")
       end
 
       it "restores a demo notice via HTMX" do

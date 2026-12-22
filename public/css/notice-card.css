@@ -47,6 +47,7 @@
   align-items: center;
   gap: 0.55rem;
   min-width: 0;
+  margin-right: auto;
 }
 
 .skipped-title {

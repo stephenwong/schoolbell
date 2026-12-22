@@ -146,6 +146,24 @@
   cursor: pointer;
 }
 
+.merge-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  line-height: 1.35;
+}
+
+.merge-option-detail {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.merge-option-quote {
+  font-size: 0.78rem;
+  font-style: italic;
+  color: var(--text-muted);
+}
+
 .merge-dialog-footer {
   display: flex;
   justify-content: flex-end;

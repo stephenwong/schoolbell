@@ -67,6 +67,7 @@ module SchoolBell
           "data-year-groups" => YearGroups.notice_year_group_attr(record),
           "data-action-required" => notice_action_required?(record).to_s,
           "data-needs-review" => (record[:needs_review] == true).to_s,
+          "data-all-day" => (record[:all_day] == true).to_s,
           "data-week-key" => week[:key], "data-week-label" => week[:label],
           "data-week-range" => week[:date_range] }
       end

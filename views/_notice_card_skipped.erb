@@ -1,7 +1,20 @@
 <article id="notice-<%= card_id %>"
          class="notice-card notice-card-skipped status-skipped"
-         <% notice_card_data_attrs(notice).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>>
+         <% notice_card_data_attrs(notice).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>
+         <% unless base_path.start_with?("/demo/") %>
+         data-merge-fp="<%= card_id %>"
+         data-merge-title="<%= notice[:title] %>"
+         data-merge-date="<%= notice[:start_date] %>"
+         data-merge-location="<%= notice[:location] %>"
+         data-merge-status="<%= notice[:status] %>"
+         data-merge-source-quote="<%= notice[:source_quote] %>"
+         <% end %>>
   <div class="skipped-row">
+    <% unless base_path.start_with?("/demo/") %>
+      <label class="merge-select-control" hidden>
+        <input type="checkbox" class="merge-select-checkbox" data-merge-select value="<%= card_id %>" aria-label="Select <%= notice[:title] %> to merge">
+      </label>
+    <% end %>
     <div class="skipped-info">
       <span class="badge badge-neutral">Skipped</span>
       <span class="skipped-title"><%= notice[:title] %></span>
