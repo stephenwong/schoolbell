@@ -74,6 +74,63 @@ RSpec.describe SchoolBell::Security::Headers do
     expect(headers["pragma"]).to be_nil
   end
 
+  it "serves immutable long cache when ?v= matches the asset's current digest" do
+    digest = SchoolBell::Security::StaticAssets::DIGESTS.fetch("/css/base.css")
+
+    get "/css/base.css?v=#{digest}&other=1"
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.headers["cache-control"])
+      .to eq("public, max-age=31536000, immutable, s-maxage=86400")
+    expect(last_response.headers["pragma"]).to be_nil
+  end
+
+  it "serves immutable long cache for duplicate-slash paths with a matching ?v=" do
+    digest = SchoolBell::Security::StaticAssets::DIGESTS.fetch("/css/base.css")
+    status, headers, = app.call({ "PATH_INFO" => "//css//base.css", "QUERY_STRING" => "v=#{digest}" })
+
+    expect(status).to eq(200)
+    expect(headers["cache-control"]).to eq("public, max-age=31536000, immutable, s-maxage=86400")
+  end
+
+  it "keeps the 1-hour cache when ?v= is stale, and no-store on non-static paths" do
+    get "/css/base.css?v=deadbeef0000"
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.headers["cache-control"]).to eq("public, max-age=3600, s-maxage=86400")
+
+    get "/?v=deadbeef0000"
+
+    expect(last_response.headers["cache-control"]).to eq("no-store, private")
+  end
+
+  it "keeps the 1-hour cache (not a 500) for malformed query strings on static assets" do
+    status, headers, = app.call({ "PATH_INFO" => "/css/base.css", "QUERY_STRING" => "v=%zz" })
+
+    expect(status).to eq(200)
+    expect(headers["cache-control"]).to eq("public, max-age=3600, s-maxage=86400")
+  end
+
+  it "uses the first ?v= value when the parameter is repeated" do
+    digest = SchoolBell::Security::StaticAssets::DIGESTS.fetch("/css/base.css")
+
+    get "/css/base.css?v=#{digest}&v=wrong"
+    expect(last_response.headers["cache-control"])
+      .to eq("public, max-age=31536000, immutable, s-maxage=86400")
+
+    get "/css/base.css?v=wrong&v=#{digest}"
+    expect(last_response.headers["cache-control"]).to eq("public, max-age=3600, s-maxage=86400")
+  end
+
+  it "decorates a fallback 500 with query strings present without touching cache matching" do
+    digest = SchoolBell::Security::StaticAssets::DIGESTS.fetch("/css/base.css")
+    status, headers, body = raising_headers_app.call(
+      { "PATH_INFO" => "/css/base.css", "QUERY_STRING" => "v=#{digest}" }
+    )
+
+    expect_decorated_500(status, headers, body)
+  end
+
   it "does not mutate downstream headers and tolerates frozen downstream hashes" do
     shared = { "content-type" => "text/plain" }
     shared_app = described_class.new(->(_env) { [200, shared, ["ok"]] })
