@@ -14,3 +14,4 @@ graphify-out/
 *.tfplan
 tfplan
 crash.*.log
+gha-creds-*.json

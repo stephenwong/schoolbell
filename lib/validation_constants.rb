@@ -19,6 +19,18 @@ module SchoolBell
     # Extracted AI output allows longer labels than the manual admin form.
     MAX_EXTRACTED_EFFECTIVE_LABEL_LENGTH = 100
     MAX_MANUAL_EFFECTIVE_LABEL_LENGTH = 80
+    # Shared URL stripping for sanitizer text and calendar text. The bare-host
+    # alternative requires an alphabetic TLD of 2+ chars and, without a path,
+    # rejects common file extensions so "form.pdf", "2026.08", "e.g.", and
+    # "3.5km" survive while "evil.test/phish" is stripped (#87).
+    URL_PATTERN = %r{
+      (?:https?|ftp):\S+
+      |(?<!\w)//\S+
+      |(?:javascript|vbscript|data|mailto):\s*\S+
+      |\bwww\.\S+
+      |(?<![\w@.])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+
+        (?:[a-z]{2,}/\S*|(?!(?:pdf|docx?|xlsx?|pptx?|zip|jpe?g|png|gif|txt|csv)\b)[a-z]{2,})
+    }xi
 
     module_function
 

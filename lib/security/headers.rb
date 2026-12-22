@@ -34,16 +34,25 @@ module SchoolBell
       NO_STORE_CACHE_CONTROL = "no-store, private"
       NO_CACHE_PRAGMA = "no-cache"
 
-      def initialize(app)
+      def initialize(app, logger: nil)
         @app = app
+        @logger = logger
       end
 
       def call(env)
         status, headers, body = @app.call(env)
+        decorate(status, headers.dup, body, env["PATH_INFO"].to_s)
+      rescue StandardError => e
+        safe_log(e)
+        decorate(500, { "content-type" => "text/plain" }, ["Internal Server Error"], env["PATH_INFO"].to_s)
+      end
+
+      private
+
+      def decorate(status, headers, body, path)
         SECURITY_HEADERS.each do |key, value|
           headers[key] = value
         end
-        path = env["PATH_INFO"].to_s
         if status == 200 && StaticAssets.include?(path)
           headers["cache-control"] = STATIC_CACHE_CONTROL
         else
@@ -51,6 +60,16 @@ module SchoolBell
           headers["pragma"] = NO_CACHE_PRAGMA
         end
         [status, headers, body]
+      end
+
+      def safe_log(error)
+        @logger&.error(
+          event: "middleware_error",
+          message: "Inner middleware raised",
+          error_class: error.class.name
+        )
+      rescue StandardError
+        nil
       end
     end
   end

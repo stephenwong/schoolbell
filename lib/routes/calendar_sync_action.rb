@@ -9,7 +9,8 @@ module SchoolBell
     # Ephemeral enrichment for the calendar builders; records with no matching
     # child are passed through unchanged so builder output stays year-based.
     def with_matching_children(record)
-      matches = YearGroups.matching_children(deps[:repo].get_children, record[:year_groups])
+      year_groups = record.is_a?(Hash) ? record.transform_keys(&:to_sym)[:year_groups] : record[:year_groups]
+      matches = YearGroups.matching_children(deps[:repo].get_children, year_groups)
       matches.empty? ? record : record.merge(matching_children: matches)
     end
 
@@ -23,9 +24,26 @@ module SchoolBell
       calendar_sync_error(record, 422, e.message)
     rescue Auth::InvalidGrantError, Auth::InsufficientScopeError, Auth::DecryptionError
       calendar_sync_error(record, 401, "Google Calendar authorization expired. Please reconnect.")
-    rescue Auth::OAuthError, Calendar::SyncError => e
+    rescue Calendar::SyncError => e
+      status_code = e.respond_to?(:status_code) ? e.status_code : nil
+      deps[:logger].warn(event: "calendar_sync_failed", message: e.message, error_class: e.class.name,
+                         status_code: status_code)
+      sync_error_response(record, status_code)
+    rescue Auth::OAuthError => e
       deps[:logger].warn(event: "calendar_sync_failed", message: e.message, error_class: e.class.name)
       calendar_sync_error(record, 502, "Could not sync to Google Calendar. Please try again.")
+    end
+
+    def sync_error_response(record, status_code)
+      case status_code
+      when 401
+        calendar_sync_error(record, 401, "Google Calendar authorization expired. Please reconnect.")
+      when 400
+        calendar_sync_error(record, 422,
+                            "Google Calendar rejected this event. Please check its details and try again.")
+      else
+        calendar_sync_error(record, 502, "Could not sync to Google Calendar. Please try again.")
+      end
     end
 
     def calendar_sync_error(notice, status, message)
@@ -40,6 +58,15 @@ module SchoolBell
                   { status: success_status, cal_event_id: result[:cal_event_id], sync_status: result[:sync_status] }
                 end
       yield(record[:fingerprint], updates)
+    rescue StandardError => e
+      deps[:logger].error(
+        event: "calendar_sync_persist_failed",
+        message: e.message,
+        error_class: e.class.name,
+        fingerprint: record[:fingerprint],
+        cal_event_id: result&.dig(:cal_event_id)
+      )
+      raise
     end
   end
 end

@@ -139,6 +139,202 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
     end
   end
 
+  describe "canonical conflict guards (#9)" do
+    let(:fallback_matcher) { described_class.new(decisions_client: nil, enabled: false) }
+
+    it "does not canonical-merge same-title/date sessions with conflicting time and disjoint years" do
+      existing_fp = "a" * 64
+      existing_notices = [
+        { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
+          "year_groups" => ["Year 3"], "fingerprint" => existing_fp, "status" => "pending" }
+      ]
+      incoming = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "11:00",
+                   "year_groups" => ["Year 5"] }
+
+      result = fallback_matcher.match_all(events: [incoming], routines: [], existing_notices: existing_notices,
+                                          existing_routines: [])
+
+      expect(result[:events].first[:action]).to eq(:possible_duplicate)
+      expect(result[:events].first[:event]["possible_duplicate_of"]).to eq(existing_fp)
+    end
+
+    it "does not canonical-merge on time conflict alone or year conflict alone" do
+      existing_fp = "a" * 64
+      existing_notices = [
+        { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
+          "year_groups" => ["Year 3"], "fingerprint" => existing_fp, "status" => "pending" }
+      ]
+
+      by_time = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "11:00",
+                  "year_groups" => ["Year 3"] }
+      result = fallback_matcher.match_all(events: [by_time], routines: [], existing_notices: existing_notices,
+                                          existing_routines: [])
+      expect(result[:events].first[:action]).to eq(:possible_duplicate)
+
+      by_years = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
+                   "year_groups" => ["Year 5"] }
+      result = fallback_matcher.match_all(events: [by_years], routines: [], existing_notices: existing_notices,
+                                          existing_routines: [])
+      expect(result[:events].first[:action]).to eq(:possible_duplicate)
+    end
+
+    it "still canonical-merges a Year 3 existing notice with a Whole School incoming (superset wildcard)" do
+      existing_fp = "a" * 64
+      existing_notices = [
+        { "title" => "Swimming Carnival", "start_date" => "2026-11-10",
+          "year_groups" => ["Year 3"], "location" => "Pool", "fingerprint" => existing_fp, "status" => "pending" }
+      ]
+      incoming = { "title" => "Swimming Carnival", "start_date" => "2026-11-10",
+                   "year_groups" => ["Whole School"], "location" => "School Pool" }
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [incoming], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].first).to eq({ event: incoming, fingerprint: existing_fp, action: :merge })
+    end
+  end
+
+  describe "exact into skipped vs active canonical (#54)" do
+    let(:active_fp) { "b" * 64 }
+
+    def active_twin
+      { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
+        "location" => "School Pool", "year_groups" => ["Year 3", "Year 4"],
+        "fingerprint" => "b" * 64, "status" => "pending" }
+    end
+
+    it "merges to the active canonical twin instead of a skipped exact fingerprint" do
+      exact_fp = SchoolBell::Calendar::Deduper.fingerprint(base_event)
+      existing_notices = [base_event.merge(fingerprint: exact_fp, status: "skipped"), active_twin]
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [base_event], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].first[:fingerprint]).to eq(active_fp)
+      expect(result[:events].first[:action]).to eq(:merge)
+    end
+
+    it "merges to the active canonical twin when the exact fingerprint merges into a skipped root" do
+      exact_fp = SchoolBell::Calendar::Deduper.fingerprint(base_event)
+      skipped_fp = "9" * 64
+      existing_notices = [
+        base_event.merge(fingerprint: exact_fp, status: "merged", merged_into: skipped_fp),
+        { "title" => "Skipped Root", "fingerprint" => skipped_fp, "status" => "skipped" },
+        active_twin
+      ]
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [base_event], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].first[:fingerprint]).to eq(active_fp)
+    end
+
+    it "still merges to a lone skipped exact fingerprint when no active canonical twin exists" do
+      exact_fp = SchoolBell::Calendar::Deduper.fingerprint(base_event)
+      existing_notices = [base_event.merge(fingerprint: exact_fp, status: "skipped")]
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [base_event], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+      expect(result[:events].first[:fingerprint]).to eq(exact_fp)
+    end
+  end
+
+  describe "routine canonical partition_exact (#53)" do
+    it "merges a lower-case/duplicate-year incoming routine to the stored fingerprint without Decisions" do
+      stored_routine = { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
+      stored_fp = SchoolBell::Calendar::Deduper.routine_fingerprint(stored_routine)
+      existing_routines = [stored_routine.merge(fingerprint: stored_fp, status: "pending")]
+      incoming = { "title" => "Sports Uniform Day", "days_of_week" => ["tu"],
+                   "year_groups" => ["year 3", "Year 3"] }
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [], routines: [incoming], existing_notices: [],
+                                 existing_routines: existing_routines)
+      expect(result[:routines].first).to eq({ routine: incoming, fingerprint: stored_fp, action: :merge })
+    end
+  end
+
+  describe "routine exact into skipped vs active canonical (#53+#54)" do
+    let(:active_fp) { "b" * 64 }
+
+    def active_routine_twin
+      { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["year 3"],
+        "fingerprint" => "b" * 64, "status" => "pending" }
+    end
+
+    it "merges to the active canonical twin instead of a skipped exact routine fingerprint" do
+      skipped_routine = { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
+      exact_fp = SchoolBell::Calendar::Deduper.routine_fingerprint(skipped_routine)
+      existing_routines = [skipped_routine.merge(fingerprint: exact_fp, status: "skipped"), active_routine_twin]
+      incoming = skipped_routine.dup
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [], routines: [incoming], existing_notices: [],
+                                 existing_routines: existing_routines)
+      expect(result[:routines].first[:fingerprint]).to eq(active_fp)
+      expect(result[:routines].first[:action]).to eq(:merge)
+    end
+
+    it "merges to the active canonical twin when the exact routine fingerprint merges into a skipped root" do
+      skipped_routine = { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
+      exact_fp = SchoolBell::Calendar::Deduper.routine_fingerprint(skipped_routine)
+      skipped_fp = "9" * 64
+      existing_routines = [
+        skipped_routine.merge(fingerprint: exact_fp, status: "merged", merged_into: skipped_fp),
+        { "title" => "Skipped Root", "fingerprint" => skipped_fp, "status" => "skipped" },
+        active_routine_twin
+      ]
+      incoming = skipped_routine.dup
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [], routines: [incoming], existing_notices: [],
+                                 existing_routines: existing_routines)
+      expect(result[:routines].first[:fingerprint]).to eq(active_fp)
+      expect(result[:routines].first[:action]).to eq(:merge)
+    end
+
+    it "still merges to a lone skipped exact routine fingerprint when no active canonical twin exists" do
+      skipped_routine = { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
+      exact_fp = SchoolBell::Calendar::Deduper.routine_fingerprint(skipped_routine)
+      existing_routines = [skipped_routine.merge(fingerprint: exact_fp, status: "skipped")]
+      incoming = skipped_routine.dup
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [], routines: [incoming], existing_notices: [],
+                                 existing_routines: existing_routines)
+      expect(result[:routines].first[:fingerprint]).to eq(exact_fp)
+      expect(result[:routines].first[:action]).to eq(:merge)
+    end
+  end
+
+  describe "canonical index tie-break (#115)" do
+    def canonical_candidates(first_fp, second_fp)
+      [
+        { "title" => "Swimming Carnival – Years 3-6", "start_date" => "2026-11-10", "location" => "Pool A",
+          "fingerprint" => first_fp, "status" => "pending" },
+        { "title" => "Swimming Carnival: Years 3-6", "start_date" => "2026-11-10", "location" => "Pool B",
+          "fingerprint" => second_fp, "status" => "pending" }
+      ]
+    end
+
+    it "pins the first-seen pending candidate in both input orders" do
+      incoming = { "title" => "Swimming Carnival Years 3-6", "start_date" => "2026-11-10" }
+      a_fp = "a" * 64
+      b_fp = "b" * 64
+
+      expect(decisions_client).not_to receive(:decide)
+      result_ab = matcher.match_all(events: [incoming], routines: [],
+                                    existing_notices: canonical_candidates(a_fp, b_fp), existing_routines: [])
+      expect(result_ab[:events].first[:fingerprint]).to eq(a_fp)
+
+      result_ba = matcher.match_all(events: [incoming], routines: [],
+                                    existing_notices: canonical_candidates(a_fp, b_fp).reverse,
+                                    existing_routines: [])
+      expect(result_ba[:events].first[:fingerprint]).to eq(b_fp)
+    end
+  end
+
   describe "deterministic pre-Decisions matching" do
     let(:quote) { "Join us for the Semester 2 Band Concert on Friday in the hall" }
 
@@ -350,6 +546,64 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       result2 = matcher.match_all(events: [base_event], routines: [],
                                   existing_notices: dangling, existing_routines: [])
       expect(result2[:events].first[:fingerprint]).to eq("c" * 64)
+    end
+
+    it "resolves a merged notice with no merged_into target to itself" do
+      merged_fp = SchoolBell::Calendar::Deduper.fingerprint(base_event)
+      existing_notices = [base_event.merge(fingerprint: merged_fp, status: "merged")]
+
+      expect(decisions_client).not_to receive(:decide)
+      result = matcher.match_all(events: [base_event], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+
+      expect(result[:events]).to eq([{ event: base_event, fingerprint: merged_fp, action: :merge }])
+    end
+  end
+
+  describe "routine canonical index edge cases" do
+    let(:fallback_matcher) { described_class.new(decisions_client: nil, enabled: false) }
+    let(:routine_fields) do
+      { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
+    end
+
+    it "skips existing routines whose canonical title normalizes to empty" do
+      existing_routines = [
+        { "title" => "The", "days_of_week" => ["TU"], "year_groups" => ["Year 3"],
+          "fingerprint" => "a" * 64, "status" => "pending" }
+      ]
+      incoming = routine_fields.dup
+
+      result = fallback_matcher.match_all(events: [], routines: [incoming], existing_notices: [],
+                                          existing_routines: existing_routines)
+
+      expect(result[:routines].first[:action]).to eq(:new)
+      expect(result[:routines].first[:fingerprint]).to eq(described_class.routine_fingerprint(incoming))
+    end
+
+    it "merges a canonical routine match to the shared root of several merged routines" do
+      root_fp = "c" * 64
+      existing_routines = [
+        routine_fields.merge(fingerprint: "a" * 64, status: "merged", merged_into: root_fp),
+        routine_fields.merge(fingerprint: "b" * 64, status: "merged", merged_into: root_fp),
+        routine_fields.merge(fingerprint: root_fp, status: "pending")
+      ]
+      incoming = routine_fields.merge("days_of_week" => ["tu"])
+
+      result = fallback_matcher.match_all(events: [], routines: [incoming], existing_notices: [],
+                                          existing_routines: existing_routines)
+
+      expect(result[:routines].first).to eq({ routine: incoming, fingerprint: root_fp, action: :merge })
+    end
+
+    it "excludes merged routines whose resolved root is skipped from the canonical index" do
+      skipped_root = {
+        kind: :routine, fingerprint: "b" * 64, title: "Sports Uniform Day", status: "skipped",
+        merged_into: nil, days_of_week: ["TU"], year_groups: ["year 3"]
+      }
+      merged_mid = skipped_root.merge(fingerprint: "a" * 64, status: "merged", merged_into: "b" * 64)
+      routine_index = { "a" * 64 => merged_mid, "b" * 64 => skipped_root }
+
+      expect(matcher.send(:build_routine_canonical_index, routine_index)).to eq({})
     end
   end
 end

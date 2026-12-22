@@ -173,6 +173,56 @@ RSpec.describe "SchoolBell /routines routes" do
       expect(last_response.body).to include('data-term-sort-key="0|2026-04-20|2"')
     end
 
+    it "guards the manual create form against double-submit (#71) and states the TTL hint (#25)" do
+      get "/routines"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("data-busy-form")
+      expect(last_response.body).to include('data-busy-label="Saving…"')
+      expect(last_response.body).to include("180 days from last change")
+    end
+
+    it "discloses kept-until date for an unlinked routine with expires_at (#25)" do
+      expiring = sample_routine.merge(expires_at: Time.utc(2027, 6, 15, 12))
+      allow(deps[:repo]).to receive(:list_routines).and_return([expiring])
+
+      get "/routines"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("Not in calendar")
+      expect(last_response.body).to include("kept until 15 Jun")
+
+      linked = expiring.merge(cal_event_id: "cal-1", sync_status: "synced", status: "synced")
+      allow(deps[:repo]).to receive(:list_routines).and_return([linked])
+      get "/routines"
+      expect(last_response.body).not_to include("Not in calendar · kept until")
+    end
+
+    it "emits data-year-groups on both routine card branches and year attrs on the toolbar (#73)" do
+      get "/routines?all=1"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('data-year-groups="Year 2"')
+      expect(last_response.body).to include('data-year-groups="Year 6"')
+      expect(last_response.body).to include('data-default-years="Year 2"')
+      expect(last_response.body).to include('data-show-all-years="true"')
+    end
+
+    it "carries data-year-groups on the skipped card returned by HTMX skip (#73)" do
+      skipped = sample_routine.merge(status: "skipped")
+      allow(deps[:repo]).to receive(:update_routine_sync).with(routine_fp, status: "skipped").and_return(skipped)
+
+      post_with_csrf("/routines/#{routine_fp}/skip", {}, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('data-year-groups="Year 2"')
+    end
+
+    it "shows the Double-check details badge for a needs_review routine (#127)" do
+      flagged = sample_routine.merge(needs_review: true)
+      allow(deps[:repo]).to receive(:list_routines).and_return([flagged])
+
+      get "/routines"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("Double-check details")
+    end
+
     it "does not contain inline script or style attributes" do
       get "/routines"
       expect(last_response.status).to eq(200)
@@ -334,6 +384,56 @@ RSpec.describe "SchoolBell /routines routes" do
       expect(last_response.headers["location"]).to end_with("/routines")
     end
 
+    it "logs the fingerprint and returned cal_event_id when persisting a routine sync fails" do
+      stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+      allow(mocks[:sync_service]).to receive(:sync_routine)
+        .and_return({ sync_status: "synced", cal_event_id: "cal-orphan", html_link: nil })
+      allow(deps[:repo]).to receive(:update_routine_sync).and_raise(RuntimeError, "firestore unavailable")
+      allow(deps[:logger]).to receive(:error)
+
+      post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(500)
+      expect(deps[:logger]).to have_received(:error).with(hash_including(
+                                                            event: "calendar_sync_persist_failed",
+                                                            fingerprint: routine_fp,
+                                                            cal_event_id: "cal-orphan",
+                                                            error_class: "RuntimeError"
+                                                          ))
+    end
+
+    it "returns 401 reconnect when routine SyncError carries a 401 status_code" do
+      stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+      error = SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::AuthorizationError",
+                                                  status_code: 401)
+      allow(mocks[:sync_service]).to receive(:sync_routine).and_raise(error)
+
+      post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(401)
+      expect(last_response.body).to include("Reconnect Google Calendar")
+    end
+
+    it "returns 422 asking to check the routine details when SyncError carries a 400 status_code" do
+      stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+      error = SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::ClientError", status_code: 400)
+      allow(mocks[:sync_service]).to receive(:sync_routine).and_raise(error)
+
+      post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("check its details")
+    end
+
+    it "omits the reconnect CTA on a non-auth routine sync failure (#126)" do
+      stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+      error = SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::ClientError", status_code: 400)
+      allow(mocks[:sync_service]).to receive(:sync_routine).and_raise(error)
+
+      post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("check its details")
+      expect(last_response.body).not_to include("Reconnect Google Calendar")
+      expect(last_response.body).not_to include("/auth/login?reconsent=1")
+    end
+
     it "skips a routine via POST /routines/:fp/skip" do
       skipped = sample_routine.merge(status: "skipped")
       expect(deps[:repo]).to receive(:update_routine_sync).with(routine_fp, status: "skipped").and_return(skipped)
@@ -458,6 +558,42 @@ RSpec.describe "SchoolBell /routines routes" do
     it "returns 404 when routine fingerprint does not exist" do
       post_with_csrf("/routines/#{"f" * 64}/skip", {}, csrf: csrf)
       expect(last_response.status).to eq(404)
+    end
+
+    it "returns 404 when the routine vanishes before an edit-save lands" do
+      allow(deps[:repo]).to receive(:update_routine_fields)
+        .and_raise(SchoolBell::Store::NotFoundError, "Routine #{routine_fp} not found")
+
+      post_with_csrf(
+        "/routines/#{routine_fp}/edit",
+        { "title" => "New Title", "days_of_week" => ["TU"], "start_date" => "2026-04-20" },
+        csrf: csrf, htmx: true
+      )
+      expect(last_response.status).to eq(404)
+      expect(last_response.body).to include("Routine not found")
+    end
+
+    %w[skip restore].each do |action|
+      it "returns 404 when the routine vanishes before #{action} lands" do
+        allow(deps[:repo]).to receive(:update_routine_sync)
+          .and_raise(SchoolBell::Store::NotFoundError, "Routine #{routine_fp} not found")
+
+        post_with_csrf("/routines/#{routine_fp}/#{action}", {}, csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(404)
+        expect(last_response.body).to include("Routine not found")
+      end
+    end
+
+    it "returns 404 when the routine vanishes before a sync is persisted" do
+      stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+      allow(mocks[:sync_service]).to receive(:sync_routine)
+        .and_return({ sync_status: "synced", cal_event_id: "cal-r-1", html_link: nil })
+      allow(deps[:repo]).to receive(:update_routine_sync)
+        .and_raise(SchoolBell::Store::NotFoundError, "Routine #{routine_fp} not found")
+
+      post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(404)
+      expect(last_response.body).to include("Routine not found")
     end
 
     it "rejects POST /routines/:fp/skip without CSRF token with 403" do

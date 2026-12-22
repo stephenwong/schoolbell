@@ -22,17 +22,17 @@ jobs:
       cancel-in-progress: true
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache RuboCop results
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ github.workspace }}/.rubocop_cache
           key: rubocop-${{ hashFiles('Gemfile.lock', '.rubocop.yml') }}
           restore-keys: rubocop-
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@v1.349.0
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           bundler-cache: true
 
@@ -59,12 +59,12 @@ jobs:
       cancel-in-progress: true
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Secret scan (gitleaks)
-        uses: gitleaks/gitleaks-action@v3
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -79,17 +79,17 @@ jobs:
       TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache Terraform providers
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ github.workspace }}/.terraform-plugin-cache
           key: ${{ runner.os }}-terraform-${{ hashFiles('terraform/.terraform.lock.hcl') }}
           restore-keys: ${{ runner.os }}-terraform-
 
       - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v4
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
         with:
           terraform_version: "1.17.3"
           terraform_wrapper: false
@@ -112,7 +112,7 @@ jobs:
       docs_only: ${{ steps.docs.outputs.docs_only }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -126,8 +126,11 @@ jobs:
             if [ -n "$changed" ]; then
               docs_only=true
               while IFS= read -r path; do
+                # Keep coupled to .dockerignore: files that never enter the
+                # runtime image (docs, workflow/config-only paths) cannot
+                # change the built app, so their pushes skip publish/deploy.
                 case "$path" in
-                  *.md|docs/*) ;;
+                  *.md|docs/*|.github/*|.rubocop.yml|.editorconfig) ;;
                   *) docs_only=false; break ;;
                 esac
               done <<< "$changed"
@@ -148,7 +151,7 @@ jobs:
       IMAGE_TAG: ${{ github.sha }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Load production settings from Terraform
         run: |
@@ -163,25 +166,19 @@ jobs:
             echo "AR_REPO=${AR_REPO}"
           } >> "$GITHUB_ENV"
 
-      - name: Authenticate to Google Cloud (WIF)
-        uses: google-github-actions/auth@v3
-        with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SA }}
-
       - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Get current date (UTC)
         id: trivy-date
-        run: echo "date=$(date -u +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
+        run: echo "date=$(date -u +'%Y-%m-%d-%H')" >> "$GITHUB_OUTPUT"
 
       - name: Cache Trivy DB
         id: trivy-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ github.workspace }}/.trivy-cache
           key: trivy-db-${{ steps.trivy-date.outputs.date }}
@@ -193,12 +190,11 @@ jobs:
         run: |
           IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/app:${IMAGE_TAG}"
           echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
-          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
           docker buildx build --cache-from type=gha,ignore-error=true --cache-to type=gha,mode=max,ignore-error=true -t "${IMAGE}" --load .
 
       - name: Scan container image (Trivy, cached DB)
         if: steps.trivy-cache.outputs.cache-hit == 'true'
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_SKIP_DB_UPDATE: "true"
           TRIVY_SKIP_JAVA_DB_UPDATE: "true"
@@ -214,7 +210,7 @@ jobs:
 
       - name: Scan container image (Trivy, fresh DB)
         if: steps.trivy-cache.outputs.cache-hit != 'true'
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}
           format: table
@@ -225,6 +221,18 @@ jobs:
           cache-dir: ${{ github.workspace }}/.trivy-cache
           cache: "false"
 
+      # Authenticate immediately before pushing: the short-lived WIF
+      # credential file must not exist during the Docker build (see
+      # ADR-019, the least-privilege deploy identity decision).
+      - name: Authenticate to Google Cloud (WIF)
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
       - name: Push container image
         run: docker push "${IMAGE}"
 
@@ -234,10 +242,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Refresh build cache
         env:
@@ -261,37 +269,99 @@ jobs:
       TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      # Tip guard, inside the deploy-prod lock: a slower older push must
+      # not regress production after a newer one has landed on main.
+      # Proceed only when this SHA is still the tip, or is an ancestor of
+      # the tip and every later change is docs-only (its own publish ran
+      # before the tip moved, but the tip push itself skipped publish).
+      # Otherwise this run is superseded and later steps are skipped.
+      - name: Check this SHA is still the deployable tip
+        id: tip-guard
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          tip="$(git rev-parse refs/remotes/origin/main)"
+          sha="${{ github.sha }}"
+          proceed=false
+          if [ "$tip" = "$sha" ]; then
+            proceed=true
+          elif git merge-base --is-ancestor "$sha" "$tip"; then
+            docs_only=true
+            while IFS= read -r path; do
+              case "$path" in
+                *.md|docs/*|.github/*|.rubocop.yml|.editorconfig) ;;
+                *) docs_only=false; break ;;
+              esac
+            done <<< "$(git diff --name-only "$sha" "$tip")"
+            if [ "$docs_only" = "true" ]; then
+              proceed=true
+            fi
+          fi
+          echo "tip=${tip} sha=${sha} proceed=${proceed}"
+          echo "proceed=${proceed}" >> "$GITHUB_OUTPUT"
 
       - name: Cache Terraform providers
-        uses: actions/cache@v6
+        if: steps.tip-guard.outputs.proceed == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ github.workspace }}/.terraform-plugin-cache
           key: ${{ runner.os }}-terraform-${{ hashFiles('terraform/.terraform.lock.hcl') }}
           restore-keys: ${{ runner.os }}-terraform-
 
       - name: Authenticate to Google Cloud (Terraform WIF)
-        uses: google-github-actions/auth@v3
+        if: steps.tip-guard.outputs.proceed == 'true'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_TERRAFORM_SA }}
 
       - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v4
+        if: steps.tip-guard.outputs.proceed == 'true'
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
         with:
           terraform_version: "1.17.3"
           terraform_wrapper: false
 
       - name: Terraform init
+        if: steps.tip-guard.outputs.proceed == 'true'
         working-directory: terraform
         run: |
           mkdir -p "$TF_PLUGIN_CACHE_DIR"
           terraform init -input=false -no-color
 
       - name: Terraform plan
+        if: steps.tip-guard.outputs.proceed == 'true'
         working-directory: terraform
         run: terraform plan -input=false -no-color -var-file=prod.tfvars -var="image_tag=${GITHUB_SHA}" -out=tfplan
 
       - name: Terraform apply
+        if: steps.tip-guard.outputs.proceed == 'true'
         working-directory: terraform
         run: terraform apply -input=false -no-color -auto-approve tfplan
+
+      # Detection only: traffic has already switched, so a failure here
+      # still fails the run (rollback remains a revert on main). /demo and
+      # /auth/login are exercised because /healthz is host-exempt and
+      # would pass even when every proxied request is rejected (ADR-018).
+      - name: Smoke test public hostname
+        if: steps.tip-guard.outputs.proceed == 'true'
+        run: |
+          set -euo pipefail
+          HOST="$(sed -nE 's/^[[:space:]]*oauth_redirect_uri[[:space:]]*=[[:space:]]*"https:\/\/([^\/"]+).*/\1/p' terraform/prod.tfvars)"
+          test -n "${HOST}"
+          for attempt in $(seq 1 12); do
+            demo_code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "https://${HOST}/demo" || true)"
+            login_code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "https://${HOST}/auth/login" || true)"
+            if [ "${demo_code}" = "200" ] && [ "${login_code}" = "302" ]; then
+              echo "Smoke test passed for https://${HOST} (attempt ${attempt})"
+              exit 0
+            fi
+            echo "Smoke test attempt ${attempt}: /demo=${demo_code} /auth/login=${login_code}; retrying"
+            sleep 10
+          done
+          echo "::error::Smoke test failed for https://${HOST}: expected /demo 200 and /auth/login 302"
+          exit 1

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest"
+require_relative "../year_groups"
 require_relative "field_lookup"
 
 module SchoolBell
@@ -38,6 +39,53 @@ module SchoolBell
              .split
              .reject { |word| STOP_WORDS.include?(word) }
              .join(" ")
+      end
+
+      # Canonical identity for routine matching only. Never feeds
+      # routine_fingerprint (stored document identity): case/duplicate
+      # variants map to this key, which is then merged to the stored fingerprint.
+      def self.routine_canonical_key(routine)
+        title = normalize_title(FieldLookup.field(routine, :title))
+        years = Array(FieldLookup.field(routine, :year_groups))
+                .map { |y| YearGroups.normalize_year_group(y) }
+                .reject(&:empty?).uniq.sort
+        days = Array(FieldLookup.field(routine, :days_of_week))
+               .map { |day| day.to_s.strip.upcase }.reject(&:empty?).uniq.sort
+        [title, years.join(","), days.join(",")]
+      end
+
+      # Shared conflict predicate for canonical/token/deterministic merges.
+      # True when both start_times are present and unequal, or both year
+      # sets are non-empty/non-whole-school and disjoint after
+      # YearGroups.normalize_year_group + downcase. Whole-school (any
+      # YearGroups.whole_school_label?) is a superset wildcard on either side.
+      def self.conflicting?(item_a, item_b)
+        time_conflict?(item_a, item_b) || year_conflict?(item_a, item_b)
+      end
+
+      def self.time_conflict?(item_a, item_b)
+        time_a = FieldLookup.non_empty_str(item_a, :start_time)
+        time_b = FieldLookup.non_empty_str(item_b, :start_time)
+        !time_a.nil? && !time_b.nil? && time_a != time_b
+      end
+
+      def self.year_conflict?(item_a, item_b)
+        years_a = normalized_year_set(item_a)
+        years_b = normalized_year_set(item_b)
+        return false if years_a.empty? || years_b.empty?
+        return false if whole_school_years?(years_a) || whole_school_years?(years_b)
+
+        !years_a.intersect?(years_b)
+      end
+
+      def self.normalized_year_set(item)
+        Array(FieldLookup.field(item, :year_groups))
+          .map { |y| YearGroups.normalize_year_group(y).to_s.strip.downcase }
+          .reject(&:empty?).uniq
+      end
+
+      def self.whole_school_years?(normalized_years)
+        Array(normalized_years).any? { |y| YearGroups.whole_school_label?(y) }
       end
 
       def self.canonical_key(event)

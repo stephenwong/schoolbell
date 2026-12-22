@@ -26,12 +26,11 @@ module SchoolBell
         return [] unless data
         return derived_year_groups(data[:children]) if data.key?(:children)
 
-        Array(data[:default_year_groups])
+        sanitize_default_year_groups(data[:default_year_groups])
       end
 
       def save_default_year_groups(groups, now: Time.now.utc)
-        requested = Array(groups).map { |g| g.to_s.strip }.uniq
-        sanitized = YearGroups::PRIMARY_YEAR_GROUPS.select { |g| requested.include?(g) }
+        sanitized = sanitize_default_year_groups(groups)
         doc_ref = col(COLLECTION).doc(FAMILY_DOC_ID)
         transactional_upsert(doc_ref, { default_year_groups: sanitized, updated_at: now }, now)
         sanitized
@@ -57,6 +56,14 @@ module SchoolBell
 
       def fetch_family_data
         fetch_record(COLLECTION, FAMILY_DOC_ID) { |_id, data| symbolize_keys(data) }
+      end
+
+      # Canonical allowlist filtering shared by save and the legacy read
+      # path: scrub + strip each value, then keep PRIMARY_YEAR_GROUPS in
+      # canonical order (deduplicated, fail-open to []).
+      def sanitize_default_year_groups(groups)
+        requested = Array(groups).map { |g| Extraction::Sanitizer.scrub_string(g).strip }.uniq
+        YearGroups::PRIMARY_YEAR_GROUPS.select { |g| requested.include?(g) }
       end
 
       def derived_year_groups(raw_children)

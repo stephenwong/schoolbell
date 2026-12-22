@@ -34,6 +34,11 @@ module SchoolBell
       def_delegator :@notices, :update_sync, :update_notice_sync
       def_delegator :@notices, :bulk_update_sync, :bulk_update_notice_sync
       def_delegator :@notices, :flag_possible_duplicate, :flag_notice_possible_duplicate
+      # Deduper-sweep-only conditional writes: applied only when the notice
+      # is still pending with no cal_event_id; return the notice or nil.
+      def_delegator :@notices, :skip_if_pending_unlinked, :skip_notice_if_pending_unlinked
+      def_delegator :@notices, :flag_possible_duplicate_if_pending_unlinked,
+                    :flag_notice_possible_duplicate_if_pending_unlinked
       def_delegator :@notices, :merge_into, :merge_notice_into
       def_delegator :@notices, :merge_batch, :merge_notices_batch
       def_delegator :@notices, :delete, :delete_notice

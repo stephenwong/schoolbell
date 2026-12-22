@@ -60,6 +60,22 @@ RSpec.describe SchoolBell::TermCalendar do
       expect(described_class.week_group_for("")).to eq(key: "tbd", label: "Date TBC", date_range: "")
       expect(described_class.week_group_for("not-a-date")).to eq(key: "tbd", label: "Date TBC", date_range: "")
     end
+
+    it "recovers a valid date with a trailing invalid UTF-8 byte instead of raising" do
+      bad_utf8 = "2026-10-21\xFF".dup.force_encoding(Encoding::UTF_8)
+
+      group = nil
+      expect { group = described_class.week_group_for(bad_utf8) }.not_to raise_error
+      expect(group[:key]).to eq("2026-10-19")
+      expect(group[:label]).to eq("Term 4 · Week 2")
+    end
+
+    it "returns Date TBC without raising for unrecoverable invalid-encoding garbage" do
+      garbage = "\xFF\xFE".dup.force_encoding(Encoding::UTF_8)
+
+      expect { described_class.week_group_for(garbage) }.not_to raise_error
+      expect(described_class.week_group_for(garbage)).to eq(key: "tbd", label: "Date TBC", date_range: "")
+    end
   end
 
   describe ".parse_iso_date and .monday_of" do
@@ -70,6 +86,15 @@ RSpec.describe SchoolBell::TermCalendar do
       expect(described_class.parse_iso_date("")).to be_nil
       expect(described_class.parse_iso_date("not-a-date")).to be_nil
       expect(described_class.monday_of(Date.new(2026, 10, 21))).to eq(Date.new(2026, 10, 19))
+    end
+
+    it "scrubs invalid bytes before parsing (BINARY-labelled and frozen inputs included)" do
+      binary = "2026-10-21\xFF".dup.force_encoding(Encoding::BINARY)
+      frozen_bad = "2026-10-21\xFF".dup.force_encoding(Encoding::UTF_8).freeze
+
+      expect(described_class.parse_iso_date(binary)).to eq(Date.new(2026, 10, 21))
+      expect(described_class.parse_iso_date(frozen_bad)).to eq(Date.new(2026, 10, 21))
+      expect(described_class.parse_iso_date("2026-13-40")).to be_nil
     end
   end
 
@@ -257,10 +282,57 @@ RSpec.describe SchoolBell::TermCalendar do
       )
     end
 
+    it "does not raise on a routine with invalid-encoding dates" do
+      bad_start = "2026-10-12\xFF".dup.force_encoding(Encoding::UTF_8)
+      routine = { effective_label: "Term 4", start_date: bad_start }
+
+      expect { group_for(routine) }.not_to raise_error
+      expect(group_for(routine)[:key]).to eq("term-2026-4")
+    end
+
+    it "scrubs invalid UTF-8 in effective_label before stripping (#81 residual)" do
+      bad_label = "Weekly\xFF swimming".dup.force_encoding(Encoding::UTF_8)
+      frozen_bad = "Term 4\xFF".dup.force_encoding(Encoding::UTF_8).freeze
+      term_routine = { effective_label: frozen_bad, start_date: "2026-10-12", end_date: "2026-12-18" }
+
+      expect { group_for({ effective_label: bad_label }) }.not_to raise_error
+      expect(group_for({ effective_label: bad_label })).to eq(
+        key: "label-weekly swimming", label: "Weekly swimming", date_range: "",
+        current: false, sort_key: [2, "weekly swimming", 0]
+      )
+      expect { group_for(term_routine) }.not_to raise_error
+      expect(group_for(term_routine)[:key]).to eq("term-2026-4")
+    end
+
     it "accepts string-keyed routines" do
       routine = { "effective_label" => "Term 3", "start_date" => "2026-07-20", "end_date" => "2026-09-25" }
       expect(group_for(routine)[:key]).to eq("term-2026-3")
       expect(group_for(routine)[:date_range]).to eq("20 Jul – 25 Sep 2026")
+    end
+
+    it "takes the year from end_date when the label omits it and no date falls inside the labeled term" do
+      routine = { effective_label: "Term 4", end_date: "2026-04-22" }
+
+      expect(group_for(routine)).to eq(
+        key: "term-2026-4", label: "Term 4 · 2026", date_range: "12 Oct – 18 Dec 2026",
+        current: true, sort_key: [0, "2026-10-12", 4]
+      )
+    end
+
+    it "puts dates from an unmapped year with no label in the no-term group" do
+      routine = { start_date: "2035-05-15", end_date: "2035-05-16" }
+
+      expect(group_for(routine)).to eq(
+        key: "no-term", label: "No term set", date_range: "15–16 May 2035",
+        current: false, sort_key: [3, "", 0]
+      )
+    end
+
+    it "treats a routine that does not answer [] as having no term information" do
+      expect(group_for(Object.new)).to eq(
+        key: "no-term", label: "No term set", date_range: "",
+        current: false, sort_key: [3, "", 0]
+      )
     end
 
     it "orders sort keys chronologically with undated, custom, then no-term buckets" do

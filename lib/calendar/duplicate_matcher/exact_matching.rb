@@ -6,7 +6,7 @@ require_relative "../field_lookup"
 module SchoolBell
   module Calendar
     class DuplicateMatcher
-      module DuplicateMatcherExactMatching
+      module DuplicateMatcherExactMatching # rubocop:disable Metrics/ModuleLength
         private
 
         def index_items(items, kind)
@@ -41,13 +41,14 @@ module SchoolBell
         end
 
         def partition_exact(items, index, kind, matched_out)
-          canonical_index = kind == :event ? build_canonical_index(index) : {}
+          canonical_index = kind == :event ? build_canonical_index(index) : build_routine_canonical_index(index)
           Array(items).each_with_object([]) do |item, unmatched|
             fp = compute_fingerprint(item, kind)
             if index.key?(fp)
               target_fp = resolve_exact_target(index[fp], index)
+              target_fp = skipped_exact_redirect_fp(item, target_fp, index, canonical_index, kind)
               matched_out << { kind => item, fingerprint: target_fp, action: :merge }
-            elsif kind == :event && (canon_fp = canonical_index[Deduper.canonical_key(item)])
+            elsif (canon_fp = canonical_target_fp(item, kind, canonical_index))
               matched_out << { kind => item, fingerprint: canon_fp, action: :merge }
             else
               unmatched << item
@@ -83,14 +84,56 @@ module SchoolBell
           end
         end
 
-        def build_canonical_index(notice_index)
-          active = active_candidate_index(notice_index)
-          active.values.sort_by { |c| c[:status] == "approved" ? 0 : 1 }.each_with_object({}) do |cand, map|
-            key = Deduper.canonical_key(cand)
-            next if key[0].empty? || key[1].empty?
-
-            map[key] ||= cand[:fingerprint]
+        def canonical_target_fp(item, kind, canonical_index)
+          if kind == :event
+            return first_non_conflicting_canonical_fp(item, canonical_index[Deduper.canonical_key(item)])
           end
+
+          canonical_index[Deduper.routine_canonical_key(item)]&.first
+        end
+
+        def first_non_conflicting_canonical_fp(item, candidates)
+          Array(candidates).find { |cand| !Deduper.conflicting?(item, cand) }&.fetch(:fingerprint)
+        end
+
+        def skipped_exact_redirect_fp(item, target_fp, index, canonical_index, kind)
+          target = index[target_fp]
+          return target_fp unless target && target[:status] == "skipped"
+
+          if kind == :event
+            first_non_conflicting_canonical_fp(item, canonical_index[Deduper.canonical_key(item)]) || target_fp
+          else
+            canonical_index[Deduper.routine_canonical_key(item)]&.first || target_fp
+          end
+        end
+
+        def approved_first_ordered(candidates)
+          candidates.each_with_index.sort_by { |cand, idx| [cand[:status] == "approved" ? 0 : 1, idx] }.map(&:first)
+        end
+
+        def build_canonical_index(notice_index)
+          approved_first_ordered(active_candidate_index(notice_index).values)
+            .each_with_object({}) do |cand, map|
+              key = Deduper.canonical_key(cand)
+              next if key[0].empty? || key[1].empty?
+
+              (map[key] ||= []) << cand
+            end
+        end
+
+        def build_routine_canonical_index(routine_index)
+          approved_first_ordered(active_routine_index(routine_index).values)
+            .each_with_object({}) do |cand, map|
+              key = Deduper.routine_canonical_key(cand)
+              next if key[0].empty?
+
+              resolved_fp = resolve_exact_target(cand, routine_index)
+              resolved = routine_index[resolved_fp]
+              next if resolved && resolved[:status] == "skipped"
+
+              list = (map[key] ||= [])
+              list << resolved_fp unless list.include?(resolved_fp)
+            end
         end
       end
     end

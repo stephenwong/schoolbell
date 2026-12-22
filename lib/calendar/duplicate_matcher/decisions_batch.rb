@@ -62,7 +62,26 @@ module SchoolBell
             else
               cand_map[:routines]
             end
-          cands.first(DuplicateMatcher::MAX_CHOICE_OPTIONS - 1)
+          rank_shortlist(item, kind, cands).first(DuplicateMatcher::MAX_CHOICE_OPTIONS - 1)
+        end
+
+        def rank_shortlist(item, kind, cands)
+          item_tokens = @fallback.normalize_title_tokens(FieldLookup.field(item, :title))
+          target_date = kind == :event ? @fallback.parse_date(FieldLookup.non_empty_str(item, :start_date)) : nil
+          cands.each_with_index
+               .sort_by { |entry, idx| shortlist_rank_key(entry, idx, item_tokens, target_date) }.map(&:first)
+        end
+
+        def shortlist_rank_key(entry, idx, item_tokens, target_date)
+          cand = entry[:cand]
+          similarity = @fallback.token_similarity(item_tokens, @fallback.normalize_title_tokens(cand[:title]))
+          approved_rank = cand[:status] == "approved" ? 0 : 1
+          [-similarity, approved_rank, date_distance(target_date, cand[:start_date]), idx]
+        end
+
+        def date_distance(target_date, candidate_date_str)
+          cand_date = target_date && @fallback.parse_date(candidate_date_str.to_s)
+          cand_date ? (target_date - cand_date).abs : Float::INFINITY
         end
 
         def within_window?(target_date, candidate_date_str)

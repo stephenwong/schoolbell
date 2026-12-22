@@ -84,8 +84,9 @@ module SchoolBell
       Integer(raw, 10)
     end
 
-    def parse_allowlist(raw, pattern:, invalid_message:, empty_message: nil)
+    def parse_allowlist(raw, pattern:, invalid_message:, empty_message: nil, strip_trailing_dot: false)
       items = parse_csv_list(raw)
+      items = items.map { |item| Security::HostPattern.strip_trailing_dot(item) } if strip_trailing_dot
       raise ConfigError, empty_message if empty_message && items.empty?
 
       invalid = items.grep_v(pattern)
@@ -124,7 +125,9 @@ module SchoolBell
       end
       raise ConfigError, "OAUTH_REDIRECT_URI must use https:// in production" if production? && uri.scheme != "https"
 
-      @oauth_redirect_host = uri.host.downcase
+      @oauth_redirect_host = Security::HostPattern.strip_trailing_dot(uri.host.downcase)
+      raise ConfigError, "OAUTH_REDIRECT_URI contains invalid host" unless HOST_REGEX.match?(@oauth_redirect_host)
+
       raw
     rescue URI::InvalidURIError
       raise ConfigError, "OAUTH_REDIRECT_URI is malformed"
@@ -184,13 +187,14 @@ module SchoolBell
       parse_allowlist(
         raw, pattern: HOST_REGEX,
              invalid_message: "ALLOWED_NEWSLETTER_HOSTS contains invalid host format",
-             empty_message: empty_message
+             empty_message: empty_message, strip_trailing_dot: true
       )
     end
 
     def parse_allowed_hosts(raw)
       hosts = parse_allowlist(raw, pattern: HOST_REGEX,
-                                   invalid_message: "ALLOWED_HOSTS contains invalid host format")
+                                   invalid_message: "ALLOWED_HOSTS contains invalid host format",
+                                   strip_trailing_dot: true)
       return hosts unless hosts.empty?
       return [@oauth_redirect_host].freeze if production?
 

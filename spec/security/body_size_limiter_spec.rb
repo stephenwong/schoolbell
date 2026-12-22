@@ -82,6 +82,72 @@ RSpec.describe SchoolBell::Security::BodySizeLimiter do
     end
   end
 
+  it "passes through POST requests without rack.input" do
+    status, = middleware.call({ "REQUEST_METHOD" => "POST" })
+    expect(status).to eq(200)
+  end
+
+  it "loop-reads bounded chunks from a short-reading IO until the full body is buffered" do
+    short_reader_class = Class.new do
+      def initialize(body)
+        @body = body
+        @pos = 0
+      end
+
+      def read(length = nil)
+        amount = [length || 8, 8].min
+        chunk = @body.byteslice(@pos, amount)
+        @pos += chunk.bytesize if chunk
+        chunk
+      end
+    end
+
+    small_env = { "REQUEST_METHOD" => "POST", "rack.input" => short_reader_class.new("b" * 500) }
+    status, _, body = middleware.call(small_env)
+    expect(status).to eq(200)
+    expect(body.join).to eq("b" * 500)
+
+    large_env = { "REQUEST_METHOD" => "POST", "rack.input" => short_reader_class.new("a" * 2000) }
+    status, = middleware.call(large_env)
+    expect(status).to eq(413)
+  end
+
+  it "returns 400 instead of raising when the body IO fails" do
+    [IOError, Errno::EPIPE].each do |error_class|
+      failing_io = Object.new
+      failing_io.define_singleton_method(:read) { |*_args| raise error_class, "io boom" }
+      env = { "REQUEST_METHOD" => "POST", "rack.input" => failing_io }
+
+      status, _, body = middleware.call(env)
+
+      expect(status).to eq(400)
+      expect(body.join).to eq("Bad Request")
+    end
+  end
+
+  it "deep-freezes the shared PAYLOAD_TOO_LARGE response and returns a dup on rejection" do
+    expect(described_class::PAYLOAD_TOO_LARGE).to be_frozen
+    expect(described_class::PAYLOAD_TOO_LARGE[1]).to be_frozen
+    expect(described_class::PAYLOAD_TOO_LARGE[2]).to be_frozen
+
+    env = { "REQUEST_METHOD" => "POST", "CONTENT_LENGTH" => (max_bytes + 1).to_s, "rack.input" => StringIO.new("a") }
+    _status, headers, _body = middleware.call(env)
+
+    headers["x-pollution"] = "1"
+    expect(described_class::PAYLOAD_TOO_LARGE[1].keys).to eq(["content-type"])
+  end
+
+  it "still rejects with 413 when the logger raises" do
+    logger = instance_double(Logger, warn: nil)
+    allow(logger).to receive(:warn).and_raise(StandardError, "log boom")
+    logged_middleware = described_class.new(inner_app, max_bytes: max_bytes, logger: logger)
+    env = { "REQUEST_METHOD" => "POST", "CONTENT_LENGTH" => (max_bytes + 1).to_s, "rack.input" => StringIO.new("a") }
+
+    status, = logged_middleware.call(env)
+
+    expect(status).to eq(413)
+  end
+
   it "logs body_too_large when logger is provided" do
     logger = instance_double(Logger, warn: nil)
     logged_middleware = described_class.new(inner_app, max_bytes: max_bytes, logger: logger)

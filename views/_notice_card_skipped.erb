@@ -20,6 +20,7 @@
                 hx-post="<%= base_path %>/delete"
                 hx-target="#notice-<%= card_id %>"
                 hx-swap="outerHTML"
+                hx-confirm="Permanently delete this skipped event?"
                 aria-label="Delete <%= notice[:title] %>">
           Delete
         </button>

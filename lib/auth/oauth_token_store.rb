@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "google/cloud/errors"
 require_relative "errors"
 
 module SchoolBell
@@ -25,9 +26,13 @@ module SchoolBell
       end
 
       def decrypt_refresh_token(sub:)
-        record = @repo&.get_oauth_token(sub)
+        begin
+          record = @repo&.get_oauth_token(sub)
+        rescue Google::Cloud::Error => e
+          raise OAuthError, "Failed to load stored refresh token: #{e.class}"
+        end
         encrypted = record&.dig(:encrypted_refresh_token)
-        raise OAuthError, "No stored refresh token for user" unless encrypted
+        raise InvalidGrantError, "No stored refresh token for user" unless encrypted
         raise OAuthError, "Token cipher not configured" unless @token_cipher
 
         {
@@ -40,6 +45,10 @@ module SchoolBell
         return unless @repo
 
         store_token_record(sub: sub, email: email, token_data: token_data)
+      rescue Google::Cloud::Error
+        # Metadata upsert is best-effort on refresh: the access token already
+        # obtained from Google remains usable for this request.
+        nil
       end
 
       private
@@ -58,6 +67,8 @@ module SchoolBell
         return nil unless expires_in
 
         Time.now.utc + Integer(expires_in)
+      rescue ArgumentError, TypeError, FloatDomainError, RangeError # rubocop:disable Lint/ShadowedException
+        nil
       end
     end
   end

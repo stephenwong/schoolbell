@@ -19,3 +19,20 @@ Dockerfile
 .dockerignore
 .rubocop.yml
 .editorconfig
+# WIF credential file written by google-github-actions/auth in CI.
+gha-creds-*.json
+# Local credential/state shapes must never bake into a local image.
+# Docker patterns are root-anchored, so credential patterns need **/.
+credentials.json
+**/credentials.json
+*.pem
+**/*.pem
+*.key
+**/*.key
+config/secrets.txt
+*.tfstate
+*.tfstate.*
+**/*.tfstate*
+tfplan
+**/tfplan
+.rubocop_cache/

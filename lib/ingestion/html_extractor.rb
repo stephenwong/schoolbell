@@ -16,17 +16,32 @@ module SchoolBell
       MIN_IMAGE_DIMENSION = 250
 
       HTML_MARKER_REGEX = /<(?:!doctype\s+html|html|head|body|main|article|section|div|p)\b/i
-      NOISE_BLOCK_REGEX = %r{<(script|style|noscript|svg|iframe|head)\b[^>]*>.*?</\1\s*>}im
+      NOISE_OPEN_REGEX = /<(script|style|noscript|svg|iframe|head)\b[^>]*>/im
+      NOISE_CLOSE_REGEXES = %w[script style noscript svg iframe head].to_h do |tag|
+        [tag, %r{</#{tag}\s*>}i]
+      end.freeze
       COMMENT_REGEX = /<!--.*?-->/m
       BLOCK_TAGS = %w[p div li tr h1 h2 h3 h4 h5 h6 section article header footer table thead tbody].freeze
       BLOCK_BOUNDARY_REGEX = %r{(?:<br\s*/?>|</(?:#{BLOCK_TAGS.join("|")})>)}i
       CELL_SEPARATOR_REGEX = %r{</(?:td|th)>}i
-      TAG_REGEX = /<[^>]*>/
+      TAG_REGEX = %r{<(?=[a-zA-Z/!?])(?:[^>"']|"[^"]*"|'[^']*')*>}
       EXCLUDED_IMAGE_CONTAINER_REGEX = %r{
         <(header|footer|nav)\b[^>]*>.*?</\1> |
         <div\b[^>]*class=["'][^"']*(?:ug-gallery|unitegallery|swiper|sponsor|advert)[^"']*["'][^>]*>.*?</div>
       }imx
-      IMG_TAG_REGEX = /<img\b[^>]*>/i
+      IMG_TAG_REGEX = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/i
+      NAMED_ENTITIES = {
+        "nbsp" => "\u00A0", "ensp" => "\u2002", "emsp" => "\u2003", "thinsp" => "\u2009",
+        "ndash" => "\u2013", "mdash" => "\u2014", "lsquo" => "\u2018", "rsquo" => "\u2019",
+        "ldquo" => "\u201C", "rdquo" => "\u201D", "sbquo" => "\u201A", "bdquo" => "\u201E",
+        "hellip" => "\u2026", "bull" => "\u2022", "middot" => "\u00B7", "dagger" => "\u2020",
+        "permil" => "\u2030", "copy" => "\u00A9", "reg" => "\u00AE", "trade" => "\u2122",
+        "deg" => "\u00B0", "times" => "\u00D7", "divide" => "\u00F7", "plusmn" => "\u00B1",
+        "cent" => "\u00A2", "pound" => "\u00A3", "euro" => "\u20AC", "yen" => "\u00A5",
+        "sect" => "\u00A7", "para" => "\u00B6", "laquo" => "\u00AB", "raquo" => "\u00BB",
+        "iexcl" => "\u00A1", "iquest" => "\u00BF", "eacute" => "\u00E9", "egrave" => "\u00E8"
+      }.freeze
+      NAMED_ENTITY_REGEX = /&([A-Za-z][A-Za-z0-9]+);/
       H1_REGEX = %r{<h1\b(?:[^>"']|"[^"]*"|'[^']*')*>(.*?)</h1\s*>}im
       BIDI_CONTROL_REGEX = /[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/
       CONTROL_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/
@@ -68,14 +83,53 @@ module SchoolBell
       end
 
       def strip_comments_and_noise(html)
-        html.gsub(COMMENT_REGEX, " ").gsub(NOISE_BLOCK_REGEX, "\n")
+        strip_noise_blocks(html.gsub(COMMENT_REGEX, " "))
+      end
+
+      # Single-pass linear scan: leftmost noise opening, then its first
+      # matching close; text outside noise blocks is emitted once. An
+      # opening with no close keeps the remainder verbatim (matching the
+      # old single-unclosed-tag semantics and well-formed blocks, incl.
+      # scripts containing a<b) without rescanning to EOF per opener.
+      def strip_noise_blocks(html)
+        result = String.new(encoding: html.encoding)
+        pos = 0
+        while pos < html.length
+          match = NOISE_OPEN_REGEX.match(html, pos)
+          unless match
+            result << html[pos..]
+            break
+          end
+
+          result << html[pos...match.begin(0)]
+          close_match = NOISE_CLOSE_REGEXES.fetch(match[1].downcase).match(html, match.end(0))
+          unless close_match
+            result << html[match.begin(0)..]
+            break
+          end
+
+          result << "\n"
+          pos = close_match.end(0)
+        end
+        result
+      end
+
+      # Curated named entities are decoded BEFORE CGI in a single pass;
+      # the five CGI names (amp/lt/gt/quot/apos) are excluded so that
+      # e.g. &amp;ndash; stays the literal text &ndash; after CGI runs.
+      # Applied at text sites only (body + heading), never to image src.
+      def decode_html_entities(text)
+        curated = text.gsub(NAMED_ENTITY_REGEX) do |entity|
+          NAMED_ENTITIES.fetch(Regexp.last_match(1).downcase, entity)
+        end
+        CGI.unescapeHTML(curated)
       end
 
       def extract_clean_text(stripped_html)
         cleaned = stripped_html.gsub(CELL_SEPARATOR_REGEX, " | ")
                                .gsub(BLOCK_BOUNDARY_REGEX, "\n")
                                .gsub(TAG_REGEX, " ")
-        decoded = CGI.unescapeHTML(cleaned)
+        decoded = decode_html_entities(cleaned)
         normalize_whitespace(decoded).slice(0, MAX_TEXT_CHARS)
       end
 
@@ -86,7 +140,7 @@ module SchoolBell
         match = H1_REGEX.match(stripped_html)
         return nil unless match
 
-        cleaned = CGI.unescapeHTML(match[1].gsub(TAG_REGEX, " ").gsub("&nbsp;", " "))
+        cleaned = decode_html_entities(match[1].gsub(TAG_REGEX, " "))
         cleaned = cleaned.gsub(BIDI_CONTROL_REGEX, "").gsub(CONTROL_REGEX, "")
         text = cleaned.gsub(/[\s ]+/, " ").strip
         return nil if text.empty?
@@ -106,9 +160,17 @@ module SchoolBell
         base_uri = parse_base_uri(source_url)
         return [] unless base_uri
 
-        scrubbed = stripped_html.gsub(EXCLUDED_IMAGE_CONTAINER_REGEX, "")
+        scrubbed = scrub_excluded_image_containers(stripped_html)
+        return [] unless scrubbed
+
         urls = scrubbed.scan(IMG_TAG_REGEX).filter_map { |tag| candidate_image_url(tag, base_uri) }
         urls.uniq.first(MAX_IMAGES)
+      end
+
+      def scrub_excluded_image_containers(html)
+        html.gsub(EXCLUDED_IMAGE_CONTAINER_REGEX, "")
+      rescue Regexp::TimeoutError
+        nil
       end
 
       def parse_base_uri(source_url)
@@ -143,12 +205,11 @@ module SchoolBell
       end
 
       def small_icon?(attrs)
-        %w[width height].any? do |dim|
+        dims = %w[width height].filter_map do |dim|
           val = attrs[dim]
-          next false unless val && /\A\d+\z/.match?(val)
-
-          Integer(val, 10) < MIN_IMAGE_DIMENSION
+          Integer(val, 10) if val && /\A\d+\z/.match?(val)
         end
+        !dims.empty? && dims.all? { |dim| dim < MIN_IMAGE_DIMENSION }
       end
     end
   end

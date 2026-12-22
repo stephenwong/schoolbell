@@ -39,6 +39,20 @@ RSpec.describe SchoolBell::App do
       expect(last_response.headers["x-frame-options"]).to eq("DENY")
       expect(last_response.headers["content-security-policy"]).to include("script-src 'self'")
     end
+
+    it "stays 200 with a raising rate-limit store while other paths get a decorated 503" do
+      allow(deps[:repo].rate_limits).to receive(:read).and_raise(StandardError, "firestore unavailable")
+      allow(deps[:repo].rate_limits).to receive(:increment).and_raise(StandardError, "firestore unavailable")
+      allow(deps[:repo].rate_limits).to receive(:write).and_raise(StandardError, "firestore unavailable")
+
+      get "/healthz"
+      expect(last_response.status).to eq(200)
+
+      get "/demo"
+      expect(last_response.status).to eq(503)
+      expect(last_response.headers["content-security-policy"]).to include("script-src 'self'")
+      expect(last_response.headers["cache-control"]).to eq("no-store, private")
+    end
   end
 
   describe "Process timezone boot configuration" do
@@ -51,6 +65,53 @@ RSpec.describe SchoolBell::App do
       expect(ENV.fetch("TZ", nil)).to eq("Australia/Sydney")
     ensure
       ENV["TZ"] = original
+    end
+  end
+
+  describe "Boot with deps override followed by default deps" do
+    it "does not raise FrozenError and builds default deps lazily only for the nil call" do
+      SchoolBell::Container.instance_variable_set(:@default_deps, nil)
+      allow(SchoolBell::Container).to receive(:build_default_deps).and_return(deps)
+
+      SchoolBell::App.rack_app(deps)
+      expect(SchoolBell::Container).not_to have_received(:build_default_deps)
+
+      expect { SchoolBell::App.rack_app }.not_to raise_error
+      expect(SchoolBell::Container).to have_received(:build_default_deps).once
+      expect(SchoolBell::App.default_deps).to equal(deps)
+    ensure
+      SchoolBell::Container.instance_variable_set(:@default_deps, nil)
+    end
+  end
+
+  describe "Boot validation of deps overrides" do
+    it "raises before TZ, limiter, or default-deps side effects when an override value is nil" do
+      original_tz = ENV.fetch("TZ", nil)
+      ENV["TZ"] = "UTC"
+      expect(SchoolBell::Container).not_to receive(:build_default_deps)
+      expect(SchoolBell::Security::RateLimiter).not_to receive(:configure!)
+
+      expect { SchoolBell::App.rack_app(deps.merge(repo: nil)) }
+        .to raise_error(ArgumentError, /nil values: repo/)
+      expect(ENV.fetch("TZ", nil)).to eq("UTC")
+    ensure
+      ENV["TZ"] = original_tz
+    end
+
+    it "raises ArgumentError for a non-Hash override" do
+      expect { SchoolBell::App.rack_app("deps") }.to raise_error(ArgumentError, /Invalid dependency keys/)
+      expect { SchoolBell::App.rack_app([]) }.to raise_error(ArgumentError, /Invalid dependency keys/)
+    end
+  end
+
+  describe "Built rack chain" do
+    it "builds the RequestGuard middleware once across multiple requests" do
+      expect(SchoolBell::Security::RequestGuard).to receive(:new).once.and_call_original
+
+      get "/healthz"
+      get "/healthz"
+
+      expect(last_response.status).to eq(200)
     end
   end
 
@@ -87,6 +148,34 @@ RSpec.describe SchoolBell::App do
     end
   end
 
+  describe "Static asset serving allowlist" do
+    it "serves allowlisted assets and falls through for a post-boot dotfile under public" do
+      probe = File.expand_path("../public/.hidden-probe", __dir__)
+      File.write(probe, "hidden probe body")
+
+      get "/css/base.css"
+      expect(last_response.status).to eq(200)
+
+      get "/.hidden-probe"
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
+      expect(last_response.body).not_to include("hidden probe body")
+    ensure
+      File.delete(probe) if probe && File.exist?(probe)
+    end
+
+    it "does not serve a post-boot symlink under public" do
+      link = File.expand_path("../public/css/symlink-probe.css", __dir__)
+      File.symlink("base.css", link)
+
+      get "/css/symlink-probe.css"
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
+    ensure
+      File.delete(link) if link && (File.symlink?(link) || File.exist?(link))
+    end
+  end
+
   describe "GET /" do
     it "redirects unauthenticated visitors to /demo and signed-in users to /events" do
       get "/"
@@ -116,6 +205,61 @@ RSpec.describe SchoolBell::App do
       sign_in_via_callback(mocks[:oauth])
     end
 
+    it "rejects a cross-instance revoked session on mutations with a fresh read while GETs may lag" do
+      sign_in_via_callback(mocks[:oauth])
+      old_cookie = last_response.headers["set-cookie"].split(";").first
+      csrf = csrf_token_for("/events")
+
+      other_store = SchoolBell::Store::SessionRevocationStore.new(
+        client: FakeFirestore::Client.new(mocks[:store]), prefix: deps[:config].firestore_prefix
+      )
+      other_store.bump!("sub-parent-1")
+
+      get "/events", {}, "HTTP_COOKIE" => old_cookie
+      expect(last_response.status).to eq(200)
+
+      post "/notices/skip_remaining", {}, { "HTTP_COOKIE" => old_cookie, "HTTP_X_CSRF_TOKEN" => csrf }
+      expect(last_response.status).to eq(401)
+    end
+
+    it "requires a fresh revocation read for logout via require_authenticated_mutation!" do
+      sign_in_via_callback(mocks[:oauth])
+      csrf = csrf_token_for("/settings")
+
+      other_store = SchoolBell::Store::SessionRevocationStore.new(
+        client: FakeFirestore::Client.new(mocks[:store]), prefix: deps[:config].firestore_prefix
+      )
+      other_store.bump!("sub-parent-1")
+
+      post "/auth/logout", {}, { "HTTP_X_CSRF_TOKEN" => csrf }
+      expect(last_response.status).to eq(401)
+    end
+
+    it "does not commit a partial session when the fresh revocation read fails" do
+      allow(mocks[:oauth]).to receive(:authorization_url).and_return(
+        url: "https://accounts.google.com/o/oauth2/v2/auth?state=s1",
+        state: "s1", nonce: "n1", code_verifier: "cv1"
+      )
+      allow(mocks[:oauth]).to receive(:exchange_code).and_return(
+        sub: "sub-parent-1", email: "parent1@household.test", access_token: "ya29.test",
+        expires_in: 3600, scope: "openid email profile https://www.googleapis.com/auth/calendar.events",
+        refresh_token_present: true
+      )
+      allow(deps[:repo]).to receive(:session_min_version) do |_sub, fresh: false|
+        raise StandardError, "firestore boom" if fresh
+
+        0
+      end
+
+      get "/auth/login"
+      get "/auth/callback", code: "c1", state: "s1"
+      expect(last_response.status).to eq(500)
+
+      get "/events"
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
+    end
+
     it "redirects to Google OAuth and exchanges code on callback" do
       sign_in_via_callback(mocks[:oauth], sub: "sub-123", refresh_token_present: true)
 
@@ -134,6 +278,27 @@ RSpec.describe SchoolBell::App do
         sub: "sub-new", email: "parent1@household.test", access_token: "ya29.t",
         expires_in: 3600, scope: "openid email profile https://www.googleapis.com/auth/calendar.events",
         refresh_token_present: false
+      )
+
+      get "/auth/login"
+      get "/auth/callback", code: "c1", state: "s1"
+
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login?reconsent=1")
+    end
+
+    it "triggers reconsent when a stored token record exists but has no encrypted refresh token" do
+      expect(mocks[:oauth]).to receive(:authorization_url).with(reconsent: false).and_return(
+        url: "https://accounts.google.com/o/oauth2/v2/auth?state=s1",
+        state: "s1", nonce: "n1", code_verifier: "cv1"
+      )
+      expect(mocks[:oauth]).to receive(:exchange_code).and_return(
+        sub: "sub-new", email: "parent1@household.test", access_token: "ya29.t",
+        expires_in: 3600, scope: "openid email profile https://www.googleapis.com/auth/calendar.events",
+        refresh_token_present: false
+      )
+      allow(deps[:repo]).to receive(:get_oauth_token).with("sub-new").and_return(
+        sub: "sub-new", email: "parent1@household.test", encrypted_refresh_token: nil
       )
 
       get "/auth/login"
@@ -193,6 +358,64 @@ RSpec.describe SchoolBell::App do
       post_with_csrf("/auth/disconnect", csrf: csrf)
       expect(last_response.status).to eq(302)
       expect(deps[:repo].get_oauth_token("sub-parent-1")).to be_nil
+    end
+
+    it "warns (without token material) when disconnect cannot decrypt the stored token" do
+      deps[:repo].upsert_oauth_token(
+        sub: "sub-parent-1", email: "parent1@household.test",
+        encrypted_refresh_token: { ciphertext: "bad", iv: "bad", auth_tag: "bad", key_version: 1 }
+      )
+      sign_in_via_callback(mocks[:oauth])
+      csrf = csrf_token_for("/settings")
+      allow(deps[:logger]).to receive(:warn).and_call_original
+
+      post_with_csrf("/auth/disconnect", csrf: csrf)
+
+      expect(last_response.status).to eq(302)
+      expect(deps[:repo].get_oauth_token("sub-parent-1")).to be_nil
+      expect(deps[:logger]).to have_received(:warn).with(
+        hash_including(event: "auth_disconnect_decrypt_failed", user_sub: "sub-parent-1",
+                       error_class: "SchoolBell::Auth::DecryptionError")
+      )
+    end
+
+    it "revokes sessions and clears the session when disconnect deletion fails" do
+      sign_in_via_callback(mocks[:oauth])
+      old_cookie = last_response.headers["set-cookie"].split(";").first
+      csrf = csrf_token_for("/settings")
+      allow(deps[:repo]).to receive(:delete_oauth_token).and_raise(StandardError, "firestore boom")
+
+      post_with_csrf("/auth/disconnect", csrf: csrf)
+
+      expect(last_response.status).to eq(500)
+      expect(deps[:repo].session_min_version("sub-parent-1", fresh: true)).to be > 0
+
+      get "/events"
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
+
+      get "/events", {}, "HTTP_COOKIE" => old_cookie
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
+    end
+
+    it "clears the session and logs when session revocation fails during disconnect" do
+      sign_in_via_callback(mocks[:oauth])
+      csrf = csrf_token_for("/settings")
+      allow(deps[:repo]).to receive(:revoke_sessions!).and_raise(StandardError, "firestore boom")
+      allow(deps[:logger]).to receive(:warn).and_call_original
+
+      post_with_csrf("/auth/disconnect", csrf: csrf)
+
+      expect(last_response.status).to eq(302)
+      expect(deps[:logger]).to have_received(:warn).with(
+        hash_including(event: "auth_disconnect_revoke_failed", user_sub: "sub-parent-1",
+                       error_class: "StandardError")
+      )
+
+      get "/events"
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
     end
 
     it "logs a warning when Google token revocation returns false during disconnect" do
@@ -406,8 +629,8 @@ RSpec.describe SchoolBell::App do
 
       expect(built_deps[:gemini_client]).to be_a(SchoolBell::Extraction::GeminiClient)
       # The nil-override (config.ru) path in rack_app uses default_deps[:repo].rate_limits;
-      # the class is frozen by then, so this asserts that half of the wiring here and the
-      # override half in the "Rate limiter store wiring" spec above.
+      # this asserts that half of the wiring here and the override half in the
+      # "Rate limiter store wiring" spec above.
       expect(built_deps[:repo].rate_limits).to be_a(SchoolBell::Store::RateLimitStore)
       expect(built_deps[:repo].rate_limits.increment("k", 1, expires_in: 60)).to eq(1)
       expect(built_deps[:url_fetcher].instance_variable_get(:@logger)).to eq(built_deps[:logger])
@@ -429,6 +652,26 @@ RSpec.describe SchoolBell::App do
       expect { SchoolBell::Container.validate_deps!(deps.except(:repo).merge(extra_key: true)) }
         .to raise_error(ArgumentError) do |error|
           expect(error.message).to include("missing: repo", "unexpected: extra_key")
+        end
+    end
+
+    it "rejects nil and non-Hash deps with ArgumentError instead of NoMethodError" do
+      expect { SchoolBell::Container.validate_deps!(nil) }
+        .to raise_error(ArgumentError, /Invalid dependency keys/)
+      expect { SchoolBell::Container.validate_deps!("deps") }
+        .to raise_error(ArgumentError, /Invalid dependency keys/)
+      expect { SchoolBell::Container.validate_deps!([]) }
+        .to raise_error(ArgumentError, /Invalid dependency keys/)
+    end
+
+    it "rejects nil-valued deps naming the nil-valued keys" do
+      expect { SchoolBell::Container.validate_deps!(deps.merge(repo: nil, logger: nil)) }
+        .to raise_error(ArgumentError) do |error|
+          expect(error.message).to include("Invalid dependency keys (nil values: logger, repo)")
+        end
+      expect { SchoolBell::Container.validate_deps!(deps.except(:repo).merge(logger: nil)) }
+        .to raise_error(ArgumentError) do |error|
+          expect(error.message).to include("missing: repo", "nil values: logger")
         end
     end
 

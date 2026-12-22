@@ -47,6 +47,61 @@ RSpec.describe SchoolBell::Security::Headers do
     expect(last_response.headers["pragma"]).to be_nil
   end
 
+  it "does not mutate downstream headers and tolerates frozen downstream hashes" do
+    shared = { "content-type" => "text/plain" }
+    shared_app = described_class.new(->(_env) { [200, shared, ["ok"]] })
+    status, headers, = shared_app.call({ "PATH_INFO" => "/" })
+    expect(status).to eq(200)
+    expect(shared).to eq({ "content-type" => "text/plain" })
+    expect(headers["content-security-policy"]).to include("default-src 'self'")
+
+    frozen = { "content-type" => "text/plain" }.freeze
+    frozen_app = described_class.new(->(_env) { [200, frozen, ["ok"]] })
+    status, headers, = frozen_app.call({ "PATH_INFO" => "/" })
+    expect(status).to eq(200)
+    expect(headers["x-frame-options"]).to eq("DENY")
+    expect(frozen).to eq({ "content-type" => "text/plain" })
+  end
+
+  it "decorates a fallback 500 when the inner app raises and logs exactly once" do
+    logger = instance_double(Logger, error: nil)
+    raising_app = described_class.new(->(_env) { raise StandardError, "boom" }, logger: logger)
+
+    status, headers, body = raising_app.call({ "PATH_INFO" => "/" })
+
+    expect(status).to eq(500)
+    expect(body.join).to eq("Internal Server Error")
+    expect(headers["content-security-policy"]).to include("default-src 'self'")
+    expect(headers["cache-control"]).to eq("no-store, private")
+    expect(logger).to have_received(:error).once
+  end
+
+  it "still returns a decorated 500 when the logger itself raises" do
+    logger = instance_double(Logger, error: nil)
+    allow(logger).to receive(:error).and_raise(StandardError, "log boom")
+    raising_app = described_class.new(->(_env) { raise StandardError, "boom" }, logger: logger)
+
+    status, headers, = raising_app.call({ "PATH_INFO" => "/" })
+
+    expect(status).to eq(500)
+    expect(headers["content-security-policy"]).to include("default-src 'self'")
+  end
+
+  it "decorates a fallback 500 when the inner app raises and no logger is configured" do
+    raising_app = described_class.new(->(_env) { raise StandardError, "boom" })
+
+    status, headers, = raising_app.call({ "PATH_INFO" => "/" })
+
+    expect(status).to eq(500)
+    expect(headers["content-security-policy"]).to include("default-src 'self'")
+  end
+
+  it "propagates non-StandardError exceptions such as Interrupt" do
+    raising_app = described_class.new(->(_env) { raise Interrupt })
+
+    expect { raising_app.call({ "PATH_INFO" => "/" }) }.to raise_error(Interrupt)
+  end
+
   it "forces no-store cache headers on non-200 or non-allowlisted responses under /css/" do
     not_found_app = described_class.new(->(_env) { [404, { "content-type" => "text/plain" }, ["not found"]] })
     status, headers, = not_found_app.call({ "PATH_INFO" => "/css/base.css" })

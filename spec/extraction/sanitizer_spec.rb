@@ -112,6 +112,24 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(action).not_to include("https://evil.test")
     end
 
+    it "preserves protocol-relative URLs on allowlisted hosts" do
+      custom_sanitizer = described_class.new(allowed_url_hosts: ["school.edu.au"])
+      ev = valid_event.merge("action_required" => "Pay at //school.edu.au/pay today")
+
+      result = sanitize_events([ev], title: "News", client: custom_sanitizer)
+
+      expect(result["events"].first["action_required"]).to include("//school.edu.au/pay")
+    end
+
+    it "strips hostless HTTPS URLs even when an allowlist is configured" do
+      custom_sanitizer = described_class.new(allowed_url_hosts: ["school.edu.au"])
+      ev = valid_event.merge("action_required" => "Pay at https:pay today")
+
+      result = sanitize_events([ev], title: "News", client: custom_sanitizer)
+
+      expect(result["events"].first["action_required"]).to eq("Pay at today")
+    end
+
     it "enforces YYYY-MM-DD and HH:MM regexes and drops invalid dates/times" do
       ev = valid_event.merge(
         "end_date" => "2026-13-45",
@@ -428,7 +446,8 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         expect(event["start_date"]).to eq("2025-12-10")
         expect(event["end_date"]).to eq("2025-12-11")
         expect(event["deadline"]).to eq("2025-12-05")
-        expect(event["needs_review"]).to be(false)
+        # Year mention is not inside a textual date phrase, so it is preserved but flagged (#32).
+        expect(event["needs_review"]).to be(true)
       end
 
       it "verifies a weekday named in source_quote against anchor_year" do
@@ -556,7 +575,8 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         r = result["routines"].first
         expect(r["start_date"]).to eq("2025-11-09")
         expect(r["end_date"]).to eq("2025-12-18")
-        expect(r["needs_review"]).to be(false)
+        # Year mention is not inside a textual date phrase, so it is preserved but flagged (#32).
+        expect(r["needs_review"]).to be(true)
       end
 
       it "marks a drifted routine needs_review when the quoted weekday matches neither year" do
@@ -572,6 +592,260 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         expect(r["end_date"]).to eq("2026-12-18")
         expect(r["needs_review"]).to be(true)
       end
+
+      it "ignores an incidental weekday in a preceding sentence and flags the anchor shift (#32)" do
+        ev = valid_event.merge(
+          "start_date" => "2025-12-10",
+          "end_date" => nil,
+          "deadline" => nil,
+          "source_quote" => "On Friday we farewelled Year 6. End of Year Mass on 10 December."
+        )
+        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)", client: sanitizer)
+        event = result["events"].first
+
+        expect(event["start_date"]).to eq("2026-12-10")
+        expect(event["needs_review"]).to be(true)
+      end
+
+      it "ignores an incidental weekday far from the date mention in the same sentence (#32)" do
+        ev = valid_event.merge(
+          "start_date" => "2025-12-10",
+          "end_date" => nil,
+          "deadline" => nil,
+          "source_quote" => "On Friday we farewelled Year 6 at the assembly and thanked everyone " \
+                            "before the End of Year Mass on 10 December."
+        )
+        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)", client: sanitizer)
+        event = result["events"].first
+
+        expect(event["start_date"]).to eq("2026-12-10")
+        expect(event["needs_review"]).to be(true)
+      end
+
+      it "preserves but flags a past year mentioned outside the textual date phrase (#32)" do
+        ev = valid_event.merge(
+          "start_date" => "2025-12-10",
+          "end_date" => nil,
+          "deadline" => nil,
+          "source_quote" => "Congratulations to the class of 2025. End of Year Mass on 10 December."
+        )
+        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)", client: sanitizer)
+        event = result["events"].first
+
+        expect(event["start_date"]).to eq("2025-12-10")
+        expect(event["needs_review"]).to be(true)
+      end
+
+      it "preserves a past year unflagged when it sits inside the textual date phrase (#32)" do
+        ev = valid_event.merge(
+          "start_date" => "2025-12-10",
+          "end_date" => nil,
+          "deadline" => nil,
+          "source_quote" => "End of Year Mass on 10 December 2025."
+        )
+        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)", client: sanitizer)
+        event = result["events"].first
+
+        expect(event["start_date"]).to eq("2025-12-10")
+        expect(event["needs_review"]).to be(false)
+      end
+
+      it "delta-shifts a cross-year end_date only when it would fall before the corrected start (#6)" do
+        ev = valid_event.merge(
+          "start_date" => "2025-12-30",
+          "end_date" => "2026-01-02",
+          "deadline" => nil,
+          "source_quote" => "Summer Program from 30 December to 2 January."
+        )
+        result = sanitize_events([ev], title: "Term 4 Week 5 (2026)", client: sanitizer)
+        event = result["events"].first
+
+        expect(event["start_date"]).to eq("2026-12-30")
+        expect(event["end_date"]).to eq("2027-01-02")
+        expect(event["needs_review"]).to be(false)
+      end
+
+      it "delta-shifts a cross-year routine end_date when it would fall before the corrected start (#6)" do
+        routine = valid_routine.merge(
+          "effective_label" => "Custom", "start_date" => "2025-12-30", "end_date" => "2026-01-02",
+          "source_quote" => "Summer routines from 30 December."
+        )
+        result = sanitizer.sanitize(
+          "newsletter_title" => "Term 4 Week 5 (2026)", "events" => [], "routines" => [routine]
+        )
+        r = result["routines"].first
+
+        expect(r["start_date"]).to eq("2026-12-30")
+        expect(r["end_date"]).to eq("2027-01-02")
+        expect(r["needs_review"]).to be(false)
+      end
+
+      it "flags and nils a Feb 29 end_date that cannot be delta-shifted to a non-leap year (#6)" do
+        ev = valid_event.merge(
+          "start_date" => "2024-02-28",
+          "end_date" => "2024-02-29",
+          "deadline" => nil,
+          "source_quote" => "Leap Program on 28 February."
+        )
+        result = sanitize_events([ev], title: "Term 1 Week 5 (2026)", client: sanitizer)
+        event = result["events"].first
+
+        expect(event["start_date"]).to eq("2026-02-28")
+        expect(event["end_date"]).to be_nil
+        expect(event["needs_review"]).to be(true)
+      end
+
+      it "preserves a past-year date unflagged when the quote prints that year as an ISO date" do
+        ev = valid_event.merge(
+          "start_date" => "2025-12-10",
+          "end_date" => nil,
+          "deadline" => nil,
+          "source_quote" => "End of Year Mass on 2025-12-10."
+        )
+        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)", client: sanitizer)
+        event = result["events"].first
+
+        expect(event["start_date"]).to eq("2025-12-10")
+        expect(event["needs_review"]).to be(false)
+      end
+
+      it "verifies a quoted weekday near the date mention even when the quote has no sentence terminator" do
+        ev = valid_event.merge(
+          "start_date" => "2025-12-10",
+          "end_date" => nil,
+          "deadline" => nil,
+          "source_quote" => "End of Year Mass on Thursday 10 December"
+        )
+        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)", client: sanitizer)
+        event = result["events"].first
+
+        expect(event["start_date"]).to eq("2026-12-10")
+        expect(event["needs_review"]).to be(false)
+      end
+
+      it "drops an end_date that was already before the drifted start_date in the original year" do
+        ev = valid_event.merge(
+          "start_date" => "2025-12-10",
+          "end_date" => "2025-12-05",
+          "deadline" => nil,
+          "source_quote" => "School Camp from 10 December."
+        )
+        result = sanitize_events([ev], title: "Term 4 Week 5 (2026)", client: sanitizer)
+        event = result["events"].first
+
+        expect(event["start_date"]).to eq("2026-12-10")
+        expect(event["end_date"]).to be_nil
+        expect(event["needs_review"]).to be(false)
+      end
+    end
+
+    it "nils and flags a routine end_date when the snapped first occurrence falls after it (#4)" do
+      routine = valid_routine.merge(
+        "effective_label" => "Custom", "days_of_week" => ["FR"],
+        "start_date" => "2026-05-04", "end_date" => "2026-05-04",
+        "source_quote" => "Friday program.", "confidence" => 0.9
+      )
+      boundary = valid_routine.merge(
+        "effective_label" => "Custom", "days_of_week" => ["FR"],
+        "start_date" => "2026-05-04", "end_date" => "2026-05-08",
+        "source_quote" => "Friday program.", "confidence" => 0.9
+      )
+      result = sanitizer.sanitize(
+        "newsletter_title" => "News (2026)", "events" => [], "routines" => [routine, boundary]
+      )
+
+      expect(result["routines"][0]["end_date"]).to be_nil
+      expect(result["routines"][0]["needs_review"]).to be(true)
+      expect(result["routines"][1]["end_date"]).to eq("2026-05-08")
+      expect(result["routines"][1]["needs_review"]).to be(false)
+    end
+
+    it "nils and flags a routine past end_date when start_date is nil and no term start applies (#5)" do
+      routine = valid_routine.merge(
+        "effective_label" => nil, "start_date" => nil, "end_date" => "2020-01-01",
+        "confidence" => 0.9
+      )
+      result = sanitize_routines([routine], title: "News", client: sanitizer)
+      r = result["routines"].first
+
+      expect(r["start_date"]).to be_nil
+      expect(r["end_date"]).to be_nil
+      expect(r["needs_review"]).to be(true)
+    end
+
+    it "nils and flags a deadline after the event but keeps one during a multi-day event (#51)" do
+      after = valid_event.merge("deadline" => "2026-08-25")
+      during = valid_event.merge(
+        "title" => "Camp", "start_date" => "2026-08-20", "end_date" => "2026-08-22",
+        "deadline" => "2026-08-21"
+      )
+      on_end = valid_event.merge(
+        "title" => "Camp Ends", "start_date" => "2026-08-20", "end_date" => "2026-08-22",
+        "deadline" => "2026-08-22"
+      )
+      result = sanitize_events([after, during, on_end], title: "Term 3 (2026)", client: sanitizer)
+
+      expect(result["events"][0]["deadline"]).to be_nil
+      expect(result["events"][0]["needs_review"]).to be(true)
+      expect(result["events"][1]["deadline"]).to eq("2026-08-21")
+      expect(result["events"][1]["needs_review"]).to be(false)
+      expect(result["events"][2]["deadline"]).to eq("2026-08-22")
+      expect(result["events"][2]["needs_review"]).to be(false)
+    end
+
+    it "flags far-future event years beyond anchor+2 while keeping the values (#51)" do
+      ev = valid_event.merge("start_date" => "9999-12-31", "end_date" => nil, "deadline" => nil)
+      result = sanitize_events([ev], title: "Term 3 (2026)", client: sanitizer)
+      event = result["events"].first
+
+      expect(event["start_date"]).to eq("9999-12-31")
+      expect(event["needs_review"]).to be(true)
+    end
+
+    it "strips bare domains from text fields (#87)" do
+      ev = valid_event.merge(
+        "location" => "Hall evil.test/phish",
+        "action_required" => "Visit evil.test/phish for forms",
+        "source_quote" => "See evil.test/phish now"
+      )
+      result = sanitize_events([ev], title: "News", client: sanitizer)
+      event = result["events"].first
+
+      expect(event["location"]).to eq("Hall")
+      expect(event["action_required"]).to eq("Visit for forms")
+      expect(event["source_quote"]).to eq("See now")
+    end
+
+    it "preserves multi-label email addresses while stripping bare hosts" do
+      ev = valid_event.merge(
+        "action_required" => "Email office@school.edu.au or visit evil.test/phish for forms",
+        "location" => "Hall office@school.edu.au"
+      )
+      result = sanitize_events([ev], title: "News", client: sanitizer)
+      event = result["events"].first
+
+      expect(event["action_required"]).to eq("Email office@school.edu.au or visit for forms")
+      expect(event["location"]).to eq("Hall office@school.edu.au")
+    end
+
+    it "preserves host-like non-URL text (#87)" do
+      ev = valid_event.merge(
+        "action_required" => "Bring form.pdf for Year 6. Version 2026.08 e.g. guides on a 3.5km walk"
+      )
+      result = sanitize_events([ev], title: "News", client: sanitizer)
+
+      expect(result["events"].first["action_required"])
+        .to eq("Bring form.pdf for Year 6. Version 2026.08 e.g. guides on a 3.5km walk")
+    end
+
+    it "preserves an allowlisted bare host while stripping non-allowlisted bare hosts (#87)" do
+      custom_sanitizer = described_class.new(allowed_url_hosts: ["school.edu.au"])
+      ev = valid_event.merge("action_required" => "Pay at school.edu.au/pay or evil.test/pay")
+      result = sanitize_events([ev], title: "News", client: custom_sanitizer)
+      action = result["events"].first["action_required"]
+
+      expect(action).to include("school.edu.au/pay")
+      expect(action).not_to include("evil.test")
     end
   end
 end

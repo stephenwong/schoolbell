@@ -160,7 +160,9 @@
     <% if notice[:sync_error] %>
       <div class="alert alert-danger notice-alert">
         <span><%= notice[:sync_error] %></span>
-        <a class="btn btn-secondary btn-sm" href="/auth/login?reconsent=1">Reconnect Google Calendar</a>
+        <% if notice[:sync_reconsent] %>
+          <a class="btn btn-secondary btn-sm" href="/auth/login?reconsent=1">Reconnect Google Calendar</a>
+        <% end %>
       </div>
     <% end %>
 

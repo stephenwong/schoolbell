@@ -121,6 +121,19 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(deps[:repo].get_notice(fp1)[:cal_event_id]).to eq("gcal-2")
     end
 
+    it "inserts a new calendar event when approving a detached notice via the primary approve action" do
+      seed_notice(status: "approved", sync_status: "detached", cal_event_id: "gcal-1")
+      stub_refresh_access_token(mocks[:oauth])
+      expect(mocks[:sync_service]).to receive(:sync_event) do |payload|
+        expect(payload[:cal_event_id]).to be_nil
+        { sync_status: "synced", cal_event_id: "gcal-2" }
+      end
+
+      post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(200)
+      expect(deps[:repo].get_notice(fp1)[:cal_event_id]).to eq("gcal-2")
+    end
+
     it "rejects recreating a notice that is not detached (replayed POST) with 409" do
       seed_notice(status: "approved", sync_status: "synced", cal_event_id: "gcal-2")
       expect(mocks[:sync_service]).not_to receive(:sync_event)
@@ -148,6 +161,44 @@ RSpec.describe "SchoolBell /events and /notices" do
       post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(502)
       expect(last_response.body).to include("Could not sync to Google Calendar. Please try again.")
+    end
+
+    it "omits the reconnect CTA on a non-auth notice sync failure (#126)" do
+      seed_notice
+      allow(mocks[:oauth]).to receive(:refresh_access_token)
+        .and_raise(SchoolBell::Auth::OAuthError, "token endpoint timed out")
+
+      post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(502)
+      expect(last_response.body).to include("Could not sync to Google Calendar. Please try again.")
+      expect(last_response.body).not_to include("Reconnect Google Calendar")
+      expect(last_response.body).not_to include("/auth/login?reconsent=1")
+    end
+
+    it "confirms before permanently deleting a skipped notice (#75)" do
+      seed_notice(status: "skipped")
+
+      get "/events"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('hx-confirm="Permanently delete this skipped event?"')
+    end
+
+    it "guards the merge-batch form against double-submit replay (#122)" do
+      seed_notice
+      seed_notice(fp2, title: "Cross Country", start_date: "2026-06-15")
+
+      get "/events"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('hx-sync="this:drop"')
+      expect(last_response.body).to include(%(hx-disabled-elt="find button[type='submit']"))
+    end
+
+    it "serves versioned brand and empty-state artwork (#135)" do
+      get "/events"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to match(%r{/images/riso-bell\.jpg\?v=[0-9a-f]{12}})
+      expect(last_response.body).to match(%r{/images/riso-empty\.jpg\?v=[0-9a-f]{12}})
+      expect(last_response.body).not_to include('src="/images/riso-bell.jpg"')
     end
 
     it "returns 401 reconnect for token DecryptionError during calendar sync instead of 500" do
@@ -181,6 +232,22 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(last_response.status).to eq(200)
       expect(deps[:repo].get_notice(fp1)[:status]).to eq("skipped")
       expect(deps[:repo].get_notice(fp2)[:status]).to eq("approved")
+    end
+
+    it "does not clobber a notice approved after the skip_remaining snapshot" do
+      seed_notice(fp1, status: "pending", sync_status: "unsynced")
+      seed_notice(fp2, title: "Cross Country", start_date: "2026-06-15",
+                       status: "pending", sync_status: "unsynced")
+      allow(deps[:repo]).to receive(:bulk_update_notice_sync).and_wrap_original do |original, fps, **kwargs|
+        deps[:repo].update_notice_sync(fp1, status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+        original.call(fps, **kwargs)
+      end
+
+      post_with_csrf("/notices/skip_remaining", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(200)
+      expect(deps[:repo].get_notice(fp1)[:status]).to eq("approved")
+      expect(deps[:repo].get_notice(fp1)[:cal_event_id]).to eq("gcal-1")
+      expect(deps[:repo].get_notice(fp2)[:status]).to eq("skipped")
     end
 
     it "returns 404 and cannot resurrect actions on a merged notice" do
@@ -271,6 +338,130 @@ RSpec.describe "SchoolBell /events and /notices" do
       post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(502)
       expect(last_response.body).to include("Could not sync to Google Calendar. Please try again.")
+    end
+
+    it "returns 401 reconnect when SyncError carries a 401 status_code" do
+      seed_notice(fp1)
+      stub_refresh_access_token(mocks[:oauth])
+      error = SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::AuthorizationError",
+                                                  status_code: 401)
+      allow(mocks[:sync_service]).to receive(:sync_event).and_raise(error)
+      allow(deps[:logger]).to receive(:warn)
+
+      post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(401)
+      expect(last_response.body).to include("Reconnect Google Calendar")
+      expect(deps[:logger]).to have_received(:warn)
+        .with(hash_including(event: "calendar_sync_failed", status_code: 401))
+    end
+
+    it "returns 422 asking to check the event details when SyncError carries a 400 status_code" do
+      seed_notice(fp1)
+      stub_refresh_access_token(mocks[:oauth])
+      error = SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::ClientError", status_code: 400)
+      allow(mocks[:sync_service]).to receive(:sync_event).and_raise(error)
+
+      post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("Google Calendar rejected this event")
+      expect(last_response.body).to include("check its details")
+    end
+
+    it "returns 502 when SyncError carries any other status_code" do
+      seed_notice(fp1)
+      stub_refresh_access_token(mocks[:oauth])
+      error = SchoolBell::Calendar::SyncError.new("Calendar sync failed: Google::Apis::RateLimitError",
+                                                  status_code: 429)
+      allow(mocks[:sync_service]).to receive(:sync_event).and_raise(error)
+
+      post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(502)
+      expect(last_response.body).to include("Could not sync to Google Calendar. Please try again.")
+    end
+
+    it "returns 404 when the notice vanishes before an edit-save lands" do
+      seed_notice
+
+      allow(deps[:repo]).to receive(:update_notice_fields)
+        .and_raise(SchoolBell::Store::NotFoundError, "Notice #{fp1} not found")
+
+      post_with_csrf("/notices/#{fp1}/edit", { "title" => "New Title" }, csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(404)
+      expect(last_response.body).to include("Notice not found")
+    end
+
+    %w[skip restore].each do |action|
+      it "returns 404 when the notice vanishes before #{action} lands" do
+        seed_notice
+        allow(deps[:repo]).to receive(:update_notice_sync)
+          .and_raise(SchoolBell::Store::NotFoundError, "Notice #{fp1} not found")
+
+        post_with_csrf("/notices/#{fp1}/#{action}", csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(404)
+        expect(last_response.body).to include("Notice not found")
+      end
+    end
+
+    it "returns 404 when the notice vanishes before an approved sync is persisted" do
+      seed_notice
+      stub_refresh_access_token(mocks[:oauth])
+      allow(mocks[:sync_service]).to receive(:sync_event)
+        .and_return(sync_status: "synced", cal_event_id: "gcal-1")
+      allow(deps[:repo]).to receive(:update_notice_sync)
+        .and_raise(SchoolBell::Store::NotFoundError, "Notice #{fp1} not found")
+
+      post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(404)
+      expect(last_response.body).to include("Notice not found")
+    end
+
+    it "returns 404 when the notice vanishes before a recreated sync is persisted" do
+      seed_notice(status: "approved", sync_status: "detached", cal_event_id: "gcal-1")
+      stub_refresh_access_token(mocks[:oauth])
+      allow(mocks[:sync_service]).to receive(:sync_event)
+        .and_return(sync_status: "synced", cal_event_id: "gcal-2")
+      allow(deps[:repo]).to receive(:update_notice_sync)
+        .and_raise(SchoolBell::Store::NotFoundError, "Notice #{fp1} not found")
+
+      post_with_csrf("/notices/#{fp1}/recreate", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(404)
+      expect(last_response.body).to include("Notice not found")
+    end
+
+    it "logs the fingerprint and returned cal_event_id when persisting an approved sync fails" do
+      seed_notice
+      stub_refresh_access_token(mocks[:oauth])
+      allow(mocks[:sync_service]).to receive(:sync_event)
+        .and_return(sync_status: "synced", cal_event_id: "gcal-orphan")
+      allow(deps[:repo]).to receive(:update_notice_sync).and_raise(RuntimeError, "firestore unavailable")
+      allow(deps[:logger]).to receive(:error)
+
+      post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(500)
+      expect(deps[:logger]).to have_received(:error).with(hash_including(
+                                                            event: "calendar_sync_persist_failed",
+                                                            fingerprint: fp1,
+                                                            cal_event_id: "gcal-orphan",
+                                                            error_class: "RuntimeError"
+                                                          ))
+    end
+
+    it "logs the fingerprint and returned cal_event_id when persisting a recreated sync fails" do
+      seed_notice(status: "approved", sync_status: "detached", cal_event_id: "gcal-1")
+      stub_refresh_access_token(mocks[:oauth])
+      allow(mocks[:sync_service]).to receive(:sync_event)
+        .and_return(sync_status: "synced", cal_event_id: "gcal-orphan-2")
+      allow(deps[:repo]).to receive(:update_notice_sync).and_raise(RuntimeError, "firestore unavailable")
+      allow(deps[:logger]).to receive(:error)
+
+      post_with_csrf("/notices/#{fp1}/recreate", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(500)
+      expect(deps[:logger]).to have_received(:error).with(hash_including(
+                                                            event: "calendar_sync_persist_failed",
+                                                            fingerprint: fp1,
+                                                            cal_event_id: "gcal-orphan-2",
+                                                            error_class: "RuntimeError"
+                                                          ))
     end
 
     it "renders the 5 status toolbar pills with Upcoming active by default" do
@@ -420,6 +611,33 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(deps[:repo].list_routines).to be_empty
     end
 
+    it "returns 404 and keeps the converted routine when skipping the source notice finds it gone" do
+      seed_notice(fp1, title: "Library Day", start_date: "2026-11-11", status: "pending", likely_routine: true)
+      allow(deps[:repo]).to receive(:update_notice_sync)
+        .and_raise(SchoolBell::Store::NotFoundError, "Notice #{fp1} not found")
+      allow(deps[:logger]).to receive(:warn)
+
+      post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(404)
+      expect(last_response.body).to include("Notice not found")
+      expect(deps[:logger]).to have_received(:warn).with(hash_including(
+                                                           event: "convert_to_routine_notice_not_found",
+                                                           fingerprint: fp1
+                                                         ))
+      expect(deps[:repo].list_routines.size).to eq(1)
+      expect(deps[:repo].get_notice(fp1)[:status]).to eq("pending")
+    end
+
+    it "returns 500 when skipping the source notice fails transiently after the routine is saved" do
+      seed_notice(fp1, title: "Library Day", start_date: "2026-11-11", status: "pending", likely_routine: true)
+      allow(deps[:repo]).to receive(:update_notice_sync).and_raise(RuntimeError, "firestore unavailable")
+
+      post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(500)
+      expect(deps[:repo].list_routines.size).to eq(1)
+      expect(deps[:repo].get_notice(fp1)[:status]).to eq("pending")
+    end
+
     it "runs POST /notices/deduplicate and renders a summary banner on /events" do
       seed_notice(fp1, title: "Book Week Parade", start_date: "2026-12-20", status: "pending")
       seed_notice(fp2, title: "Book Week Parade Reminder", start_date: "2026-12-20", status: "pending")
@@ -439,6 +657,16 @@ RSpec.describe "SchoolBell /events and /notices" do
       expect(last_response.body).to include("Merged 2 duplicate events")
       expect(last_response.body).to include("1 routine overlap skipped")
       expect(last_response.body).to include("1 flagged to review")
+    end
+
+    it "passes a monotonic 50-second deadline to the dedup sweep" do
+      expect(deps[:notice_deduplicator]).to receive(:run) do |deadline:|
+        expect(deadline).to be_within(5).of(Process.clock_gettime(Process::CLOCK_MONOTONIC) + 50)
+        { merged: 0, routine_overlaps: 0, flagged: 0 }
+      end
+
+      post_with_csrf("/notices/deduplicate", csrf: csrf)
+      expect(last_response.status).to eq(302)
     end
 
     it "returns 422 with a logged warning when the dedup sweep raises ArgumentError" do
@@ -594,6 +822,26 @@ RSpec.describe "SchoolBell /events and /notices" do
         post_with_csrf("/notices/#{fp1}/delete", csrf: csrf)
         expect(last_response.status).to eq(302)
         expect(last_response.headers["location"]).to end_with("/events")
+      end
+
+      it "returns 422 when the notice changes before delete lands" do
+        seed_notice(fp1, title: "Old Assembly", status: "skipped")
+        allow(deps[:repo]).to receive(:delete_notice).with(fp1)
+                                                     .and_raise(ArgumentError, "Only skipped notices can be deleted")
+
+        post_with_csrf("/notices/#{fp1}/delete", csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(422)
+        expect(last_response.body).to include("Only skipped notices can be deleted")
+      end
+
+      it "returns 404 when the notice vanishes before delete lands" do
+        seed_notice(fp1, title: "Old Assembly", status: "skipped")
+        allow(deps[:repo]).to receive(:delete_notice).with(fp1)
+                                                     .and_raise(SchoolBell::Store::NotFoundError, "gone")
+
+        post_with_csrf("/notices/#{fp1}/delete", csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(404)
+        expect(last_response.body).to include("Notice not found")
       end
 
       it "returns 422 when deleting a notice that is not skipped" do

@@ -52,6 +52,12 @@ RSpec.describe SchoolBell::Store::RateLimitStore do
     expect(store["custom_rate_limits"].values.first[:expires_at]).to eq(original_expiry)
   end
 
+  it "keeps deliberate transactional increment semantics (ADR-017 acceptance for finding #45)" do
+    results = Array.new(5) { store_a.increment("hot", 1, expires_in: 60) }
+    expect(results).to eq([1, 2, 3, 4, 5])
+    expect(store_b.read("hot")).to eq(5)
+  end
+
   it "fails visibly when the backing client fails instead of silently degrading (ADR-017)" do
     allow(fake_client).to receive(:col).and_raise(StandardError, "firestore unavailable")
 

@@ -92,6 +92,72 @@ RSpec.describe SchoolBell::Calendar::Deduper do
     end
   end
 
+  describe ".routine_canonical_key" do
+    it "equates case, duplicate, and ordering variants in years and days" do
+      canonical = { "title" => "Sports Uniform Day", "days_of_week" => %w[TU MO],
+                    "year_groups" => ["Year 3", "Year 4"] }
+      variant = { "title" => "  SPORTS UNIFORM DAY ", "days_of_week" => %w[tu MO tu],
+                  "year_groups" => ["year 4", "Year 3", "YEAR 3"] }
+
+      expect(described_class.routine_canonical_key(variant))
+        .to eq(described_class.routine_canonical_key(canonical))
+    end
+
+    it "normalizes kindergarten aliases via YearGroups.normalize_year_group" do
+      a = { title: "Library", days_of_week: ["WE"], year_groups: ["k"] }
+      b = { title: "Library", days_of_week: ["WE"], year_groups: ["Kindergarten"] }
+
+      expect(described_class.routine_canonical_key(a)).to eq(described_class.routine_canonical_key(b))
+    end
+
+    it "differs when days or years actually differ" do
+      base = { title: "Library", days_of_week: ["WE"], year_groups: ["Year 2"] }
+
+      expect(described_class.routine_canonical_key(base.merge(days_of_week: ["TH"])))
+        .not_to eq(described_class.routine_canonical_key(base))
+      expect(described_class.routine_canonical_key(base.merge(year_groups: ["Year 3"])))
+        .not_to eq(described_class.routine_canonical_key(base))
+    end
+
+    it "does not change routine_fingerprint format for case variants" do
+      routine = { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
+
+      expect(described_class.routine_fingerprint(routine))
+        .to eq(Digest::SHA256.hexdigest("routine:sports uniform day:Year 3:TU"))
+      expect(described_class.routine_fingerprint(routine.merge("year_groups" => ["year 3"])))
+        .not_to eq(described_class.routine_fingerprint(routine))
+    end
+  end
+
+  describe ".conflicting?" do
+    it "conflicts when both start_times are present and unequal" do
+      a = { "start_time" => "09:00", "year_groups" => ["Year 3"] }
+      b = { "start_time" => "11:00", "year_groups" => ["Year 3"] }
+
+      expect(described_class.conflicting?(a, b)).to be(true)
+      expect(described_class.conflicting?(a, a.merge("start_time" => "09:00"))).to be(false)
+      expect(described_class.conflicting?(a, { "year_groups" => ["Year 3"] })).to be(false)
+    end
+
+    it "conflicts when both year sets are non-empty, non-whole-school, and disjoint after normalization" do
+      a = { "year_groups" => ["year 3"] }
+      b = { "year_groups" => ["Year 5"] }
+
+      expect(described_class.conflicting?(a, b)).to be(true)
+      expect(described_class.conflicting?(a, { "year_groups" => ["YEAR 3"] })).to be(false)
+      expect(described_class.conflicting?(a, { "year_groups" => [] })).to be(false)
+    end
+
+    it "treats whole-school year groups as a superset wildcard on either side" do
+      a = { "year_groups" => ["Year 3"] }
+
+      expect(described_class.conflicting?(a, { "year_groups" => ["Whole School"] })).to be(false)
+      whole = { "year_groups" => ["whole school"] }
+      expect(described_class.conflicting?(whole, { "year_groups" => ["Year 5"] })).to be(false)
+      expect(described_class.conflicting?(a, { "year_groups" => %w[All Year 5] })).to be(false)
+    end
+  end
+
   describe ".canonical_key" do
     it "returns [normalized_title, start_date] ignoring volatile fields" do
       a = { title: "End of Year Mass – Whole School", start_date: "2026-12-10", location: "Church" }

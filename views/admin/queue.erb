@@ -9,7 +9,7 @@
 
 <% if @notices.empty? %>
   <section class="card empty-state">
-    <img src="/images/riso-empty.jpg" alt="" width="160" height="120" class="empty-illustration">
+    <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" class="empty-illustration">
     <p>No events to review yet. <a href="/newsletters">Add a school newsletter link</a> to get started.</p>
   </section>
 <% else %>
@@ -22,6 +22,8 @@
           hx-post="/notices/merge_batch"
           hx-target="#notice-list"
           hx-swap="outerHTML"
+          hx-sync="this:drop"
+          hx-disabled-elt="find button[type='submit']"
           data-merge-form>
       <%== csrf_tag("/notices/merge_batch") %>
       <div class="merge-dialog-header">

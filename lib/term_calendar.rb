@@ -88,7 +88,7 @@ module SchoolBell
     # sort_key orders dated terms chronologically, then undated terms, then
     # custom labels, then no-term routines.
     def self.term_group_for(routine, today: Date.today)
-      label_text = routine_value(routine, :effective_label).to_s.strip
+      label_text = routine_value(routine, :effective_label).to_s.dup.force_encoding(Encoding::UTF_8).scrub("").strip
       start_date = parse_iso_date(routine_value(routine, :start_date))
       end_date = parse_iso_date(routine_value(routine, :end_date))
 
@@ -149,8 +149,9 @@ module SchoolBell
     end
 
     def self.parse_iso_date(iso_date)
-      Date.iso8601(iso_date.to_s.strip)
-    rescue Date::Error
+      cleaned = iso_date.to_s.dup.force_encoding(Encoding::UTF_8).scrub("").strip
+      Date.iso8601(cleaned)
+    rescue Date::Error, Encoding::CompatibilityError, ArgumentError # rubocop:disable Lint/ShadowedException
       nil
     end
 

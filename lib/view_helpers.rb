@@ -60,24 +60,31 @@ module SchoolBell
     end
 
     def format_time_range(notice)
-      return "All day" if notice[:all_day]
+      record = symbolize_record_keys(notice)
+      return "All day" if record[:all_day]
 
-      s = format_clock_time(notice[:start_time])
-      e = format_clock_time(notice[:end_time])
+      s = format_clock_time(record[:start_time])
+      e = format_clock_time(record[:end_time])
       return "#{s} – #{e}" if s && e
 
-      s || "Time TBC"
+      s || e || "Time TBC"
     end
 
     def format_clock_time(hhmm)
-      return nil if hhmm.to_s.strip.empty?
+      text = hhmm.to_s.strip
+      return nil if text.empty?
+      # Colon-free values (e.g. "noon") pass through untouched; colon values
+      # must be a strict 24-hour clock time or they render as nothing (#95).
+      return text unless text.include?(":")
 
-      parts = hhmm.to_s.strip.split(":")
-      return hhmm.to_s if parts.size < 2
+      match = /\A(\d{1,2}):([0-5]\d)\z/.match(text)
+      return nil unless match
 
-      hour = parts[0].to_i
+      hour = match[1].to_i
+      return nil if hour > 23
+
       display_hour = (hour % 12).zero? ? 12 : hour % 12
-      format("%<h>d:%<m>02d %<s>s", h: display_hour, m: parts[1].to_i, s: hour >= 12 ? "PM" : "AM")
+      format("%<h>d:%<m>02d %<s>s", h: display_hour, m: match[2].to_i, s: hour >= 12 ? "PM" : "AM")
     end
 
     def friendly_status(status)
@@ -200,7 +207,7 @@ module SchoolBell
     end
 
     def matching_children_for(record, children)
-      YearGroups.matching_children(children, record[:year_groups])
+      YearGroups.matching_children(children, symbolize_record_keys(record)[:year_groups])
     end
 
     def nav_current_attr(path_prefix)
@@ -208,24 +215,26 @@ module SchoolBell
     end
 
     def event_icon_for(notice)
-      cat_icon = EVENT_CATEGORY_ICONS[notice[:category].to_s]
-      return cat_icon if cat_icon
+      record = symbolize_record_keys(notice)
+      cat_icon = EVENT_CATEGORY_ICONS[record[:category].to_s]
+      return asset_path(cat_icon) if cat_icon
 
-      haystack = "#{notice[:title]} #{notice[:section_name]}"
+      haystack = "#{record[:title]} #{record[:section_name]}"
       matched = EVENT_ICON_RULES.find { |pattern, _path| pattern.match?(haystack) }
-      matched ? matched[1] : DEFAULT_EVENT_ICON
+      matched ? asset_path(matched[1]) : asset_path(DEFAULT_EVENT_ICON)
     end
 
     def date_tile_tone(notice)
-      return "coral" if notice_action_required?(notice)
-      return "marigold" if notice[:needs_review]
-      return "teal" if %w[approved synced].include?(notice[:status])
+      record = symbolize_record_keys(notice)
+      return "coral" if notice_action_required?(record)
+      return "marigold" if record[:needs_review]
+      return "teal" if %w[approved synced].include?(record[:status])
 
-      %w[teal marigold coral][notice[:title].to_s.bytes.sum % 3]
+      %w[teal marigold coral][record[:title].to_s.bytes.sum % 3]
     end
 
     def notice_action_required?(notice)
-      value = notice[:action_required]
+      value = symbolize_record_keys(notice)[:action_required]
       value ? !value.to_s.strip.empty? : false
     end
 
@@ -244,9 +253,11 @@ module SchoolBell
     end
 
     def routine_card_data_attrs(routine, today: Date.today)
-      group = term_group_for(routine, today: today)
+      record = symbolize_record_keys(routine)
+      group = term_group_for(record, today: today)
       {
-        "data-routine-status" => (routine[:status] || routine["status"] || "pending").to_s,
+        "data-routine-status" => (record[:status] || "pending").to_s,
+        "data-year-groups" => notice_year_group_attr(record),
         "data-term-key" => group[:key],
         "data-term-label" => group[:label],
         "data-term-range" => group[:date_range],
@@ -282,12 +293,13 @@ module SchoolBell
     end
 
     def notice_card_data_attrs(notice)
-      week = week_group_for(notice[:start_date])
-      { "data-status" => notice[:status].to_s, "data-start-date" => notice[:start_date].to_s,
-        "data-end-date" => notice[:end_date].to_s,
-        "data-start-time" => notice[:start_time].to_s, "data-year-groups" => notice_year_group_attr(notice),
-        "data-action-required" => notice_action_required?(notice).to_s,
-        "data-needs-review" => (notice[:needs_review] == true).to_s,
+      record = symbolize_record_keys(notice)
+      week = week_group_for(record[:start_date])
+      { "data-status" => record[:status].to_s, "data-start-date" => record[:start_date].to_s,
+        "data-end-date" => record[:end_date].to_s,
+        "data-start-time" => record[:start_time].to_s, "data-year-groups" => notice_year_group_attr(record),
+        "data-action-required" => notice_action_required?(record).to_s,
+        "data-needs-review" => (record[:needs_review] == true).to_s,
         "data-week-key" => week[:key], "data-week-label" => week[:label],
         "data-week-range" => week[:date_range] }
     end
@@ -311,6 +323,16 @@ module SchoolBell
     end
 
     private
+
+    # Normalize string/symbol keys once per public helper (#101) so helpers
+    # agree on one key shape; values (including false/nil) pass through.
+    def symbolize_record_keys(record)
+      return record unless record.is_a?(Hash)
+
+      record.transform_keys(&:to_sym)
+    rescue NoMethodError, ArgumentError
+      record
+    end
 
     def parse_iso_date(iso_date)
       TermCalendar.parse_iso_date(iso_date)
@@ -343,21 +365,23 @@ module SchoolBell
     end
 
     def add_notice_to_yield(yield_by_sha, notice)
-      return if notice[:status].to_s == "merged"
+      record = symbolize_record_keys(notice)
+      return if record[:status].to_s == "merged"
 
-      entry = (yield_by_sha[notice[:newsletter_sha256]] ||= empty_newsletter_yield)
+      entry = (yield_by_sha[record[:newsletter_sha256]] ||= empty_newsletter_yield)
       entry[:events][:total] += 1
-      status = notice[:status].to_s
+      status = record[:status].to_s
       entry[:events][status.to_sym] += 1 if %w[pending approved skipped].include?(status)
     end
 
     def add_routine_to_yield(yield_by_sha, routine)
-      sha = routine[:newsletter_sha256]
+      record = symbolize_record_keys(routine)
+      sha = record[:newsletter_sha256]
       return if sha.to_s.empty?
 
       entry = (yield_by_sha[sha] ||= empty_newsletter_yield)
       entry[:routines][:total] += 1
-      status = routine[:status].to_s
+      status = record[:status].to_s
       status = "pending" if status.empty?
       entry[:routines][status.to_sym] += 1 if %w[pending synced skipped].include?(status)
     end

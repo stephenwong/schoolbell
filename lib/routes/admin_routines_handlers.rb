@@ -47,6 +47,12 @@ module SchoolBell
       routine = deps[:repo].get_routine(fingerprint)
       req.halt 404, "Routine not found" unless routine
 
+      dispatch_routine_action(req, fingerprint, routine)
+    rescue Store::NotFoundError
+      req.halt 404, "Routine not found"
+    end
+
+    def dispatch_routine_action(req, fingerprint, routine)
       req.post("edit") do
         attrs = sanitize_routine_params(req.params)
         ensure_routine_weekdays!(req, attrs)

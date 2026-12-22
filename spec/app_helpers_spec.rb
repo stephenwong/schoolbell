@@ -74,6 +74,36 @@ RSpec.describe SchoolBell::AppHelpers do
     end
   end
 
+  describe ".demo_status" do
+    it "keeps allowed demo statuses and falls back to pending for anything else" do
+      expect(described_class.demo_status("approved", %w[pending approved skipped])).to eq("approved")
+      expect(described_class.demo_status("bogus", %w[pending approved skipped])).to eq("pending")
+      expect(described_class.demo_status(nil, %w[pending approved skipped])).to eq("pending")
+    end
+  end
+
+  describe "#sanitize_children_params" do
+    it "returns no children for non-Array input and skips non-Hash rows" do
+      expect(helper.sanitize_children_params(nil)).to eq([])
+      expect(helper.sanitize_children_params("junk")).to eq([])
+      expect(helper.sanitize_children_params({ "name" => "Mia" })).to eq([])
+
+      rows = [
+        "junk",
+        42,
+        nil,
+        { name: " Mia ", year_group: "Year 3" },
+        { "name" => "Jack", "year_group" => "Year 5" },
+        { name: "", year_group: "Year 3" },
+        { name: "Sam", year_group: "Year 9" }
+      ]
+      expect(helper.sanitize_children_params(rows)).to eq([
+                                                            { name: "Mia", year_group: "Year 3" },
+                                                            { name: "Jack", year_group: "Year 5" }
+                                                          ])
+    end
+  end
+
   describe ".sample_json" do
     it "memoizes the parsed sample fixture shared by demo event/routine templates" do
       expect(described_class.sample_json).to be(described_class.sample_json)

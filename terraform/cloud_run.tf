@@ -1,10 +1,13 @@
 locals {
   plain_env = {
-    RACK_ENV               = "production"
-    FIRESTORE_PROJECT_ID   = var.project_id
-    FIRESTORE_PREFIX       = var.firestore_prefix
-    GEMINI_MODEL           = var.gemini_model
-    GEMINI_DECISION_MODEL  = "gemini-decision-2"
+    RACK_ENV              = "production"
+    FIRESTORE_PROJECT_ID  = var.project_id
+    FIRESTORE_PREFIX      = var.firestore_prefix
+    GEMINI_MODEL          = var.gemini_model
+    GEMINI_DECISION_MODEL = var.gemini_decision_model
+    # Firebase Hosting site_id is var.project_id, so the public hostname
+    # always moves together with the project (see terraform_spec.rb).
+    ALLOWED_HOSTS          = "${var.project_id}.web.app"
     CALENDAR_TIMEZONE      = var.calendar_timezone
     MAX_DAILY_GEMINI_CALLS = tostring(var.max_daily_gemini_calls)
     OAUTH_REDIRECT_URI     = var.oauth_redirect_uri

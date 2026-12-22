@@ -31,31 +31,33 @@ module SchoolBell
     end
 
     def self.default_deps
-      @default_deps ||= Container.build_default_deps(default_config)
+      Container.default_deps(default_config)
     end
 
-    def self.rack_app(deps_override = nil)
+    def self.rack_app(deps_override = nil) # rubocop:disable Metrics/AbcSize
+      Container.validate_deps!(deps_override) if deps_override
       cfg = deps_override&.dig(:config) || default_config
       ENV["TZ"] = cfg.calendar_timezone
-      logger = deps_override ? (deps_override[:logger] || Security::LogRedactor.new) : default_deps[:logger]
+      logger = deps_override ? deps_override[:logger] : default_deps[:logger]
       Security::RateLimiter.configure!(
-        store: (deps_override&.dig(:repo) || default_deps[:repo]).rate_limits,
+        store: (deps_override ? deps_override[:repo] : default_deps[:repo]).rate_limits,
         trusted_hops: cfg.trusted_proxy_hops,
         trusted_proxy_cidrs: cfg.trusted_proxy_cidrs,
         scanner_ban_enabled: cfg.scanner_ban_enabled,
         logger: logger
       )
-      default_deps unless deps_override
       app_instance = self
-      Rack::Builder.new do
-        use Security::Headers
+      builder = Rack::Builder.new do
+        use Security::Headers, logger: logger
         use Security::RequestGuard, allowed_hosts: cfg.allowed_hosts,
                                     trusted_proxy_cidrs: cfg.trusted_proxy_cidrs, logger: logger
         use Security::BodySizeLimiter, logger: logger
+        use Security::RateLimitGuard, logger: logger
         use Rack::Attack
         use(DepsInjector, deps_override) if deps_override
         run app_instance.freeze.app
       end
+      builder.to_app
     end
 
     plugin :sessions,
@@ -104,18 +106,18 @@ module SchoolBell
       session[SessionKeys::SUB]
     end
 
-    def authenticated_session?
+    def authenticated_session?(fresh: false)
       sub = current_sub
       email = session[SessionKeys::EMAIL].to_s.downcase
       return false if sub.nil? || sub.to_s.empty? || email.empty?
 
       return false unless Security::TokenCompare.secure_match_any?(email, deps[:config].allowed_emails)
 
-      session[SessionKeys::VERSION].to_i >= deps[:repo].session_min_version(sub)
+      session[SessionKeys::VERSION].to_i >= deps[:repo].session_min_version(sub, fresh: fresh)
     end
 
     route do |r|
-      r.public
+      r.public if Security::StaticAssets.serve_path?(r.remaining_path)
       r.get("favicon.ico") do
         response.status = 204
         ""
@@ -124,7 +126,7 @@ module SchoolBell
       r.get("healthz") { { "status" => "ok" } }
       r.on("demo") { handle_demo_routes(r) }
       r.on("auth") { handle_auth_routes(r) }
-      unless authenticated_session?
+      unless authenticated_session?(fresh: !(r.get? || r.head?))
         SessionKeys::AUTHENTICATED.each { |key| session.delete(key) }
         unless r.get? || r.head?
           deps[:logger].warn(event: "unauthorized_mutation", message: "Unauthenticated mutation rejected",

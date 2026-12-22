@@ -107,6 +107,80 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(captured[:candidates].map { |c| c[:title] }).to eq(["Swimming Carnival"])
     end
 
+    it "ranks a relevant routine into the shortlist before truncating at 260 notices (#33)" do
+      notices = (0...260).map do |i|
+        { "title" => "Notice Number #{i}", "start_date" => "2026-11-10", "fingerprint" => format("%064d", i) }
+      end
+      rt_fp = "d" * 64
+      existing_routines = [
+        { "title" => "Sports Uniform", "days_of_week" => ["TU"], "year_groups" => ["Year 5"],
+          "fingerprint" => rt_fp }
+      ]
+      event = { "title" => "Sports Uniform Reminder", "start_date" => "2026-11-10", "year_groups" => ["Year 3"] }
+
+      captured = capture_decide(
+        decisions_client,
+        {
+          "e0_rel" => { "score" => 0.95 },
+          "e0_dup" => { "choice" => "x0", "confidence" => 0.91 }
+        }
+      )
+
+      result = matcher.match_all(events: [event], routines: [], existing_notices: notices,
+                                 existing_routines: existing_routines)
+
+      criteria_keys = captured[:questions]["e0_dup"][:criteria].keys
+      expect(criteria_keys).to include("x0")
+      expect(criteria_keys.size).to be <= described_class::MAX_CHOICE_OPTIONS
+      expect(result[:events]).to eq([])
+      expect(result[:dropped].first[:reason]).to eq("routine_overlap")
+      expect(result[:dropped].first[:matched_fingerprint]).to eq(rt_fp)
+    end
+
+    it "ranks a tail matching notice into the shortlist before truncating (#33)" do
+      notices = (0...260).map do |i|
+        title = i == 259 ? "Sports Uniform Gala Evening" : "Notice Number #{i}"
+        { "title" => title, "start_date" => "2026-11-10", "fingerprint" => format("%064d", i) }
+      end
+      event = { "title" => "Sports Uniform Reminder", "start_date" => "2026-11-10", "year_groups" => ["Year 3"] }
+
+      captured = capture_decide(
+        decisions_client,
+        {
+          "e0_rel" => { "score" => 0.95 },
+          "e0_dup" => { "choice" => "new_item", "confidence" => 0.9 }
+        }
+      )
+
+      matcher.match_all(events: [event], routines: [], existing_notices: notices, existing_routines: [])
+
+      expect(captured[:questions]["e0_dup"][:criteria].keys).to include("n259")
+    end
+
+    it "ranks an approved notice ahead of an equal-similarity pending notice in the shortlist" do
+      existing_notices = [
+        { "title" => "Carnival Swimming", "start_date" => "2026-11-10", "fingerprint" => "a" * 64,
+          "status" => "pending" },
+        { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "fingerprint" => "b" * 64,
+          "status" => "approved" }
+      ]
+      event = { "title" => "Swimming Carnival Gala Evening", "start_date" => "2026-11-10" }
+
+      captured = capture_decide(
+        decisions_client,
+        {
+          "e0_rel" => { "score" => 0.95 },
+          "e0_dup" => { "choice" => "new_item", "confidence" => 0.9 }
+        }
+      )
+
+      result = matcher.match_all(events: [event], routines: [], existing_notices: existing_notices,
+                                 existing_routines: [])
+
+      expect(captured[:questions]["e0_dup"][:criteria].keys).to eq(%w[n1 n0 new_item])
+      expect(result[:events].first[:action]).to eq(:new)
+    end
+
     it "caps choice options at MAX_CHOICE_OPTIONS" do
       notices = (0..300).map do |i|
         { "title" => "Event #{i}", "start_date" => "2026-11-10", "fingerprint" => format("%064d", i) }

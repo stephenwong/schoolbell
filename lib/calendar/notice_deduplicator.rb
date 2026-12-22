@@ -20,56 +20,97 @@ module SchoolBell
 
       DETAIL_FIELDS = %i[start_time end_time location action_required deadline].freeze
 
-      def initialize(repo:, decisions_client: nil, enabled: true, logger: nil)
+      def initialize(repo:, decisions_client: nil, enabled: true, logger: nil,
+                     clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
         @repo = repo
         @decisions_client = decisions_client
         @enabled = enabled
         @logger = logger
+        @clock = clock
         @fallback = DuplicateMatcherFallback.new
         @enricher = DecisionEnricher.new
       end
 
-      def run
+      def run(deadline: nil)
         counts = { merged: 0, routine_overlaps: 0, flagged: 0 }
         notices = active_notices_by_priority
         routines = @repo.list_routines.reject { |r| r[:status] == "skipped" }
         return counts if notices.size < 2 && routines.empty?
 
-        notices = merge_exact_canonical!(notices, counts)
-        notices = merge_deterministic!(notices, counts)
+        notices = merge_exact_canonical!(notices, counts, deadline: deadline)
+        return finish_expired_sweep(counts) if deadline_exceeded?(deadline)
+
+        notices = merge_deterministic!(notices, counts, deadline: deadline)
+        return finish_expired_sweep(counts) if deadline_exceeded?(deadline)
+
         return counts if notices.size < 2 && routines.empty?
 
         batch = build_batch(notices, routines)
         return counts if batch[:entries].empty?
 
-        used_decisions = resolve_batch!(batch, counts)
+        used_decisions = resolve_batch!(batch, counts, deadline: deadline)
+        log_deadline_exceeded(counts) if deadline_exceeded?(deadline)
         log_summary(counts, used_decisions: used_decisions)
         counts
       end
 
       private
 
-      def merge_exact_canonical!(notices, counts)
+      # Partial-counts return path when the sweep deadline expires between
+      # phases (#13): log the expiry once and hand back counts so far.
+      def finish_expired_sweep(counts)
+        log_deadline_exceeded(counts)
+        log_summary(counts, used_decisions: false)
+        counts
+      end
+
+      def deadline_exceeded?(deadline)
+        !deadline.nil? && @clock.call >= deadline
+      end
+
+      def merge_exact_canonical!(notices, counts, deadline: nil)
         canonical_targets = {}
         state = { merged_into: {}, skipped: Set.new, counts: counts }
 
-        notices.each_with_object([]) do |notice, remaining|
-          key = Deduper.canonical_key(notice)
-          target_fp = key[0].empty? || key[1].empty? ? nil : canonical_targets[key]
+        remaining = []
+        notices.each_with_index do |notice, idx|
+          if deadline_exceeded?(deadline)
+            remaining.concat(notices[idx..])
+            break
+          end
 
-          if target_fp && mergeable_source?(notice)
-            merge_duplicate(notice, target_fp, state)
+          key = Deduper.canonical_key(notice)
+          target = canonical_target_for(key, canonical_targets)
+
+          if target && mergeable_source?(notice) && !Deduper.conflicting?(notice, target)
+            merge_duplicate(notice, target[:fingerprint], state)
           else
-            canonical_targets[key] ||= notice[:fingerprint] unless key[0].empty? || key[1].empty?
+            canonical_targets[key] ||= notice unless key[0].empty? || key[1].empty?
             remaining << notice
           end
         end
+        remaining
       end
 
-      def merge_deterministic!(notices, counts)
+      # The stored canonical target notice for a key (first non-conflicting
+      # candidate wins the slot; a conflicting later notice neither merges
+      # nor replaces it — #9 deduper site).
+      def canonical_target_for(key, canonical_targets)
+        return nil if key[0].empty? || key[1].empty?
+
+        canonical_targets[key]
+      end
+
+      def merge_deterministic!(notices, counts, deadline: nil)
         state = { merged_into: {}, skipped: Set.new, counts: counts }
 
-        notices.each_with_object([]) do |notice, remaining|
+        remaining = []
+        notices.each_with_index do |notice, idx|
+          if deadline_exceeded?(deadline)
+            remaining.concat(notices[idx..])
+            break
+          end
+
           match = mergeable_source?(notice) ? @fallback.deterministic_event_match(notice, remaining)&.first : nil
           if match
             merge_duplicate(notice, match[:fingerprint], state)
@@ -77,6 +118,7 @@ module SchoolBell
             remaining << notice
           end
         end
+        remaining
       end
 
       def active_notices_by_priority

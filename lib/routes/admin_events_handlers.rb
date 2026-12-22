@@ -43,17 +43,35 @@ module SchoolBell
     def handle_admin_settings(req)
       req.is do
         req.get do
-          @token_record = deps[:repo].get_oauth_token(current_sub)
-          @calendar_id = deps[:config].default_calendar_id
-          @timezone = deps[:config].calendar_timezone
+          assign_settings_state
           @children = deps[:repo].get_children || []
           view("admin/settings")
         end
       end
       req.post "children" do
-        deps[:repo].save_children(sanitize_children_params(req.params["children"]))
-        req.redirect "/settings"
+        children = sanitize_children_params(req.params["children"])
+        if distinct_child_count(children) > ValidationConstants::MAX_CHILDREN
+          assign_settings_state
+          @children = children
+          @error = "You can save up to #{ValidationConstants::MAX_CHILDREN} children. " \
+                   "Please remove the extra children and try again."
+          response.status = 422
+          view("admin/settings")
+        else
+          deps[:repo].save_children(children)
+          req.redirect "/settings"
+        end
       end
+    end
+
+    def assign_settings_state
+      @token_record = deps[:repo].get_oauth_token(current_sub)
+      @calendar_id = deps[:config].default_calendar_id
+      @timezone = deps[:config].calendar_timezone
+    end
+
+    def distinct_child_count(children)
+      children.uniq { |child| [child[:name], child[:year_group]] }.size
     end
 
     def handle_admin_notice_action(req, fingerprint)
@@ -64,6 +82,8 @@ module SchoolBell
       req.halt 404, "Notice not found" if notice[:status] == "merged"
 
       dispatch_notice_action(req, fingerprint, notice)
+    rescue Store::NotFoundError
+      req.halt 404, "Notice not found"
     end
 
     def dispatch_notice_action(req, fingerprint, notice) # rubocop:disable Metrics/AbcSize
@@ -96,10 +116,25 @@ module SchoolBell
         confidence: notice[:confidence], newsletter_sha256: notice[:newsletter_sha256], needs_review: false
       }
       deps[:repo].upsert_routine(Calendar::DuplicateMatcher.routine_fingerprint(routine), routine)
-      deps[:repo].update_notice_sync(notice[:fingerprint], status: "skipped")
+      skip_converted_notice(req, notice)
       return render_notice_list_htmx if htmx_request?
 
       req.redirect "/routines"
+    end
+
+    # Second convert write (#67): the routine is already saved, so a vanished
+    # notice is a logged 404 (retry-safe) while transient errors still 500.
+    def skip_converted_notice(req, notice)
+      deps[:repo].update_notice_sync(notice[:fingerprint], status: "skipped")
+    rescue Store::NotFoundError => e
+      deps[:logger].warn(
+        event: "convert_to_routine_notice_not_found",
+        message: e.message,
+        error_class: e.class.name,
+        fingerprint: notice[:fingerprint],
+        routine_saved: true
+      )
+      req.halt 404, "Notice not found"
     end
 
     def weekday_code_for(date_str)
@@ -117,6 +152,10 @@ module SchoolBell
       return "" if htmx_request?
 
       req.redirect "/events"
+    rescue ArgumentError => e
+      req.halt 422, e.message
+    rescue Store::NotFoundError
+      req.halt 404, "Notice not found"
     end
 
     def handle_clear_skipped(req)
@@ -138,7 +177,11 @@ module SchoolBell
     def handle_skip_remaining(req)
       notices = sort_notices_by_date(deps[:repo].list_notices)
       pending_fps = notices.select { |n| n[:status] == "pending" }.map { |n| n[:fingerprint] }
-      updated = pending_fps.empty? ? [] : deps[:repo].bulk_update_notice_sync(pending_fps, status: "skipped")
+      updated = if pending_fps.empty?
+                  []
+                else
+                  deps[:repo].bulk_update_notice_sync(pending_fps, status: "skipped", expected_status: "pending")
+                end
       updated_by_fp = updated.to_h { |notice| [notice[:fingerprint], notice] }
       notices = notices.map { |notice| updated_by_fp[notice[:fingerprint]] || notice }
       if htmx_request?
@@ -151,7 +194,11 @@ module SchoolBell
 
     def sync_notice_to_calendar(notice, recreate: false)
       with_calendar_sync(notice) do |sync_service|
-        payload = recreate ? notice.merge(cal_event_id: nil) : notice
+        payload = if recreate || notice[:sync_status] == "detached"
+                    notice.merge(cal_event_id: nil)
+                  else
+                    notice
+                  end
         result = sync_service.sync_event(with_matching_children(payload))
         persist_sync_result(notice, result, success_status: "approved") do |fingerprint, updates|
           deps[:repo].update_notice_sync(fingerprint, **updates)

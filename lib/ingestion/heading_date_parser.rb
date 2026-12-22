@@ -27,9 +27,17 @@ module SchoolBell
         text = heading.to_s.strip
         return nil if text.empty? || reference_date.nil?
 
-        match = DATE_REGEX.match(text)
-        return nil unless match
+        offset = 0
+        while (match = DATE_REGEX.match(text, offset))
+          result = date_for_match(match, reference_date)
+          return result if result
 
+          offset = match.end(0)
+        end
+        nil
+      end
+
+      def self.date_for_match(match, reference_date)
         day = match[1].to_i
         month = MONTH_NUMBERS[match[2].downcase]
         return nil unless month

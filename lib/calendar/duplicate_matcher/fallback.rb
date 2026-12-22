@@ -48,8 +48,8 @@ module SchoolBell
 
       def normalize_title_tokens(title)
         title.to_s.downcase.gsub(/[^a-z0-9\s]/, " ").split
-             .reject { |word| FILLER_WORDS.include?(word) || Deduper::STOP_WORDS.include?(word) }
              .map { |word| word.length > 3 && word.end_with?("s") && !word.end_with?("ss") ? word[0...-1] : word }
+             .reject { |word| FILLER_WORDS.include?(word) || Deduper::STOP_WORDS.include?(word) }
              .uniq
       end
 
@@ -182,13 +182,7 @@ module SchoolBell
       def deterministic_guards?(item, cand, date)
         return false unless FieldLookup.non_empty_str(cand, :start_date) == date
 
-        item_years = normalize_years(FieldLookup.field(item, :year_groups))
-        cand_years = normalize_years(FieldLookup.field(cand, :year_groups))
-        return false if item_years.any? && cand_years.any? && !item_years.intersect?(cand_years)
-
-        item_time = FieldLookup.non_empty_str(item, :start_time)
-        cand_time = FieldLookup.non_empty_str(cand, :start_time)
-        !(item_time && cand_time && item_time != cand_time)
+        !Deduper.conflicting?(item, cand)
       end
 
       def unique_quote_match(item, eligible)

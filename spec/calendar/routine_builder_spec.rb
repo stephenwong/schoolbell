@@ -57,6 +57,30 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     expect(event.description).to include("Bring library bag.")
   end
 
+  it "omits the year group from the For line when a matching child has none" do
+    event = builder.build(
+      title: "Library Day",
+      matching_children: [{ name: "Mia" }],
+      days_of_week: ["WE"],
+      start_date: "2026-05-06"
+    )
+
+    expect(event.summary).to eq("Library Day (Mia)")
+    expect(event.description).to eq("For: Mia")
+  end
+
+  it "skips non-Hash and blank-name matching children entries" do
+    event = builder.build(
+      title: "Library Day",
+      matching_children: ["Mia", nil, { name: "", year_group: "Year 3" }, { name: "Jack", year_group: "Year 5" }],
+      days_of_week: ["WE"],
+      start_date: "2026-05-06"
+    )
+
+    expect(event.summary).to eq("Library Day (Jack)")
+    expect(event.description).to eq("For: Jack (Year 5)")
+  end
+
   it "falls back to year groups in the summary when matching_children is empty" do
     event = builder.build(
       title: "Library Day",
@@ -144,5 +168,32 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     )
 
     expect(event.reminders.overrides.map(&:minutes)).to contain_exactly(0, 660)
+  end
+
+  it "raises InvalidEventError when the snapped first occurrence falls after end_date (#4)" do
+    # 2026-05-04 is a Monday; FR-only snaps to Friday 2026-05-08, after the Monday end.
+    expect do
+      builder.build(title: "X", days_of_week: ["FR"], start_date: "2026-05-04", end_date: "2026-05-04")
+    end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
+  end
+
+  it "builds when the snapped first occurrence equals end_date (#4 boundary)" do
+    event = builder.build(title: "X", days_of_week: ["FR"], start_date: "2026-05-04", end_date: "2026-05-08")
+
+    expect(event.start.date_time).to eq("2026-05-08T07:00:00")
+    expect(event.recurrence).to eq(["RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20260508T135959Z"])
+  end
+
+  it "raises InvalidEventError when a blank start defaults to today after a past end_date (#5)" do
+    timed = described_class.new(calendar_timezone: "Australia/Sydney", clock: -> { Time.utc(2026, 5, 3, 15, 0, 0) })
+    expect do
+      timed.build(title: "X", days_of_week: ["MO"], start_date: nil, end_date: "2026-05-01")
+    end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
+  end
+
+  it "raises InvalidEventError for a garbage reminder_time (#86)" do
+    expect do
+      builder.build(title: "X", days_of_week: ["MO"], start_date: "2026-05-04", reminder_time: "25:99")
+    end.to raise_error(SchoolBell::Calendar::InvalidEventError)
   end
 end

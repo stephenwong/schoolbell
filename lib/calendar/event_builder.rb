@@ -21,7 +21,7 @@ module SchoolBell
 
         Google::Apis::CalendarV3::Event.new(
           summary: build_summary(data),
-          location: FieldLookup.non_empty_str(data, :location),
+          location: build_location(data),
           description: build_description(data),
           start: start_dt,
           end: end_dt
@@ -32,15 +32,20 @@ module SchoolBell
 
       def build_event_times(data)
         start_date_str = FieldLookup.non_empty_str(data, :start_date)
-        validate_start_date!(start_date_str)
+        parsed_start = validate_start_date!(start_date_str)
         end_date_str = FieldLookup.non_empty_str(data, :end_date)
+        parsed_end = parse_end_date(end_date_str)
+        if parsed_end && parsed_end < parsed_start
+          raise InvalidEventError, "Event end_date is before start_date: #{end_date_str}"
+        end
+
         start_time_str = FieldLookup.non_empty_str(data, :start_time)
         end_time_str = FieldLookup.non_empty_str(data, :end_time)
 
         if FieldLookup.field(data, :all_day) || start_time_str.nil?
-          build_all_day_times(start_date_str, end_date_str)
+          build_all_day_times(parsed_start, parsed_end)
         else
-          build_timed_event_times(start_date_str, end_date_str, start_time_str, end_time_str)
+          build_timed_event_times(parsed_start, parsed_end, start_time_str, end_time_str)
         end
       end
 
@@ -50,26 +55,35 @@ module SchoolBell
         WallClock.parse_iso_date!(start_date_str, error_message: "Event start_date is invalid: #{start_date_str}")
       end
 
-      def build_all_day_times(start_date_str, end_date_str)
-        target_date = end_date_str || start_date_str
-        parsed = WallClock.parse_iso_date!(target_date, error_message: "Event end_date is invalid: #{target_date}")
-        exclusive_end = (parsed + 1).iso8601
+      def parse_end_date(end_date_str)
+        return nil if end_date_str.nil?
+
+        WallClock.parse_iso_date!(end_date_str, error_message: "Event end_date is invalid: #{end_date_str}")
+      end
+
+      def build_all_day_times(parsed_start, parsed_end)
+        target_date = parsed_end || parsed_start
+        exclusive_end = target_date + 1
+        raise InvalidEventError, "Event end_date is invalid: #{target_date.iso8601}" if exclusive_end.year > 9999
+
         [
-          Google::Apis::CalendarV3::EventDateTime.new(date: start_date_str),
-          Google::Apis::CalendarV3::EventDateTime.new(date: exclusive_end)
+          Google::Apis::CalendarV3::EventDateTime.new(date: parsed_start.iso8601),
+          Google::Apis::CalendarV3::EventDateTime.new(date: exclusive_end.iso8601)
         ]
       end
 
-      def build_timed_event_times(start_date_str, end_date_str, start_time_str, end_time_str)
+      def build_timed_event_times(parsed_start, parsed_end, start_time_str, end_time_str)
         normalized_start = normalize_time(start_time_str)
-        start_iso = "#{start_date_str}T#{normalized_start}"
-        multi_day = !end_date_str.nil? && end_date_str != start_date_str
+        start_iso = "#{parsed_start.iso8601}T#{normalized_start}"
+        multi_day = !parsed_end.nil? && parsed_end > parsed_start
         normalized_end = normalize_time(end_time_str) if end_time_str
         effective_end = (normalized_end if normalized_end && (multi_day || normalized_end > normalized_start))
         end_iso = if effective_end
-                    "#{end_date_str || start_date_str}T#{effective_end}"
+                    "#{(parsed_end || parsed_start).iso8601}T#{effective_end}"
+                  elsif multi_day
+                    compute_default_end_datetime(parsed_end, start_time_str)
                   else
-                    compute_default_end_datetime(start_date_str, start_time_str)
+                    compute_default_end_datetime(parsed_start, start_time_str)
                   end
 
         [
@@ -78,11 +92,17 @@ module SchoolBell
         ]
       end
 
-      def compute_default_end_datetime(start_date_str, start_time_str)
-        date = WallClock.parse_iso_date!(start_date_str,
-                                         error_message: "Event start_date is invalid: #{start_date_str}")
+      def compute_default_end_datetime(date, start_time_str)
         hour, minute = WallClock.parse_hour_minute(start_time_str)
         WallClock.format(date, hour, minute, offset_seconds: DEFAULT_DURATION_SECONDS)
+      end
+
+      def build_location(data)
+        raw = FieldLookup.non_empty_str(data, :location)
+        return nil if raw.nil?
+
+        cleaned = TextCleaner.clean(raw)
+        cleaned.empty? ? nil : cleaned
       end
 
       def normalize_time(time_str)

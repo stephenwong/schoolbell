@@ -83,6 +83,7 @@ module SchoolBell
                   else
                     @decisions_client.decide(input: batch[:input], questions: batch[:questions])
                   end
+        validate_core_answers!(batch[:event_entries] + batch[:routine_entries], answers)
         apply_answers(batch[:event_entries], :event, answers, result)
         apply_answers(batch[:routine_entries], :routine, answers, result)
         @matcher_logger.log_match(unmatched_events, unmatched_routines, batch, result)

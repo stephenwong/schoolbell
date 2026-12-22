@@ -9,9 +9,15 @@ module SchoolBell
     module WallClock
       module_function
 
+      HOUR_MINUTE_REGEX = /\A(\d{1,2}):(\d{1,2})\z/
+
       def parse_hour_minute(time_str)
-        parts = time_str.split(":")
-        [parts[0].to_i, parts[1].to_i]
+        match = HOUR_MINUTE_REGEX.match(time_str.to_s.strip)
+        hour = match && match[1].to_i
+        minute = match && match[2].to_i
+        raise InvalidEventError, "Invalid time: #{time_str}" unless match && hour <= 23 && minute <= 59
+
+        [hour, minute]
       end
 
       def format(date, hour, minute, offset_seconds: 0)

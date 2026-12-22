@@ -22,6 +22,10 @@ module SchoolBell
 
         @client.transaction do |tx|
           existing = tx.get(doc_ref)
+          # Never create a refresh-less shell: a nil-token upsert landing
+          # after disconnect deleted the record must not resurrect it.
+          next nil if !existing.exists? && encrypted_refresh_token.nil?
+
           existing_data = existing.exists? ? symbolize_keys(existing.data) : {}
 
           refresh_token = encrypted_refresh_token || existing_data[:encrypted_refresh_token]

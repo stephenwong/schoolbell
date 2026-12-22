@@ -33,9 +33,11 @@ module SchoolBell
       end
 
       def list(newsletter_sha256: nil)
-        query = col("routines")
-        query = query.where(:newsletter_sha256, :==, newsletter_sha256.to_s) if newsletter_sha256
-        query.limit(MAX_LIST_LIMIT).get.map { |snap| normalize(snap.document_id, snap.data) }
+        records = fetch_all_pages("routines", page_size: MAX_LIST_LIMIT)
+                  .map { |snap| normalize(snap.document_id, snap.data) }
+        return records unless newsletter_sha256
+
+        records.select { |r| r[:newsletter_sha256] == newsletter_sha256.to_s }
       end
 
       def upsert(fingerprint, attrs, now: Time.now.utc)
@@ -119,6 +121,7 @@ module SchoolBell
           source: source,
           status: "pending",
           sync_status: "unsynced",
+          cal_event_id: nil,
           reminder_time: data[:reminder_time] || DEFAULT_REMINDER_TIME,
           created_at: now
         )

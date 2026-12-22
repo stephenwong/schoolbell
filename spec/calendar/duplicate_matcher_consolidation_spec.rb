@@ -55,6 +55,67 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
     end
   end
 
+  describe "intra-batch token-overlap consolidation" do
+    it "collapses same-date events whose reordered titles share every token" do
+      fallback_matcher = described_class.new(decisions_client: nil, enabled: false)
+      first = { "title" => "Band Concert Semester 2", "start_date" => "2026-11-10" }
+      second = { "title" => "Semester 2 Band Concert", "start_date" => "2026-11-10",
+                 "location" => "School Hall", "start_time" => "19:00" }
+
+      result = fallback_matcher.match_all(
+        events: [first, second], routines: [], existing_notices: [], existing_routines: []
+      )
+
+      expect(result[:events].size).to eq(1)
+      merged = result[:events].first[:event]
+      expect(merged["title"]).to eq("Band Concert Semester 2")
+      expect(merged["location"]).to eq("School Hall")
+      expect(merged["start_time"]).to eq("19:00")
+    end
+  end
+
+  describe "intra-batch conflict guards (#10)" do
+    let(:fallback_matcher) { described_class.new(decisions_client: nil, enabled: false) }
+
+    it "keeps token-similar distinct sessions with conflicting time and disjoint years as two events" do
+      junior = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
+                 "year_groups" => ["Year 3"] }
+      senior = { "title" => "Swimming Carnivals", "start_date" => "2026-11-10", "start_time" => "11:00",
+                 "year_groups" => ["Year 5"] }
+
+      result = fallback_matcher.match_all(events: [junior, senior], routines: [], existing_notices: [],
+                                          existing_routines: [])
+
+      expect(result[:events].size).to eq(2)
+      expect(result[:events].map { |e| e[:event]["start_time"] }).to eq(%w[09:00 11:00])
+      expect(result[:events].map { |e| e[:event]["year_groups"] }).to eq([["Year 3"], ["Year 5"]])
+    end
+
+    it "keeps canonical-equal distinct sessions with a time conflict as two events" do
+      junior = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
+                 "year_groups" => ["Year 3"] }
+      senior = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "11:00",
+                 "year_groups" => ["Year 5"] }
+
+      result = fallback_matcher.match_all(events: [junior, senior], routines: [], existing_notices: [],
+                                          existing_routines: [])
+
+      expect(result[:events].size).to eq(2)
+    end
+
+    it "keeps distinct sessions on disjoint years alone (same time) as two events" do
+      junior = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
+                 "year_groups" => ["Year 3"] }
+      senior = { "title" => "Swimming Carnivals", "start_date" => "2026-11-10", "start_time" => "09:00",
+                 "year_groups" => ["Year 5"] }
+
+      result = fallback_matcher.match_all(events: [junior, senior], routines: [], existing_notices: [],
+                                          existing_routines: [])
+
+      expect(result[:events].size).to eq(2)
+    end
+  end
+
   describe "intra-batch source_quote consolidation" do
     it "collapses same-date events citing the identical >= 6-token quote under different headings" do
       quote = "Join us for the Semester 2 Band Concert on Friday in the hall"

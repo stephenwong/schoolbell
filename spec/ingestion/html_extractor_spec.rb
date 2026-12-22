@@ -60,6 +60,11 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
       expect(extractor.extract!(dirty)[:heading]).to eq("Newsletter One")
     end
 
+    it "pins the fixture sha256 as a canary for tag-stripping and entity decoding" do
+      expect(extractor.extract!(schoolzine_html)[:sha256])
+        .to eq("a3c4c328f4b0cf3ac927a3bd5b3a97f85a5cb1a58d6f6fc6322cb93b0fc53027")
+    end
+
     it "produces the same sha256 when only dynamic script/meta tokens change" do
       first = extractor.extract!(schoolzine_html)
       mutated = schoolzine_html.sub("dynamic-token-abc123", "dynamic-token-xyz999")
@@ -175,6 +180,93 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
 
       expect { extractor.extract!("<html><body><p>Hello</p></body></html>") }
         .to raise_error(SchoolBell::Ingestion::HtmlExtractionError, /timed out/i)
+    end
+
+    it "does not leak attribute tails when a quoted attribute value contains >" do
+      html = %(<html><body><p title="2 > 1">Carnival Friday</p></body></html>)
+      expect(extractor.extract!(html)[:text]).to eq("Carnival Friday")
+    end
+
+    it "keeps nested heading markup with quoted > intact" do
+      html = %(<html><body><h1>Newsletter <span title="a>b">24th</span> November</h1><p>Body text</p></body></html>)
+      expect(extractor.extract!(html)[:heading]).to eq("Newsletter 24th November")
+    end
+
+    it "preserves prose around a stray < that does not start a tag" do
+      html = "<html><body><p>Under 50 < 100 spots are left</p></body></html>"
+      expect(extractor.extract!(html)[:text]).to eq("Under 50 < 100 spots are left")
+    end
+
+    it "finds images when > appears in a quoted attribute before src" do
+      html = <<~HTML
+        <html><body>
+          <img alt="a > b" src="/flyers/term4.webp" width="800" height="600">
+          <p>Upcoming events</p>
+        </body></html>
+      HTML
+      result = extractor.extract!(html, source_url: "https://school.example.edu.au/enews?nid=1")
+      expect(result[:image_urls]).to eq(["https://school.example.edu.au/flyers/term4.webp"])
+    end
+
+    it "keeps wide-short and tall-narrow flyers but still drops true small icons" do
+      html = <<~HTML
+        <html><body>
+          <img src="/flyers/wide-short.webp" width="800" height="200">
+          <img src="/flyers/tall-narrow.webp" width="200" height="800">
+          <img src="/flyers/icon.png" width="48" height="48">
+          <img src="/flyers/width-icon.png" width="48">
+          <img src="/flyers/height-icon.png" height="200">
+          <p>Upcoming events</p>
+        </body></html>
+      HTML
+      result = extractor.extract!(html, source_url: "https://school.example.edu.au/enews?nid=1")
+      expect(result[:image_urls]).to include("https://school.example.edu.au/flyers/wide-short.webp")
+      expect(result[:image_urls]).to include("https://school.example.edu.au/flyers/tall-narrow.webp")
+      expect(result[:image_urls]).not_to include(match(/icon\.png/))
+      expect(result[:image_urls]).not_to include(match(/width-icon\.png/))
+      expect(result[:image_urls]).not_to include(match(/height-icon\.png/))
+    end
+
+    it "decodes curated named entities in body and heading but keeps double-encoded literals" do
+      html = "<html><body><h1>News &ndash; 24th &amp; Notices</h1>" \
+             "<p>Parents&rsquo; night &copy; 2026 &bull; wait&hellip;</p>" \
+             "<p>&ldquo;Go&rdquo; &mdash; done &amp;ndash;</p></body></html>"
+      result = extractor.extract!(html)
+      expect(result[:heading]).to eq("News – 24th & Notices")
+      expect(result[:text]).to include("Parents’ night © 2026 • wait…")
+      expect(result[:text]).to include("“Go” — done &ndash;")
+    end
+
+    it "does not apply named-entity decoding to image src attributes" do
+      html = <<~HTML
+        <html><body>
+          <img src="/flyers/range&ndash;1.webp" width="800" height="600">
+          <p>Upcoming events</p>
+        </body></html>
+      HTML
+      result = extractor.extract!(html, source_url: "https://school.example.edu.au/enews?nid=1")
+      expect(result[:image_urls]).to eq(["https://school.example.edu.au/flyers/range&ndash;1.webp"])
+    end
+
+    it "completes quickly with thousands of unclosed script tags and keeps readable text" do
+      html = "<html><body>#{"<script>" * 20_000}<p>Readable paragraph</p></body></html>"
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      result = extractor.extract!(html)
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      expect(result[:text]).to include("Readable paragraph")
+      expect(elapsed).to be < 1.0
+    end
+
+    it "degrades to no candidate images on Regexp timeout in the image path but returns text" do
+      original_timeout = Regexp.respond_to?(:timeout) ? Regexp.timeout : nil
+      Regexp.timeout = 0.2 if Regexp.respond_to?(:timeout=)
+      html = "<html><body>#{"<header>" * 20_000}<p>Readable paragraph</p>" \
+             '<img src="/flyers/term4.webp" width="800" height="600"></body></html>'
+      result = extractor.extract!(html, source_url: "https://school.example.edu.au/enews?nid=1")
+      expect(result[:text]).to include("Readable paragraph")
+      expect(result[:image_urls]).to eq([])
+    ensure
+      Regexp.timeout = original_timeout if Regexp.respond_to?(:timeout=)
     end
   end
 end

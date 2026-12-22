@@ -112,6 +112,17 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       expect(created[:reminder_time]).to eq("07:00")
     end
 
+    it "clears a caller-supplied cal_event_id on create (#80)" do
+      created = routines.create({
+                                  title: "Band", days_of_week: ["MO"], status: "approved",
+                                  sync_status: "synced", source: "extracted", cal_event_id: "evt-1"
+                                }, now: now)
+
+      expect(created[:cal_event_id]).to be_nil
+      expect(created[:status]).to eq("pending")
+      expect(created[:sync_status]).to eq("unsynced")
+    end
+
     it "forces manual/pending/unsynced state even when attrs supply other values" do
       created = routines.create({
                                   title: "Band", days_of_week: ["MO"], status: "approved",
@@ -192,6 +203,18 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       expect(routines.list.map { |r| r[:fingerprint] }).to contain_exactly("fp-a", "fp-b")
       expect(routines.list(newsletter_sha256: "sha-1").map { |r| r[:fingerprint] }).to eq(["fp-a"])
     end
+
+    it "returns every routine past the 500 cap via internal cursor paging (#94)" do
+      docs = {}
+      (0...520).each do |i|
+        docs[format("fp-%04d", i)] = { title: "R#{i}", days_of_week: ["MO"],
+                                       newsletter_sha256: i.even? ? "sha-even" : "sha-odd" }
+      end
+      store["test_routines"] = docs
+
+      expect(routines.list.size).to eq(520)
+      expect(routines.list(newsletter_sha256: "sha-even").size).to eq(260)
+    end
   end
 
   describe "#update_fields" do
@@ -244,6 +267,11 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       expect(routines.get("fp-1")).to be_nil
     end
 
+    it "raises NotFoundError when deleting a missing routine" do
+      expect { routines.delete("missing") }
+        .to raise_error(SchoolBell::Store::NotFoundError, "Routine missing not found")
+    end
+
     it "refuses to delete a routine still linked to Google Calendar" do
       routines.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
       routines.update_sync("fp-1", status: "synced", cal_event_id: "cal-r-1", sync_status: "created", now: now)
@@ -256,6 +284,22 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       routines.update_sync("fp-1", status: "synced", cal_event_id: "cal-r-1", sync_status: "detached", now: now)
       routines.delete("fp-1")
       expect(routines.get("fp-1")).to be_nil
+    end
+  end
+
+  describe "transactional_update without a block" do
+    it "applies the updates and returns the merged record" do
+      routines.upsert("fp-1", { title: "Old", days_of_week: ["MO"] }, now: now)
+      doc_ref = routines.send(:col, "routines").doc("fp-1")
+
+      doc_id, merged = routines.send(
+        :transactional_update, doc_ref, { title: "New" }, now: now,
+                                                          not_found_message: "Routine fp-1 not found"
+      )
+
+      expect(doc_id).to eq("fp-1")
+      expect(merged[:title]).to eq("New")
+      expect(routines.get("fp-1")[:title]).to eq("New")
     end
   end
 

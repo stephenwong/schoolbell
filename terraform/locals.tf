@@ -16,6 +16,11 @@ locals {
     "TOKEN_ENCRYPTION_KEY",
   ])
 
+  # Deliberate exclusion: oauth_tokens is NOT a TTL collection. Its
+  # `expires_at` field carries the ~1-hour OAuth access-token expiry
+  # (written by the token store), not a document lifecycle deadline.
+  # Adding oauth_tokens here would make Firestore TTL delete refresh-token
+  # documents about an hour after each refresh. Do not add it.
   firestore_ttl_collections = {
     notices             = "${var.firestore_prefix}notices"
     routines            = "${var.firestore_prefix}routines"

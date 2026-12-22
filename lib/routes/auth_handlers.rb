@@ -3,13 +3,13 @@
 require_relative "../session_keys"
 
 module SchoolBell
-  module AuthHandlers
+  module AuthHandlers # rubocop:disable Metrics/ModuleLength
     OAUTH_CALLBACK_MAX_AGE_SECONDS = 300
     OAUTH_SESSION_KEYS = SessionKeys::OAUTH
 
     private
 
-    def handle_auth_routes(req)
+    def handle_auth_routes(req) # rubocop:disable Metrics/AbcSize
       req.get("login") { start_oauth_login(req) }
       req.get("callback") { handle_oauth_callback(req) }
       req.post "logout" do
@@ -21,22 +21,35 @@ module SchoolBell
       end
       req.post "disconnect" do
         require_authenticated_mutation!(req, "Unauthenticated or revoked disconnect rejected")
-        disconnect_user(current_sub)
-        deps[:repo].revoke_sessions!(current_sub)
-        clear_session
+        begin
+          disconnect_user(current_sub)
+        ensure
+          begin
+            deps[:repo].revoke_sessions!(current_sub)
+          rescue StandardError => e
+            deps[:logger].warn(event: "auth_disconnect_revoke_failed",
+                               message: "Session revocation failed during disconnect",
+                               user_sub: current_sub, error_class: e.class.name)
+          end
+          clear_session
+        end
         req.redirect "/demo"
       end
     end
 
     def require_authenticated_mutation!(req, message)
       check_csrf!
-      return if authenticated_session?
+      return if authenticated_session?(fresh: true)
 
       clear_session
       deps[:logger].warn(event: "session_revoked_rejected", message: message)
       req.halt 401, "Unauthorized"
     end
 
+    # Single-flow semantics (accepted): the cookie session holds only one
+    # in-flight OAuth flow (state/nonce/verifier/started_at), so starting a
+    # second login in another tab overwrites the first flow and both
+    # callbacks fail closed with 403. Retry the login from a single tab.
     def start_oauth_login(req)
       auth = deps[:oauth].authorization_url(reconsent: req.params["reconsent"] == "1")
       session[SessionKeys::OAUTH_STATE] = auth[:state]
@@ -73,10 +86,13 @@ module SchoolBell
     end
 
     def establish_session(result)
+      # Fetch the revocation version before mutating the session so a failed
+      # read cannot commit a half-established {sub, email} session.
+      version = deps[:repo].session_min_version(result[:sub], fresh: true)
       clear_session
       session[SessionKeys::SUB] = result[:sub]
       session[SessionKeys::EMAIL] = result[:email]
-      session[SessionKeys::VERSION] = deps[:repo].session_min_version(result[:sub], fresh: true)
+      session[SessionKeys::VERSION] = version
     end
 
     def redirect_to_reconsent(req)
@@ -114,7 +130,10 @@ module SchoolBell
       end
       deps[:repo].delete_oauth_token(sub)
       deps[:logger].info(event: "auth_disconnect", message: "User disconnected OAuth", user_sub: sub)
-    rescue Auth::DecryptionError
+    rescue Auth::DecryptionError => e
+      deps[:logger].warn(event: "auth_disconnect_decrypt_failed",
+                         message: "Stored OAuth token could not be decrypted during disconnect",
+                         user_sub: sub, error_class: e.class.name)
       deps[:repo].delete_oauth_token(sub)
     end
   end

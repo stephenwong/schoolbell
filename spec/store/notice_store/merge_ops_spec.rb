@@ -204,6 +204,48 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
   end
 
+  describe "already-merged sources (#16)" do
+    it "re-merging into a different target raises and leaves both targets and the source chain untouched" do
+      notices.upsert("fp-a", title: "A", location: "Hall")
+      notices.upsert("fp-b", title: "B")
+      notices.upsert("fp-c", title: "C")
+      notices.merge_into("fp-a", "fp-b")
+      before_b = notices.get("fp-b")
+      before_c = notices.get("fp-c")
+
+      expect { notices.merge_into("fp-a", "fp-c") }
+        .to raise_error(ArgumentError, /already merged/)
+
+      expect(notices.get("fp-a")[:merged_into]).to eq("fp-b")
+      expect(notices.get("fp-b")).to eq(before_b)
+      expect(notices.get("fp-c")).to eq(before_c)
+    end
+
+    it "same-target retry is a no-op success with no writes" do
+      notices.upsert("fp-a", title: "A", location: "Hall")
+      notices.upsert("fp-b", title: "B")
+      notices.merge_into("fp-a", "fp-b")
+      before_b = notices.get("fp-b")
+      before_a = notices.get("fp-a")
+
+      result = notices.merge_into("fp-a", "fp-b")
+
+      expect(result[:fingerprint]).to eq("fp-b")
+      expect(notices.get("fp-b")).to eq(before_b)
+      expect(notices.get("fp-a")).to eq(before_a)
+    end
+
+    it "rejects re-merge of a merged source whose merged_into is blank" do
+      store["custom_notices"] = {
+        "fp-a" => { title: "A", status: "merged", merged_into: nil },
+        "fp-b" => { title: "B", status: "pending" }
+      }
+
+      expect { notices.merge_into("fp-a", "fp-b") }
+        .to raise_error(ArgumentError, /already merged/)
+    end
+  end
+
   describe "#merge_batch" do
     it "merges multiple sources into target and applies mutable field overrides" do
       notices.upsert("fp-target", title: "Mass", start_date: "2026-12-10", year_groups: ["K-6"])
@@ -239,12 +281,92 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(notices.get("fp-target")[:title]).to eq("Target")
     end
 
+    it "allows pending detached sources with stale cal ids, blocks approved-detached (#88)" do
+      notices.upsert("fp-target", title: "Target")
+      notices.upsert("fp-detached", title: "Detached", status: "pending", cal_event_id: "gcal-old",
+                                    sync_status: "detached")
+      merged = notices.merge_into("fp-detached", "fp-target")
+      expect(merged[:fingerprint]).to eq("fp-target")
+      expect(notices.get("fp-detached")[:status]).to eq("merged")
+
+      notices.upsert("fp-approved-detached", title: "Approved Detached", status: "approved",
+                                             cal_event_id: "gcal-old", sync_status: "detached")
+      expect { notices.merge_into("fp-approved-detached", "fp-target") }
+        .to raise_error(ArgumentError, /Google Calendar/)
+    end
+
+    it "flags details_updated when a merge only unions year groups into a fully populated approved target (#128)" do
+      notices.upsert("fp-target", {
+                       title: "Assembly", start_date: "2026-08-20", start_time: "09:00", end_time: "10:00",
+                       location: "Hall", action_required: true, deadline: "2026-08-18",
+                       section_name: "Dates", source_quote: "Assembly in the hall.", all_day: false,
+                       year_groups: ["Year 3"], status: "approved", cal_event_id: "gcal-1", sync_status: "synced"
+                     })
+      notices.upsert("fp-source", { title: "Assembly (again)", year_groups: ["Year 4"] })
+
+      merged = notices.merge_into("fp-source", "fp-target")
+
+      expect(merged[:year_groups]).to eq(["Year 3", "Year 4"])
+      expect(merged[:details_updated]).to be(true)
+    end
+
     it "names a missing target before merging any source" do
       notices.upsert("fp-a", title: "Source A")
 
       expect { notices.merge_batch(["fp-a"], "fp-missing-target") }
         .to raise_error(SchoolBell::Store::NotFoundError, /Target notice fp-missing-target not found/)
       expect(notices.get("fp-a")[:status]).to eq("pending")
+    end
+
+    it "rejects more than 10 sources at store level and merges nothing" do
+      notices.upsert("fp-target", title: "Target")
+      ids = (1..11).map do |i|
+        notices.upsert("fp-many-#{i}", title: "S#{i}")
+        "fp-many-#{i}"
+      end
+
+      expect { notices.merge_batch(ids, "fp-target") }
+        .to raise_error(ArgumentError, /max 10/)
+      expect(notices.get("fp-many-1")[:status]).to eq("pending")
+    end
+
+    it "runs the whole batch in a single transaction including overrides (#72)" do
+      notices.upsert("fp-target", title: "Target")
+      notices.upsert("fp-a", title: "A")
+      notices.upsert("fp-b", title: "B")
+
+      expect(fake_client).to receive(:transaction).once.and_call_original
+      merged = notices.merge_batch(%w[fp-a fp-b], "fp-target", field_overrides: { title: "Overridden" })
+
+      expect(merged[:title]).to eq("Overridden")
+      expect(notices.get("fp-a")[:status]).to eq("merged")
+      expect(notices.get("fp-b")[:status]).to eq("merged")
+    end
+
+    it "is all-or-nothing when a later source changes under it, losing no overrides silently (#72)" do
+      notices.upsert("fp-target", title: "Target")
+      notices.upsert("fp-a", title: "A")
+      notices.upsert("fp-b", title: "B")
+      allow(fake_client).to receive(:transaction).and_wrap_original do |original, &block|
+        current = store.dig("custom_notices", "fp-b")
+        current&.merge!(status: "approved", cal_event_id: "gcal-b", sync_status: "synced")
+        original.call(&block)
+      end
+
+      expect { notices.merge_batch(%w[fp-a fp-b], "fp-target", field_overrides: { title: "Overridden" }) }
+        .to raise_error(ArgumentError, /Google Calendar/)
+      expect(notices.get("fp-a")[:status]).to eq("pending")
+      expect(notices.get("fp-target")[:title]).to eq("Target")
+    end
+
+    it "clamps an inverted date range produced by field overrides (#20)" do
+      notices.upsert("fp-target", title: "Fair", start_date: "2026-06-01", end_date: "2026-06-03")
+      notices.upsert("fp-a", title: "A")
+
+      merged = notices.merge_batch(["fp-a"], "fp-target", field_overrides: { start_date: "2026-06-10" })
+
+      expect(merged[:start_date]).to eq("2026-06-10")
+      expect(merged[:end_date]).to be_nil
     end
 
     it "refuses a batch containing an approved or calendar-linked source before merging earlier sources" do
@@ -256,6 +378,76 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect { notices.merge_batch(%w[fp-a fp-approved], "fp-target") }
         .to raise_error(ArgumentError, /Google Calendar/)
       expect(notices.get("fp-a")[:status]).to eq("pending")
+    end
+  end
+
+  describe "#merge_batch already-merged sources (#16)" do
+    it "treats an already-merged source pointing at the batch target as a no-op without rewriting the target" do
+      notices.upsert("fp-b", title: "B", location: "Hall")
+      notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-b")
+      before_b = notices.get("fp-b")
+
+      merged = notices.merge_batch(["fp-a"], "fp-b")
+
+      expect(merged[:fingerprint]).to eq("fp-b")
+      expect(notices.get("fp-b")).to eq(before_b)
+      expect(notices.get("fp-a")[:merged_into]).to eq("fp-b")
+    end
+
+    it "aborts the whole batch when an already-merged source points at a different root" do
+      notices.upsert("fp-b", title: "B")
+      notices.upsert("fp-c", title: "C")
+      notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-b")
+
+      expect { notices.merge_batch(["fp-a"], "fp-c") }
+        .to raise_error(ArgumentError, /already merged into fp-b; cannot merge into fp-c/)
+      expect(notices.get("fp-a")[:merged_into]).to eq("fp-b")
+      expect(notices.get("fp-c")[:title]).to eq("C")
+    end
+
+    it "aborts the batch when an already-merged source chain cycles" do
+      notices.upsert("fp-c", title: "C")
+      notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-b")
+      notices.upsert("fp-b", title: "B", status: "merged", merged_into: "fp-a")
+
+      expect { notices.merge_batch(["fp-a"], "fp-c") }
+        .to raise_error(ArgumentError, /already merged into another event/)
+      expect(notices.get("fp-c")[:title]).to eq("C")
+    end
+
+    it "aborts the batch when an already-merged source points at a missing notice" do
+      notices.upsert("fp-c", title: "C")
+      notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-gone")
+
+      expect { notices.merge_batch(["fp-a"], "fp-c") }
+        .to raise_error(ArgumentError, /already merged into another event/)
+      expect(notices.get("fp-c")[:title]).to eq("C")
+    end
+
+    it "clears the target reciprocal possible-duplicate flag when that source folds into the batch" do
+      notices.upsert("fp-target", title: "Target", possible_duplicate_of: "fp-src",
+                                  possible_duplicate_title: "Source")
+      notices.upsert("fp-src", title: "Source", location: "Hall")
+
+      merged = notices.merge_batch(["fp-src"], "fp-target")
+
+      expect(merged[:location]).to eq("Hall")
+      expect(merged[:possible_duplicate_of]).to be_nil
+      expect(merged[:possible_duplicate_title]).to be_nil
+      expect(notices.get("fp-target")[:possible_duplicate_of]).to be_nil
+    end
+
+    it "re-merging through a two-step merged chain into its root is a no-op" do
+      notices.upsert("fp-c", title: "C", location: "Hall")
+      notices.upsert("fp-b", title: "B", status: "merged", merged_into: "fp-c")
+      notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-b")
+      before_c = notices.get("fp-c")
+
+      result = notices.merge_into("fp-a", "fp-c")
+
+      expect(result[:fingerprint]).to eq("fp-c")
+      expect(notices.get("fp-a")[:merged_into]).to eq("fp-b")
+      expect(notices.get("fp-c")).to eq(before_c)
     end
   end
 end

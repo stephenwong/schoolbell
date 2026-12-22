@@ -57,11 +57,19 @@ module SchoolBell
       end
 
       def extract_noul_score(answer)
-        return answer.to_f if answer.is_a?(Numeric)
+        return safe_probability(answer) if answer.is_a?(Numeric)
         return nil unless answer.is_a?(Hash)
 
         raw = answer["score"] || answer["noul"] || answer["probability"]
-        raw.is_a?(Numeric) ? raw.to_f : Float(raw, exception: false)
+        safe_probability(raw)
+      end
+
+      # Nil-returning coercion for Decisions probability values: accepts
+      # Numerics and numeric strings; rejects bools/containers/non-numeric
+      # strings/NaN/Infinity with nil instead of raising.
+      def safe_probability(value)
+        prob = value.is_a?(Numeric) ? value.to_f : Float(value, exception: false)
+        prob&.finite? ? prob.clamp(0.0, 1.0) : nil
       end
 
       def extract_choice(answer)
@@ -70,25 +78,81 @@ module SchoolBell
         choice = answer["choice"] || answer["value"]
         probs = answer["probabilities"]
         prob = answer["confidence"] || answer["probability"] || (probs.is_a?(Hash) ? probs[choice] : nil)
-        [choice, prob.to_f]
+        [choice, safe_probability(prob) || 0.0]
       end
 
+      # Returns [candidate_id, individual_probability] for the argmax
+      # candidate. Aggregate existence probability (1 - P(new_item)) is
+      # deliberately NOT returned here; see
+      # extract_duplicate_aggregate_probability for flagging-only use.
       def extract_duplicate_choice(answer)
         return [nil, 0.0] unless answer.is_a?(Hash)
 
         probs = answer["probabilities"]
         return extract_choice(answer) unless probs.is_a?(Hash) && probs.key?("new_item")
+        return [nil, 0.0] if safe_probability(probs["new_item"]).nil?
 
-        dup_prob = (1.0 - probs["new_item"].to_f).clamp(0.0, 1.0)
-        best_id = probs.except("new_item")
-                       .max_by { |_, val| val.to_f }
-                       &.first
-        return [nil, 0.0] unless best_id
+        candidates = usable_candidate_probabilities(probs)
+        return [nil, 0.0] if candidates.empty?
 
-        [best_id, dup_prob]
+        candidates.max_by { |_, prob| prob }
+      end
+
+      # Aggregate "some duplicate exists" probability, 1 - P(new_item),
+      # or nil when the probabilities shape is malformed. Callers may use
+      # this only to flag possible duplicates, never to auto-merge/drop.
+      def extract_duplicate_aggregate_probability(answer)
+        return nil unless answer.is_a?(Hash)
+
+        probs = answer["probabilities"]
+        return nil unless probs.is_a?(Hash) && probs.key?("new_item")
+
+        new_prob = safe_probability(probs["new_item"])
+        return nil if new_prob.nil? || usable_candidate_probabilities(probs).empty?
+
+        (1.0 - new_prob).clamp(0.0, 1.0)
+      end
+
+      # True when a _dup answer is usable for the given shortlist ids
+      # (candidate ids; "new_item" is always allowed): either a
+      # choice/confidence answer naming an allowed id with a usable
+      # probability, or a probabilities hash with a usable new_item
+      # probability, only allowed candidate keys, and (when candidate
+      # keys are present) at least one usable candidate probability; with
+      # no candidate keys, P(new_item) must exceed 0.5.
+      def usable_duplicate_answer?(answer, allowed_ids)
+        return false unless answer.is_a?(Hash)
+
+        allowed = Array(allowed_ids).map(&:to_s) | ["new_item"]
+        probs = answer["probabilities"]
+        return usable_probabilities_answer?(probs, allowed) if probs.is_a?(Hash) && probs.key?("new_item")
+
+        choice = answer["choice"] || answer["value"]
+        return false unless choice.is_a?(String) && allowed.include?(choice)
+
+        raw = answer["confidence"] || answer["probability"] || (probs.is_a?(Hash) ? probs[choice] : nil)
+        !safe_probability(raw).nil?
       end
 
       private
+
+      def usable_candidate_probabilities(probs)
+        probs.except("new_item").filter_map do |id, value|
+          prob = safe_probability(value)
+          [id, prob] if prob
+        end
+      end
+
+      def usable_probabilities_answer?(probs, allowed)
+        new_prob = safe_probability(probs["new_item"])
+        return false if new_prob.nil?
+
+        candidates = probs.except("new_item")
+        return false unless candidates.keys.all? { |id| allowed.include?(id.to_s) }
+        return new_prob > 0.5 if candidates.empty?
+
+        candidates.any? { |_, value| safe_probability(value) }
+      end
 
       def action_question(id)
         { type: "noul",

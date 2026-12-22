@@ -32,6 +32,12 @@ module SchoolBell
         days = parse_days_of_week!(data)
         start_date = parse_start_date!(data)
         first_date = snap_to_weekday(start_date, days)
+        end_date_str = FieldLookup.non_empty_str(data, :end_date)
+        parsed_end = parse_end_date(end_date_str)
+        if parsed_end && first_date > parsed_end
+          raise InvalidEventError, "Routine end_date is before first occurrence: #{end_date_str}"
+        end
+
         reminder_time = FieldLookup.non_empty_str(data, :reminder_time) || DEFAULT_REMINDER_TIME
         hour, minute = WallClock.parse_hour_minute(reminder_time)
         start_dt, end_dt = build_times(first_date, hour, minute)
@@ -41,7 +47,7 @@ module SchoolBell
           description: build_description(data),
           start: start_dt,
           end: end_dt,
-          recurrence: [build_rrule(days, FieldLookup.non_empty_str(data, :end_date))],
+          recurrence: [build_rrule(days, parsed_end)],
           transparency: TRANSPARENCY,
           color_id: COLOR_ID,
           reminders: build_reminders(hour, minute)
@@ -96,13 +102,17 @@ module SchoolBell
         ]
       end
 
-      def build_rrule(days, end_date_str)
-        rule = "RRULE:FREQ=WEEKLY;BYDAY=#{days.join(",")}"
-        return rule unless end_date_str
+      def parse_end_date(end_date_str)
+        return nil if end_date_str.nil?
 
-        parsed = WallClock.parse_iso_date!(end_date_str,
-                                           error_message: "Routine end_date is invalid: #{end_date_str}")
-        until_utc = calendar_timezone.local_time(parsed.year, parsed.month, parsed.day, 23, 59, 59).utc
+        WallClock.parse_iso_date!(end_date_str, error_message: "Routine end_date is invalid: #{end_date_str}")
+      end
+
+      def build_rrule(days, parsed_end)
+        rule = "RRULE:FREQ=WEEKLY;BYDAY=#{days.join(",")}"
+        return rule unless parsed_end
+
+        until_utc = calendar_timezone.local_time(parsed_end.year, parsed_end.month, parsed_end.day, 23, 59, 59).utc
         "#{rule};UNTIL=#{until_utc.strftime("%Y%m%dT%H%M%SZ")}"
       end
 

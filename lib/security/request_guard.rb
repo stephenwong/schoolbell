@@ -16,12 +16,12 @@ module SchoolBell
 
       METHOD_NOT_ALLOWED = [
         405,
-        { "content-type" => "text/plain", "allow" => "GET, HEAD, POST" },
-        ["Method Not Allowed"]
+        { "content-type" => "text/plain", "allow" => "GET, HEAD, POST" }.freeze,
+        ["Method Not Allowed"].freeze
       ].freeze
-      URI_TOO_LONG = [414, { "content-type" => "text/plain" }, ["URI Too Long"]].freeze
-      BAD_REQUEST = [400, { "content-type" => "text/plain" }, ["Bad Request"]].freeze
-      FORBIDDEN = [403, { "content-type" => "text/plain" }, ["Forbidden"]].freeze
+      URI_TOO_LONG = [414, { "content-type" => "text/plain" }.freeze, ["URI Too Long"].freeze].freeze
+      BAD_REQUEST = [400, { "content-type" => "text/plain" }.freeze, ["Bad Request"].freeze].freeze
+      FORBIDDEN = [403, { "content-type" => "text/plain" }.freeze, ["Forbidden"].freeze].freeze
 
       def initialize(app, allowed_hosts: [], logger: nil, trusted_proxy_cidrs: [])
         @app = app
@@ -50,7 +50,8 @@ module SchoolBell
       private
 
       def null_byte?(value)
-        value.include?("\0") || value.match?(/%00/i)
+        text = value.to_s.b
+        text.include?("\0") || text.match?(/%00/i)
       end
 
       def cross_site_post?(env, method)
@@ -62,23 +63,35 @@ module SchoolBell
 
         host = normalize_host(env["HTTP_HOST"])
         return false if host.nil?
-        return true if @allowed_hosts.include?(host)
+        if @allowed_hosts.include?(host)
+          # Direct allowlisted Hosts also need a trusted proxy chain when
+          # proxy networks are configured (empty-networks dev unchanged):
+          # a caller-asserted Host alone does not prove fronting (#138).
+          return @trusted_networks.empty? || trusted_chain?(env)
+        end
         # A forwarded host is only believed from a shaping proxy: the direct
         # Cloud Run hostname is reachable by anyone, so a caller-supplied
         # X-Forwarded-Host proves nothing without a validated chain (the
         # rightmost forwarded entry, or the peer, in a trusted proxy CIDR).
         return false unless internal_proxy_host?(host) && trusted_chain?(env)
 
-        forwarded = env["HTTP_X_FORWARDED_HOST"].to_s.split(",").last
+        forwarded = env["HTTP_X_FORWARDED_HOST"].to_s.b.split(",").last
         forwarded_host = normalize_host(forwarded)
         !forwarded_host.nil? && @allowed_hosts.include?(forwarded_host)
       end
 
       def trusted_chain?(env)
-        entries = env["HTTP_X_FORWARDED_FOR"].to_s.split(",").map(&:strip).reject(&:empty?)
-        peer = entries.filter_map { |entry| RateLimiter.parse_ip(entry) }.last ||
+        peer = rightmost_parseable(env["HTTP_X_FORWARDED_FOR"]) ||
                RateLimiter.parse_ip(env["REMOTE_ADDR"])
         !peer.nil? && @trusted_networks.any? { |network| network.include?(peer) }
+      end
+
+      def rightmost_parseable(value)
+        value.to_s.b.split(",").reverse_each do |entry|
+          ip = RateLimiter.parse_ip(entry.strip)
+          return ip if ip
+        end
+        nil
       end
 
       def internal_proxy_host?(host)
@@ -86,19 +99,26 @@ module SchoolBell
       end
 
       def normalize_host(value)
-        normalized = value.to_s.strip.sub(/:\d+\z/, "").downcase
+        normalized = value.to_s.b.strip.sub(/:\d+\z/, "")
+        normalized = HostPattern.strip_trailing_dot(normalized).downcase
         HOST_PATTERN.match?(normalized) ? normalized : nil
       end
 
       def reject(response, reason, method, path)
-        @logger&.warn(
+        safe_warn(
           event: "request_rejected",
           message: "Request rejected by RequestGuard: #{reason}",
           reason: reason,
           method: method,
-          path: path[0, 256]
+          path: path.to_s.b[0, 256]
         )
-        response
+        [response[0], response[1].dup, response[2].dup]
+      end
+
+      def safe_warn(**fields)
+        @logger&.warn(**fields)
+      rescue StandardError
+        nil
       end
     end
   end

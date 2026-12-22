@@ -432,6 +432,176 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
   end
 
+  describe "#update_fields combined-state date clamp (#20)" do
+    it "clears end_date when a start-only update moves start past the stored end and anchors TTL to start" do
+      allow(Time).to receive(:now).and_return(Time.utc(2026, 5, 1, 12, 0, 0))
+      notices.upsert("fp-range", title: "Fair", start_date: "2026-06-01", end_date: "2026-06-03")
+      updated = notices.update_fields("fp-range", start_date: "2026-06-10")
+
+      expect(updated[:start_date]).to eq("2026-06-10")
+      expect(updated[:end_date]).to be_nil
+      expect(updated[:expires_at]).to eq(Time.utc(2026, 6, 10) + (180 * 86_400))
+    end
+
+    it "clears end_date when an end-only update moves end before the stored start" do
+      allow(Time).to receive(:now).and_return(Time.utc(2026, 5, 1, 12, 0, 0))
+      notices.upsert("fp-range-2", title: "Fair", start_date: "2026-06-01", end_date: "2026-06-03")
+      updated = notices.update_fields("fp-range-2", end_date: "2026-05-01")
+
+      expect(updated[:start_date]).to eq("2026-06-01")
+      expect(updated[:end_date]).to be_nil
+      expect(updated[:expires_at]).to eq(Time.utc(2026, 6, 1) + (180 * 86_400))
+    end
+  end
+
+  describe "#update_fields action_required text guard (#37)" do
+    it "preserves stored action_required text when edit-save submits true" do
+      notices.upsert("fp-act-text", title: "Fete", action_required: "Bring costume")
+      updated = notices.update_fields("fp-act-text", action_required: true)
+
+      expect(updated[:action_required]).to eq("Bring costume")
+    end
+
+    it "clears action_required text when edit-save submits false" do
+      notices.upsert("fp-act-text-2", title: "Fete", action_required: "Bring costume")
+      updated = notices.update_fields("fp-act-text-2", action_required: false)
+
+      expect(updated[:action_required]).to be(false)
+    end
+
+    it "keeps legacy boolean true when edit-save submits true" do
+      notices.upsert("fp-act-bool", title: "Fete", action_required: true)
+      updated = notices.update_fields("fp-act-bool", action_required: true)
+
+      expect(updated[:action_required]).to be(true)
+    end
+  end
+
+  describe "calendar-linked dateless TTL (#64)" do
+    it "disables expires_at when a linked notice's date is cleared via update_fields" do
+      notices.upsert("fp-linked-clear", title: "Fete", start_date: "2026-06-01")
+      notices.update_sync("fp-linked-clear", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+
+      cleared = notices.update_fields("fp-linked-clear", start_date: "")
+
+      expect(cleared[:expires_at]).to be_nil
+    end
+
+    it "keeps finite expiry for an unlinked dateless notice and dated linked notice" do
+      allow(Time).to receive(:now).and_return(Time.utc(2026, 5, 1, 12, 0, 0))
+      notices.upsert("fp-unlinked-dateless", title: "TBD")
+      expect(notices.get("fp-unlinked-dateless")[:expires_at]).not_to be_nil
+
+      notices.upsert("fp-linked-dated", title: "Fete", start_date: "2026-06-01")
+      notices.update_sync("fp-linked-dated", status: "approved", cal_event_id: "gcal-2", sync_status: "synced")
+      expect(notices.get("fp-linked-dated")[:expires_at]).to eq(Time.utc(2026, 6, 1) + (180 * 86_400))
+    end
+
+    it "disables expires_at on upsert of a stored linked dateless notice" do
+      store["custom_notices"] = {
+        "fp-linked-legacy" => { title: "Legacy", status: "approved", cal_event_id: "gcal-9", sync_status: "synced" }
+      }
+
+      reupserted = notices.upsert("fp-linked-legacy", title: "Legacy Again")
+
+      expect(reupserted[:expires_at]).to be_nil
+    end
+  end
+
+  describe "conditional deduper-only writes (#15)" do
+    it "skip_if_pending_unlinked skips a pending unlinked notice and returns it" do
+      notices.upsert("fp-cond-skip", title: "Dup", status: "pending")
+      applied = notices.skip_if_pending_unlinked("fp-cond-skip")
+
+      expect(applied[:status]).to eq("skipped")
+      expect(notices.get("fp-cond-skip")[:status]).to eq("skipped")
+    end
+
+    it "skip_if_pending_unlinked does not clobber an approved calendar-linked notice" do
+      notices.upsert("fp-cond-approved", title: "Real", start_date: "2026-06-01")
+      notices.update_sync("fp-cond-approved", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+
+      expect(notices.skip_if_pending_unlinked("fp-cond-approved")).to be_nil
+      expect(notices.get("fp-cond-approved")[:status]).to eq("approved")
+    end
+
+    it "skip_if_pending_unlinked skips a pending detached notice carrying a stale cal_event_id" do
+      notices.upsert("fp-cond-detached", title: "Dup", status: "pending")
+      notices.update_sync("fp-cond-detached", cal_event_id: "gcal-stale", sync_status: "detached")
+
+      applied = notices.skip_if_pending_unlinked("fp-cond-detached")
+
+      expect(applied[:status]).to eq("skipped")
+      expect(notices.get("fp-cond-detached")[:status]).to eq("skipped")
+    end
+
+    it "skip_if_pending_unlinked does not apply to a pending synced calendar-linked notice" do
+      notices.upsert("fp-cond-pending-synced", title: "Dup", status: "pending")
+      notices.update_sync("fp-cond-pending-synced", cal_event_id: "gcal-1", sync_status: "synced")
+
+      expect(notices.skip_if_pending_unlinked("fp-cond-pending-synced")).to be_nil
+      expect(notices.get("fp-cond-pending-synced")[:status]).to eq("pending")
+    end
+
+    it "flag_possible_duplicate_if_pending_unlinked flags a pending detached notice but not a pending synced one" do
+      notices.upsert("fp-cond-flag-detached", title: "Dup", status: "pending")
+      notices.update_sync("fp-cond-flag-detached", cal_event_id: "gcal-stale", sync_status: "detached")
+      flagged = notices.flag_possible_duplicate_if_pending_unlinked(
+        "fp-cond-flag-detached", target_fingerprint: "fp-t", target_title: "Target"
+      )
+      expect(flagged[:possible_duplicate_of]).to eq("fp-t")
+
+      notices.upsert("fp-cond-flag-synced", title: "Dup", status: "pending")
+      notices.update_sync("fp-cond-flag-synced", cal_event_id: "gcal-2", sync_status: "synced")
+      expect(
+        notices.flag_possible_duplicate_if_pending_unlinked(
+          "fp-cond-flag-synced", target_fingerprint: "fp-t", target_title: "Target"
+        )
+      ).to be_nil
+      expect(notices.get("fp-cond-flag-synced")[:possible_duplicate_of]).to be_nil
+    end
+
+    it "skip_if_pending_unlinked does not resurrect a merged notice and returns nil for a missing notice" do
+      notices.upsert("fp-cond-target", title: "Target")
+      notices.upsert("fp-cond-merged", title: "Dup")
+      notices.merge_into("fp-cond-merged", "fp-cond-target")
+
+      expect(notices.skip_if_pending_unlinked("fp-cond-merged")).to be_nil
+      expect(notices.get("fp-cond-merged")[:status]).to eq("merged")
+      expect(notices.skip_if_pending_unlinked("fp-cond-missing")).to be_nil
+    end
+
+    it "flag_possible_duplicate_if_pending_unlinked flags only pending unlinked notices" do
+      notices.upsert("fp-cond-flag", title: "Dup", status: "pending")
+      flagged = notices.flag_possible_duplicate_if_pending_unlinked(
+        "fp-cond-flag", target_fingerprint: "fp-t", target_title: "Target"
+      )
+      expect(flagged[:possible_duplicate_of]).to eq("fp-t")
+
+      notices.upsert("fp-cond-flag-approved", title: "Real", start_date: "2026-06-01")
+      notices.update_sync("fp-cond-flag-approved", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      expect(
+        notices.flag_possible_duplicate_if_pending_unlinked(
+          "fp-cond-flag-approved", target_fingerprint: "fp-t", target_title: "Target"
+        )
+      ).to be_nil
+      expect(notices.get("fp-cond-flag-approved")[:possible_duplicate_of]).to be_nil
+    end
+  end
+
+  describe "list paging beyond one page (#94)" do
+    it "returns every notice past the 500 cap, filtering merged only after collecting all pages" do
+      docs = {}
+      (0...600).each do |i|
+        docs[format("fp-%04d", i)] = { title: "N#{i}", status: i < 100 ? "merged" : "pending" }
+      end
+      store["custom_notices"] = docs
+
+      expect(notices.list.size).to eq(500)
+      expect(notices.list(include_merged: true).size).to eq(600)
+    end
+  end
+
   describe "#flag_possible_duplicate" do
     it "sets possible_duplicate_of and possible_duplicate_title without altering status or sync metadata" do
       seed_immutable_notice
@@ -505,30 +675,65 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   describe "#bulk_update_sync" do
-    it "logs bulk sync updates via Firestore batches in chunks" do
+    it "updates in chunked transactions with a per-chunk existence recheck" do
       20.times do |i|
         notices.upsert("fp-skipmany-#{i}", title: "Pending #{i}", status: "pending")
       end
       ids = (0...20).map { |i| "fp-skipmany-#{i}" }
-      expect(fake_client).to receive(:batch).once.and_call_original
+      expect(fake_client).to receive(:transaction).once.and_call_original
 
       updated = notices.bulk_update_sync(ids, status: "skipped")
       expect(updated.size).to eq(20)
       expect(updated.map { |n| n[:status] }.uniq).to eq(["skipped"])
     end
 
-    it "uses the Firestore block batch API and raises instead of reporting false success on commit failure" do
+    it "raises instead of reporting false success when the transaction fails" do
       2.times { |i| notices.upsert("fp-fail-#{i}", title: "Pending #{i}", status: "pending") }
-      failing_batch = FakeFirestore::Batch.new(store)
-      allow(failing_batch).to receive(:update)
-      allow(failing_batch).to receive(:commit).and_raise(StandardError, "batch failed")
-      allow(fake_client).to receive(:batch) do |&block|
-        block.call(failing_batch)
-        failing_batch.commit
-      end
+      allow(fake_client).to receive(:transaction).and_raise(StandardError, "transaction failed")
 
       expect { notices.bulk_update_sync(%w[fp-fail-0 fp-fail-1], status: "skipped") }
-        .to raise_error(StandardError, /batch failed/)
+        .to raise_error(StandardError, /transaction failed/)
+    end
+
+    it "skips missing documents without aborting the remaining updates (#89)" do
+      notices.upsert("fp-bulk-a", title: "A", status: "pending")
+      notices.upsert("fp-bulk-b", title: "B", status: "pending")
+
+      updated = notices.bulk_update_sync(%w[fp-bulk-a fp-bulk-missing fp-bulk-b], status: "skipped")
+
+      expect(updated.map { |n| n[:fingerprint] }).to eq(%w[fp-bulk-a fp-bulk-b])
+      expect(updated.map { |n| n[:status] }.uniq).to eq(["skipped"])
+    end
+
+    it "with expected_status pending preserves non-pending docs and skips only pending (#21)" do
+      notices.upsert("fp-exp-pending", title: "Pending", status: "pending")
+      notices.upsert("fp-exp-approved", title: "Approved", start_date: "2026-06-01")
+      notices.update_sync("fp-exp-approved", status: "approved", cal_event_id: "gcal-1", sync_status: "synced")
+      notices.upsert("fp-exp-target", title: "Target")
+      notices.upsert("fp-exp-merged", title: "Merged")
+      notices.merge_into("fp-exp-merged", "fp-exp-target")
+
+      updated = notices.bulk_update_sync(
+        %w[fp-exp-pending fp-exp-approved fp-exp-merged fp-exp-missing],
+        status: "skipped", expected_status: "pending"
+      )
+
+      expect(notices.get("fp-exp-pending")[:status]).to eq("skipped")
+      expect(notices.get("fp-exp-approved")[:status]).to eq("approved")
+      expect(notices.get("fp-exp-merged")[:status]).to eq("merged")
+      by_fp = updated.to_h { |n| [n[:fingerprint], n] }
+      expect(by_fp.keys).to contain_exactly("fp-exp-pending", "fp-exp-approved", "fp-exp-merged")
+      expect(by_fp["fp-exp-approved"][:status]).to eq("approved")
+      expect(by_fp["fp-exp-merged"][:status]).to eq("merged")
+    end
+
+    it "with expected_status pending still skips a restored pending notice that retains a cal_event_id (#21)" do
+      notices.upsert("fp-exp-restored", title: "Restored", status: "pending", cal_event_id: "gcal-old",
+                                        sync_status: "detached")
+
+      updated = notices.bulk_update_sync(["fp-exp-restored"], status: "skipped", expected_status: "pending")
+
+      expect(updated.first[:status]).to eq("skipped")
     end
 
     it "applies explicit details_updated true/false in bulk_update_sync" do

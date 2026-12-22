@@ -38,3 +38,9 @@ A whole-repository code review found gaps across SSRF/network bounds, ingestion 
 - New security invariants are covered by the full RSpec/RuboCop/Brakeman quality gate.
 
 > **Operational note (ADR-018):** `RequestGuard` now also requires a validated proxy chain before honouring last-hop `X-Forwarded-Host` for `internal`/`localhost`/`*.run.app` Hosts, and production boot requires non-empty `TRUSTED_PROXY_CIDRS`.
+
+> **Amendment note (2026-12-22, #72):** Decision 5's merge-batch description — a read-only preflight before per-source merge transactions, "not fully atomic" — is superseded: `merge_batch` now runs all-or-nothing in a single transaction (sources and the target root are read inside the transaction and field overrides fold into the same write). All other ADR-011 decisions stand.
+>
+> **Amendment note (2026-12-22, #46):** Decision 4's documented 5s per-process cache lag is now scoped to GET/HEAD reads: state-changing requests — the auth gate for mutations and logout/disconnect via `require_authenticated_mutation!` — read the revocation version freshly, so a cross-instance revocation takes effect immediately for mutations while GET/HEAD may still lag up to `CACHE_TTL_SECONDS`. All other ADR-011 decisions stand.
+>
+> **Amendment note (2026-12-22, ADR-019):** Decision 2's WIF deploy SA roles (`roles/run.admin`, `roles/artifactregistry.writer`, `roles/iam.serviceAccountUser`) are superseded by ADR-019 (Least-Privilege Deploy Identity and Separated WIF Workflows): `schoolbell-deploy` keeps only `roles/artifactregistry.writer`, and the project-wide `roles/run.admin` and `roles/iam.serviceAccountUser` grants are removed. All other ADR-011 decisions stand.

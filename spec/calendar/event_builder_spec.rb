@@ -186,6 +186,13 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
         expect(gcal_event.description).to include("For: Mia (Year 3)")
       end
 
+      it "omits the year group from the For line when a matching child has none" do
+        gcal_event = builder.build(assembly.merge(matching_children: [{ name: "Mia" }]))
+
+        expect(gcal_event.summary).to eq("Assembly (Mia)")
+        expect(gcal_event.description).to eq("For: Mia")
+      end
+
       it "falls back to year-only output when matching_children is absent, empty, or malformed" do
         [nil, [], ["Mia"], [{ name: "", year_group: "Year 3" }], [{ year_group: "Year 3" }]].each do |bad|
           gcal_event = builder.build(assembly.merge(matching_children: bad))
@@ -221,6 +228,91 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
         expect { builder.build(title: "Bad End", start_date: "2026-10-12", end_date: "not-a-date", all_day: true) }
           .to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
       end
+
+      it "raises InvalidEventError when all-day end_date is before start_date (#7)" do
+        expect do
+          builder.build(title: "Inverted", start_date: "2026-10-12", end_date: "2026-10-10", all_day: true)
+        end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
+      end
+
+      it "still builds a one-day all-day event when end_date equals start_date (#7)" do
+        gcal_event = builder.build(title: "One Day", start_date: "2026-10-12", end_date: "2026-10-12", all_day: true)
+
+        expect(gcal_event.start.date).to eq("2026-10-12")
+        expect(gcal_event.end.date).to eq("2026-10-13")
+      end
+
+      it "raises InvalidEventError when timed end_date is before start_date (#7)" do
+        expect do
+          builder.build(title: "Inverted", start_date: "2026-09-22", end_date: "2026-09-21",
+                        start_time: "19:00", end_time: "20:00", all_day: false)
+        end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
+      end
+
+      it "raises InvalidEventError when timed end_date is unparseable (#85)" do
+        expect do
+          builder.build(title: "Bad End", start_date: "2026-09-22", end_date: "not-a-date",
+                        start_time: "19:00", end_time: "20:00", all_day: false)
+        end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
+        expect do
+          builder.build(title: "Bad End", start_date: "2026-09-22", end_date: "not-a-date",
+                        start_time: "19:00", end_time: nil, all_day: false)
+        end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
+      end
+
+      it "anchors the default timed end on end_date for multi-day events without end_time (#8)" do
+        gcal_event = builder.build(title: "Camp", start_date: "2026-09-22", end_date: "2026-09-23",
+                                   start_time: "09:00", end_time: nil, all_day: false)
+
+        expect(gcal_event.start.date_time).to eq("2026-09-22T09:00:00")
+        expect(gcal_event.end.date_time).to eq("2026-09-23T10:00:00")
+      end
+
+      it "emits normalized ISO dates for leniently parsed all-day dates (#78)" do
+        gcal_event = builder.build(title: "Legacy", start_date: "Oct 12 2026", end_date: "Oct 14 2026",
+                                   all_day: true)
+
+        expect(gcal_event.start.date).to eq("2026-10-12")
+        expect(gcal_event.end.date).to eq("2026-10-15")
+      end
+
+      it "emits normalized ISO dates for leniently parsed timed dates (#78)" do
+        gcal_event = builder.build(title: "Legacy", start_date: "Oct 12 2026", end_date: "Oct 13 2026",
+                                   start_time: "19:00", end_time: "20:00", all_day: false)
+
+        expect(gcal_event.start.date_time).to eq("2026-10-12T19:00:00")
+        expect(gcal_event.end.date_time).to eq("2026-10-13T20:00:00")
+      end
+
+      it "raises InvalidEventError for garbage start_time and end_time (#86)" do
+        expect do
+          builder.build(title: "Bad Time", start_date: "2026-09-22", start_time: "25:99", all_day: false)
+        end.to raise_error(SchoolBell::Calendar::InvalidEventError)
+        expect do
+          builder.build(title: "Bad Time", start_date: "2026-09-22", start_time: "19:00", end_time: "abc",
+                        all_day: false)
+        end.to raise_error(SchoolBell::Calendar::InvalidEventError)
+      end
+
+      it "raises InvalidEventError when the all-day exclusive end would overflow year 9999 (#51 backstop)" do
+        expect do
+          builder.build(title: "Far Future", start_date: "9999-12-31", all_day: true)
+        end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
+      end
+    end
+
+    it "strips bare domains from location (#87)" do
+      gcal_event = builder.build(title: "Assembly", start_date: "2026-09-04", all_day: true,
+                                 location: "Hall evil.test/phish")
+
+      expect(gcal_event.location).to eq("Hall")
+    end
+
+    it "leaves location nil when the raw location is only a URL" do
+      gcal_event = builder.build(title: "Assembly", start_date: "2026-09-04", all_day: true,
+                                 location: "https://evil.example.com/phish")
+
+      expect(gcal_event.location).to be_nil
     end
   end
 end

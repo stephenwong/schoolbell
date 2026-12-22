@@ -5,52 +5,80 @@ require_relative "../duplicate_matcher"
 module SchoolBell
   module Calendar
     class NoticeDeduplicator
-      module Resolution
+      module Resolution # rubocop:disable Metrics/ModuleLength
         AUTO_MERGE_THRESHOLD = DuplicateMatcher::AUTO_MERGE_THRESHOLD
         POSSIBLE_DUP_THRESHOLD = DuplicateMatcher::POSSIBLE_DUP_THRESHOLD
 
         private
 
-        def resolve_batch!(batch, counts)
+        def resolve_batch!(batch, counts, deadline: nil)
           if @enabled && @decisions_client
-            answers = @decisions_client.decide(input: batch[:input], questions: batch[:questions])
-            apply_decisions_entries(batch[:entries], counts, answers)
+            return false if deadline_exceeded?(deadline)
+
+            answers = decide_with_deadline(batch, deadline)
+            validate_decisions_answers!(batch[:entries], answers)
+            apply_decisions_entries(batch[:entries], counts, answers, deadline: deadline)
             true
           else
-            apply_fallback_entries(batch[:entries], counts)
+            apply_fallback_entries(batch[:entries], counts, deadline: deadline)
             false
           end
         rescue Extraction::DecisionError, QuotaErrors::QuotaError => e
           log_fallback(e, batch[:entries].size)
-          apply_fallback_entries(batch[:entries], counts)
+          # Fallback writes must never start once the deadline has passed (#13).
+          apply_fallback_entries(batch[:entries], counts, deadline: deadline) unless deadline_exceeded?(deadline)
           false
         end
 
-        def apply_decisions_entries(entries, counts, answers)
-          apply_entries(
-            entries, counts,
-            thresholds: { auto: AUTO_MERGE_THRESHOLD, flag: POSSIBLE_DUP_THRESHOLD }
-          ) do |entry|
-            picked_id, prob = @enricher.extract_duplicate_choice(answers["#{entry[:id]}_dup"])
+        # Pass the sweep deadline through only when one is set, so existing
+        # no-deadline callers (and their Decisions doubles) are unaffected.
+        def decide_with_deadline(batch, deadline)
+          if deadline
+            @decisions_client.decide(input: batch[:input], questions: batch[:questions], deadline: deadline)
+          else
+            @decisions_client.decide(input: batch[:input], questions: batch[:questions])
+          end
+        end
+
+        # Pre-validate every asked _dup answer before any mutation (#11
+        # deduper analogue): a missing/unusable answer raises DecisionError
+        # so the rescue above falls back to the pure-Ruby matcher for the
+        # whole batch instead of silently treating entries as distinct.
+        def validate_decisions_answers!(entries, answers)
+          entries.each do |entry|
+            allowed_ids = entry[:shortlist].map { |cand| cand[:id] }
+            answer = answers.is_a?(Hash) ? answers["#{entry[:id]}_dup"] : nil
+            next if @enricher.usable_duplicate_answer?(answer, allowed_ids)
+
+            raise Extraction::DecisionError, "Decisions API missing usable #{entry[:id]}_dup"
+          end
+        end
+
+        def apply_decisions_entries(entries, counts, answers, deadline: nil)
+          thresholds = { auto: AUTO_MERGE_THRESHOLD, flag: POSSIBLE_DUP_THRESHOLD }
+          apply_entries(entries, counts, thresholds: thresholds, deadline: deadline) do |entry|
+            dup_answer = answers["#{entry[:id]}_dup"]
+            picked_id, prob = @enricher.extract_duplicate_choice(dup_answer)
+            # Individual argmax probability alone drives merge/skip/flag
+            # in the deduper (#12); the aggregate existence probability is
+            # matcher-only flagging and must not be consulted here.
             [find_candidate(entry[:shortlist], picked_id), prob]
           end
         end
 
-        def apply_fallback_entries(entries, counts)
-          apply_entries(
-            entries, counts,
-            thresholds: {
-              auto: DuplicateMatcherFallback::HIGH_OVERLAP,
-              flag: DuplicateMatcherFallback::MED_OVERLAP
-            }
-          ) do |entry|
+        def apply_fallback_entries(entries, counts, deadline: nil)
+          thresholds = { auto: DuplicateMatcherFallback::HIGH_OVERLAP,
+                         flag: DuplicateMatcherFallback::MED_OVERLAP }
+          apply_entries(entries, counts, thresholds: thresholds, deadline: deadline) do |entry|
             best_fallback_match(entry[:notice], entry[:shortlist])
           end
         end
 
-        def apply_entries(entries, counts, thresholds:)
+        def apply_entries(entries, counts, thresholds:, deadline: nil)
           state = { merged_into: {}, skipped: Set.new, counts: counts }
           entries.each do |entry|
+            break if deadline_exceeded?(deadline)
+
             source = entry[:notice]
             next if state[:skipped].include?(source[:fingerprint])
 
@@ -71,17 +99,27 @@ module SchoolBell
           if score >= auto_threshold
             merge_duplicate(source, target_fp, state)
           elsif score >= flag_threshold
-            @repo.flag_notice_possible_duplicate(
-              source[:fingerprint], target_fingerprint: target_fp, target_title: cand[:item][:title]
-            )
-            state[:counts][:flagged] += 1
+            flag_possible_duplicate(source, target_fp, cand, state)
           end
         end
 
+        # Pending + calendar-unlinked per the shared store predicate
+        # (CollectionHelpers#calendar_linked?): a detached notice keeps a
+        # stale cal_event_id but is no longer linked, so it is mergeable
+        # again (#88 deduper prong).
         def mergeable_source?(notice)
-          notice[:status] == "pending" && notice[:cal_event_id].to_s.strip.empty?
+          notice[:status] == "pending" && !calendar_linked?(notice)
         end
 
+        def calendar_linked?(notice)
+          !notice[:cal_event_id].to_s.strip.empty? && notice[:sync_status].to_s != "detached"
+        end
+
+        # Per-item writes (#14): a failed write is logged with the source
+        # fingerprint and error class and skipped — counts and per-batch
+        # state only advance on success, and the sweep continues. This
+        # also absorbs the store's already-merged-different-target
+        # ArgumentError (#16 caller side).
         def merge_duplicate(source, target_fp, state)
           return unless mergeable_source?(source)
 
@@ -89,12 +127,38 @@ module SchoolBell
           state[:merged_into][source[:fingerprint]] = target_fp
           state[:skipped] << source[:fingerprint]
           state[:counts][:merged] += 1
+          true
+        rescue StandardError => e
+          log_item_failure(source[:fingerprint], e)
+          false
+        end
+
+        def flag_possible_duplicate(source, target_fp, cand, state)
+          # Conditional write (#15): applied only when the freshly read
+          # notice is still pending and unlinked, so a stale Decisions
+          # snapshot cannot annotate a concurrently approved notice.
+          applied = @repo.flag_notice_possible_duplicate_if_pending_unlinked(
+            source[:fingerprint], target_fingerprint: target_fp, target_title: cand[:item][:title]
+          )
+          return unless applied
+
+          state[:counts][:flagged] += 1
+        rescue StandardError => e
+          log_item_failure(source[:fingerprint], e)
+          nil
         end
 
         def skip_routine_overlap(source, state)
-          @repo.update_notice_sync(source[:fingerprint], status: "skipped")
+          # Conditional write (#15): never clobbers a notice approved and
+          # calendar-linked after the sweep snapshot was taken.
+          applied = @repo.skip_notice_if_pending_unlinked(source[:fingerprint])
+          return unless applied
+
           state[:skipped] << source[:fingerprint]
           state[:counts][:routine_overlaps] += 1
+        rescue StandardError => e
+          log_item_failure(source[:fingerprint], e)
+          nil
         end
 
         def resolve_target_fp(fingerprint, merged_into)

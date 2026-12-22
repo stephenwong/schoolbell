@@ -2,6 +2,7 @@
 
 require "faraday"
 require "json"
+require "timeout"
 
 module SchoolBell
   module Extraction
@@ -35,15 +36,23 @@ module SchoolBell
       end
 
       def post_gemini_json(path:, payload:, remaining_budget: nil)
-        @connection.post(path) do |req|
-          if remaining_budget
-            req.options.open_timeout = [OPEN_TIMEOUT, remaining_budget].min
-            req.options.timeout = [@read_timeout, remaining_budget].min
+        raise TimeoutFailure, "request timed out" if remaining_budget && remaining_budget <= 0
+
+        # Per-phase timeouts alone do not bound the whole POST (each phase can
+        # consume the full remaining budget in Net::HTTP); wrap the POST in a
+        # total timeout so remaining_budget is a wall-clock bound (#50).
+        request = proc do
+          @connection.post(path) do |req|
+            if remaining_budget
+              req.options.open_timeout = [OPEN_TIMEOUT, remaining_budget].min
+              req.options.timeout = [@read_timeout, remaining_budget].min
+            end
+            req.headers["Content-Type"] = "application/json"
+            req.headers["x-goog-api-key"] = @api_key
+            req.body = JSON.generate(payload)
           end
-          req.headers["Content-Type"] = "application/json"
-          req.headers["x-goog-api-key"] = @api_key
-          req.body = JSON.generate(payload)
         end
+        remaining_budget ? Timeout.timeout(remaining_budget, &request) : request.call
       rescue Faraday::TimeoutError, Net::OpenTimeout, Net::ReadTimeout, Timeout::Error
         raise TimeoutFailure, "request timed out"
       rescue Faraday::Error => e

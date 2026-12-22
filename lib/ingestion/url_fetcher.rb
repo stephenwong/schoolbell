@@ -4,6 +4,7 @@ require "ipaddr"
 require "net/http"
 require "openssl"
 require "resolv"
+require "timeout"
 require "uri"
 
 module SchoolBell
@@ -34,9 +35,30 @@ module SchoolBell
           data.bytesize >= 12 && data.start_with?("RIFF".b) && data.byteslice(8, 4) == "WEBP".b
         }
       }.freeze
+      CONNECT_FAILURES = [
+        Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::ETIMEDOUT,
+        Errno::ECONNRESET, Errno::EPIPE, EOFError, SocketError, OpenSSL::SSL::SSLError
+      ].freeze
+      private_constant :CONNECT_FAILURES
+      # HTML-profile charset allowlist (WHATWG-style labelling): labels map
+      # to the source Encoding to transcode from; nil means keep bytes as-is
+      # (utf-8 is handled by the extractor's scrub fallback downstream).
+      CHARSET_ENCODINGS = {
+        "utf-8" => nil, "utf8" => nil,
+        "windows-1252" => Encoding::Windows_1252, "cp1252" => Encoding::Windows_1252,
+        "windows1252" => Encoding::Windows_1252, "iso-8859-1" => Encoding::Windows_1252,
+        "iso8859-1" => Encoding::Windows_1252, "iso88591" => Encoding::Windows_1252,
+        "latin1" => Encoding::Windows_1252, "iso-8859" => Encoding::Windows_1252,
+        "us-ascii" => Encoding::Windows_1252, "ascii" => Encoding::Windows_1252,
+        "utf-16le" => Encoding::UTF_16LE, "utf-16-le" => Encoding::UTF_16LE,
+        "utf16le" => Encoding::UTF_16LE,
+        "utf-16be" => Encoding::UTF_16BE, "utf-16-be" => Encoding::UTF_16BE,
+        "utf16be" => Encoding::UTF_16BE
+      }.freeze
+      private_constant :CHARSET_ENCODINGS
 
       FetchProfile = Data.define(:accept, :content_type_regex, :max_bytes, :expected_label,
-                                 :total_timeout, :same_host_redirects, :validate_image_magic)
+                                 :total_timeout, :same_host_redirects, :validate_image_magic, :transcode_charset)
       private_constant :FetchProfile
 
       HTML_PROFILE = FetchProfile.new(
@@ -46,7 +68,8 @@ module SchoolBell
         expected_label: "HTML",
         total_timeout: HTML_TOTAL_TIMEOUT,
         same_host_redirects: false,
-        validate_image_magic: false
+        validate_image_magic: false,
+        transcode_charset: true
       ).freeze
       IMAGE_PROFILE = FetchProfile.new(
         accept: "image/webp,image/png,image/jpeg,image/gif",
@@ -55,7 +78,8 @@ module SchoolBell
         expected_label: "image",
         total_timeout: IMAGE_TOTAL_TIMEOUT,
         same_host_redirects: true,
-        validate_image_magic: true
+        validate_image_magic: true,
+        transcode_charset: false
       ).freeze
       private_constant :HTML_PROFILE, :IMAGE_PROFILE
 
@@ -99,11 +123,19 @@ module SchoolBell
       end
 
       def fetch(url, redirects_remaining: MAX_REDIRECTS, deadline: nil)
-        fetch_resource(url, redirects_remaining: redirects_remaining, profile: HTML_PROFILE, deadline: deadline)[:data]
+        fetch_with_final_url(url, redirects_remaining: redirects_remaining, deadline: deadline)[:data]
+      end
+
+      def fetch_with_final_url(url, redirects_remaining: MAX_REDIRECTS, deadline: nil)
+        result = fetch_resource(url, redirects_remaining: redirects_remaining, profile: HTML_PROFILE,
+                                     deadline: deadline)
+        { data: result[:data], final_url: result[:final_url] }
       end
 
       def fetch_image(url, redirects_remaining: MAX_REDIRECTS, deadline: nil)
-        fetch_resource(url, redirects_remaining: redirects_remaining, profile: IMAGE_PROFILE, deadline: deadline)
+        result = fetch_resource(url, redirects_remaining: redirects_remaining, profile: IMAGE_PROFILE,
+                                     deadline: deadline)
+        { mime_type: result[:mime_type], data: result[:data] }
       end
 
       private
@@ -123,17 +155,17 @@ module SchoolBell
             raise UrlFetchError, "Cross-origin image redirect is not permitted"
           end
 
-          pinned_ip = resolve_and_validate_ip(uri.host)
-          remaining_time = check_deadline!(deadline)
-          http = build_http(uri, pinned_ip, remaining_time)
-          status, payload = perform_request(http, uri, redirects_left, profile, deadline)
-          return payload if status == :ok
+          pinned_ips = resolve_and_validate_ips(uri.host, deadline)
+          status, payload = perform_request_with_fallback(uri, pinned_ips, redirects_left, profile, deadline)
+          return payload.merge(final_url: current_url) if status == :ok
 
           current_url = payload
           redirects_left -= 1
         end
       rescue UrlFetchError
         raise
+      rescue Timeout::Error
+        raise UrlFetchError, "Request exceeded total timeout"
       rescue StandardError => e
         raise UrlFetchError, "Failed to fetch URL: #{e.class}"
       end
@@ -201,8 +233,9 @@ module SchoolBell
         @logger&.warn(event: "ssrf_blocked", message: "ssrf_blocked", reason: reason, **context)
       end
 
-      def resolve_and_validate_ip(host)
-        addresses = @resolver.getaddresses(host)
+      def resolve_and_validate_ips(host, deadline)
+        remaining = check_deadline!(deadline)
+        addresses = Timeout.timeout(remaining) { @resolver.getaddresses(host) }
         raise UrlFetchError, "Could not resolve host" if addresses.nil? || addresses.empty?
 
         normalized_ips = addresses.map do |addr|
@@ -216,14 +249,43 @@ module SchoolBell
           ip
         end
 
-        normalized_ips.first.to_s
+        normalized_ips.map(&:to_s)
       end
 
       def blocked_ip?(ip)
         BLOCKED_CIDRS.any? { |cidr| cidr.include?(ip) }
       end
 
-      def perform_request(http, uri, redirects_remaining, profile, deadline)
+      # Tries each validated IP with a fresh Net::HTTP (ipaddr is immutable
+      # once started). Only pre-yield connect failures retry the next IP;
+      # failures after the response block has been entered never do. The
+      # scoped Timeout bounds the connect/header phase per attempt against
+      # the shared deadline; per-attempt timeouts recompute from remaining.
+      def perform_request_with_fallback(uri, pinned_ips, redirects_remaining, profile, deadline)
+        pinned_ips.each_with_index do |pinned_ip, idx|
+          yielded = { response_block_entered: false }
+          last_ip = idx == pinned_ips.length - 1
+          begin
+            remaining = check_deadline!(deadline)
+            http = build_http(uri, pinned_ip, remaining)
+            result = Timeout.timeout(remaining) do
+              perform_request(http, uri, redirects_remaining, profile, deadline, yielded)
+            end
+            return result
+          rescue Timeout::Error
+            raise UrlFetchError, "Request exceeded total timeout" if yielded[:response_block_entered] || last_ip
+
+            next
+          rescue *CONNECT_FAILURES
+            raise if yielded[:response_block_entered] || last_ip
+
+            next
+          end
+        end
+      end
+
+      # rubocop:disable-next Metrics/ParameterLists
+      def perform_request(http, uri, redirects_remaining, profile, deadline, yielded)
         request = Net::HTTP::Get.new(uri.request_uri)
         request["Host"] = uri.host
         request["Accept"] = profile.accept
@@ -233,6 +295,7 @@ module SchoolBell
         outcome = nil
         http.start do |conn|
           conn.request(request) do |response|
+            yielded[:response_block_entered] = true
             check_deadline!(deadline)
             outcome = handle_response(uri, response, redirects_remaining, profile, deadline)
           end
@@ -267,8 +330,48 @@ module SchoolBell
 
         mime_type = validate_content_type!(response, profile.content_type_regex, profile.expected_label)
         data = read_bounded_body(response, profile.max_bytes, deadline)
+        data = transcode_html_body(data, response["Content-Type"]) if profile.transcode_charset
         validate_image_magic!(mime_type, data) if profile.validate_image_magic
         [:ok, { mime_type: mime_type, data: data }]
+      end
+
+      # HTML profile only: transcode an allowlisted declared charset to
+      # UTF-8 so accented bytes survive instead of being scrub-deleted by
+      # the extractor. Absent/unsupported declarations keep bytes unchanged
+      # (the extractor's scrub fallback), so this adds no new failures.
+      def transcode_html_body(data, content_type)
+        charset = content_type.to_s[/charset\s*=\s*"?([^";\s]+)"?/i, 1]
+        return data unless charset
+
+        encoding = charset_encoding(charset, data)
+        return data if encoding.nil?
+
+        strip_utf16_bom(data, encoding).encode(Encoding::UTF_8, encoding, invalid: :replace, undef: :replace)
+      rescue EncodingError, ArgumentError
+        data
+      end
+
+      def charset_encoding(charset, data)
+        normalized = charset.strip.downcase.gsub(/\A["']|["']\z/, "").tr("_", "-")
+        return utf16_bom_encoding(data) if normalized == "utf-16"
+
+        CHARSET_ENCODINGS[normalized]
+      end
+
+      def strip_utf16_bom(data, encoding)
+        binary = data.b
+        bom = { Encoding::UTF_16BE => "\xFE\xFF".b, Encoding::UTF_16LE => "\xFF\xFE".b }[encoding]
+        return binary unless bom && binary.start_with?(bom)
+
+        binary.byteslice(2..) || binary
+      end
+
+      def utf16_bom_encoding(data)
+        binary = data.b
+        return Encoding::UTF_16BE if binary.start_with?("\xFE\xFF".b)
+        return Encoding::UTF_16LE if binary.start_with?("\xFF\xFE".b)
+
+        Encoding::UTF_16LE
       end
 
       def validate_content_type!(response, regex, label)

@@ -20,15 +20,35 @@ module SchoolBell
           end
         end
 
+        def validate_core_answers!(entries, answers)
+          raise Extraction::DecisionError, "Decisions API answers missing" unless answers.is_a?(Hash)
+
+          entries.each do |entry|
+            rel_score = @enricher.extract_noul_score(answers["#{entry[:id]}_rel"])
+            raise Extraction::DecisionError, "Decisions API missing usable #{entry[:id]}_rel" if rel_score.nil?
+
+            next unless entry[:shortlist]&.any?
+
+            allowed_ids = entry[:shortlist].map { |cand| cand[:id] }
+            dup_answer = answers["#{entry[:id]}_dup"]
+            unless @enricher.usable_duplicate_answer?(dup_answer, allowed_ids)
+              raise Extraction::DecisionError, "Decisions API missing usable #{entry[:id]}_dup"
+            end
+          end
+        end
+
         def apply_item_choice(item, kind, entry, answers, result)
-          picked_id, prob = @enricher.extract_duplicate_choice(answers["#{entry[:id]}_dup"])
+          dup_answer = answers["#{entry[:id]}_dup"]
+          picked_id, prob = @enricher.extract_duplicate_choice(dup_answer)
           matched = find_shortlist_candidate(entry[:shortlist], picked_id)
           if matched && prob >= DuplicateMatcher::AUTO_MERGE_THRESHOLD
             return record_matched_choice(item, kind, matched, prob, result)
           end
 
+          aggregate = @enricher.extract_duplicate_aggregate_probability(dup_answer)
           if kind == :event && matched && matched[:kind] == :event &&
-             prob >= DuplicateMatcher::POSSIBLE_DUP_THRESHOLD
+             (prob >= DuplicateMatcher::POSSIBLE_DUP_THRESHOLD ||
+              (!aggregate.nil? && aggregate >= DuplicateMatcher::AUTO_MERGE_THRESHOLD))
             return result[:events] << @fallback.possible_duplicate_entry(item, matched)
           end
 

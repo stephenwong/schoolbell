@@ -35,6 +35,24 @@ RSpec.describe SchoolBell::Auth::IdTokenVerifier do
       expect(claims["iss"]).to eq("accounts.google.com")
     end
 
+    it "accepts an iat slightly ahead of the server clock (300s iat leeway)" do
+      claims = verifier.verify!(build_id_token({ iat: Time.now.to_i + 120 }), expected_nonce: valid_nonce)
+
+      expect(claims["sub"]).to eq("google-sub-1")
+    end
+
+    it "still rejects an iat far ahead of the server clock" do
+      expect { verifier.verify!(build_id_token({ iat: Time.now.to_i + 3600 }), expected_nonce: valid_nonce) }
+        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /ID token verification failed/)
+    end
+
+    it "raises InvalidIdTokenError when sub is missing, blank, or not a String" do
+      [nil, "", "   ", 123_456].each do |bad_sub|
+        expect { verifier.verify!(build_id_token({ sub: bad_sub }), expected_nonce: valid_nonce) }
+          .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /sub/)
+      end
+    end
+
     it "raises InvalidIdTokenError when id_token is nil or empty" do
       expect { verifier.verify!(nil, expected_nonce: valid_nonce) }
         .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Missing id_token/)

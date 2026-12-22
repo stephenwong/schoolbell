@@ -3,8 +3,9 @@
   <dl class="settings-list">
     <dt>Google Calendar</dt>
     <dd>
-      <span class="badge <%= @token_record ? "badge-sync" : "badge-warn" %>">
-        <%= @token_record ? "Connected" : "Not connected" %>
+      <% connected = @token_record && !(@token_record[:encrypted_refresh_token] || @token_record["encrypted_refresh_token"]).to_s.empty? %>
+      <span class="badge <%= connected ? "badge-sync" : "badge-warn" %>">
+        <%= connected ? "Connected" : "Not connected" %>
       </span>
     </dd>
     <dt>Family Calendar</dt>
@@ -34,10 +35,12 @@
     <li>Adds each child's name to calendar events (whole-school events include all children).</li>
     <li>Clear a name and save to remove; use <strong>Update Calendar</strong> to refresh already-added events.</li>
   </ul>
+  <p class="settings-note">You can save up to <%= SchoolBell::ValidationConstants::MAX_CHILDREN %> children.</p>
   <form class="children-form" method="post" action="/settings/children">
     <%== csrf_tag("/settings/children") %>
     <div class="children-rows">
-      <% child_rows = Array(@children) + [{}] %>
+      <% saved_children = Array(@children) %>
+      <% child_rows = saved_children.size < SchoolBell::ValidationConstants::MAX_CHILDREN ? saved_children + [{}] : saved_children %>
       <% child_rows.each_with_index do |child, index| %>
         <div class="form-grid">
           <div class="form-field">

@@ -59,6 +59,33 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
       expect(fresh).to eq(action: :new, matched_fingerprint: nil, score: 0.0)
     end
 
+    it "returns zero similarity when either token list is empty" do
+      expect(fallback.token_similarity([], %w[band])).to eq(0.0)
+      expect(fallback.token_similarity(%w[band], [])).to eq(0.0)
+      expect(fallback.token_similarity([], [])).to eq(0.0)
+    end
+
+    it "collects quotes from Hash mentions only, skipping malformed mention entries" do
+      item = {
+        "source_quote" => "Main Quote Here",
+        "mentions" => ["junk", nil, { "quote" => "Second Quote" }]
+      }
+
+      expect(fallback.normalized_quotes(item)).to eq(["main quote here", "second quote"])
+    end
+
+    it "records a merge entry when resolve deterministically matches an unmatched event" do
+      event = { "title" => "Semester 2 School Band Concert", "start_date" => "2026-11-10" }
+      notice = { title: "School Band Semester 2 Concert", start_date: "2026-11-10", fingerprint: "a" * 64 }
+      result = { events: [], routines: [], dropped: [] }
+
+      fallback.resolve([event], [], [notice], [], result)
+
+      expect(result[:events]).to eq([{ event: event, fingerprint: "a" * 64, action: :merge }])
+      expect(result[:routines]).to eq([])
+      expect(result[:dropped]).to eq([])
+    end
+
     it "merges on identical >= 6-token source_quote with score 1.0 under different titles" do
       fallback = SchoolBell::Calendar::DuplicateMatcherFallback.new
       quote = "Join us for the Semester 2 Band Concert on Friday in the hall"
@@ -95,6 +122,26 @@ RSpec.describe SchoolBell::Calendar::DuplicateMatcher do
         [base_notice.merge(start_time: "09:00")], []
       )
       expect(by_time[:action]).to eq(:possible_duplicate)
+    end
+
+    it "singularizes before rejecting filler words so plural fillers do not survive (#55)" do
+      expect(fallback.normalize_title_tokens("Band Concerts Days Reminders")).to eq(%w[band concert])
+      expect(fallback.normalize_title_tokens("Schools Annual Uniforms")).to eq([])
+    end
+
+    it "merges same-date titles differing only by plural filler words in the fallback (#55)" do
+      fallback_matcher = described_class.new(decisions_client: nil, enabled: false)
+      existing_fp = "a" * 64
+      existing_notices = [
+        { "title" => "Band Concert", "start_date" => "2026-11-10", "fingerprint" => existing_fp }
+      ]
+      event = { "title" => "Band Concerts Days Reminders", "start_date" => "2026-11-10" }
+
+      result = fallback_matcher.match_all(events: [event], routines: [], existing_notices: existing_notices,
+                                          existing_routines: [])
+
+      expect(result[:events].first[:action]).to eq(:merge)
+      expect(result[:events].first[:fingerprint]).to eq(existing_fp)
     end
 
     it "does not merge single-token stop-word variants, flagging possible_duplicate instead" do

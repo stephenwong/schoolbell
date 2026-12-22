@@ -16,7 +16,11 @@ module SchoolBell
       MAX_RETRIES = 1
       OPEN_TIMEOUT = GeminiHttpTransport::OPEN_TIMEOUT
       READ_TIMEOUT = 60
-      MIN_RETRY_BUDGET_SECONDS = 1
+      MIN_RETRY_BUDGET_SECONDS = OPEN_TIMEOUT
+      DEFAULT_RATE_LIMIT_DELAY_SECONDS = 1.0
+      # Cap for deadline-less 429 backoff; with a deadline the remaining
+      # budget caps the delay instead.
+      MAX_RATE_LIMIT_DELAY_SECONDS = 60.0
       TEMPERATURE = 0.1
 
       EXTRACTION_PROMPT = <<~PROMPT.strip
@@ -43,11 +47,14 @@ module SchoolBell
         confidence (0.0-1.0), a short verbatim source_quote, and the newsletter section_name (e.g., "Important Dates").
       PROMPT
 
+      # rubocop:disable-next Metrics/ParameterLists
       def initialize(api_key:, model:, quota_breaker:, connection: nil,
-                     clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
+                     clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) },
+                     sleeper: ->(seconds) { sleep(seconds) })
         @api_key = api_key
         @model = model
         @quota_breaker = quota_breaker
+        @sleeper = sleeper
         @transport = GeminiHttpTransport.new(
           api_key: api_key, read_timeout: READ_TIMEOUT, connection: connection, clock: clock
         )
@@ -62,22 +69,56 @@ module SchoolBell
           raise ExtractionError, "Gemini API request timed out" if remaining && remaining <= 0
 
           @quota_breaker.consume!
+          # Recompute after the quota transaction so a stale pre-consume
+          # snapshot cannot grant the POST budget that already expired (#111).
+          remaining = @transport.remaining_budget(deadline)
+          raise ExtractionError, "Gemini API request timed out" if remaining && remaining <= 0
+
           response = post_generate_content(payload, remaining)
           return handle_response(response)
         rescue RetryableError => e
           attempt += 1
           raise ExtractionError, e.message if attempt > MAX_RETRIES || !retry_allowed?(deadline)
+
+          apply_rate_limit_backoff(e, deadline)
         end
       end
 
       private
 
-      class RetryableError < StandardError; end
+      class RetryableError < StandardError
+        attr_reader :status, :retry_after
+
+        def initialize(message, status: nil, retry_after: nil)
+          super(message)
+          @status = status
+          @retry_after = retry_after
+        end
+      end
       private_constant :RetryableError
 
       def retry_allowed?(deadline)
         remaining = @transport.remaining_budget(deadline)
         remaining.nil? || remaining >= MIN_RETRY_BUDGET_SECONDS
+      end
+
+      # 429-only, deadline-capped backoff (#112). 5xx/timeout retries are
+      # unchanged (no sleep). A hint longer than the whole remaining budget
+      # fails now instead of burning a second quota unit on a doomed retry.
+      def apply_rate_limit_backoff(error, deadline)
+        return unless error.status == 429
+
+        remaining = @transport.remaining_budget(deadline)
+        hint = error.retry_after
+        raise ExtractionError, error.message if hint && remaining && hint > remaining
+
+        delay = hint || DEFAULT_RATE_LIMIT_DELAY_SECONDS
+        delay = if remaining
+                  [delay, remaining - MIN_RETRY_BUDGET_SECONDS].min
+                else
+                  [delay, MAX_RATE_LIMIT_DELAY_SECONDS].min
+                end
+        @sleeper.call(delay) if delay.positive?
       end
 
       def post_generate_content(payload, remaining_budget = nil)
@@ -93,9 +134,90 @@ module SchoolBell
       def handle_response(response)
         status = response.status
         return parse_gemini_response(response.body) if status == 200
-        raise RetryableError, "Gemini API transient error (HTTP #{status})" if status == 429 || status >= 500
+
+        if status == 429
+          raise RetryableError.new(
+            "Gemini API transient error (HTTP 429)", status: 429, retry_after: retry_after_hint(response)
+          )
+        end
+        raise RetryableError.new("Gemini API transient error (HTTP #{status})", status: status) if status >= 500
 
         raise ExtractionError, "Gemini API client error (HTTP #{status})"
+      end
+
+      def retry_after_hint(response)
+        header_hint = parse_delay_seconds(response_header(response, "Retry-After"))
+        return header_hint if header_hint
+
+        body_retry_hint(response.body)
+      rescue StandardError
+        nil
+      end
+
+      def response_header(response, name)
+        headers = response.headers if response.respond_to?(:headers)
+        headers[name] if headers
+      rescue StandardError
+        nil
+      end
+
+      def body_retry_hint(raw_body)
+        text = scrub_text(raw_body)
+        parsed = begin
+          JSON.parse(text)
+        rescue JSON::ParserError
+          nil
+        end
+        if parsed.is_a?(Hash)
+          delay = dig_retry_delay(parsed)
+          return delay if delay
+
+          delay = parse_retry_message(safe_dig(parsed, "error", "message"))
+          return delay if delay
+        end
+        parse_retry_message(text)
+      end
+
+      def safe_dig(value, *keys)
+        keys.reduce(value) do |current, key|
+          return nil unless current.is_a?(Hash)
+
+          current[key]
+        end
+      end
+
+      def dig_retry_delay(parsed)
+        candidates = [parsed["retryDelay"], safe_dig(parsed, "error", "retryDelay")]
+        [safe_dig(parsed, "error", "details"), parsed["details"]].each do |details|
+          Array(details).each do |detail|
+            candidates << detail["retryDelay"] if detail.is_a?(Hash)
+          end
+        end
+        candidates.filter_map { |value| parse_delay_seconds(value) }.first
+      end
+
+      def parse_retry_message(value)
+        return nil unless value.is_a?(String)
+
+        match = scrub_text(value).match(/retry in (\d+(?:\.\d+)?)\s*s\b/i)
+        match && Float(match[1])
+      end
+
+      def parse_delay_seconds(value)
+        case value
+        when Numeric
+          delay = value.to_f
+          delay if delay.finite? && !delay.negative?
+        when String
+          match = value.strip.match(/\A(\d+(?:\.\d+)?)s?\z/)
+          match && Float(match[1])
+        end
+      end
+
+      def scrub_text(value)
+        text = value.to_s
+        text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+        text.valid_encoding? ? text : text.scrub("")
       end
 
       def parse_gemini_response(raw_body)
@@ -105,7 +227,10 @@ module SchoolBell
         text = outer.dig("candidates", 0, "content", "parts", 0, "text")
         raise ExtractionError, "Invalid Gemini response structure" unless text.is_a?(String) && !text.empty?
 
-        JSON.parse(text)
+        parsed = JSON.parse(text)
+        raise ExtractionError, "Invalid Gemini response structure" unless parsed.is_a?(Hash)
+
+        parsed
       rescue TypeError, NoMethodError
         raise ExtractionError, "Invalid Gemini response structure"
       rescue JSON::ParserError

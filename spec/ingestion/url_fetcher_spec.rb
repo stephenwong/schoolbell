@@ -484,4 +484,189 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       expect(payload["host"]).to eq("localhost")
     end
   end
+
+  describe "final URL reporting" do
+    it "fetch_with_final_url returns data and the final URL after a cross-host redirect, fetch delegates" do
+      stub_request(:get, "https://www.school.example.edu.au/enews")
+        .to_return(status: 301, headers: { "Location" => "https://school.example.edu.au/enews" })
+      stub_request(:get, "https://school.example.edu.au/enews")
+        .to_return(status: 200, body: "<html><body>Final</body></html>", headers: { "Content-Type" => "text/html" })
+
+      result = fetcher.fetch_with_final_url("https://www.school.example.edu.au/enews")
+      expect(result).to eq(data: "<html><body>Final</body></html>",
+                           final_url: "https://school.example.edu.au/enews")
+      expect(fetcher.fetch("https://www.school.example.edu.au/enews")).to eq("<html><body>Final</body></html>")
+    end
+  end
+
+  describe "declared charset transcoding (HTML profile)" do
+    it "transcodes ISO-8859-1 declared bytes to UTF-8 including curly quotes" do
+      body_bytes = "<html><body><p>Caf\xE9 \x93Night\x94</p></body></html>".b
+      stub_request(:get, "https://school.example.edu.au/enews-iso")
+        .to_return(status: 200, body: body_bytes,
+                   headers: { "Content-Type" => "text/html; charset=ISO-8859-1" })
+
+      result = fetcher.fetch("https://school.example.edu.au/enews-iso")
+      expect(result.encoding).to eq(Encoding::UTF_8)
+      expect(result).to eq("<html><body><p>Café “Night”</p></body></html>")
+    end
+
+    it "tolerates quoted, spaced, uppercase charset declarations" do
+      body_bytes = "<html><body><p>Caf\xE9</p></body></html>".b
+      stub_request(:get, "https://school.example.edu.au/enews-cp1252")
+        .to_return(status: 200, body: body_bytes,
+                   headers: { "Content-Type" => 'text/html; CHARSET = "Windows-1252"' })
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews-cp1252"))
+        .to eq("<html><body><p>Café</p></body></html>")
+    end
+
+    it "transcodes UTF-16LE declared bodies to UTF-8" do
+      body = "<html><body><p>Hi all</p></body></html>".encode(Encoding::UTF_16LE)
+      stub_request(:get, "https://school.example.edu.au/enews-16")
+        .to_return(status: 200, body: body, headers: { "Content-Type" => "text/html; charset=UTF-16LE" })
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews-16"))
+        .to eq("<html><body><p>Hi all</p></body></html>")
+    end
+
+    it "transcodes bare UTF-16 by BOM sniffing (BE BOM and no-BOM LE)" do
+      be_body = "\xFE\xFF".b + "<html><body><p>BE</p></body></html>".encode(Encoding::UTF_16BE).b
+      stub_request(:get, "https://school.example.edu.au/enews-16be")
+        .to_return(status: 200, body: be_body, headers: { "Content-Type" => "text/html; charset=UTF-16" })
+      le_body = "<html><body><p>LE</p></body></html>".encode(Encoding::UTF_16LE)
+      stub_request(:get, "https://school.example.edu.au/enews-16le")
+        .to_return(status: 200, body: le_body, headers: { "Content-Type" => "text/html; charset=utf-16" })
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews-16be")).to eq("<html><body><p>BE</p></body></html>")
+      expect(fetcher.fetch("https://school.example.edu.au/enews-16le")).to eq("<html><body><p>LE</p></body></html>")
+    end
+
+    it "transcodes bare UTF-16LE bodies identified by BOM" do
+      body_bytes = "\xFF\xFE".b + "<html><body><p>LE BOM</p></body></html>".encode(Encoding::UTF_16LE).b
+      stub_request(:get, "https://school.example.edu.au/enews-16lebom")
+        .to_return(status: 200, body: body_bytes, headers: { "Content-Type" => "text/html; charset=UTF-16" })
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews-16lebom"))
+        .to eq("<html><body><p>LE BOM</p></body></html>")
+    end
+
+    it "leaves bodies with absent or unsupported charsets unchanged" do
+      body_bytes = "<html><body><p>Caf\xE9</p></body></html>".b
+      stub_request(:get, "https://school.example.edu.au/enews-unknown")
+        .to_return(status: 200, body: body_bytes,
+                   headers: { "Content-Type" => "text/html; charset=x-made-up-encoding" })
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews-unknown")).to eq(body_bytes)
+    end
+  end
+
+  describe "deadline enforcement for DNS and header phases" do
+    it "times out a blocking resolver within the deadline instead of waiting for it" do
+      allow(resolver).to receive(:getaddresses) do
+        sleep 2.0
+        [Resolv::IPv4.create(public_ip)]
+      end
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.3
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      expect { fetcher.fetch("https://school.example.edu.au/enews", deadline: deadline) }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError)
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1.0
+    end
+
+    it "times out a request that never yields a response within the deadline" do
+      http_double = raw_http_double
+      allow(http_double).to receive(:start).and_yield(http_double)
+      allow(http_double).to receive(:request) { sleep 2.0 }
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.3
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      expect { fetcher.fetch("https://school.example.edu.au/enews", deadline: deadline) }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError)
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1.0
+    end
+  end
+
+  describe "fallback across validated IPs" do
+    let(:second_ip) { "93.184.216.35" }
+
+    def pinned_http_double
+      http_double = instance_double(Net::HTTP)
+      stub_net_http_setters(http_double)
+      http_double
+    end
+
+    it "retries the next validated IP on a pre-yield connect failure with a fresh Net::HTTP" do
+      allow(resolver).to receive(:getaddresses)
+        .and_return([Resolv::IPv4.create(public_ip), Resolv::IPv4.create(second_ip)])
+      first = pinned_http_double
+      second = pinned_http_double
+      allow(first).to receive(:start).and_raise(Errno::ECONNREFUSED)
+      response = build_streaming_response(content_type: "text/html", chunks: ["<html><body>Second IP</body></html>"],
+                                          headers: {})
+      allow(second).to receive(:start).and_yield(second)
+      allow(second).to receive(:request).and_yield(response)
+      doubles = [first, second]
+      allow(Net::HTTP).to receive(:new) { doubles.shift || second }
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
+    end
+
+    it "retries the next validated IP when the first attempt times out before yielding" do
+      allow(resolver).to receive(:getaddresses)
+        .and_return([Resolv::IPv4.create(public_ip), Resolv::IPv4.create(second_ip)])
+      first = pinned_http_double
+      second = pinned_http_double
+      allow(first).to receive(:start).and_raise(Timeout::Error, "timed out")
+      response = build_streaming_response(content_type: "text/html", chunks: ["<html><body>Second IP</body></html>"],
+                                          headers: {})
+      allow(second).to receive(:start).and_yield(second)
+      allow(second).to receive(:request).and_yield(response)
+      doubles = [first, second]
+      allow(Net::HTTP).to receive(:new) { doubles.shift || second }
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
+    end
+
+    def stub_first_ip_failing_with(error)
+      allow(resolver).to receive(:getaddresses)
+        .and_return([Resolv::IPv4.create(public_ip), Resolv::IPv4.create(second_ip)])
+      first = pinned_http_double
+      second = pinned_http_double
+      allow(first).to receive(:start).and_raise(error)
+      response = build_streaming_response(content_type: "text/html", chunks: ["<html><body>Second IP</body></html>"],
+                                          headers: {})
+      allow(second).to receive(:start).and_yield(second)
+      allow(second).to receive(:request).and_yield(response)
+      doubles = [first, second]
+      allow(Net::HTTP).to receive(:new) { doubles.shift || second }
+    end
+
+    it "retries the next validated IP on a pre-yield EOFError connect failure" do
+      stub_first_ip_failing_with(EOFError)
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
+    end
+
+    it "retries the next validated IP on a pre-yield EPIPE connect failure" do
+      stub_first_ip_failing_with(Errno::EPIPE)
+
+      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
+    end
+
+    it "does not retry the next IP after the response block has yielded" do
+      allow(resolver).to receive(:getaddresses)
+        .and_return([Resolv::IPv4.create(public_ip), Resolv::IPv4.create(second_ip)])
+      first = pinned_http_double
+      allow(first).to receive(:start).and_yield(first)
+      response = Net::HTTPOK.new("1.1", "200", "OK")
+      response["Content-Type"] = "text/html"
+      allow(response).to receive(:read_body).and_raise(Errno::ECONNRESET)
+      allow(first).to receive(:request).and_yield(response)
+      allow(Net::HTTP).to receive(:new).and_return(first)
+
+      expect { fetcher.fetch("https://school.example.edu.au/enews") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError)
+      expect(Net::HTTP).to have_received(:new).once
+    end
+  end
 end

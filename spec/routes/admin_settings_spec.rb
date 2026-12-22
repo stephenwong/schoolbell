@@ -26,6 +26,37 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       expect(last_response.body).not_to include('action="/settings/year_groups"')
     end
 
+    it "offers no blank extra row at the children maximum and states the maximum (#69)" do
+      deps[:repo].save_children((1..6).map { |i| { name: "Kid#{i}", year_group: "Year #{i}" } })
+
+      get "/settings"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("up to 6 children")
+      expect(last_response.body.scan('name="children[][name]"').size).to eq(6)
+    end
+
+    it "offers one blank row below the children maximum (#69)" do
+      get "/settings"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body.scan('name="children[][name]"').size).to eq(1)
+    end
+
+    it "shows Not connected for a token shell without an encrypted refresh token (#130)" do
+      allow(deps[:repo]).to receive(:get_oauth_token)
+        .and_return({ sub: "sub-parent-1", encrypted_refresh_token: nil })
+
+      get "/settings"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("Not connected")
+      expect(last_response.body).not_to include("Connected")
+
+      allow(deps[:repo]).to receive(:get_oauth_token)
+        .and_return({ sub: "sub-parent-1", encrypted_refresh_token: "encrypted-token" })
+      get "/settings"
+      expect(last_response.body).to include("Connected")
+      expect(last_response.body).not_to include("Not connected")
+    end
+
     it "persists sanitized children and emits derived data-default-years on /events" do
       seed_notice("a" * 64, title: "Sports Day", start_date: "2099-06-10", year_groups: ["Year 2", "Year 5"])
 
@@ -54,6 +85,44 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       expect(last_response.body).to include('href="/events?all=1"')
       expect(last_response.body).not_to include("data-year-chip")
       expect(last_response.body).not_to include("Kindergarten")
+    end
+
+    it "re-renders settings with an error and submitted rows when over the children maximum without saving" do
+      previous = [{ name: "PreviousKid", year_group: "Year 2" }]
+      deps[:repo].save_children(previous)
+      expect(deps[:repo]).not_to receive(:save_children)
+      children = (1..7).map { |i| { "name" => "Kid#{i}", "year_group" => "Year 1" } }
+
+      post_with_csrf("/settings/children", { "children" => children }, csrf: csrf)
+
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include(
+        '<div class="alert alert-danger" role="alert">You can save up to 6 children. ' \
+        "Please remove the extra children and try again.</div>"
+      )
+      expect(last_response.body).to include("Kid7")
+      expect(deps[:repo].get_children).to eq(previous)
+    end
+
+    it "saves seven submitted rows when they contain a duplicate child so only six distinct children remain" do
+      children = (1..6).map { |i| { "name" => "Kid#{i}", "year_group" => "Year 1" } }
+      children << { "name" => "Kid1", "year_group" => "Year 1" }
+
+      post_with_csrf("/settings/children", { "children" => children }, csrf: csrf)
+
+      expect(last_response.status).to eq(302)
+      expect(deps[:repo].get_children.size).to eq(6)
+    end
+
+    it "does not count blank or invalid rows towards the maximum distinct children" do
+      children = (1..6).map { |i| { "name" => "Kid#{i}", "year_group" => "Year 1" } }
+      children << { "name" => "", "year_group" => "Year 2" }
+      children << { "name" => "Kid7", "year_group" => "Not A Year" }
+
+      post_with_csrf("/settings/children", { "children" => children }, csrf: csrf)
+
+      expect(last_response.status).to eq(302)
+      expect(deps[:repo].get_children.map { |child| child[:name] }).to eq(%w[Kid1 Kid2 Kid3 Kid4 Kid5 Kid6])
     end
 
     it "falls back to legacy default year groups on /events until children are configured" do

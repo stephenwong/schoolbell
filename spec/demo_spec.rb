@@ -176,6 +176,21 @@ RSpec.describe "SchoolBell /demo" do
     expect(css).not_to match(/\.notice-row\s*\{[^}]*padding:\s*0\.85rem 1rem;/m)
   end
 
+  it "spans the mentions drawer full width in the narrow card grid (#77)" do
+    css = File.read(File.expand_path("../public/css/notice-card.css", __dir__))
+    narrow_block = css[%r{\.notice-meta,.*?grid-column: 1 / -1;}m].to_s
+
+    expect(narrow_block).not_to be_empty
+    expect(narrow_block).to include(".mentions-drawer")
+  end
+
+  it "does not add the busy-form guard to the demo routine create form (#71)" do
+    get "/demo/routines"
+
+    expect(last_response.status).to eq(200)
+    expect(last_response.body).not_to include('data-busy-label="Saving…"')
+  end
+
   it "renders the interactive demo routines page with term dates inferred from the newsletter" do
     get "/demo/routines"
 

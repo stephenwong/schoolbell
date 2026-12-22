@@ -56,4 +56,10 @@ RSpec.describe SchoolBell::Ingestion::HeadingDateParser do
   it "uses the first date in the heading when several appear" do
     expect(parse("Assembly 1st January — Newsletter 24th November")).to eq("2026-01-01")
   end
+
+  it "skips an impossible first token and uses the next valid date" do
+    expect(parse("Newsletter 31st February — updated 24th November")).to eq("2026-11-24")
+    expect(parse("Newsletter 31st February 2026 — updated 24th November 2026")).to eq("2026-11-24")
+    expect(parse("Newsletter 31st February — still the only date-ish token")).to be_nil
+  end
 end

@@ -506,7 +506,8 @@
   .notice-meta,
   .year-tags,
   .action-callout,
-  .quote-excerpt {
+  .quote-excerpt,
+  .mentions-drawer {
     grid-column: 1 / -1;
     margin-top: 0;
   }

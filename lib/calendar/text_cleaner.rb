@@ -1,9 +1,11 @@
 # frozen_string_literal: true
 
+require_relative "../validation_constants"
+
 module SchoolBell
   module Calendar
     module TextCleaner
-      URL_PATTERN = %r{(?:https?|ftp):\S+|(?<!\w)//\S+|(?:javascript|vbscript|data|mailto):\s*\S+|\bwww\.\S+}i
+      URL_PATTERN = ValidationConstants::URL_PATTERN
 
       module_function
 

@@ -37,7 +37,7 @@ needs it.
     froze `fingerprint` and added `canonical_key` as a secondary key instead.
   - **Safety-critical**: `cal_event_id`/`sync_status` (drive the
     `calendar_linked?` guards that prevent deleting calendar-synced notices
-    and routines, and routine TTL computation), `expires_at` on the five TTL
+    and routines, and routine TTL computation), `expires_at` on the six TTL
     collections in `terraform/locals.tf` (must remain a Firestore timestamp
     or TTL silently stops expiring those documents), and
     `encrypted_refresh_token` (`Auth::TokenCipher`'s `key_version`/keyring
@@ -84,7 +84,7 @@ review required by `AGENTS.md`.
   expire until unlinked or dated), newsletters expire after 365 days, usage
   counters after 90 days, and session revocations after 7 days. Three
   exceptions never TTL-expire: the settings `family` document (no
-  `expires_at` is ever written), `oauth_tokens` (not one of the five TTL
+  `expires_at` is ever written), `oauth_tokens` (not one of the six TTL
   collections in `terraform/locals.tf`; its `expires_at` is access-token
   expiry), and calendar-linked routines as above. Tier 2 changes to those
   collections will not converge by waiting — they require the backfill below
@@ -127,11 +127,17 @@ reads the old key.
   documents — provided dual-write covers every field old code reads,
   including raw-snapshot consumers such as the notice delete guard
   (`NoticeStore#delete`) and the merge guards (`NoticeStoreMergeOps`), not
-  only `normalize` paths; and provided the previous image still exists:
-  Artifact Registry cleanup deletes tagged images older than 7 days except
-  the 3 most recent versions (`terraform/artifact_registry.tf`), and every
+  only `normalize` paths; and provided the previous image still exists
+  in the registry under its SHA tag:
+  Artifact Registry cleanup deletes tagged images older than 30 days except
+  the 10 most recent versions (`terraform/artifact_registry.tf`), and every
   push to `main` reapplies its own SHA, so a long expand phase must
   pin/retain the base image or complete within the retention window.
+  The same cleanup has a second facet: during a long apply-failure freeze
+  with newer publishes, it can delete the registry copy of the image still
+  serving. Serving is unaffected (Cloud Run keeps its imported copy), but
+  same-tag redeploy/revision-recreate and direct-SHA rollback then break —
+  revert-and-rebuild remains available.
 - **After contracted writes land, rollback is fix-forward only.** Previous
   code cannot read new-shape-only documents, and documents already rewritten
   (or duplicated by an identity change) are not undone by redeploying.

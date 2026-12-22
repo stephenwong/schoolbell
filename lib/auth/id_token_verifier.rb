@@ -26,6 +26,7 @@ module SchoolBell
 
         claims = decode_with_jwks_refresh(id_token)
         verify_nonce!(claims["nonce"], expected_nonce)
+        verify_sub!(claims["sub"])
         claims
       rescue JWT::DecodeError => e
         raise InvalidIdTokenError, "ID token verification failed: #{e.message}"
@@ -52,10 +53,16 @@ module SchoolBell
             aud: @client_id,
             verify_aud: true,
             verify_expiration: true,
-            verify_iat: true
+            verify_iat: { leeway: 300 }
           }
         )
         claims
+      end
+
+      def verify_sub!(sub)
+        return if sub.is_a?(String) && !sub.strip.empty?
+
+        raise InvalidIdTokenError, "ID token missing sub claim"
       end
 
       def verify_nonce!(actual_nonce, expected_nonce)

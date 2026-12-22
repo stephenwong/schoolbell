@@ -46,6 +46,10 @@ module SchoolBell
       end
     end
 
+    def self.default_deps(cfg)
+      @default_deps ||= build_default_deps(cfg)
+    end
+
     def self.build_default_deps(cfg) # rubocop:disable Metrics/AbcSize
       firestore = Google::Cloud::Firestore.new(project_id: cfg.firestore_project_id)
       repo = Store::FirestoreRepo.new(client: firestore, prefix: cfg.firestore_prefix)
@@ -81,14 +85,18 @@ module SchoolBell
     end
 
     def self.validate_deps!(deps)
+      raise ArgumentError, "Invalid dependency keys (expected a Hash, got #{deps.class})" unless deps.is_a?(Hash)
+
       keys = deps.keys
       missing = DEP_KEYS - keys
       unexpected = keys - DEP_KEYS
-      return deps if missing.empty? && unexpected.empty?
+      nil_values = DEP_KEYS.select { |key| deps.key?(key) && deps[key].nil? }
+      return deps if missing.empty? && unexpected.empty? && nil_values.empty?
 
       problems = []
       problems << "missing: #{missing.join(", ")}" unless missing.empty?
       problems << "unexpected: #{unexpected.join(", ")}" unless unexpected.empty?
+      problems << "nil values: #{nil_values.join(", ")}" unless nil_values.empty?
       raise ArgumentError, "Invalid dependency keys (#{problems.join("; ")})"
     end
 

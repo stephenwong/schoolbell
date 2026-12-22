@@ -8,7 +8,7 @@ require_relative "notice_store/merge_ops"
 
 module SchoolBell
   module Store
-    class NoticeStore
+    class NoticeStore # rubocop:disable Metrics/ClassLength
       include CollectionHelpers
       include NoticeStoreMergeOps
 
@@ -16,6 +16,7 @@ module SchoolBell
       MIN_TTL_DAYS = CollectionHelpers::MIN_TTL_DAYS
       MAX_LIST_LIMIT = 500
       FIREWRITE_BATCH_LIMIT = 500
+      MAX_MERGE_BATCH_SOURCES = 10
       MAX_MENTIONS = 5
 
       MUTABLE_NOTICE_FIELDS = %i[
@@ -39,9 +40,9 @@ module SchoolBell
       end
 
       def list(newsletter_sha256: nil, include_merged: false)
-        query = col("notices")
-        query = query.where(:newsletter_sha256, :==, newsletter_sha256.to_s) if newsletter_sha256
-        records = query.limit(MAX_LIST_LIMIT).get.map { |snap| normalize(snap.document_id, snap.data) }
+        records = fetch_all_pages("notices", page_size: MAX_LIST_LIMIT)
+                  .map { |snap| normalize(snap.document_id, snap.data) }
+        records = records.select { |n| n[:newsletter_sha256] == newsletter_sha256.to_s } if newsletter_sha256
         include_merged ? records : records.reject { |n| n[:status] == "merged" }
       end
 
@@ -67,23 +68,48 @@ module SchoolBell
         update_existing(fingerprint, updates)
       end
 
-      def bulk_update_sync(fingerprints, status:, details_updated: :omit, now: Time.now.utc)
+      # Updates sync metadata for many notices in chunked transactions, each
+      # re-reading its documents inside the transaction: missing documents
+      # are skipped (never aborting their chunk), and when the opt-in
+      # `expected_status:` is given only documents still carrying that
+      # status are changed — the rest are returned with their current
+      # normalized data so callers cannot render a stale ghost. Returns the
+      # current normalized documents for every existing id, in input order.
+      def bulk_update_sync(fingerprints, status:, details_updated: :omit, now: Time.now.utc, expected_status: nil)
         ids = Array(fingerprints).map(&:to_s).uniq.reject(&:empty?)
         return [] if ids.empty?
 
         updates = { status: status, updated_at: now }
         apply_details_updated!(updates, status: status, details_updated: details_updated)
-        refs = ids.map { |id| col("notices").doc(id) }
-        refs.each_slice(FIREWRITE_BATCH_LIMIT) do |slice|
-          @client.batch do |batch|
-            slice.each { |ref| batch.update(ref, updates) }
-          end
+        ids.each_slice(FIREWRITE_BATCH_LIMIT).flat_map do |slice_ids|
+          bulk_update_chunk(slice_ids, updates, expected_status)
         end
-        @client.get_all(*refs).select(&:exists?).map { |snap| normalize(snap.document_id, snap.data) }
       end
 
       def flag_possible_duplicate(fingerprint, target_fingerprint:, target_title:)
         update_existing(
+          fingerprint,
+          {
+            possible_duplicate_of: target_fingerprint.to_s,
+            possible_duplicate_title: target_title.to_s
+          }
+        )
+      end
+
+      # Deduper-sweep-only conditional writes (#15): each applies inside a
+      # transaction only when the freshly read notice is still pending and
+      # not calendar-linked (a stale cal_event_id with sync_status
+      # "detached" does not link it), so sweep decisions taken from a
+      # stale snapshot cannot clobber a concurrently approved/merged or
+      # synced notice. Returns the normalized notice when the write was
+      # applied, nil when the predicate rejected it or the notice no
+      # longer exists — callers should count only non-nil results.
+      def skip_if_pending_unlinked(fingerprint)
+        conditional_notice_update(fingerprint, { status: "skipped" })
+      end
+
+      def flag_possible_duplicate_if_pending_unlinked(fingerprint, target_fingerprint:, target_title:)
+        conditional_notice_update(
           fingerprint,
           {
             possible_duplicate_of: target_fingerprint.to_s,
@@ -157,7 +183,8 @@ module SchoolBell
           write_payload[:sync_status] ||= "unsynced"
         end
         write_payload[:expires_at] = compute_expires_at(
-          write_payload[:end_date] || write_payload[:start_date], now
+          write_payload[:end_date] || write_payload[:start_date], now,
+          calendar_linked: calendar_linked?(write_payload)
         )
         write_payload
       end
@@ -200,12 +227,74 @@ module SchoolBell
         doc_id, merged = transactional_update(
           doc_ref, updates, now: now, not_found_message: "Notice #{fingerprint} not found"
         ) do |existing_data, payload|
+          guard_action_required_text!(payload, existing_data)
+          combined = existing_data.merge(payload)
+          clamp_inverted_date_range!(payload, combined)
           if recalculate_ttl
-            combined = existing_data.merge(payload)
-            payload[:expires_at] = compute_expires_at(combined[:end_date] || combined[:start_date], now)
+            payload[:expires_at] = compute_expires_at(
+              combined[:end_date] || combined[:start_date], now,
+              calendar_linked: calendar_linked?(combined)
+            )
           end
         end
         normalize(doc_id, merged)
+      end
+
+      # Edit-save guard (#37): a submitted boolean true must not downgrade
+      # stored action_required text. Deliberate clears (false) and legacy
+      # boolean true are untouched.
+      def guard_action_required_text!(payload, existing_data)
+        existing = existing_data[:action_required]
+        return payload unless payload[:action_required] == true &&
+                              existing.is_a?(String) && !existing.strip.empty?
+
+        payload[:action_required] = existing
+        payload
+      end
+
+      # Combined-state date clamp (#20): when the merged existing + update
+      # dates form an inverted range, clear end_date in the payload (and the
+      # caller's combined hash) so no inverted range is ever persisted.
+      def clamp_inverted_date_range!(payload, combined)
+        start_date = combined[:start_date].to_s.strip
+        end_date = combined[:end_date].to_s.strip
+        return payload if start_date.empty? || end_date.empty? || end_date >= start_date
+
+        payload[:end_date] = nil
+        combined[:end_date] = nil
+        payload
+      end
+
+      def bulk_update_chunk(ids, updates, expected_status)
+        @client.transaction do |tx|
+          ids.filter_map do |id|
+            doc_ref = col("notices").doc(id)
+            snap = tx.get(doc_ref)
+            next nil unless snap.exists?
+
+            existing_data = symbolize_keys(snap.data)
+            if expected_status && existing_data[:status] != expected_status
+              normalize(snap.document_id, existing_data)
+            else
+              tx.update(doc_ref, updates)
+              normalize(snap.document_id, existing_data.merge(updates))
+            end
+          end
+        end
+      end
+
+      def conditional_notice_update(fingerprint, updates)
+        doc_ref = col("notices").doc(fingerprint.to_s)
+        result = conditional_transactional_update(
+          doc_ref, updates, now: Time.now.utc, not_found_message: "Notice #{fingerprint} not found"
+        ) { |data| pending_unlinked?(data) }
+        result && normalize(result[0], result[1])
+      rescue NotFoundError
+        nil
+      end
+
+      def pending_unlinked?(data)
+        data[:status] == "pending" && !calendar_linked?(data)
       end
 
       def normalize_action_required(value)

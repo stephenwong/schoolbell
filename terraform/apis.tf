@@ -11,6 +11,9 @@ locals {
     "firebase.googleapis.com",
     "firebasehosting.googleapis.com",
     "firebaserules.googleapis.com",
+    # Required by the Gemini extraction/Decisions calls when the API key is
+    # bound to this project; harmless when the key lives in another project.
+    "generativelanguage.googleapis.com",
   ])
 }
 

@@ -50,8 +50,9 @@ module SchoolBell
 
     def fetch_and_ingest(req, url, force_retry: false, action: "fetch")
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + Ingestion::Pipeline::INGESTION_BUDGET_SECONDS
-      html_bytes = deps[:url_fetcher].fetch(url, deadline: deadline)
-      deps[:ingestion_pipeline].ingest(html_bytes, source_url: url, force_retry: force_retry, deadline: deadline)
+      fetched = deps[:url_fetcher].fetch_with_final_url(url, deadline: deadline)
+      deps[:ingestion_pipeline].ingest(fetched[:data], source_url: url, final_url: fetched[:final_url],
+                                                       force_retry: force_retry, deadline: deadline)
       req.redirect "/events"
     rescue *INGESTION_ERRORS => e
       deps[:logger].warn(

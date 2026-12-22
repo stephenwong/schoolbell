@@ -69,11 +69,11 @@ module SchoolBell
           code_verifier: code_verifier
         )
 
-        claims = @id_token_verifier.verify!(token_data["id_token"], expected_nonce: expected_nonce)
         begin
+          claims = @id_token_verifier.verify!(token_data["id_token"], expected_nonce: expected_nonce)
           email = @allowlist_gate.authorize!(email: claims["email"], email_verified: claims["email_verified"])
           verify_scope!(token_data["scope"])
-        rescue UnauthorizedEmailError, InsufficientScopeError
+        rescue UnauthorizedEmailError, InsufficientScopeError, InvalidIdTokenError
           revoke(token_data["refresh_token"] || token_data["access_token"])
           raise
         end
@@ -96,7 +96,17 @@ module SchoolBell
         token_data = request_tokens(grant_type: "refresh_token", refresh_token: stored[:refresh_token])
         verify_scope!(token_data["scope"]) if token_data.key?("scope")
 
-        @token_store.update_access_token(sub: sub, email: stored[:email], token_data: token_data)
+        if token_data["refresh_token"].to_s.strip.empty?
+          @token_store.update_access_token(sub: sub, email: stored[:email], token_data: token_data)
+        else
+          begin
+            @token_store.persist(sub: sub, email: stored[:email], token_data: token_data)
+          rescue Google::Cloud::Error
+            # Best-effort on refresh, matching update_access_token: the
+            # refreshed access token remains usable for this request.
+            nil
+          end
+        end
 
         {
           access_token: token_data["access_token"],
@@ -139,8 +149,17 @@ module SchoolBell
 
       def request_tokens(params)
         response = post_form(TOKEN_ENDPOINT, params.merge(client_id: @client_id, client_secret: @client_secret))
-        parsed = JSON.parse(response.body)
-        return parsed if response.status == 200
+        parsed = JSON.parse(response.body.to_s)
+        raise OAuthError, "OAuth token endpoint returned unexpected response shape" unless parsed.is_a?(Hash)
+
+        if response.status == 200
+          access_token = parsed["access_token"]
+          unless access_token.is_a?(String) && !access_token.strip.empty?
+            raise OAuthError, "OAuth token endpoint response missing access_token"
+          end
+
+          return parsed
+        end
 
         raise InvalidGrantError, "OAuth invalid_grant error" if parsed["error"] == "invalid_grant"
 

@@ -41,6 +41,14 @@ module SchoolBell
         document_ref(key).set({ value: value, expires_at: expiry(expires_in) })
       end
 
+      # Deliberate choice (#45, ADR-017 acceptance): increments stay
+      # transactional read-modify-write so counts are exact and a live
+      # entry's expiry is preserved. Concurrent increments on one hot
+      # document (e.g. a cold page load's parallel static assets) may
+      # contend and retry, but at this traffic scale that latency is
+      # accepted. A bare FieldValue.increment is NOT a drop-in: it returns
+      # nil/WriteResult, which Rack::Attack reads as uninitialized->1 and
+      # would silently disable throttling.
       def increment(key, amount = 1, expires_in: nil)
         doc_ref = document_ref(key)
         @client.transaction do |tx|

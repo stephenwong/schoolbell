@@ -219,6 +219,39 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
       expect(WebMock).not_to have_requested(:post, endpoint)
     end
 
+    it "raises DecisionError without burning quota when the payload cannot be serialized (invalid UTF-8 input)" do
+      bad_title = "Bad\xFFTitle".dup.force_encoding("UTF-8")
+      expect(quota_breaker).not_to receive(:consume!)
+
+      expect { client.decide(input: { title: bad_title }, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError)
+      expect(WebMock).not_to have_requested(:post, endpoint)
+    end
+
+    it "raises DecisionError without burning quota when the payload contains a non-finite value" do
+      expect(quota_breaker).not_to receive(:consume!)
+
+      expect { client.decide(input: { score: Float::INFINITY }, questions: questions) }
+        .to raise_error(SchoolBell::Extraction::DecisionError)
+      expect(WebMock).not_to have_requested(:post, endpoint)
+    end
+
+    it "recomputes remaining budget after consume! and does not POST when the deadline passed during consume!" do
+      now = 0.0
+      clock = -> { now }
+      allow(quota_breaker).to receive(:consume!) do
+        now = 10.0
+        1
+      end
+      timed = described_class.new(api_key: api_key, model: model, quota_breaker: quota_breaker, clock: clock)
+      stub = stub_request(:post, endpoint).to_return(status: 200, body: success_body)
+
+      expect { timed.decide(input: input, questions: questions, deadline: 5.0) }
+        .to raise_error(SchoolBell::Extraction::DecisionError, /timed out/i)
+      expect(quota_breaker).to have_received(:consume!).once
+      expect(stub).not_to have_been_requested
+    end
+
     it "propagates QuotaError without making an HTTP call" do
       allow(quota_breaker).to receive(:consume!)
         .and_raise(SchoolBell::Ingestion::QuotaError, "Firestore quota check failed")

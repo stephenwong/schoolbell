@@ -4,12 +4,14 @@ require "spec_helper"
 
 # Locks the BL-017 CI/CD contract: parallel CI jobs, buildx GHA layer caching,
 # Trivy skip-on-exact-cache-hit, docs-only deploy skip, cache keep-warm, and
-# runner/cache pinning. Complements terraform_spec.rb's deploy invariants,
-# which this workflow evolution must preserve.
+# runner/cache pinning. Actions are SHA-pinned (with version comments) so a
+# moved upstream tag cannot run inside the OIDC-bearing jobs. Complements
+# terraform_spec.rb's deploy invariants, which this workflow evolution must
+# preserve.
 RSpec.describe "CI/CD workflow build speed (BL-017)" do
-  let(:trivy_action) { "aquasecurity/trivy-action@v0.36.0" }
-  let(:setup_buildx_action) { "docker/setup-buildx-action@v4" }
-  let(:actions_cache) { "actions/cache@v6" }
+  let(:trivy_action) { "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0" }
+  let(:setup_buildx_action) { "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4" }
+  let(:actions_cache) { "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6" }
   let(:tf_plugin_cache_dir) { "${{ github.workspace }}/.terraform-plugin-cache" }
   let(:tf_cache_key) { "${{ runner.os }}-terraform-${{ hashFiles('terraform/.terraform.lock.hcl') }}" }
   let(:trivy_cache_dir) { "${{ github.workspace }}/.trivy-cache" }
@@ -30,8 +32,15 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     workflow[/^  #{job}:\n(.*?)(?=^  \S|\z)/m, 1].to_s
   end
 
-  it "floats every action at its latest tag instead of SHA-pinning" do
-    expect(workflow).not_to match(/@[0-9a-f]{40}/)
+  it "SHA-pins every action with a version comment, never a floating tag" do
+    refs = workflow.scan(/uses:\s*(\S+)\s+#\s*(v\S+)/).map(&:first)
+
+    expect(workflow.scan(/^\s+uses:/).size).to eq(22)
+    expect(refs.size).to eq(22)
+    refs.each do |ref|
+      expect(ref).to match(/\A[^@\s]+@[0-9a-f]{40}\z/), "#{ref} is not SHA-pinned"
+    end
+    expect(workflow).not_to match(/uses:\s*\S+@v\d/)
   end
 
   it "pins every job to ubuntu-24.04" do
@@ -69,14 +78,17 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
   it "gates the CI jobs to push/pull_request and keeps full-history checkouts where needed" do
     ci_if = "if: github.event_name == 'push' || github.event_name == 'pull_request'"
     expect(workflow.scan(ci_if).size).to eq(3)
-    # secrets-scan (gitleaks full history) and changes (push diff) need history.
-    expect(workflow.scan("fetch-depth: 0").size).to eq(2)
+    # secrets-scan (gitleaks full history), changes (push diff), and
+    # terraform-apply (tip-guard ancestor check) need history.
+    expect(workflow.scan("fetch-depth: 0").size).to eq(3)
     expect(job_section("secrets-scan")).to include("fetch-depth: 0")
     expect(job_section("changes")).to include("fetch-depth: 0")
+    expect(job_section("terraform-apply")).to include("fetch-depth: 0")
   end
 
   it "skips DB updates only on an exact Trivy cache hit, with both scan steps otherwise identical" do
-    expect(workflow).to include("date=$(date -u +'%Y-%m-%d')")
+    # Hourly bucket: a same-day second publish must not reuse a stale DB.
+    expect(workflow).to include("date=$(date -u +'%Y-%m-%d-%H')")
     expect(workflow).to include("id: trivy-cache")
     expect(workflow).to include("key: trivy-db-${{ steps.trivy-date.outputs.date }}")
     expect(workflow).to include("restore-keys: trivy-db-")
@@ -124,7 +136,70 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     expect(workflow).to include("docs_only: ${{ steps.docs.outputs.docs_only }}")
     expect(workflow).to include("docs_only=false")
     expect(workflow).to include("git diff --name-only")
-    expect(workflow).to include("*.md|docs/*")
+    # Workflow/config-only paths never enter the runtime image (.dockerignore),
+    # so they skip publish/deploy like docs. The tip guard reuses this list.
+    expect(workflow).to include("*.md|docs/*|.github/*|.rubocop.yml|.editorconfig")
+    expect(workflow.scan("*.md|docs/*|.github/*|.rubocop.yml|.editorconfig").size).to eq(2)
+  end
+
+  it "authenticates publish WIF only after the build and scans, just before push" do
+    publish = job_section("publish-image")
+    build_at = publish.index("Build container image")
+    scan_at = publish.index("Scan container image (Trivy, fresh DB)")
+    auth_at = publish.index("Authenticate to Google Cloud (WIF)")
+    configure_at = publish.index("gcloud auth configure-docker")
+    push_at = publish.index("Push container image")
+
+    expect(build_at).to be < scan_at
+    expect(scan_at).to be < auth_at
+    expect(auth_at).to be < configure_at
+    expect(configure_at).to be < push_at
+    # No GCP auth is needed (or present) while the image is building.
+    expect(publish[build_at...scan_at]).not_to include("gcloud auth configure-docker")
+  end
+
+  it "guards terraform-apply with a docs-aware tip check inside the deploy lock" do
+    apply = job_section("terraform-apply")
+    guard_at = apply.index("Check this SHA is still the deployable tip")
+    plan_at = apply.index("Terraform plan")
+    smoke_at = apply.index("Smoke test public hostname")
+
+    expect(guard_at).to be < plan_at
+    expect(apply).to include("git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main")
+    expect(apply).to include("git merge-base --is-ancestor")
+    expect(apply).to include('echo "proceed=${proceed}" >> "$GITHUB_OUTPUT"')
+    # Every step after the guard (cache, auth, setup, init, plan, apply,
+    # smoke) is skipped when superseded.
+    expect(apply.scan("if: steps.tip-guard.outputs.proceed == 'true'").size).to eq(7)
+    expect(apply.index("Terraform apply")).to be < smoke_at
+    expect(workflow).to match(/group: deploy-prod\s*\n\s*cancel-in-progress: false/)
+  end
+
+  it "smoke-tests /demo and /auth/login on the public hostname after apply" do
+    apply = job_section("terraform-apply")
+    smoke = apply[apply.index("Smoke test public hostname")..].to_s
+
+    expect(smoke).to include("oauth_redirect_uri")
+    expect(smoke).to include("terraform/prod.tfvars")
+    expect(smoke).to include("/demo")
+    expect(smoke).to include("/auth/login")
+    expect(smoke).to include('"${demo_code}" = "200"')
+    expect(smoke).to include('"${login_code}" = "302"')
+    expect(smoke).to include("seq 1 12")
+    expect(smoke).not_to include("/healthz")
+  end
+
+  it "keeps credential and state files out of the local image and pins the emulator" do
+    dockerignore = read_repo_file(".dockerignore")
+    gitignore = read_repo_file(".gitignore")
+    compose = read_repo_file("docker-compose.yml")
+
+    ["gha-creds-*.json", "**/credentials.json", "**/*.pem", "**/*.key",
+     "config/secrets.txt", "**/*.tfstate*", "**/tfplan", ".rubocop_cache/"].each do |pattern|
+      expect(dockerignore).to include(pattern), "missing #{pattern} in .dockerignore"
+    end
+    expect(gitignore).to include("gha-creds-*.json")
+    expect(compose).to match(/google-cloud-cli:emulators@sha256:[0-9a-f]{64}/)
   end
 
   it "keeps the Docker cache warm twice-weekly without deploying" do

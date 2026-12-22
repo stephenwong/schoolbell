@@ -6,6 +6,8 @@ module FakeFirestore
   end
 
   class Doc
+    attr_reader :col_name, :doc_id
+
     def initialize(store, col_name, doc_id)
       @store = store
       @col_name = col_name
@@ -36,11 +38,13 @@ module FakeFirestore
   end
 
   class Col
-    def initialize(store, name, filters = [], limit_count = nil)
+    def initialize(store, name, state = {})
       @store = store
       @name = name
-      @filters = filters
-      @limit_count = limit_count
+      @filters = state.fetch(:filters, [])
+      @limit_count = state[:limit_count]
+      @order_field = state[:order_field]
+      @start_after_id = state[:start_after_id]
     end
 
     def doc(id) = Doc.new(@store, @name, id)
@@ -52,11 +56,27 @@ module FakeFirestore
         raise ArgumentError, "Unsupported FakeFirestore where operator: #{operator.inspect}"
       end
 
-      self.class.new(@store, @name, @filters + [[field.to_sym, value]], @limit_count)
+      spawn(filters: @filters + [[field.to_sym, value]])
     end
 
     def limit(count)
-      self.class.new(@store, @name, @filters, count)
+      spawn(limit_count: count)
+    end
+
+    def order_by(field, _direction = nil)
+      spawn(order_field: field.to_sym)
+    end
+
+    # Cursor pagination support: accepts a document id or a snapshot and
+    # resumes strictly after it in ascending document-id order (the only
+    # ordering the fake needs to model for __name__ cursors).
+    def start_after(value)
+      if @order_field && @order_field != :__name__
+        raise ArgumentError, "FakeFirestore start_after requires __name__ ordering (got #{@order_field.inspect})"
+      end
+
+      cursor_id = value.respond_to?(:document_id) ? value.document_id : value.to_s
+      spawn(start_after_id: cursor_id)
     end
 
     def get
@@ -65,7 +85,23 @@ module FakeFirestore
       end
 
       snaps = docs.map { |id, data| Snapshot.new(data.dup, id) }
+      snaps = sort_snaps(snaps) if @order_field
+      snaps = snaps.reject { |snap| snap.document_id <= @start_after_id } if @start_after_id
       @limit_count ? snaps.first(@limit_count) : snaps
+    end
+
+    private
+
+    def spawn(filters: @filters, limit_count: @limit_count, order_field: @order_field,
+              start_after_id: @start_after_id)
+      self.class.new(@store, @name, { filters: filters, limit_count: limit_count,
+                                      order_field: order_field, start_after_id: start_after_id })
+    end
+
+    def sort_snaps(snaps)
+      return snaps.sort_by(&:document_id) if @order_field == :__name__
+
+      snaps.sort_by { |snap| snap.data[@order_field].to_s }
     end
   end
 
@@ -98,14 +134,30 @@ module FakeFirestore
     end
 
     def commit
-      @ops.each do |op|
-        case op[0]
-        when :set then op[1].set(op[2], merge: op[3])
-        when :update then op[1].update(op[2])
-        when :delete then op[1].delete
-        end
-      end
+      overlay = overlay_store
+      @ops.each { |operation| apply_op(operation, overlay) }
+      @store.replace(overlay)
       self
+    end
+
+    private
+
+    # Preflight the whole batch against an overlay copy so a failing op
+    # (e.g. update on a missing document) raises before the real store is
+    # touched, matching real WriteBatch atomicity.
+    def overlay_store
+      @store.each_with_object({}) do |(col_name, docs), copy|
+        copy[col_name] = (docs || {}).transform_values { |data| data.is_a?(Hash) ? data.dup : data }
+      end
+    end
+
+    def apply_op(operation, overlay)
+      doc_ref = Doc.new(overlay, operation[1].col_name, operation[1].doc_id)
+      case operation[0]
+      when :set then doc_ref.set(operation[2], merge: operation[3])
+      when :update then doc_ref.update(operation[2])
+      when :delete then doc_ref.delete
+      end
     end
   end
 

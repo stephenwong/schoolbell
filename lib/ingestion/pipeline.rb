@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "time"
 require_relative "../errors/quota_errors"
 require_relative "../extraction/gemini_client"
 require_relative "../extraction/sanitizer"
@@ -14,6 +15,7 @@ module SchoolBell
       MAX_ERROR_REASON_LENGTH = 200
       IMAGE_FETCH_BUDGET_SECONDS = 15
       INGESTION_BUDGET_SECONDS = 50
+      CACHE_MAX_AGE_SECONDS = 180 * 86_400
       PERSIST_FAILURE_ERRORS = [
         QuotaErrors::QuotaError, Extraction::ExtractionError, Extraction::SanitizationError
       ].freeze
@@ -29,23 +31,23 @@ module SchoolBell
         @model_name = model_name
         @duplicate_matcher = duplicate_matcher
         @logger = logger
+        @sha_locks = {}
+        @sha_locks_guard = Mutex.new
       end
 
-      def ingest(html_bytes, source_url: nil, force_retry: false, deadline: nil)
-        meta = @html_extractor.extract!(html_bytes, source_url: source_url)
+      def ingest(html_bytes, source_url: nil, final_url: nil, force_retry: false, deadline: nil)
+        meta = @html_extractor.extract!(html_bytes, source_url: final_url || source_url)
         sha256 = meta[:sha256]
-        existing = @repo.get_newsletter(sha256)
-        if existing && existing[:status] == "ok" && !force_retry
-          return {
-            cached: true,
-            newsletter: existing,
-            notices: @repo.list_notices(newsletter_sha256: sha256),
-            routines: @repo.list_routines(newsletter_sha256: sha256)
-          }
-        end
+        cached = cached_result(sha256, force_retry: force_retry)
+        return cached if cached
 
-        deadline ||= monotonic_now + INGESTION_BUDGET_SECONDS
-        extract_and_persist(meta, source_url: source_url, deadline: deadline)
+        with_sha_lock(sha256) do
+          cached = cached_result(sha256, force_retry: force_retry)
+          return cached if cached
+
+          deadline ||= monotonic_now + INGESTION_BUDGET_SECONDS
+          extract_and_persist(meta, source_url: source_url, deadline: deadline)
+        end
       end
 
       private
@@ -56,6 +58,80 @@ module SchoolBell
 
       def bounded_deadline(deadline, budget_seconds)
         [deadline, monotonic_now + budget_seconds].min
+      end
+
+      def cached_result(sha256, force_retry:)
+        return nil if force_retry
+
+        existing = @repo.get_newsletter(sha256)
+        return nil unless existing && existing[:status] == "ok"
+
+        notices = @repo.list_notices(newsletter_sha256: sha256)
+        routines = @repo.list_routines(newsletter_sha256: sha256)
+        return nil if stale_empty_cache?(existing, notices, routines, sha256)
+
+        { cached: true, newsletter: existing, notices: notices, routines: routines }
+      end
+
+      # An ok newsletter older than the notice/routine retention window
+      # whose items have all expired would otherwise serve a silent empty
+      # cache hit forever. Merged survivors still count as present, and a
+      # recent legitimately-empty newsletter stays cached.
+      def stale_empty_cache?(existing, notices, routines, sha256)
+        return false unless notices.empty? && routines.empty? && stale_cache?(existing)
+
+        @repo.list_notices(newsletter_sha256: sha256, include_merged: true).empty?
+      end
+
+      def stale_cache?(existing)
+        parsed_at = cache_parsed_at(existing[:parsed_at])
+        return true if parsed_at.nil?
+
+        (Time.now.utc - parsed_at) > CACHE_MAX_AGE_SECONDS
+      end
+
+      def cache_parsed_at(value)
+        return value if value.is_a?(Time)
+        return Time.parse(value) if value.is_a?(String) && !value.strip.empty?
+        return value.to_time if value.respond_to?(:to_time)
+
+        nil
+      rescue StandardError
+        nil
+      end
+
+      # Interim in-process guard (#49) for concurrent same-SHA ingests: the
+      # refcounted registry serializes post-SHA work per process and the
+      # double-checked cache re-read inside the lock lets a waiter reuse
+      # the winner's result instead of re-extracting. Residual window:
+      # separate Cloud Run instances still race across processes — the
+      # complete fix needs a Firestore claim/lease; the atomic quota cap
+      # bounds the wasted-extraction cost meanwhile.
+      def with_sha_lock(sha256, &)
+        lock = acquire_sha_lock(sha256)
+        begin
+          lock.synchronize(&)
+        ensure
+          release_sha_lock(sha256, lock)
+        end
+      end
+
+      def acquire_sha_lock(sha256)
+        @sha_locks_guard.synchronize do
+          entry = (@sha_locks[sha256] ||= { mutex: Mutex.new, refs: 0 })
+          entry[:refs] += 1
+          entry[:mutex]
+        end
+      end
+
+      def release_sha_lock(sha256, lock)
+        @sha_locks_guard.synchronize do
+          entry = @sha_locks[sha256]
+          next unless entry && entry[:mutex].equal?(lock)
+
+          entry[:refs] -= 1
+          @sha_locks.delete(sha256) if entry[:refs] <= 0
+        end
       end
 
       def extract_and_persist(meta, deadline:, source_url: nil)
@@ -84,7 +160,22 @@ module SchoolBell
         nil
       end
 
+      # Persist-stage rescue (#3): a mid-persist failure must not leave a
+      # half-ingested newsletter unmarked. Errors already in
+      # PERSIST_FAILURE_ERRORS are re-raised untouched for the outer rescue
+      # in extract_and_persist to mark once; every other StandardError is
+      # marked failed here (best-effort) and re-raised. The list itself is
+      # deliberately not widened.
       def persist_extracted(meta, sanitized, source_url, deadline)
+        do_persist_extracted(meta, sanitized, source_url, deadline)
+      rescue *PERSIST_FAILURE_ERRORS
+        raise
+      rescue StandardError => e
+        mark_newsletter_failed(meta, source_url, e)
+        raise
+      end
+
+      def do_persist_extracted(meta, sanitized, source_url, deadline)
         sha256 = meta[:sha256]
         matched = @duplicate_matcher.match_all(
           events: sanitized["events"],
@@ -95,17 +186,27 @@ module SchoolBell
         )
         log_dropped_items(matched[:dropped], sha256)
         notices = Array(matched[:events]).map do |entry|
+          check_persist_deadline!(deadline)
           @repo.upsert_notice(entry[:fingerprint], entry[:event].merge(newsletter_sha256: sha256))
         end
         routines = Array(matched[:routines]).map do |entry|
+          check_persist_deadline!(deadline)
           @repo.upsert_routine(entry[:fingerprint], entry[:routine].merge(newsletter_sha256: sha256))
         end
+        # The final newsletter save is deliberately not deadline-guarded:
+        # complete data beats a marked-failed partial ingest.
         newsletter = save_newsletter_record(
           meta, source_url, status: "ok",
                             newsletter_title: sanitized["newsletter_title"],
                             newsletter_date: sanitized["newsletter_date"], error_reason: nil
         )
         { cached: false, newsletter: newsletter, notices: notices, routines: routines }
+      end
+
+      def check_persist_deadline!(deadline)
+        return if deadline.nil? || monotonic_now < deadline
+
+        raise Extraction::ExtractionError, "Newsletter ingestion exceeded total time budget"
       end
 
       def log_dropped_items(dropped, sha256)
@@ -125,10 +226,27 @@ module SchoolBell
         end
       end
 
+      # Best-effort (#47): a failure to mark failed (typically the same
+      # Firestore outage behind the original error) must never mask it.
       def mark_newsletter_failed(meta, source_url, err)
         save_newsletter_record(
           meta, source_url, status: "failed", error_reason: err.message.slice(0, MAX_ERROR_REASON_LENGTH)
         )
+      rescue StandardError => e
+        log_mark_failed_failure(meta, err, e)
+        nil
+      end
+
+      def log_mark_failed_failure(meta, err, secondary)
+        @logger&.warn(
+          event: "newsletter_mark_failed_failed",
+          message: "Failed to mark newsletter failed",
+          error_class: secondary.class.name,
+          original_error_class: err.class.name,
+          newsletter_sha256: meta[:sha256]
+        )
+      rescue StandardError
+        nil
       end
 
       def save_newsletter_record(meta, source_url, status:, **extra)

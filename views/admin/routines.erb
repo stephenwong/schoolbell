@@ -7,7 +7,7 @@
 
 <% if @routines.empty? %>
   <section class="card empty-state">
-    <img src="/images/riso-empty.jpg" alt="" width="160" height="120" class="empty-illustration">
+    <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" class="empty-illustration">
     <p>No routines yet. Use <strong>+ Add Routine</strong> above to add a weekly reminder.</p>
   </section>
 <% else %>

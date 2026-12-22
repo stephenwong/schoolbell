@@ -77,9 +77,11 @@ RSpec.describe "SchoolBell /newsletters" do
 
     it "fetches an HTML eNewsletter, caches by cleaned-text SHA-256 on repeat fetch, and populates /events" do
       url = "https://school.example.edu.au/enews?nid=1"
-      expect(mocks[:url_fetcher]).to receive(:fetch).twice
-                                                    .with(url, deadline: kind_of(Numeric))
-                                                    .and_return(sample_html)
+      fetcher = mocks[:url_fetcher]
+      expect(fetcher).to receive(:fetch_with_final_url)
+        .twice
+        .with(url, deadline: kind_of(Numeric))
+        .and_return(data: sample_html, final_url: url)
       expect(mocks[:gemini_client]).to receive(:extract).once.and_return(
         "newsletter_title" => "Term 4 Week 9",
         "events" => [
@@ -112,15 +114,41 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.status).to eq(302)
     end
 
+    it "threads the final URL after a cross-host redirect into flyer extraction only" do
+      original_url = "https://www.school.example.edu.au/enews?nid=99"
+      final_url = "https://school.example.edu.au/enews?nid=99"
+      fetched_images = []
+      allow(mocks[:url_fetcher]).to receive(:fetch_image) do |img_url, **_options|
+        fetched_images << img_url
+        { mime_type: "image/webp", data: "img".b }
+      end
+      fetcher = mocks[:url_fetcher]
+      expect(fetcher).to receive(:fetch_with_final_url)
+        .with(original_url, deadline: kind_of(Numeric))
+        .and_return(data: sample_html, final_url: final_url)
+      expect(mocks[:gemini_client]).to receive(:extract).and_return(
+        "newsletter_title" => "Term 4 Week 9", "events" => []
+      )
+
+      post_with_csrf("/newsletters/fetch", { "url" => original_url }, csrf: csrf)
+      expect(last_response.status).to eq(302)
+      expect(fetched_images).to include("https://school.example.edu.au/_rimage/media/2/800x0/webp/term4-dates-flyer.webp")
+
+      saved = deps[:repo].list_newsletters.first
+      expect(saved[:source_url]).to eq(original_url)
+    end
+
     it "rejects non-HTML content and SSRF URL fetch cleanly with 422" do
-      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.example.edu.au/bad",
-                                                          deadline: kind_of(Numeric))
-                                                    .and_return("not valid html")
+      fetcher = mocks[:url_fetcher]
+      expect(fetcher).to receive(:fetch_with_final_url)
+        .with("https://school.example.edu.au/bad", deadline: kind_of(Numeric))
+        .and_return(data: "not valid html", final_url: "https://school.example.edu.au/bad")
       post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/bad" }, csrf: csrf)
       expect(last_response.status).to eq(422)
 
-      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://169.254.169.254/latest", deadline: kind_of(Numeric))
-                                                    .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
+      expect(fetcher).to receive(:fetch_with_final_url)
+        .with("https://169.254.169.254/latest", deadline: kind_of(Numeric))
+        .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
       post_with_csrf("/newsletters/fetch", { "url" => "https://169.254.169.254/latest" }, csrf: csrf)
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include("Blocked IP")
@@ -128,9 +156,11 @@ RSpec.describe "SchoolBell /newsletters" do
 
     it "persists failed extraction and allows manual Retry Extraction on /newsletters" do
       url = "https://school.example.edu.au/enews?nid=2"
-      expect(mocks[:url_fetcher]).to receive(:fetch).twice
-                                                    .with(url, deadline: kind_of(Numeric))
-                                                    .and_return(sample_html)
+      fetcher = mocks[:url_fetcher]
+      expect(fetcher).to receive(:fetch_with_final_url)
+        .twice
+        .with(url, deadline: kind_of(Numeric))
+        .and_return(data: sample_html, final_url: url)
       expect(mocks[:gemini_client]).to receive(:extract)
         .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
 
@@ -170,8 +200,10 @@ RSpec.describe "SchoolBell /newsletters" do
     it "returns 422 when retrying a failed newsletter hits UrlFetchError" do
       sha = "2" * 64
       deps[:repo].save_newsletter(sha, { source_url: "https://school.test/bad", status: "failed" })
-      expect(mocks[:url_fetcher]).to receive(:fetch).with("https://school.test/bad", deadline: kind_of(Numeric))
-                                                    .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked")
+      fetcher = mocks[:url_fetcher]
+      expect(fetcher).to receive(:fetch_with_final_url)
+        .with("https://school.test/bad", deadline: kind_of(Numeric))
+        .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked")
       post_with_csrf("/newsletters/#{sha}/retry", csrf: csrf)
       expect(last_response.status).to eq(422)
     end
@@ -186,7 +218,10 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.body).to include("action=\"/newsletters/#{sha}/rescan\"")
       expect(last_response.body).to include("Rescan")
 
-      expect(mocks[:url_fetcher]).to receive(:fetch).with(url, deadline: kind_of(Numeric)).and_return(sample_html)
+      fetcher = mocks[:url_fetcher]
+      expect(fetcher).to receive(:fetch_with_final_url)
+        .with(url, deadline: kind_of(Numeric))
+        .and_return(data: sample_html, final_url: url)
       expect(mocks[:gemini_client]).to receive(:extract).and_return(
         "newsletter_title" => "Term 4 Week 10",
         "events" => []
@@ -296,6 +331,42 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(body).to include(%(class="btn btn-ghost btn-sm">Rescan</button>))
     end
 
+    it "renders found counts alongside the failed badge for a failed row with linked yield (#76)" do
+      sha_failed = "9" * 64
+      deps[:repo].save_newsletter(sha_failed, { source_url: "https://school.example.edu.au/enews?nid=9",
+                                                status: "failed", newsletter_title: "Failed But Found",
+                                                error_reason: "timeout", newsletter_date: "2026-10-19" })
+      deps[:repo].upsert_notice("fp-failed-1", { title: "Kept Event", start_date: "2026-10-20", all_day: true,
+                                                 year_groups: ["Year 3"], newsletter_sha256: sha_failed,
+                                                 status: "pending" })
+      deps[:repo].upsert_routine("rfp-failed-1", { title: "Kept Routine", days_of_week: ["WE"],
+                                                   year_groups: ["Year 3"], newsletter_sha256: sha_failed })
+
+      get "/newsletters"
+      expect(last_response.status).to eq(200)
+      body = last_response.body
+      expect(body).to include("Couldn&#39;t read")
+      expect(body).to include(">1 event</strong>")
+      expect(body).to include(%(href="/events?tab=pending">to review</a>))
+      expect(body).to include(">1 routine</strong>")
+      expect(body).not_to include("Nothing found")
+    end
+
+    it "gates rescan forms on the validated source URL (#96)" do
+      sha_blank = "8" * 64
+      sha_http = "7" * 64
+      deps[:repo].save_newsletter(sha_blank, { source_url: "", status: "ok", newsletter_title: "Blank URL Row" })
+      deps[:repo].save_newsletter(sha_http, { source_url: "http://school.example.edu.au/enews", status: "failed",
+                                              newsletter_title: "Http URL Row", error_reason: "timeout" })
+
+      get "/newsletters"
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).not_to include(%(action="/newsletters/#{sha_blank}/rescan"))
+      expect(last_response.body).not_to include(%(action="/newsletters/#{sha_http}/retry"))
+      expect(last_response.body).not_to include(">Rescan</button>")
+      expect(last_response.body).not_to include(">Try Again</button>")
+    end
+
     it "renders undated newsletters last without raising" do
       sha_dated = "e" * 64
       sha_undated = "f" * 64
@@ -321,8 +392,10 @@ RSpec.describe "SchoolBell /newsletters" do
         error_class: "SchoolBell::Ingestion::UrlFetchError",
         message: "Blocked IP"
       )
-      expect(mocks[:url_fetcher]).to receive(:fetch).with(url, deadline: kind_of(Numeric))
-                                                    .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
+      fetcher = mocks[:url_fetcher]
+      expect(fetcher).to receive(:fetch_with_final_url)
+        .with(url, deadline: kind_of(Numeric))
+        .and_raise(SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
       post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include("Rescan failed: Blocked IP")
@@ -339,8 +412,10 @@ RSpec.describe "SchoolBell /newsletters" do
         error_class: "RuntimeError",
         message: "boom"
       )
-      expect(mocks[:url_fetcher]).to receive(:fetch).with(url, deadline: kind_of(Numeric)).and_raise(RuntimeError,
-                                                                                                     "boom")
+      fetcher = mocks[:url_fetcher]
+      expect(fetcher).to receive(:fetch_with_final_url)
+        .with(url, deadline: kind_of(Numeric))
+        .and_raise(RuntimeError, "boom")
       post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include(

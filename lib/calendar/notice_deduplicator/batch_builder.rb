@@ -45,7 +45,32 @@ module SchoolBell
         def shortlist_for(notice, idx, cand_map)
           date = @fallback.parse_date(notice[:start_date].to_s)
           earlier = cand_map[:notices].select { |c| c[:idx] < idx && within_window?(date, c[:item][:start_date]) }
-          (earlier + cand_map[:routines]).first(MAX_CHOICE_OPTIONS - 1)
+          rank_shortlist(notice, earlier + cand_map[:routines]).first(MAX_CHOICE_OPTIONS - 1)
+        end
+
+        # Rank notices and routines jointly before truncating to the
+        # choice-capacity limit (#33 deduper site): title-token similarity
+        # desc, approved tie-break, date proximity, then original index.
+        # Mirrors DuplicateMatcherDecisionsBatch#rank_shortlist for the
+        # deduper candidate shape {id:, kind:, idx:, item:}.
+        def rank_shortlist(notice, cands)
+          item_tokens = @fallback.normalize_title_tokens(notice[:title])
+          target_date = @fallback.parse_date(notice[:start_date].to_s)
+          cands.each_with_index
+               .sort_by { |cand, idx| shortlist_rank_key(cand, idx, item_tokens, target_date) }
+               .map(&:first)
+        end
+
+        def shortlist_rank_key(cand, idx, item_tokens, target_date)
+          item = cand[:item]
+          similarity = @fallback.token_similarity(item_tokens, @fallback.normalize_title_tokens(item[:title]))
+          approved_rank = item[:status] == "approved" ? 0 : 1
+          [-similarity, approved_rank, date_distance(target_date, item[:start_date]), idx]
+        end
+
+        def date_distance(target_date, candidate_date_str)
+          cand_date = target_date && @fallback.parse_date(candidate_date_str.to_s)
+          cand_date ? (target_date - cand_date).abs : Float::INFINITY
         end
 
         def within_window?(target_date, candidate_date_str)

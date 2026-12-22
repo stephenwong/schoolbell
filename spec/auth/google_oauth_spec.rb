@@ -136,11 +136,53 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
 
-    it "raises InvalidIdTokenError on nonce mismatch and does not touch Firestore" do
+    it "raises InvalidIdTokenError on nonce mismatch, revokes issued tokens, and does not touch Firestore" do
       stub_token_response(body: token_response.merge(id_token: build_id_token({ nonce: "other-nonce" })))
+      revoke_stub = stub_revoke(with: { body: { token: "1//refresh-secret" } })
 
       expect { exchange_code_with }
         .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /nonce/i)
+
+      expect(revoke_stub).to have_been_requested.once
+      expect(repo).not_to have_received(:upsert_oauth_token)
+    end
+
+    it "raises InvalidIdTokenError and revokes when the ID token has no usable sub" do
+      stub_token_response(body: token_response.merge(id_token: build_id_token({ sub: nil })))
+      revoke_stub = stub_revoke(with: { body: { token: "1//refresh-secret" } })
+
+      expect { exchange_code_with }
+        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /sub/)
+
+      expect(revoke_stub).to have_been_requested.once
+      expect(repo).not_to have_received(:upsert_oauth_token)
+    end
+
+    it "raises OAuthError when the token endpoint returns a non-Hash JSON body" do
+      ["null", "[]", "123"].each do |body|
+        stub_token_response(body: body)
+
+        expect { exchange_code_with(code: "bad-code") }
+          .to raise_error(SchoolBell::Auth::OAuthError, /unexpected/i)
+      end
+
+      expect(repo).not_to have_received(:upsert_oauth_token)
+    end
+
+    it "raises OAuthError (not InvalidGrantError) when a non-200 token body is not a Hash" do
+      stub_token_response(status: 400, body: "null")
+
+      expect { exchange_code_with(code: "bad-code") }
+        .to raise_error(SchoolBell::Auth::OAuthError, /unexpected/i)
+    end
+
+    it "raises OAuthError when a 200 token response has no usable access_token" do
+      [{}, { "access_token" => "" }, { "access_token" => "   " }].each do |body|
+        stub_token_response(body: body)
+
+        expect { exchange_code_with(code: "bad-code") }
+          .to raise_error(SchoolBell::Auth::OAuthError, /access_token/i)
+      end
 
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
@@ -231,6 +273,38 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
         expect(args).not_to have_key(:access_token)
         expect(args[:encrypted_refresh_token]).to be_nil
       end
+    end
+
+    it "persists a rotated refresh_token when the refresh response includes one" do
+      stub_token_response(
+        body: { access_token: "ya29.refreshed", expires_in: 3600, scope: required_scope,
+                refresh_token: "1//rotated" }
+      )
+
+      result = oauth.refresh_access_token(sub: "google-sub-1")
+
+      expect(result[:access_token]).to eq("ya29.refreshed")
+      expect(repo).to have_received(:upsert_oauth_token) do |args|
+        expect(token_cipher.decrypt(args[:encrypted_refresh_token], sub: "google-sub-1")).to eq("1//rotated")
+      end
+    end
+
+    it "still returns the refreshed access token when the metadata upsert fails" do
+      allow(repo).to receive(:upsert_oauth_token)
+        .and_raise(Google::Cloud::UnavailableError.new("transient"))
+      stub_token_response(body: { access_token: "ya29.refreshed", expires_in: 3600, scope: required_scope })
+
+      result = oauth.refresh_access_token(sub: "google-sub-1")
+
+      expect(result[:access_token]).to eq("ya29.refreshed")
+    end
+
+    it "raises OAuthError when a refresh 200 response has no access_token and does not upsert" do
+      expect(repo).not_to receive(:upsert_oauth_token)
+      stub_token_response(body: { expires_in: 3600, scope: required_scope })
+
+      expect { oauth.refresh_access_token(sub: "google-sub-1") }
+        .to raise_error(SchoolBell::Auth::OAuthError, /access_token/i)
     end
 
     it "raises InsufficientScopeError before overwriting stored scope when refresh token grant loses calendar scope" do

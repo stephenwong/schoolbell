@@ -57,15 +57,33 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
       expect(revocations.min_version("sub-1", now: now + 10)).to eq(2)
     end
 
-    it "does not repopulate cache with a stale version when bump! runs during a cache-miss read" do
+    it "re-reads once when bump! runs during a cache-miss read and returns the bumped version" do
+      fetches = 0
       allow(revocations).to receive(:fetch_record) do |_collection, key|
+        fetches += 1
+        if fetches == 1
+          revocations.bump!(key, now: now)
+          0
+        else
+          store.dig("test_session_revocations", key, :min_version) || 0
+        end
+      end
+
+      expect(revocations.min_version("sub-race", now: now)).to eq(1)
+      allow(revocations).to receive(:fetch_record).and_call_original
+      expect(revocations.min_version("sub-race", now: now)).to eq(1)
+    end
+
+    it "bounds re-reads when the epoch changes on every fetch and returns the last fetched version" do
+      fetches = 0
+      allow(revocations).to receive(:fetch_record) do |_collection, key|
+        fetches += 1
         revocations.bump!(key, now: now)
         0
       end
 
-      expect(revocations.min_version("sub-race", now: now)).to eq(0)
-      allow(revocations).to receive(:fetch_record).and_call_original
-      expect(revocations.min_version("sub-race", now: now)).to eq(1)
+      expect(revocations.min_version("sub-race-loop", now: now)).to eq(0)
+      expect(fetches).to eq(described_class::MAX_FETCH_ATTEMPTS)
     end
   end
 

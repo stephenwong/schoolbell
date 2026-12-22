@@ -18,6 +18,16 @@ RSpec.describe SchoolBell::Store::SettingsStore do
 
       expect(settings.get_default_year_groups).to eq(["Kindergarten", "Year 3"])
     end
+
+    it "filters a poisoned legacy default_year_groups document on read (#102)" do
+      store["test_settings"] = {
+        "family" => {
+          default_year_groups: ["Year 9", "year 3", "Year 3", " Year 2 ", "Year\xFF5".dup.force_encoding("UTF-8"), nil]
+        }
+      }
+
+      expect(settings.get_default_year_groups).to eq(["Year 2", "Year 3"])
+    end
   end
 
   describe "#get_children / #save_children" do
@@ -112,6 +122,17 @@ RSpec.describe SchoolBell::Store::SettingsStore do
                              ])
 
       expect(settings.get_default_year_groups).to eq(["Year 3", "Year 5"])
+    end
+
+    it "caps stored children and derived defaults at MAX_CHILDREN, dropping later years (#69 store verify)" do
+      years = ["Kindergarten", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6"]
+      children = years.map.with_index { |y, i| { name: "Kid#{i}", year_group: y } }
+
+      result = settings.save_children(children)
+
+      expect(result.size).to eq(SchoolBell::ValidationConstants::MAX_CHILDREN)
+      expect(result.map { |c| c[:year_group] }).to eq(years.first(SchoolBell::ValidationConstants::MAX_CHILDREN))
+      expect(settings.get_default_year_groups).to eq(years.first(SchoolBell::ValidationConstants::MAX_CHILDREN))
     end
 
     it "treats an explicitly saved empty children list as configured (no legacy fallback)" do

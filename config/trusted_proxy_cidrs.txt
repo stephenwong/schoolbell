@@ -2,6 +2,13 @@
 # Snapshot of Google's published service ranges (https://www.gstatic.com/ipranges/goog.json).
 # Read by terraform/locals.tf as the default production TRUSTED_PROXY_CIDRS value;
 # override with the Terraform variable trusted_proxy_cidrs if needed.
+# Narrowing note (#42): Google Public DNS resolver ranges (8.8.4.0/24,
+# 8.8.8.0/24) are removed — resolvers never front HTTP traffic. The remaining
+# goog.json ranges are NOT yet narrowed to fronting-only: ranges such as
+# 34.128.0.0/10 also cover customer cloud egress, but which sub-ranges GFE
+# actually appends as the rightmost XFF hop can only be proven with staging
+# shadow logging (RateLimiter log_left_steps) + a staging smoke. Do not
+# remove 34.x/35.x ranges blind; defer until that evidence exists.
 104.154.0.0/15
 104.196.0.0/14
 104.237.160.0/19
@@ -148,5 +155,3 @@
 8.236.0.0/15
 8.34.208.0/20
 8.35.192.0/20
-8.8.4.0/24
-8.8.8.0/24

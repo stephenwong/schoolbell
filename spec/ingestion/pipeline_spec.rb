@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "timeout"
 require_relative "../support/fake_firestore"
 require_relative "../../lib/security/log_redactor"
 require_relative "../../lib/calendar/duplicate_matcher"
@@ -145,7 +146,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
 
   it "does not backfill heading fields on a paste-refetch cache hit" do
     sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
-    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Legacy Title" })
+    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Legacy Title",
+                                   parsed_at: Time.now.utc })
     expect(gemini_client).not_to receive(:extract)
 
     result = pipeline.ingest(sample_html, source_url: source_url)
@@ -365,5 +367,205 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
 
     sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
     expect(repo.get_newsletter(sha256)[:status]).to eq("failed")
+  end
+
+  it "marks failed and re-raises the original error when a mid-persist upsert fails" do
+    matcher = instance_double(SchoolBell::Calendar::DuplicateMatcher)
+    failing_pipeline = build_pipeline(duplicate_matcher: matcher)
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Term 4 Week 9", "events" => []
+    )
+    events = [1, 2].map do |i|
+      { fingerprint: "fp-#{i}",
+        event: { "title" => "Event #{i}", "start_date" => "2026-08-21", "confidence" => 0.9 } }
+    end
+    allow(matcher).to receive(:match_all).and_return(events: events, routines: [], dropped: [])
+    upsert_calls = 0
+    allow(repo).to receive(:upsert_notice) do |fp, _payload|
+      upsert_calls += 1
+      raise Google::Cloud::UnavailableError, "firestore unavailable" if upsert_calls == 2
+
+      { fingerprint: fp }
+    end
+
+    expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
+      .to raise_error(Google::Cloud::UnavailableError, "firestore unavailable")
+
+    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
+    expect(repo.get_newsletter(sha256)[:status]).to eq("failed")
+    expect(SchoolBell::Ingestion::Pipeline::PERSIST_FAILURE_ERRORS)
+      .not_to include(Google::Cloud::UnavailableError)
+  end
+
+  it "surfaces the original error when marking the newsletter failed also fails" do
+    logger = instance_double(SchoolBell::Security::LogRedactor)
+    allow(logger).to receive(:warn)
+    failing_pipeline = build_pipeline(logger: logger)
+    allow(gemini_client).to receive(:extract)
+      .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+    allow(repo).to receive(:save_newsletter).and_raise(RuntimeError, "save boom")
+
+    expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
+      .to raise_error(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+    expect(logger).to have_received(:warn).with(hash_including(event: "newsletter_mark_failed_failed"))
+  end
+
+  it "surfaces the original error when marking failed also fails and no logger is configured" do
+    failing_pipeline = build_pipeline(logger: nil)
+    allow(gemini_client).to receive(:extract)
+      .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+    allow(repo).to receive(:save_newsletter).and_raise(RuntimeError, "save boom")
+
+    expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
+      .to raise_error(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+  end
+
+  it "still surfaces the original error when failure logging itself raises" do
+    logger = instance_double(SchoolBell::Security::LogRedactor)
+    allow(logger).to receive(:warn).and_raise(RuntimeError, "logger boom")
+    failing_pipeline = build_pipeline(logger: logger)
+    allow(gemini_client).to receive(:extract)
+      .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+    allow(repo).to receive(:save_newsletter).and_raise(RuntimeError, "save boom")
+
+    expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
+      .to raise_error(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+  end
+
+  it "stops persisting at the deadline, marks failed, and attempts no upserts" do
+    matcher = instance_double(SchoolBell::Calendar::DuplicateMatcher)
+    deadline_pipeline = build_pipeline(duplicate_matcher: matcher)
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Term 4 Week 9", "events" => []
+    )
+    events = Array.new(100) do |i|
+      { fingerprint: "fp-#{i}",
+        event: { "title" => "Event #{i}", "start_date" => "2026-08-21", "confidence" => 0.9 } }
+    end
+    allow(matcher).to receive(:match_all).and_return(events: events, routines: [], dropped: [])
+    expect(repo).not_to receive(:upsert_notice)
+    past_deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) - 1.0
+
+    expect { deadline_pipeline.ingest(sample_html, source_url: source_url, deadline: past_deadline) }
+      .to raise_error(SchoolBell::Extraction::ExtractionError)
+
+    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
+    expect(repo.get_newsletter(sha256)[:status]).to eq("failed")
+  end
+
+  it "runs only one extraction for concurrent identical ingests and caches the second" do
+    entered = Queue.new
+    release = Queue.new
+    calls_mutex = Mutex.new
+    extract_calls = 0
+    fake_gemini = Object.new
+    fake_gemini.define_singleton_method(:extract) do |*_args, **_kwargs|
+      calls_mutex.synchronize { extract_calls += 1 }
+      entered << true
+      release.pop
+      { "newsletter_title" => "Race", "events" => [] }
+    end
+    race_pipeline = build_pipeline(gemini_client: fake_gemini)
+    threads = Array.new(2) do
+      Thread.new do
+        race_pipeline.ingest(sample_html, source_url: source_url)
+      rescue StandardError => e
+        e
+      end
+    end
+
+    Timeout.timeout(5) { entered.pop }
+    sleep 0.3
+    release << true
+    release << true
+    results = threads.map(&:value)
+
+    expect(results).to all(be_a(Hash))
+    expect(calls_mutex.synchronize { extract_calls }).to eq(1)
+    expect(results.map { |r| r[:cached] }).to contain_exactly(false, true)
+  end
+
+  it "re-extracts a stale ok newsletter whose notices and routines have all expired" do
+    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
+    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Old",
+                                   parsed_at: Time.now.utc - (200 * 86_400) })
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Term 4 Week 9", "events" => []
+    )
+
+    result = pipeline.ingest(sample_html, source_url: source_url)
+    expect(result[:cached]).to be(false)
+    expect(result[:newsletter][:status]).to eq("ok")
+  end
+
+  it "keeps a recent empty ok newsletter cached without re-extracting" do
+    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
+    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Recent Empty",
+                                   parsed_at: Time.now.utc - (5 * 86_400) })
+    expect(gemini_client).not_to receive(:extract)
+
+    expect(pipeline.ingest(sample_html, source_url: source_url)[:cached]).to be(true)
+  end
+
+  it "keeps a stale ok newsletter cached when only merged survivors remain" do
+    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
+    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Merged Only",
+                                   parsed_at: Time.now.utc - (200 * 86_400) })
+    repo.upsert_notice("fp-merged-only", { title: "Merged Event", start_date: "2026-08-21", all_day: true,
+                                           year_groups: ["Year 3"], newsletter_sha256: sha256,
+                                           status: "merged", confidence: 0.9 })
+    expect(gemini_client).not_to receive(:extract)
+
+    expect(pipeline.ingest(sample_html, source_url: source_url)[:cached]).to be(true)
+  end
+
+  it "treats string and Date parsed_at values when deciding cache staleness" do
+    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
+    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "String Stale",
+                                   parsed_at: (Time.now.utc - (200 * 86_400)).iso8601 })
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Term 4 Week 9", "events" => []
+    )
+    expect(pipeline.ingest(sample_html, source_url: source_url)[:cached]).to be(false)
+
+    other_html = "<html><body><p>Other newsletter body text</p></body></html>"
+    other_sha = html_extractor.extract!(other_html, source_url: source_url)[:sha256]
+    repo.save_newsletter(other_sha, { source_url: source_url, status: "ok", newsletter_title: "Date Recent",
+                                      parsed_at: Date.today })
+    expect(pipeline.ingest(other_html, source_url: source_url)[:cached]).to be(true)
+  end
+
+  it "re-extracts an ok newsletter with no parsed_at and no surviving items" do
+    sha256 = html_extractor.extract!(sample_html, source_url: source_url)[:sha256]
+    repo.save_newsletter(sha256, { source_url: source_url, status: "ok", newsletter_title: "Undated Empty" })
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Term 4 Week 9", "events" => []
+    )
+
+    expect(pipeline.ingest(sample_html, source_url: source_url)[:cached]).to be(false)
+  end
+
+  it "uses final_url only as the extractor base and persists the original source_url" do
+    html = <<~HTML
+      <html><body>
+        <img src="https://school.example.edu.au/flyers/apex.webp" width="800" height="600">
+        <img src="/flyers/relative.webp" width="800" height="600">
+        <p>Upcoming events</p>
+      </body></html>
+    HTML
+    fetched = []
+    allow(url_fetcher).to receive(:fetch_image) do |img_url, **_options|
+      fetched << img_url
+      { mime_type: "image/webp", data: "img".b }
+    end
+    allow(gemini_client).to receive(:extract).and_return(
+      "newsletter_title" => "Redirected", "events" => []
+    )
+
+    result = pipeline.ingest(html, source_url: "https://www.school.example.edu.au/enews",
+                                   final_url: "https://school.example.edu.au/enews")
+    expect(fetched).to contain_exactly("https://school.example.edu.au/flyers/apex.webp",
+                                       "https://school.example.edu.au/flyers/relative.webp")
+    expect(result[:newsletter][:source_url]).to eq("https://www.school.example.edu.au/enews")
   end
 end

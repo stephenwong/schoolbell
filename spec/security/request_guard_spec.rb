@@ -100,8 +100,43 @@ RSpec.describe SchoolBell::Security::RequestGuard do
     let(:allowed_hosts) { ["schoolbell.example.com"] }
     let(:trusted_proxy_cidrs) { ["203.0.113.0/24"] }
 
-    it "allows matching Host (stripping port, downcasing)" do
-      get "/", {}, { "HTTP_HOST" => "SchoolBell.Example.Com:443" }
+    it "allows matching Host (stripping port, downcasing) with a trusted chain" do
+      get "/", {}, { "HTTP_HOST" => "SchoolBell.Example.Com:443",
+                     "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 203.0.113.99" }
+      expect(last_response.status).to eq(200)
+    end
+
+    it "rejects a direct allowlisted Host without a trusted chain when proxy networks are configured" do
+      get "/", {}, { "HTTP_HOST" => "schoolbell.example.com",
+                     "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 192.0.2.9" }
+      expect(last_response.status).to eq(403)
+    end
+
+    it "allows a direct allowlisted Host without a chain when no proxy networks are configured" do
+      dev_app = described_class.new(inner_app, allowed_hosts: ["schoolbell.example.com"], logger: logger)
+      status, = dev_app.call(rack_env("HTTP_HOST" => "schoolbell.example.com"))
+      expect(status).to eq(200)
+    end
+
+    it "allows trailing-dot Hosts (with and without port) with a trusted chain" do
+      get "/", {}, { "HTTP_HOST" => "schoolbell.example.com.",
+                     "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 203.0.113.99" }
+      expect(last_response.status).to eq(200)
+
+      get "/", {}, { "HTTP_HOST" => "schoolbell.example.com.:443",
+                     "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 203.0.113.99" }
+      expect(last_response.status).to eq(200)
+    end
+
+    it "rejects double-trailing-dot Hosts" do
+      get "/", {}, { "HTTP_HOST" => "schoolbell.example.com..",
+                     "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 203.0.113.99" }
+      expect(last_response.status).to eq(403)
+    end
+
+    it "allows a trailing-dot forwarded Host for internal proxy hosts with a trusted chain" do
+      get "/", {}, { "HTTP_HOST" => "internal:8080", "HTTP_X_FORWARDED_HOST" => "schoolbell.example.com.",
+                     "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 203.0.113.99" }
       expect(last_response.status).to eq(200)
     end
 
@@ -224,6 +259,43 @@ RSpec.describe SchoolBell::Security::RequestGuard do
       silent_app = described_class.new(inner_app, allowed_hosts: ["schoolbell.example.com"])
       status, = silent_app.call(rack_env("REQUEST_METHOD" => "DELETE"))
       expect(status).to eq(405)
+    end
+
+    it "deep-freezes shared rejection constants and returns dups" do
+      expect(described_class::METHOD_NOT_ALLOWED).to be_frozen
+      expect(described_class::METHOD_NOT_ALLOWED[1]).to be_frozen
+      expect(described_class::METHOD_NOT_ALLOWED[2]).to be_frozen
+      expect(described_class::FORBIDDEN[1]).to be_frozen
+
+      _status, headers, _body = app.call(rack_env("REQUEST_METHOD" => "DELETE"))
+      headers["x-pollution"] = "1"
+      expect(described_class::METHOD_NOT_ALLOWED[1].keys).to eq(%w[content-type allow])
+    end
+
+    it "preserves the rejection status when the logger raises" do
+      raising_logger = instance_double(Logger, warn: nil)
+      allow(raising_logger).to receive(:warn).and_raise(StandardError, "log boom")
+      raising_app = described_class.new(inner_app, logger: raising_logger)
+
+      status, = raising_app.call(rack_env("REQUEST_METHOD" => "DELETE"))
+      expect(status).to eq(405)
+    end
+
+    it "rejects invalid-UTF8 env values fail-closed without raising" do
+      invalid = ->(str) { str.dup.force_encoding(Encoding::UTF_8) }
+
+      status, = app.call(rack_env("PATH_INFO" => invalid.call("/foo\0bad\xFF")))
+      expect(status).to eq(400)
+
+      status, = app.call(rack_env("HTTP_HOST" => invalid.call("bad\xFF.example.com")))
+      expect(status).to eq(403)
+
+      status, = app.call(rack_env(
+                           "HTTP_HOST" => "internal:8080",
+                           "HTTP_X_FORWARDED_HOST" => invalid.call("bad\xFF.example.com"),
+                           "HTTP_X_FORWARDED_FOR" => invalid.call("203.0.113.99,\xFF")
+                         ))
+      expect(status).to eq(403)
     end
 
     it "exempts /healthz from host validation" do

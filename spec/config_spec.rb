@@ -83,6 +83,27 @@ RSpec.describe SchoolBell::Config do
     expect(described_class.new(prod).allowed_hosts).to eq(["schoolbell.example.com"])
   end
 
+  it "canonicalizes a single trailing dot in ALLOWED_HOSTS and newsletter hosts" do
+    cfg = described_class.new(valid_env.merge("ALLOWED_HOSTS" => "App.Example.COM."))
+    expect(cfg.allowed_hosts).to eq(["app.example.com"])
+
+    cfg = described_class.new(valid_env.merge("ALLOWED_NEWSLETTER_HOSTS" => "News.Example.ORG."))
+    expect(cfg.allowed_newsletter_hosts).to eq(["news.example.org"])
+
+    expect { described_class.new(valid_env.merge("ALLOWED_HOSTS" => "app.example.com..")) }
+      .to raise_error(SchoolBell::ConfigError, /ALLOWED_HOSTS/)
+  end
+
+  it "canonicalizes a trailing-dot OAuth redirect host instead of silently disabling host checks" do
+    prod = prod_env("OAUTH_REDIRECT_URI" => "https://schoolbell.example.com./auth/callback")
+    expect(described_class.new(prod).allowed_hosts).to eq(["schoolbell.example.com"])
+  end
+
+  it "rejects an OAuth redirect URI whose host fails the shared host pattern" do
+    expect { described_class.new(valid_env.merge("OAUTH_REDIRECT_URI" => "https://bad_host.example.com/cb")) }
+      .to raise_error(SchoolBell::ConfigError, /OAUTH_REDIRECT_URI/)
+  end
+
   it "parses SCANNER_BAN_ENABLED with default true" do
     expect(described_class.new(valid_env.merge("SCANNER_BAN_ENABLED" => "false")).scanner_ban_enabled).to be(false)
     expect(described_class.new(valid_env.merge("SCANNER_BAN_ENABLED" => "0")).scanner_ban_enabled).to be(false)

@@ -10,7 +10,9 @@ resource "google_artifact_registry_repository" "app" {
     action = "DELETE"
 
     condition {
-      older_than = "604800s"
+      # 30 days (not 7): during a long apply failure the live SHA's
+      # registry copy must survive so it can be redeployed by tag.
+      older_than = "2592000s"
       tag_state  = "TAGGED"
     }
   }
@@ -26,11 +28,11 @@ resource "google_artifact_registry_repository" "app" {
   }
 
   cleanup_policies {
-    id     = "keep-recent-3"
+    id     = "keep-recent-10"
     action = "KEEP"
 
     most_recent_versions {
-      keep_count = 3
+      keep_count = 10
     }
   }
 

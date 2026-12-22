@@ -56,7 +56,9 @@ module SchoolBell
     end
 
     def handle_deduplicate(req)
-      result = deps[:notice_deduplicator].run
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) +
+                 Ingestion::Pipeline::INGESTION_BUDGET_SECONDS
+      result = deps[:notice_deduplicator].run(deadline: deadline)
       query = DEDUP_QUERY_KEYS.map { |key, param| "#{param}=#{result[key].to_i}" }.join("&")
       req.redirect "/events?#{query}"
     rescue ArgumentError, Store::NotFoundError => e

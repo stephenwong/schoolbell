@@ -48,6 +48,23 @@ RSpec.describe SchoolBell::Store::OAuthTokenCollection do
     expect(token[:scope]).to include("calendar.events")
   end
 
+  it "does not create a refresh-less shell document for a missing token" do
+    result = oauth_tokens.upsert(sub: "sub-shell", email: "parent1@household.test", encrypted_refresh_token: nil)
+
+    expect(result).to be_nil
+    expect(oauth_tokens.get("sub-shell")).to be_nil
+    expect(store.dig("custom_oauth_tokens", "sub-shell")).to be_nil
+  end
+
+  it "does not resurrect a deleted token when a nil-token upsert lands after delete" do
+    oauth_tokens.upsert(sub: "sub-1", email: "parent1@household.test", encrypted_refresh_token: encrypted_token)
+    oauth_tokens.delete("sub-1")
+
+    oauth_tokens.upsert(sub: "sub-1", email: "parent1@household.test", encrypted_refresh_token: nil)
+
+    expect(oauth_tokens.get("sub-1")).to be_nil
+  end
+
   it "returns nil when oauth token does not exist and supports deletion" do
     expect(oauth_tokens.get("missing")).to be_nil
 

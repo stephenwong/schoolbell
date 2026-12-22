@@ -32,7 +32,7 @@
   </div>
 
   <% if show_all || !Array(default_year_groups).empty? %>
-    <div class="year-filter-row">
+    <div class="year-filter-row" data-default-years="<%= Array(default_year_groups).join("|") %>" data-show-all-years="<%= show_all %>">
       <% if show_all %>
         <span class="year-filter-label">Showing all year groups</span>
         <a class="year-reset" href="/routines">Show family year groups</a>
@@ -50,7 +50,7 @@
 
   <div id="add-routine-drawer" class="edit-drawer" data-edit-drawer hidden>
     <div class="edit-drawer-content">
-      <form class="form-grid" method="post" action="<%= form_action %>" aria-label="Add a new routine">
+      <form class="form-grid" method="post" action="<%= form_action %>" aria-label="Add a new routine"<% unless demo_mode %> data-busy-form data-busy-label="Saving…"<% end %>>
         <input type="hidden" name="_csrf" value="<%= csrf_token %>">
         <%== render("_routine_form", locals: { routine: { reminder_time: SchoolBell::ValidationConstants::DEFAULT_REMINDER_TIME, days_of_week: [] }, id_prefix: "routine-new" }) %>
         <div class="form-actions">

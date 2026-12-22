@@ -80,6 +80,47 @@ module SchoolBell
         end
       end
 
+      # Transactional compare-and-swap update: yields the freshly read
+      # existing data (symbolized keys) and applies `updates` only when the
+      # block returns truthy. Returns [document_id, merged_data] when the
+      # write was applied, nil when the predicate rejected it. Raises
+      # NotFoundError when the document is missing, mirroring
+      # transactional_update.
+      def conditional_transactional_update(doc_ref, updates, now:, not_found_message:)
+        @client.transaction do |tx|
+          snap = tx.get(doc_ref)
+          raise NotFoundError, not_found_message unless snap.exists?
+
+          existing_data = symbolize_keys(snap.data)
+          next nil unless yield(existing_data)
+
+          payload = updates.merge(updated_at: now)
+          tx.update(doc_ref, payload)
+          [snap.document_id, existing_data.merge(payload)]
+        end
+      end
+
+      # Collects every snapshot in a collection via internal cursor paging
+      # (pages of `page_size`, ordered by document id with a start_after
+      # cursor on the last id of each page) so callers are not limited to a
+      # single page. Callers filter the returned snapshots as they need.
+      def fetch_all_pages(collection_base, page_size:)
+        snapshots = []
+        last_id = nil
+        loop do
+          page_query = col(collection_base).order_by(:__name__).limit(page_size)
+          page_query = page_query.start_after(last_id) if last_id
+          page = page_query.get.to_a
+          break if page.empty?
+
+          snapshots.concat(page)
+          break if page.size < page_size
+
+          last_id = page.last.document_id
+        end
+        snapshots
+      end
+
       def blank_value?(val)
         val.nil? || (val.is_a?(String) && val.strip.empty?)
       end

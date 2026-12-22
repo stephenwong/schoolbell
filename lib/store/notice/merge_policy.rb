@@ -83,6 +83,7 @@ module SchoolBell
           changed = enrich_target_fields!(updates, source_data, target_data)
           changed = true if apply_merge_context!(updates, target_data, source_data)
           updates[:year_groups] = (Array(target_data[:year_groups]) + Array(source_data[:year_groups])).uniq
+          changed = true if updates[:year_groups] != Array(target_data[:year_groups])
           updates[:details_updated] = true if target_data[:status] == "approved" && changed
           updates
         end

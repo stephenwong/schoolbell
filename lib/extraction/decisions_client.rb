@@ -26,14 +26,28 @@ module SchoolBell
         remaining = @transport.remaining_budget(deadline)
         raise DecisionError, "Decisions API request timed out" if remaining && remaining <= 0
 
+        # Serialize and pre-validate before consume! so a payload that cannot
+        # be generated (invalid UTF-8, non-finite floats) burns no quota and
+        # surfaces as DecisionError for the existing pure-Ruby fallbacks (#18).
+        payload = serialize_payload(input, questions)
         @quota_breaker.consume!
-        serialized_input = input.is_a?(String) ? input : JSON.generate(input)
-        payload = { model: @model, input: serialized_input, questions: questions }
+        remaining = @transport.remaining_budget(deadline)
+        raise DecisionError, "Decisions API request timed out" if remaining && remaining <= 0
+
         response = post_decisions(payload, remaining)
         handle_response(response)
       end
 
       private
+
+      def serialize_payload(input, questions)
+        serialized_input = input.is_a?(String) ? input : JSON.generate(input)
+        payload = { model: @model, input: serialized_input, questions: questions }
+        JSON.generate(payload)
+        payload
+      rescue JSON::GeneratorError
+        raise DecisionError, "Decisions API request serialization failed"
+      end
 
       def post_decisions(payload, remaining = nil)
         @transport.post_gemini_json(path: "/v1beta/decisions", payload: payload, remaining_budget: remaining)

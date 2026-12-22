@@ -111,10 +111,21 @@
 
   document.addEventListener("DOMContentLoaded", filters.initFilters);
   document.addEventListener("submit", function (event) {
+    var submitForm = event.target;
+    if (submitForm && submitForm.querySelector && submitForm.querySelector('input[name="days_of_week[]"]')) {
+      var checkedDays = submitForm.querySelectorAll('input[name="days_of_week[]"]:checked');
+      if (checkedDays.length === 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        showRoutineWeekdayError(submitForm);
+        return;
+      }
+    }
     var form = event.target.closest("[data-busy-form]");
     if (!form) return;
     if (form.getAttribute("data-busy-active") === "true") {
       event.preventDefault();
+      event.stopPropagation();
       return;
     }
     form.setAttribute("data-busy-active", "true");
@@ -145,7 +156,7 @@
         banner.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "nearest" });
       }
     }
-  });
+  }, true);
 
   window.addEventListener("pageshow", function () {
     var busyForms = document.querySelectorAll('[data-busy-form][data-busy-active="true"]');
@@ -170,7 +181,30 @@
     }
   });
 
-  document.addEventListener("htmx:afterSwap", function (event) {
+  function clearHtmxErrors() {
+    var banners = document.querySelectorAll("[data-htmx-error]");
+    for (var i = 0; i < banners.length; i += 1) {
+      if (banners[i].parentNode) banners[i].parentNode.removeChild(banners[i]);
+    }
+  }
+
+  function showRoutineWeekdayError(form) {
+    var existing = form.querySelector("[data-routine-weekday-error]");
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    var banner = document.createElement("div");
+    banner.className = "alert alert-danger";
+    banner.setAttribute("role", "alert");
+    banner.setAttribute("data-routine-weekday-error", "true");
+    banner.textContent = "Select at least one weekday for the routine";
+    form.insertBefore(banner, form.firstChild);
+    var fieldset = form.querySelector(".day-picker-fieldset") || form.querySelector("fieldset");
+    if (fieldset) {
+      fieldset.setAttribute("tabindex", "-1");
+      if (fieldset.focus) fieldset.focus();
+    }
+  }
+
+  function runPostSwapCleanup(event) {
     var target = event && event.detail && (event.detail.elt || event.target);
     var swapped = target && target.classList && target.classList.contains("notice-card-skipped") ? target : null;
     if (!swapped && target && target.querySelectorAll) {
@@ -195,28 +229,55 @@
       window.SchoolBellMerge.closeDialog();
       window.SchoolBellMerge.setMode(false);
     }
+  }
+
+  document.addEventListener("htmx:afterSwap", function (event) {
+    var xhr = event && event.detail && event.detail.xhr;
+    if (xhr && xhr.status < 400) clearHtmxErrors();
+    runPostSwapCleanup(event);
+  });
+
+  // Empty-body deletes (2xx, "") never fire afterSwap under HTMX outerHTML
+  // swaps, so rerun the same cleanup from afterRequest for those responses.
+  document.addEventListener("htmx:afterRequest", function (event) {
+    var xhr = event && event.detail && event.detail.xhr;
+    if (!xhr || xhr.status < 200 || xhr.status >= 300) return;
+    if (!xhr.responseText || xhr.responseText.trim() !== "") return;
+    clearHtmxErrors();
+    runPostSwapCleanup(event);
   });
 
   function showHtmxError(message) {
-    var list = document.getElementById("notice-list");
-    var container = list || document.querySelector("main");
-    if (!container) return;
-    var existing = container.querySelector("[data-htmx-error]");
-    if (existing) existing.parentNode.removeChild(existing);
+    clearHtmxErrors();
     var banner = document.createElement("div");
     banner.className = "alert alert-danger";
     banner.setAttribute("role", "alert");
     banner.setAttribute("data-htmx-error", "true");
     banner.textContent = message;
+    var dialog = document.getElementById("merge-dialog");
+    var dialogBody = dialog && dialog.open ? dialog.querySelector("[data-merge-dialog-body]") : null;
+    if (dialogBody) {
+      dialogBody.insertBefore(banner, dialogBody.firstChild);
+      return;
+    }
+    var list = document.getElementById("notice-list");
+    var container = list || document.querySelector("main");
+    if (!container) return;
     container.insertBefore(banner, container.firstChild);
   }
 
   document.addEventListener("htmx:responseError", function (event) {
     var xhr = event && event.detail && event.detail.xhr;
     var status = xhr ? xhr.status : 0;
-    var message = status >= 400
-      ? "Action failed (HTTP " + status + "). Please refresh and try again."
-      : "Action failed. Please try again.";
+    var plainText = xhr && xhr.responseText ? xhr.responseText.trim() : "";
+    var message;
+    if (plainText && plainText.charAt(0) !== "<") {
+      message = plainText;
+    } else if (status >= 400) {
+      message = "Action failed (HTTP " + status + "). Please refresh and try again.";
+    } else {
+      message = "Action failed. Please try again.";
+    }
     showHtmxError(message);
   });
 
@@ -224,15 +285,35 @@
     showHtmxError("Network error. Please check your connection and try again.");
   });
 
+  function routineDefaultYears() {
+    var row = document.querySelector("[data-default-years]");
+    if (!row || row.getAttribute("data-show-all-years") === "true") return [];
+    var raw = row.getAttribute("data-default-years") || "";
+    return raw.split("|").filter(function (value) { return value.length > 0; });
+  }
+
+  function routineCardMatchesYears(card, selectedYears) {
+    if (!selectedYears || selectedYears.length === 0) return true;
+    var attr = card.getAttribute("data-year-groups") || "all";
+    if (attr === "all") return true;
+    var cardYears = attr.split("|");
+    for (var i = 0; i < selectedYears.length; i += 1) {
+      if (cardYears.indexOf(selectedYears[i]) !== -1) return true;
+    }
+    return false;
+  }
+
   function applyRoutineStatusFilter(filter) {
     var btns = document.querySelectorAll("[data-routine-status-filter]");
     for (var i = 0; i < btns.length; i += 1) {
       btns[i].setAttribute("aria-pressed", btns[i].getAttribute("data-routine-status-filter") === filter ? "true" : "false");
     }
+    var selectedYears = routineDefaultYears();
     var cards = document.querySelectorAll("[data-routine-list] [data-routine-status]");
     for (var j = 0; j < cards.length; j += 1) {
       var status = cards[j].getAttribute("data-routine-status");
-      cards[j].hidden = filter !== "all" && status !== filter;
+      var yearMismatch = !routineCardMatchesYears(cards[j], selectedYears);
+      cards[j].hidden = (filter !== "all" && status !== filter) || yearMismatch;
     }
     var list = document.querySelector("[data-routine-list]");
     if (list) syncRoutineList(list);
@@ -318,10 +399,13 @@
     var list = document.querySelector("[data-routine-list]");
     if (!list) return;
     var cards = list.querySelectorAll("[data-routine-status]");
+    var selectedYears = routineDefaultYears();
     var counts = {};
     ROUTINE_STATUS_KEYS.forEach(function (key) { counts[key] = 0; });
-    counts.all = cards.length;
+    counts.all = 0;
     for (var i = 0; i < cards.length; i += 1) {
+      if (!routineCardMatchesYears(cards[i], selectedYears)) continue;
+      counts.all += 1;
       var st = cards[i].getAttribute("data-routine-status");
       if (Object.prototype.hasOwnProperty.call(counts, st) && st !== "all") counts[st] += 1;
     }

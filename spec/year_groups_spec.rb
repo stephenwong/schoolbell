@@ -73,6 +73,50 @@ RSpec.describe SchoolBell::YearGroups do
     expect(described_class.notice_year_group_attr(year_groups: ["year 3", "YEAR 4"])).to eq("Year 3|Year 4")
   end
 
+  it "canonicalizes whole-school synonym labels to K-6 (#26)" do
+    ["All students", "K - 6", "K to 6", "Kindergarten to Year 6", "Whole-School"].each do |label|
+      expect(described_class.normalize_year_group(label)).to eq("K-6")
+      expect(described_class.whole_school_label?(label)).to be(true)
+      expect(described_class.notice_year_group_attr(year_groups: [label])).to eq("all")
+    end
+  end
+
+  it "matches every child for a whole-school synonym label (#26)" do
+    children = [
+      { name: "Mia", year_group: "Year 3" },
+      { name: "Jack", year_group: "Year 5" },
+      { name: "Sam", year_group: "Kindergarten" }
+    ]
+
+    expect(described_class.matching_children(children, ["All students"])).to eq(children)
+    expect(described_class.matching_children(children, ["K - 6"])).to eq(children)
+    expect(described_class.matching_children(children, ["Kindergarten to Year 6"])).to eq(children)
+  end
+
+  it "canonicalizes Yr and glued Year variants (#26)" do
+    expect(described_class.normalize_year_group("Yr 3")).to eq("Year 3")
+    expect(described_class.normalize_year_group("Yr.3")).to eq("Year 3")
+    expect(described_class.normalize_year_group("Yr. 4")).to eq("Year 4")
+    expect(described_class.normalize_year_group("Year3")).to eq("Year 3")
+    expect(described_class.normalize_year_group("year5")).to eq("Year 5")
+
+    children = [{ name: "Mia", year_group: "Year 3" }, { name: "Jack", year_group: "Year 5" }]
+    expect(described_class.matching_children(children, ["Yr 3"])).to eq([{ name: "Mia", year_group: "Year 3" }])
+    expect(described_class.matching_children(children, ["Year5"])).to eq([{ name: "Jack", year_group: "Year 5" }])
+  end
+
+  it "leaves non-canonical negative labels specific (#26)" do
+    ["All Year 3 students", "Years 3-6", "K-2", "Whole school assembly"].each do |label|
+      expect(described_class.normalize_year_group(label)).to eq(label)
+      expect(described_class.whole_school_label?(label)).to be(false)
+      expect(described_class.notice_year_group_attr(year_groups: [label])).to eq(label)
+    end
+
+    children = [{ name: "Mia", year_group: "Year 3" }]
+    expect(described_class.matching_children(children, ["Years 3-6"])).to eq([])
+    expect(described_class.matching_children(children, ["All Year 3 students"])).to eq([])
+  end
+
   it "accepts string-keyed children and preserves settings order" do
     children = [
       { "name" => "Jack", "year_group" => "Year 5" },
@@ -82,5 +126,31 @@ RSpec.describe SchoolBell::YearGroups do
     expect(described_class.matching_children(children, ["Year 3", "Year 5"])).to eq(
       [{ name: "Jack", year_group: "Year 5" }, { name: "Mia", year_group: "Year 3" }]
     )
+  end
+
+  it "tolerates non-Hash records and malformed children when collecting and filtering" do
+    expect(described_class.collect_year_groups([nil, "junk", 42, { year_groups: ["Year 3"] }]))
+      .to eq(described_class::PRIMARY_YEAR_GROUPS)
+
+    record = Object.new
+    record.define_singleton_method(:[]) { |key| key == :year_groups ? ["Year 3"] : nil }
+    expect(described_class.notice_year_group_attr(record)).to eq("Year 3")
+
+    children = [
+      "junk",
+      nil,
+      { name: "", year_group: "Year 3" },
+      { name: "Mia", year_group: "" },
+      { name: "  ", year_group: "Year 3" },
+      { name: "Jack", year_group: "Year 5" }
+    ]
+    expect(described_class.matching_children(children, ["Year 5"]))
+      .to eq([{ name: "Jack", year_group: "Year 5" }])
+  end
+
+  it "passes non-Hash values through symbolize_keys unchanged" do
+    expect(described_class.symbolize_keys("junk")).to eq("junk")
+    expect(described_class.symbolize_keys(nil)).to be_nil
+    expect(described_class.symbolize_keys({ "year_groups" => ["Year 3"] })).to eq(year_groups: ["Year 3"])
   end
 end

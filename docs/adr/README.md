@@ -18,12 +18,14 @@ This directory records the significant architectural, security, and operational 
 | [010-lossless-deduplication-and-manual-reconciliation.md](010-lossless-deduplication-and-manual-reconciliation.md) | Lossless Deduplication, Year-Drift Guard, and Manual Reconciliation | Accepted | 2026-12-19 |
 | [011-security-and-reliability-hardening.md](011-security-and-reliability-hardening.md) | Full-Repo Review Security and Reliability Hardening | Accepted | 2026-12-21 |
 | [012-modular-refactor-boundaries-and-shared-helpers.md](012-modular-refactor-boundaries-and-shared-helpers.md) | Modular Refactor Boundaries and Shared Helpers | Accepted | 2026-12-21 |
-| [013-terraform-managed-gcp-infrastructure.md](013-terraform-managed-gcp-infrastructure.md) | Terraform-Managed GCP Infrastructure and GitHub Actions Apply | Accepted | 2026-12-21 |
+| [013-terraform-managed-gcp-infrastructure.md](013-terraform-managed-gcp-infrastructure.md) | Terraform-Managed GCP Infrastructure and GitHub Actions Apply | Superseded by ADR-019 | 2026-12-21 |
 | [014-newsletter-publication-date.md](014-newsletter-publication-date.md) | Newsletter Publication Date Extraction | Accepted | 2026-12-22 |
 | [015-breaking-data-change-process.md](015-breaking-data-change-process.md) | Breaking Data Change Process for Firestore | Accepted | 2026-12-22 |
 | [016-newsletter-heading-issue-identity.md](016-newsletter-heading-issue-identity.md) | Newsletter Heading Issue Identity | Accepted | 2026-12-22 |
 | [017-shared-firestore-rate-limit-store.md](017-shared-firestore-rate-limit-store.md) | Shared Firestore Rate-Limit Store | Accepted | 2026-12-22 |
 | [018-validated-forwarded-host-chain.md](018-validated-forwarded-host-chain.md) | Validated Forwarded-Host Chain | Accepted | 2026-12-22 |
+| [019-least-privilege-deploy-identity-and-separated-wif-workflows.md](019-least-privilege-deploy-identity-and-separated-wif-workflows.md) | Least-Privilege Deploy Identity and Separated WIF Workflows | Accepted | 2026-12-22 |
+| [020-adopt-before-insert-calendar-sync.md](020-adopt-before-insert-calendar-sync.md) | Adopt-Before-Insert Calendar Sync with Deterministic Event IDs | Accepted | 2026-12-22 |
 
 Start new records from [000-template.md](000-template.md).
 

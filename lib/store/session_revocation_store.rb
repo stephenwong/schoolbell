@@ -11,6 +11,7 @@ module SchoolBell
       TTL_SECONDS = 7 * CollectionHelpers::SECONDS_PER_DAY
       CACHE_TTL_SECONDS = 5
       MAX_CACHE_ENTRIES = 100
+      MAX_FETCH_ATTEMPTS = 3
 
       def initialize(client:, prefix:)
         @client = client
@@ -29,8 +30,18 @@ module SchoolBell
           return cached unless cached.nil?
         end
 
-        version = fetch_record(COLLECTION, key) { |_id, data| symbolize_keys(data)[:min_version].to_i } || 0
-        write_cache(key, version, now, expected_epoch)
+        # Bounded re-read (#109): if a same-process bump! lands mid-fetch,
+        # the epoch-guarded cache write fails and the fetched snapshot may
+        # be stale, so re-read (max MAX_FETCH_ATTEMPTS) instead of returning
+        # the stale version. The last fetched version is returned uncached
+        # if the epoch keeps changing.
+        version = 0
+        MAX_FETCH_ATTEMPTS.times do
+          version = fetch_record(COLLECTION, key) { |_id, data| symbolize_keys(data)[:min_version].to_i } || 0
+          return version if write_cache(key, version, now, expected_epoch)
+
+          expected_epoch = @mutex.synchronize { @epochs[key] }
+        end
         version
       end
 
@@ -64,11 +75,12 @@ module SchoolBell
 
       def write_cache(key, value, now, expected_epoch)
         @mutex.synchronize do
-          return unless @epochs[key] == expected_epoch
+          return false unless @epochs[key] == expected_epoch
 
           @cache.delete(key)
           @cache.shift while @cache.size >= MAX_CACHE_ENTRIES
           @cache[key] = { value: value, expires_at: now + CACHE_TTL_SECONDS }
+          true
         end
       end
     end

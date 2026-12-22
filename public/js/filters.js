@@ -30,8 +30,8 @@
       if (timeCmp !== 0) return timeCmp;
       var titleA = ((a.querySelector(".notice-title") || a.querySelector(".skipped-title")) || {}).textContent || "";
       var titleB = ((b.querySelector(".notice-title") || b.querySelector(".skipped-title")) || {}).textContent || "";
-      titleA = titleA.trim();
-      titleB = titleB.trim();
+      titleA = titleA.trim().toLowerCase();
+      titleB = titleB.trim().toLowerCase();
       return titleA < titleB ? -1 : titleA > titleB ? 1 : 0;
     });
     var emptyState = list.querySelector("[data-empty-filter]");

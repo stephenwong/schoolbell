@@ -41,6 +41,16 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(helper.format_time_range(all_day: false, start_time: "12:00")).to eq("12:00 PM")
       expect(helper.format_time_range(all_day: false)).to eq("Time TBC")
       expect(helper.format_clock_time("noon")).to eq("noon")
+      expect(helper.format_clock_time("  noon  ")).to eq("noon")
+      expect(helper.format_clock_time("9:00")).to eq("9:00 AM")
+    end
+
+    it "returns nil for malformed colon times instead of fabricating a time (#95)" do
+      ["abc:def", "25:99", "12:60", "3:00 PM", "-1:30", "24:00"].each do |bad|
+        expect(helper.format_clock_time(bad)).to be_nil, "expected #{bad.inspect} to be nil"
+      end
+      expect(helper.format_time_range(all_day: false, start_time: "abc:def", end_time: "15:00")).to eq("3:00 PM")
+      expect(helper.format_time_range(all_day: false, start_time: "abc:def")).to eq("Time TBC")
     end
   end
 
@@ -74,21 +84,35 @@ RSpec.describe SchoolBell::ViewHelpers do
   describe "#event_icon_for" do
     it "picks matching Risograph icons for school event categories and falls back cleanly" do
       expect(helper.event_icon_for(title: "Zone Athletics Carnival", section_name: "Sport"))
-        .to eq("/images/icons/sport.svg")
-      expect(helper.event_icon_for(title: "Stage 2 Zoo Excursion")).to eq("/images/icons/excursion.svg")
-      expect(helper.event_icon_for(title: "Book Fair Afternoon")).to eq("/images/icons/book.svg")
-      expect(helper.event_icon_for(title: "Pupil Free Day")).to eq("/images/icons/holiday.svg")
-      expect(helper.event_icon_for(title: "Canteen Pizza Day")).to eq("/images/icons/canteen.svg")
-      expect(helper.event_icon_for(title: "Christmas Carols & Awards")).to eq("/images/icons/celebration.svg")
+        .to eq(helper.asset_path("/images/icons/sport.svg"))
+      expect(helper.event_icon_for(title: "Stage 2 Zoo Excursion"))
+        .to eq(helper.asset_path("/images/icons/excursion.svg"))
+      expect(helper.event_icon_for(title: "Book Fair Afternoon")).to eq(helper.asset_path("/images/icons/book.svg"))
+      expect(helper.event_icon_for(title: "Pupil Free Day")).to eq(helper.asset_path("/images/icons/holiday.svg"))
+      expect(helper.event_icon_for(title: "Canteen Pizza Day")).to eq(helper.asset_path("/images/icons/canteen.svg"))
+      expect(helper.event_icon_for(title: "Christmas Carols & Awards"))
+        .to eq(helper.asset_path("/images/icons/celebration.svg"))
       expect(helper.event_icon_for(title: "P&C Meeting", section_name: "Community"))
-        .to eq("/images/icons/community.svg")
-      expect(helper.event_icon_for(title: "General Reminder")).to eq("/images/icons/general.svg")
+        .to eq(helper.asset_path("/images/icons/community.svg"))
+      expect(helper.event_icon_for(title: "General Reminder")).to eq(helper.asset_path("/images/icons/general.svg"))
+      expect(helper.event_icon_for(title: "General Reminder"))
+        .to match(%r{\A/images/icons/general\.svg\?v=[0-9a-f]{12}\z})
     end
 
     it "prefers allowlisted category icon and falls back to keyword rules for unknown categories" do
-      expect(helper.event_icon_for({ title: "Walkathon", category: "sport" })).to eq("/images/icons/sport.svg")
-      expect(helper.event_icon_for({ title: "Walkathon", category: "../evil" })).to eq("/images/icons/general.svg")
-      expect(helper.event_icon_for({ title: "Swimming Carnival", category: nil })).to eq("/images/icons/sport.svg")
+      expect(helper.event_icon_for({ title: "Walkathon", category: "sport" }))
+        .to eq(helper.asset_path("/images/icons/sport.svg"))
+      expect(helper.event_icon_for({ title: "Walkathon", category: "../evil" }))
+        .to eq(helper.asset_path("/images/icons/general.svg"))
+      expect(helper.event_icon_for({ title: "Swimming Carnival", category: nil }))
+        .to eq(helper.asset_path("/images/icons/sport.svg"))
+    end
+
+    it "accepts string-keyed records (#101)" do
+      expect(helper.event_icon_for({ "title" => "Walkathon", "category" => "sport" }))
+        .to eq(helper.asset_path("/images/icons/sport.svg"))
+      expect(helper.event_icon_for({ "title" => "Zoo Excursion", "section_name" => "" }))
+        .to eq(helper.asset_path("/images/icons/excursion.svg"))
     end
   end
 
@@ -187,6 +211,11 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(helper.notice_past?({ start_date: "2026-09-10", end_date: "2026-09-15" }, today: today)).to be(false)
       expect(helper.notice_past?({ start_date: "2026-09-10", end_date: "2026-09-14" }, today: today)).to be(true)
     end
+
+    it "returns false for unparseable effective dates instead of treating them as past" do
+      expect(helper.notice_past?({ start_date: "not-a-date" }, today: today)).to be(false)
+      expect(helper.notice_past?({ start_date: "2026-09-10", end_date: "2026-13-40" }, today: today)).to be(false)
+    end
   end
 
   describe "#week_group_for" do
@@ -228,6 +257,7 @@ RSpec.describe SchoolBell::ViewHelpers do
 
       expect(helper.routine_card_data_attrs(routine, today: Date.new(2026, 11, 2))).to eq(
         "data-routine-status" => "pending",
+        "data-year-groups" => "all",
         "data-term-key" => "term-2026-4",
         "data-term-label" => "Term 4 · 2026",
         "data-term-range" => "12 Oct – 18 Dec 2026",
@@ -261,6 +291,7 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(helper.newsletter_issue_label(sha256: "abcdef1234567890")).to eq("Newsletter (abcdef12)")
       expect(helper.newsletter_issue_label(newsletter_date: "2026-10-12")).to eq("Newsletter")
       expect(helper.newsletter_issue_label({})).to eq("Newsletter")
+      expect(helper.newsletter_issue_label(Object.new)).to eq("Newsletter")
     end
 
     it "keys weeks by Monday of the heading date first, then the effective date, nil for dateless rows" do
@@ -423,6 +454,22 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(helper.newsletter_found_lines(nil, events_path: "/events", routines_path: "/routines")).to eq([])
     end
 
+    it "counts event statuses outside the known buckets toward total only" do
+      yield_by_sha = helper.group_newsletter_yield(
+        [{ newsletter_sha256: "sha1", status: "synced" }],
+        []
+      )
+
+      expect(yield_by_sha["sha1"]).to eq(
+        events: { total: 1, pending: 0, approved: 0, skipped: 0 },
+        routines: { total: 0, pending: 0, synced: 0, skipped: 0 }
+      )
+    end
+
+    it "formats a Date timestamp through its to_time as local midnight" do
+      expect(helper.format_newsletter_timestamp(Date.new(2026, 10, 12))).to eq("12 Oct, 12:00am")
+    end
+
     it "formats a compact scanned date and tooltip in local time and tolerates nil or string timestamps" do
       parsed = Time.utc(2026, 10, 11, 14, 0)
       nl = { parsed_at: parsed, created_at: Time.utc(2026, 10, 3, 14, 0) }
@@ -459,6 +506,66 @@ RSpec.describe SchoolBell::ViewHelpers do
     end
   end
 
+  describe "string-keyed records (#101)" do
+    let(:children) do
+      [{ name: "Mia", year_group: "Year 3" }, { name: "Jack", year_group: "Year 5" }]
+    end
+
+    it "badges only matching children for a string-keyed Year 3 record instead of failing open" do
+      expect(helper.matching_children_for({ "year_groups" => ["Year 3"] }, children))
+        .to eq([{ name: "Mia", year_group: "Year 3" }])
+      expect(helper.matching_children_for({ "year_groups" => ["Year 3"] },
+                                          [{ "name" => "Mia", "year_group" => "Year 3" }]))
+        .to eq([{ name: "Mia", year_group: "Year 3" }])
+    end
+
+    it "collects extra year groups and formats tag attrs from string-keyed records" do
+      expect(helper.collect_year_groups([{ "year_groups" => ["Year 7"] }]))
+        .to include("Year 7")
+      expect(helper.notice_year_group_attr({ "year_groups" => ["Year 3", "Year 4"] })).to eq("Year 3|Year 4")
+      expect(helper.notice_card_data_attrs({ "status" => "pending", "start_date" => "2026-09-18",
+                                             "year_groups" => ["Year 3"] }))
+        .to include("data-status" => "pending", "data-year-groups" => "Year 3")
+    end
+
+    it "reads year_groups from a non-Hash record that answers [] instead of failing open" do
+      record = Object.new
+      record.define_singleton_method(:[]) { |key| key == :year_groups ? ["Year 3"] : nil }
+
+      expect(helper.matching_children_for(record, children)).to eq([{ name: "Mia", year_group: "Year 3" }])
+    end
+
+    it "counts string-keyed notices and routines in newsletter yield" do
+      yield_by_sha = helper.group_newsletter_yield(
+        [{ "newsletter_sha256" => "sha1", "status" => "pending" }],
+        [{ "newsletter_sha256" => "sha1", "status" => "pending" }]
+      )
+      expect(yield_by_sha["sha1"]).to eq(
+        events: { total: 1, pending: 1, approved: 0, skipped: 0 },
+        routines: { total: 1, pending: 1, synced: 0, skipped: 0 }
+      )
+    end
+
+    it "preserves explicit false/nil values when normalizing keys" do
+      expect(helper.notice_action_required?({ "action_required" => false })).to be(false)
+      expect(helper.notice_action_required?({ "action_required" => nil })).to be(false)
+      expect(helper.date_tile_tone({ "title" => "Assembly", "needs_review" => false, "status" => "approved" }))
+        .to eq("teal")
+      expect(helper.event_icon_for({ "title" => "General Reminder", "category" => false }))
+        .to eq(helper.asset_path("/images/icons/general.svg"))
+    end
+  end
+
+  describe "server title sort (#125)" do
+    it "orders equal date/time titles case-insensitively" do
+      notices = [
+        { title: "Bake sale", start_date: "2026-12-14", start_time: "09:00" },
+        { title: "art show", start_date: "2026-12-14", start_time: "09:00" }
+      ]
+      expect(helper.sort_notices_by_date(notices).map { |n| n[:title] }).to eq(["art show", "Bake sale"])
+    end
+  end
+
   describe "#notice_tab_counts" do
     let(:today) { Date.new(2026, 9, 15) }
 
@@ -479,6 +586,21 @@ RSpec.describe SchoolBell::ViewHelpers do
         approved: 2,
         skipped: 1,
         past: 2
+      )
+    end
+
+    it "counts unknown upcoming statuses toward upcoming only, never into a named bucket" do
+      notices = [
+        { status: "merged", start_date: "2026-09-20" },
+        { status: "synced", start_date: "2026-09-21" }
+      ]
+
+      expect(helper.notice_tab_counts(notices, today: today)).to eq(
+        upcoming: 2,
+        pending: 0,
+        approved: 0,
+        skipped: 0,
+        past: 0
       )
     end
   end

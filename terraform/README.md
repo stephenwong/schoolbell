@@ -28,9 +28,12 @@ flowchart LR
 
 1. The automatic checks run first: code style (lint), a security scan, and the tests, followed by checks that the Terraform files are neatly formatted and valid (`terraform fmt -check -recursive`, `terraform init -backend=false`, and `terraform validate`).
 2. `publish-image` reads the project, region, and Artifact Registry location from `terraform/prod.tfvars`. It then builds the app, scans it for problems, and uploads it to Artifact Registry as `schoolbell-deploy`, labelled with this push's commit SHA (a label naming the exact code in this push) so the copy can be identified later.
-3. `terraform-apply` signs in to Google Cloud as `schoolbell-terraform` using Workload Identity Federation — GitHub Actions proves who it is, with no stored password or key. It works out the changes with `terraform plan -var-file=prod.tfvars -var="image_tag=${GITHUB_SHA}"`, then applies that saved plan. The app's new copy and any settings changes go live together.
+3. `terraform-apply` signs in to Google Cloud as `schoolbell-terraform` using Workload Identity Federation — GitHub Actions proves who it is, with no stored password or key. First, inside the deployment lock, it checks that this push is still the newest code on `main`: it proceeds only if this SHA is the current tip, or is an ancestor of the tip and every later change is docs-only (a docs-only tip push skips its own publish, so abandoning the older code push would strand it). A superseded run ends without applying, so a slow older push cannot silently roll production back. It then works out the changes with `terraform plan -var-file=prod.tfvars -var="image_tag=${GITHUB_SHA}"`, then applies that saved plan. The app's new copy and any settings changes go live together.
+4. After applying, the run smoke-tests the public hostname derived from `oauth_redirect_uri` in `terraform/prod.tfvars`: `/demo` must answer 200 and `/auth/login` must answer 302 (not 403), with bounded retries. This is detection only — traffic has already switched, so a failure fails the run but does not roll anything back. `/healthz` is deliberately not used: it is exempt from host checks and would pass even when every proxied request is rejected (ADR-018, the validated forwarded-host chain decision).
 
 To undo a deployment, revert (undo) the offending commit on `main`. GitHub Actions then rebuilds the earlier copy of the app, and Terraform points Cloud Run back to it.
+
+Artifact Registry deletes tagged copies older than 30 days, keeping the 10 most recent versions. Cloud Run keeps serving its imported copy even if a registry copy is later deleted, but a deleted copy cannot be redeployed by its SHA label — revert-and-rebuild still works, direct same-label rollback does not. During a long period when applies keep failing, cleanup can therefore delete the registry copy of the version still serving.
 
 ## One-time setup (before the first push)
 
@@ -54,6 +57,8 @@ gcloud storage buckets create gs://<project-id>-schoolbell-tfstate \
 gcloud storage buckets update gs://<project-id>-schoolbell-tfstate --versioning
 gcloud storage buckets update gs://<project-id>-schoolbell-tfstate --public-access-prevention
 ```
+
+**Warning:** the bucket name is hardcoded in `terraform/versions.tf` because Terraform backend blocks cannot use variables. It must always equal `<project_id>-schoolbell-tfstate` (the `project_id` in `terraform/prod.tfvars`); changing `project_id` requires creating the new bucket and running `terraform init -migrate-state`, otherwise Terraform silently evaluates the new project's configuration against the old project's state.
 
 ### 2. Create Terraform's special account and give it its starting permissions
 
@@ -121,7 +126,7 @@ These older variables are no longer used by the workflow, so you can delete them
 
 - When Terraform first took over the live setup, one-off import instructions in `terraform/imports.tf` pointed it at everything that already existed: the Artifact Registry storage location, the Firestore database, the special accounts, the GitHub sign-in setup (the Workload Identity Federation pool and provider), the Secret Manager secrets, the Cloud Run service, the Firebase project and site, the Firestore rules, and the existing expiry rules. Those one-off instructions were deleted after the first successful run. The state file now keeps track of all of them.
 - If something exists in Google Cloud but is missing from the state file, tell Terraform about it explicitly (this is called importing it) before applying. Otherwise Terraform may create a second copy next to the one that already exists.
-- The first apply added any missing expiry rules and adjusted permissions so they match what Terraform says, including giving `schoolbell-deploy` permission to update Cloud Run (`roles/run.admin`, see ADR 011, the security and reliability hardening decision). Permissions that Terraform does not manage are left alone — applying changes does not delete them automatically.
+- The first apply added any missing expiry rules and adjusted permissions so they match what Terraform says. `schoolbell-deploy` is now only an Artifact Registry writer (see ADR-019, the least-privilege deploy identity decision): it no longer holds Cloud Run admin or act-as-runtime permissions, because deploys run as `schoolbell-terraform` through Terraform itself. Permissions that Terraform does not manage are left alone — applying changes does not delete them automatically, so remove any manually granted deploy permissions by hand if they are still present.
 - Terraform never changes the secret values themselves. To look at a current value, or to add or replace one, do it manually like this:
 
   ```bash
@@ -133,6 +138,8 @@ These older variables are no longer used by the workflow, so you can delete them
 ## Secret values and the state file
 
 Terraform creates the Secret Manager entries and gives the app permission to read them. Cloud Run is told to always use the latest version of each secret (`version = "latest"`). The real secret values never pass through Terraform's settings, its files, or its state file. To add or change a secret, use `gcloud secrets versions add` as shown above.
+
+For the `GEMINI_API_KEY` value specifically, Terraform also enables `generativelanguage.googleapis.com` in this project. A key created in AI Studio auto-enables that API in the key's own project, so enabling it here is harmless in that case; a key bound to this project (created in the Google Cloud console or with `gcloud apikeys`) needs it enabled here, otherwise every extraction fails with `SERVICE_DISABLED`. Keep the key's provenance in mind when recreating the project from scratch.
 
 ```mermaid
 flowchart LR
