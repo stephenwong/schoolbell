@@ -8,13 +8,21 @@
 
 Turn Australian school web eNewsletters (like Schoolzine) into reviewed Google Calendar events—without the weekly copy-paste chore! 🏫✨📅
 
+**[👀 Try the live demo](https://schoolbell-sw01.web.app/demo)** with sample data. No sign-in needed, and nothing you do is saved.
+
 <p align="center">
   <img src="docs/screenshots/demo.jpg" alt="SchoolBell demo: the three-step guide above the search box and event review queue" width="720">
 </p>
 
 ## 💡 Why SchoolBell?
 
-School newsletters pack important dates, permission deadlines, year-group exceptions, and weekly routines across long HTML pages and embedded flyer images. SchoolBell extracts everything in one pass, filters it to your kids' year groups, and lets you review and sync approved events straight to your shared family Google Calendar.
+School newsletters bury dates, permission deadlines and weekly routines in long web pages and flyer images. SchoolBell pulls them out, shows only what matters for your kids' year groups, and adds what you approve to your family Google Calendar.
+
+**It's built for one household** that runs its own copy:
+
+- **School terms:** NSW public school terms (Eastern division), 2025 to 2030. Schools with other term dates may see the wrong term and week labels, and weekly routines may start or stop on the wrong dates, so check them before adding.
+- **Year groups:** Kindergarten to Year 6.
+- **Newsletters:** public web pages, such as Schoolzine, from the school sites you list. PDFs and pages behind a login don't work.
 
 ---
 
@@ -36,15 +44,30 @@ flowchart LR
 
 ## ✨ Features
 
-- 🧭 **Getting Started Card**: New users see the three steps (add a newsletter, check what was found, add it to the calendar) with the current one ready to act on. Each person sees it until their first calendar save or until they close it.
-- 🔗 **One-Link Newsletter Ingestion**: Paste a link and SchoolBell fetches the page plus up to 6 flyer images, skipping ads and galleries. Issues are labelled by their printed heading, and **Rescan** refreshes older newsletters, headings included.
-- 🔗 **Every event links back to its newsletter**: Event and routine cards show short source chips (e.g. "Term 4 Wk 1 · 12 Oct") that jump to the issue on the Newsletters page; each issue expands to list its events and routines in date order with statuses — click any item to jump straight to its card on the exact tab.
-- 🤖 **Smart AI Extraction & Deduplication**: One Gemini call extracts events and weekly routines into validated JSON, then merges duplicates and flags possible duplicates for one-click merging.
-- 📋 **Fast 5-Tab Review Queue**: Upcoming, To review, Added, Skipped, and Past tabs with inline edits, Undo on skip, and one-click **Convert to Routine**.
-- 🔎 **Search**: One box on Events and Routines finds anything on a card, including the newsletter quote: "swimming", "gold coin", "term 4 week 3", "12 Oct" or a child's name. Each tab shows its number of matches, matched words are highlighted, and the search survives a refresh.
-- 🎒 **Per-Child Year Groups & Routines**: Filter everything by your kids' years and sync recurring routines (sports, library, band) as morning reminders grouped by school term.
-- 📅 **Idempotent Google Calendar Sync**: Approved items sync without duplicates — even after re-ingesting a newsletter — with locations, deadlines, and source quotes carried into each entry.
-- 🛡️ **Defense-in-Depth Security**: Strict CSP, SSRF-pinned fetching, encrypted tokens, and daily Gemini cost caps. See [SECURITY.md](SECURITY.md).
+- 🧭 **Getting started card** that walks new users through the three steps.
+- 🖼️ **Reads flyers too:** up to 6 images per newsletter, skipping ads and galleries.
+- 🔁 **Duplicate handling:** repeats are merged, and possible duplicates are flagged for you to decide.
+- 📋 **Review tabs** (Upcoming, To review, Added, Skipped, Past) with editing and Undo.
+- 🔎 **Search** across everything on a card, such as "gold coin", "term 4 week 3" or a child's name.
+- 🎒 **Weekly routines** such as sport and library day, added as morning reminders.
+- 🔗 **Links back to the source:** every event shows which newsletter it came from.
+- 📅 **Safe to repeat:** scanning or adding something again updates it instead of creating a copy.
+
+---
+
+## 🔏 Privacy & Cost
+
+- **Sent to Gemini:** the newsletter's text and flyer images, plus the titles, dates, weekdays and year groups of saved events and routines, to spot duplicates. The children's names you save in Settings are not sent, but a name that appears in a newsletter, or that you type into a title, can be.
+- **Sent to Google Calendar:** only the events and routines you add. Each entry includes the names and school years of the children it applies to. Entries for the whole school, or with no year group, include every child.
+- **Kept in your own Firestore database:** events and routines for about 180 days after they end, and newsletter records for about a year after they were last processed. Some things have no expiry date:
+  - **Children's names and school years** stay until you remove them in Settings.
+  - **A routine in your calendar with no end date** stays until you give it one.
+  - **Your Google access (stored encrypted) and email address** stay until you press **Disconnect Google Calendar**.
+  - **A Google account ID** stays for each person who has finished or closed the Getting started card. It isn't their email address, and the app has no button to remove it.
+- **Who can sign in:** only the Google accounts you list.
+- **Cost control:** a daily cap on Gemini calls (50 in production), and Cloud Run shuts down when nobody is using it.
+
+See [SECURITY.md](SECURITY.md) for the security controls.
 
 ---
 
@@ -68,10 +91,10 @@ flowchart TB
     Sync -->|"Idempotent Sync"| GCal["📅 Google Calendar"]
 ```
 
-- 🖥️ **Server-rendered web app**: Firebase Hosting sits in front of a single Ruby (Roda) service on Cloud Run. Pages are rendered on the server and updated in place with HTMX, so there's no JavaScript build pipeline to maintain.
-- 🔒 **Safe ingestion & AI extraction**: Paste a school eNewsletter link on `/newsletters`, and SchoolBell safely fetches the page and flyer images within one bounded wall-clock budget (below the 60s Firebase Hosting request limit), sends them to Gemini in one call to extract dates, times, year groups, deadlines, and weekly routines, and cleans/validates everything before saving.
-- 🔄 **Review queue & calendar sync**: Firestore stores your review queue, routines, and household settings. Filter by your kids' year groups, tweak or skip anything that doesn't apply, and hit **Add to Calendar** to sync approved items to your shared Google Calendar without creating duplicates.
-- ☁️ **Single-source infrastructure**: Terraform in `terraform/` is the single source of truth for Google Cloud resources and production deploy settings, applied by GitHub Actions on `main` alongside the container image.
+- 🖥️ **One Ruby app, no build step:** pages are rendered on the server and updated in place with HTMX.
+- 🔒 **AI output is never trusted:** everything Gemini returns is cleaned and checked before it is saved.
+- 📐 **Design decisions** are recorded in [`docs/adr/`](docs/adr/README.md).
+
 ---
 
 ## 🧰 Tech Stack
@@ -89,19 +112,26 @@ flowchart TB
 
 ## 🚀 Local Quickstart
 
-### 🐳 Option 1: Docker Compose (App + Firestore Emulator)
+Both options open the **demo pages** with sample data. To sign in with Google and scan a real newsletter, see [Running SchoolBell on your own machine](docs/runbooks/run-locally.md).
+
+### 🐳 Option 1: Docker Compose
 ```bash
 docker compose up --build
 ```
-Open `http://localhost:8080` 🎉 Uses `.env.example` defaults and a local Firestore emulator on port `8085`.
+Open `http://localhost:8080` 🎉 This starts the app and a local Firestore emulator.
 
-### 💎 Option 2: Ruby Only (Demo Mode)
-Try SchoolBell without Docker, Firestore, or a Gemini API key using the built-in sample data (`data/sample_extracted.json`):
+### 💎 Option 2: Ruby and the Firestore Emulator
+You need Ruby 4, Java and the [`gcloud` CLI](https://cloud.google.com/sdk/docs/install). Every page needs Firestore, even the demo, so start the emulator first and leave it running:
 ```bash
-set -a && source .env.example && set +a
-bundle exec puma -b tcp://0.0.0.0:8080
+gcloud emulators firestore start --host-port=127.0.0.1:8085
 ```
-Open `http://localhost:8080/demo` 👀
+Then, in a second terminal:
+```bash
+bundle install
+set -a && source .env.example && set +a
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 bundle exec puma -b tcp://127.0.0.1:8080
+```
+Open `http://localhost:8080` 👀
 
 ---
 
@@ -120,7 +150,7 @@ Open `http://localhost:8080/demo` 👀
 |---|---|
 | 🧫 **All Specs** | `bundle exec rspec` |
 | 🖥️ **Browser Specs** | `bundle exec rspec spec/browser` |
-| 📸 **Page Screenshots** | `SCREENSHOTS=1 bundle exec rspec spec/browser/pages_spec.rb` (saved to `tmp/screenshots/`) |
+| 📸 **Page Screenshots** | `SCREENSHOTS=1 bundle exec rspec spec/browser` (saved to `tmp/screenshots/`) |
 | 🧹 **Linter** | `bundle exec rubocop` |
 | 🔒 **Security Scan** | `bundle exec brakeman --force --no-pager` |
 | 📦 **Gem Audit** | `bundle exec bundler-audit check --update` |
@@ -131,9 +161,18 @@ The browser specs need a headless Chrome. Install it once per machine (needs Nod
 npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/schoolbell-chrome
 ```
 
-- **Different Chrome:** set `CHROME_PATH` to its executable.
-- **No Chrome:** the browser specs are skipped locally and fail in CI. A skipped spec has not checked anything.
-- **Running only some specs:** the command exits with an error because coverage falls below the 95% minimum, so go by the `examples` line.
+Without Chrome, the browser specs are skipped and check nothing. Running only some specs ends with a coverage error, so go by the `examples` line. [Testing the UI](docs/runbooks/ui-testing.md) covers writing specs, screenshots and fixing failures.
+
+---
+
+## 📚 Documentation
+
+| For | Read |
+|---|---|
+| Step-by-step guides: UI testing, running locally, production problems, settings, AI extraction | [Runbooks](docs/runbooks/README.md) |
+| Why things are built this way | [Decision records](docs/adr/README.md) |
+| Cloud setup and deploys | [Terraform guide](terraform/README.md) |
+| Rules for coding agents and contributors | [AGENTS.md](AGENTS.md) |
 
 ---
 
