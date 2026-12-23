@@ -478,20 +478,9 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     end
   end
 
+  # Inject the clock rather than stubbing Process: the browser specs' web server
+  # runs in this process, and a stubbed clock crashes it.
   it "stops fetching candidate images once the aggregate wall-clock budget is spent" do
-    ticks = [0.0, 0.0, 20.0].each
-    allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { ticks.next }
-    expect(url_fetcher).not_to receive(:fetch_image)
-    expect(gemini_client).to receive(:extract).with(anything, images: [], deadline: kind_of(Numeric)).and_return(
-      "newsletter_title" => "Budget Exceeded",
-      "events" => []
-    )
-
-    result = pipeline.ingest(sample_html, source_url: source_url)
-    expect(result[:newsletter][:status]).to eq("ok")
-  end
-
-  it "uses an injected clock for the ingestion deadline without stubbing Process" do
     ticks = [0.0, 0.0, 20.0].each
     clock_pipeline = build_pipeline(clock: -> { ticks.next })
     expect(url_fetcher).not_to receive(:fetch_image)
@@ -637,7 +626,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
 
   it "shares one deadline across image fetches and Gemini extraction and records failure" do
     now = 0.0
-    allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { now }
+    clock_pipeline = build_pipeline(clock: -> { now })
     expect(url_fetcher).to receive(:fetch_image).with(anything, deadline: kind_of(Numeric)) do
       now = 60.0
       raise SchoolBell::Ingestion::UrlFetchError, "timeout"
@@ -648,7 +637,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       raise SchoolBell::Extraction::ExtractionError, "Newsletter ingestion exceeded total time budget"
     end
 
-    expect { pipeline.ingest(sample_html, source_url: source_url) }
+    expect { clock_pipeline.ingest(sample_html, source_url: source_url) }
       .to raise_error(SchoolBell::Extraction::ExtractionError, /budget/i)
 
     expect(failed_newsletter_record[:status]).to eq("failed")
