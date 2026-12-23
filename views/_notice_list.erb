@@ -14,7 +14,7 @@
         <% end %>
       </div>
     <% end %>
-    <%== render("_notice_card", locals: { notice: notice, demo_mode: demo_mode, children: (defined?(children) ? children : []) }) %>
+    <%== render("_notice_card", locals: { notice: notice, demo_mode: demo_mode, children: (defined?(children) ? children : []), newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {}) }) %>
   <% end %>
   <div class="empty-filter-state card" data-empty-filter hidden>
     <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" class="empty-illustration">

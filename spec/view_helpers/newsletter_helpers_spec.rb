@@ -227,5 +227,25 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(helper.newsletter_source_url("")).to be_nil
       expect(helper.newsletter_source_url(nil)).to be_nil
     end
+
+    it "delegates BL-027 linking helpers to NewsletterLinkingPresenter" do
+      newsletter = { sha256: "sha-a", newsletter_heading_date: "2026-10-12",
+                     newsletter_heading: "Newsletter A" }
+      expect(helper.newsletter_short_label(newsletter)).to eq("Term 4 Wk 1 · 12 Oct")
+
+      record = { fingerprint: "fp-1", title: "Zoo", start_date: "2026-10-20", status: "pending",
+                 year_groups: ["Year 3"], newsletter_sha256: "sha-a" }
+      expect(helper.newsletter_item_href(record, kind: :events, today: Date.new(2026, 10, 1),
+                                                 default_year_groups: ["Year 3"]))
+        .to eq("/events?tab=pending#notice-fp-1")
+      expect(helper.newsletter_item_status_badge(record, kind: :events, today: Date.new(2026, 10, 1)))
+        .to eq({ label: "To review", css: "badge-review" })
+      expect(helper.record_newsletter_links(record, { "sha-a" => newsletter }).first[:href])
+        .to eq("/newsletters#nl-sha-a")
+
+      grouped = helper.group_newsletter_items([record], [], today: Date.new(2026, 10, 1),
+                                                            default_year_groups: ["Year 3"])
+      expect(grouped["sha-a"][:events].size).to eq(1)
+    end
   end
 end

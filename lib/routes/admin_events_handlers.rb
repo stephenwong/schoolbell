@@ -39,6 +39,7 @@ module SchoolBell
       @default_year_groups = deps[:repo].get_default_year_groups
       @show_all = req.params["all"] == "1"
       @children = saved_children
+      @newsletters_by_sha = newsletters_by_sha_map
       @dedup_summary = parse_dedup_summary(req.params)
       view("admin/queue")
     end
@@ -82,7 +83,8 @@ module SchoolBell
       routine = {
         title: notice[:title], year_groups: Array(notice[:year_groups]), days_of_week: [day_code],
         start_date: notice[:start_date], source: "extracted", source_quote: notice[:source_quote],
-        confidence: notice[:confidence], newsletter_sha256: notice[:newsletter_sha256], needs_review: false
+        confidence: notice[:confidence], newsletter_sha256: notice[:newsletter_sha256],
+        newsletter_sha256s: Array(notice[:newsletter_sha256s]), needs_review: false
       }
       deps[:repo].upsert_routine(Calendar::Deduper.routine_fingerprint(routine), routine)
       skip_converted_notice(req, notice)

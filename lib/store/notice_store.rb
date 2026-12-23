@@ -23,7 +23,8 @@ module SchoolBell
         year_groups location action_required deadline
       ].freeze
       UPSERTABLE_NOTICE_FIELDS = (MUTABLE_NOTICE_FIELDS + %i[
-        status cal_event_id newsletter_sha256 sync_status confidence source_quote section_name needs_review
+        status cal_event_id newsletter_sha256 newsletter_sha256s sync_status confidence source_quote section_name
+        needs_review
         details_updated possible_duplicate_of possible_duplicate_title merged_into category likely_routine
         mentions
       ]).freeze
@@ -80,19 +81,27 @@ module SchoolBell
         end
       end
 
-      # Reconciliation-only (BL-025): move attribution for every notice
-      # stamped with +from_sha256+ (merged included) to +to_sha256+,
-      # changing no other field. Goes through update_existing directly
-      # because update_fields filters newsletter_sha256 out of its mutable
-      # allowlist and upsert preserves the existing SHA by design.
+      # Reconciliation-only (BL-025/BL-027): move attribution for every
+      # notice stamped with +from_sha256+ — as primary, inside
+      # newsletter_sha256s, or inside mentions (merged included) — to
+      # +to_sha256+, changing no other field. Goes through update_existing
+      # directly because update_fields filters newsletter_sha256 out of
+      # its mutable allowlist and upsert preserves the existing SHA by
+      # design.
       def reassign_newsletter_sha256(from_sha256:, to_sha256:)
         from = from_sha256.to_s
         to = to_sha256.to_s
         return 0 if from.empty? || to.empty? || from == to
 
-        records = list(newsletter_sha256: from, include_merged: true)
-        records.each { |n| update_existing(n[:fingerprint], { newsletter_sha256: to }) }
-        records.size
+        count = 0
+        list(include_merged: true).each do |record|
+          updates = newsletter_reassign_updates(record, from, to)
+          next unless updates
+
+          update_existing(record[:fingerprint], updates)
+          count += 1
+        end
+        count
       end
 
       def flag_possible_duplicate(fingerprint, target_fingerprint:, target_title:)
@@ -158,6 +167,29 @@ module SchoolBell
 
       private
 
+      # Minimal rewrite moving +from+ to +to+ in whichever provenance
+      # fields carry it, or nil when the record never references +from+.
+      # newsletter_sha256s keeps its order (primary first) with the first
+      # occurrence of +to+ retained on dedup.
+      def newsletter_reassign_updates(record, from, to)
+        shas = Array(record[:newsletter_sha256s])
+        mentions = Array(record[:mentions])
+        primary_match = record[:newsletter_sha256].to_s == from
+        sha_match = shas.include?(from)
+        mention_match = mentions.any? { |m| m[:newsletter_sha256].to_s == from }
+        return nil unless primary_match || sha_match || mention_match
+
+        updates = {}
+        updates[:newsletter_sha256] = to if primary_match
+        updates[:newsletter_sha256s] = shas.map { |sha| sha == from ? to : sha }.uniq if sha_match
+        if mention_match
+          updates[:mentions] = mentions.map do |mention|
+            mention[:newsletter_sha256].to_s == from ? mention.merge(newsletter_sha256: to) : mention
+          end
+        end
+        updates
+      end
+
       def apply_details_updated!(updates, status:, details_updated:)
         if details_updated == :omit
           updates[:details_updated] = false if status == "approved"
@@ -173,6 +205,10 @@ module SchoolBell
         else
           write_payload[:status] ||= "pending"
           write_payload[:sync_status] ||= "unsynced"
+          shas = Notice::Normalizer.normalize_newsletter_sha256s(
+            write_payload[:newsletter_sha256], write_payload[:newsletter_sha256s], write_payload[:mentions]
+          )
+          write_payload[:newsletter_sha256s] = shas unless shas.empty?
         end
         recalculate_notice_ttl!(write_payload, write_payload, now)
         write_payload

@@ -8,4 +8,4 @@
 </section>
 
 <%== render("_event_toolbar", locals: { notices: @notices, demo_mode: true, default_year_groups: [], show_all: false }) %>
-<%== render("_notice_list", locals: { notices: @notices, demo_mode: true, children: @children }) %>
+<%== render("_notice_list", locals: { notices: @notices, demo_mode: true, children: @children, newsletters_by_sha: @newsletters_by_sha }) %>

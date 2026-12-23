@@ -69,6 +69,79 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.body).to include(">Routines</a>")
       end
 
+      it "renders newsletter source chips for extracted routines only (BL-027)" do
+        sha_a = "d" * 64
+        sha_b = "e" * 64
+        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
+                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+                                             newsletter_heading_date: "2026-10-12",
+                                             newsletter_date: "2026-10-12" })
+        deps[:repo].save_newsletter(sha_b, { status: "ok", newsletter_title: "Title B",
+                                             newsletter_heading: "Newsletter 19th October, Term 4 Week 2",
+                                             newsletter_heading_date: "2026-10-19",
+                                             newsletter_date: "2026-10-19" })
+        seed_routine("c" * 64, title: "Extracted Band", newsletter_sha256: sha_a,
+                               newsletter_sha256s: [sha_a, sha_b])
+
+        get "/routines"
+        body = last_response.body
+
+        expect(body).to include(%(class="newsletter-sources"))
+        expect(body).to include(%(class="newsletter-source-link is-primary"))
+        expect(body).to include(%(href="/newsletters#nl-#{sha_a}"))
+        expect(body).to include(%(class="newsletter-source-link is-secondary"))
+        expect(body).to include(%(href="/newsletters#nl-#{sha_b}"))
+      end
+
+      it "renders the compact primary source link on skipped extracted routines (BL-027)" do
+        sha_a = "d" * 64
+        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
+                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+                                             newsletter_heading_date: "2026-10-12",
+                                             newsletter_date: "2026-10-12" })
+        seed_routine("c" * 64, title: "Skipped Band", newsletter_sha256: sha_a, status: "skipped")
+
+        get "/routines?tab=skipped"
+        expect(last_response.body).to include(%(class="skipped-source-link"))
+        expect(last_response.body).to include(%(href="/newsletters#nl-#{sha_a}"))
+      end
+
+      it "preserves the newsletter chip on HTMX routine edit (BL-027)" do
+        sha_a = "d" * 64
+        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
+                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+                                             newsletter_heading_date: "2026-10-12",
+                                             newsletter_date: "2026-10-12" })
+        seed_routine("c" * 64, title: "Extracted Band", newsletter_sha256: sha_a)
+
+        post_with_csrf(
+          "/routines/#{"c" * 64}/edit",
+          { "title" => "Extracted Band Updated", "year_groups" => "Year 2", "days_of_week" => ["TU"],
+            "effective_label" => "Term 2", "start_date" => "2026-04-20", "end_date" => "2026-06-26",
+            "reminder_time" => "07:00" },
+          csrf: csrf, htmx: true
+        )
+
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include(%(class="newsletter-source-link is-primary"))
+        expect(last_response.body).to include(%(href="/newsletters#nl-#{sha_a}"))
+      end
+
+      it "preserves the compact source link on HTMX routine skip (BL-027 code review)" do
+        sha_a = "d" * 64
+        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
+                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+                                             newsletter_heading_date: "2026-10-12",
+                                             newsletter_date: "2026-10-12" })
+        seed_routine("c" * 64, title: "Extracted Band", newsletter_sha256: sha_a)
+
+        post_with_csrf("/routines/#{"c" * 64}/skip", {}, csrf: csrf, htmx: true)
+
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include(%(class="skipped-source-link"))
+        expect(last_response.body).to include(%(href="/newsletters#nl-#{sha_a}"))
+      end
+
       it "auto-filters GET /routines to family year groups by default" do
         get "/routines"
         expect(last_response.status).to eq(200)

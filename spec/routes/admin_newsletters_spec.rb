@@ -298,11 +298,54 @@ RSpec.describe "SchoolBell /newsletters" do
         expect(body).to include("timeout")
         expect(body).to include(">2 events</strong>")
         expect(body).not_to include("found-link")
-        expect(body).not_to include("?tab=")
+        expect(body).to match(%r{/events\?tab=\w+#notice-fp-new-1})
+        expect(body).to include("/routines?tab=")
         expect(body).to include(%(<span class="found-segment">all past</span>))
         expect(body).to include(%(<span class="found-segment">to review</span>))
         expect(body.scan("Nothing found").size).to eq(2)
         expect(body.scan("Duplicate week").size).to eq(1)
+      end
+
+      it "renders an expandable dropdown with ascending Events and Routines sub-sections for linked newsletters only" do
+        body = last_response.body
+
+        expect(body).to include(%(id="nl-#{sha_new}" class="newsletter-row" data-has-items="true"))
+        expect(body).to include(%(data-newsletter-toggle="nl-items-#{sha_new}"))
+        expect(body).to include(%(aria-controls="nl-items-#{sha_new}"))
+        expect(body).to include(%(<tr id="nl-items-#{sha_new}" class="newsletter-items-row" hidden>))
+        expect(body).to include("Events (2)")
+        expect(body).to include("Routines (1)")
+        expect(body.index("New Event")).to be < body.index("Added Event")
+        expect(body).to include("Past · Added")
+        expect(body).to include("Library Day")
+        expect(body.scan("data-newsletter-toggle").size).to eq(1)
+      end
+
+      it "deep-links future items to their exact tab and other-year items with &all=1" do
+        sha_future = "9" * 64
+        deps[:repo].save_children([{ name: "Mia", year_group: "Year 3" }])
+        deps[:repo].save_newsletter(sha_future, { source_url: "https://school.example.edu.au/enews?nid=99",
+                                                  status: "ok", newsletter_title: "Future Title",
+                                                  newsletter_heading_date: "2030-09-23",
+                                                  newsletter_date: "2030-09-23",
+                                                  parsed_at: Time.utc(2030, 9, 23, 1) })
+        deps[:repo].upsert_notice("fp-future", { title: "Future Event", start_date: "2030-09-26", all_day: true,
+                                                 year_groups: ["Year 3"], newsletter_sha256: sha_future,
+                                                 status: "pending" })
+        deps[:repo].upsert_notice("fp-other-year", { title: "Other Year Event", start_date: "2030-09-27",
+                                                     all_day: true, year_groups: ["Year 6"],
+                                                     newsletter_sha256: sha_future, status: "pending" })
+        deps[:repo].upsert_routine("rfp-future", { title: "Future Routine", days_of_week: ["WE"],
+                                                   start_date: "2030-09-24", year_groups: ["Year 3"],
+                                                   newsletter_sha256: sha_future })
+
+        get "/newsletters"
+        body = last_response.body
+
+        expect(body).to include("/events?tab=pending#notice-fp-future")
+        expect(body).to include("/events?tab=pending&amp;all=1#notice-fp-other-year")
+        expect(body).to include("/routines?tab=pending#routine-rfp-future")
+        expect(body).to include("Other years")
       end
 
       it "renders Source links, scanned dates, and row buttons" do

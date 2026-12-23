@@ -759,6 +759,91 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
   end
 
+  describe "newsletter_sha256s multi-newsletter tracking (BL-027)" do
+    it "derives newsletter_sha256s from a legacy primary-only notice" do
+      store["custom_notices"] = { "fp-legacy" => { "title" => "Legacy", "newsletter_sha256" => "sha-a" } }
+
+      expect(notices.get("fp-legacy")[:newsletter_sha256s]).to eq(["sha-a"])
+    end
+
+    it "merges string-keyed legacy mention SHAs into newsletter_sha256s in order" do
+      store["custom_notices"] = {
+        "fp-legacy-m" => {
+          "title" => "Legacy", "newsletter_sha256" => "sha-a",
+          "mentions" => [{ "quote" => "q2", "newsletter_sha256" => "sha-b" }]
+        }
+      }
+
+      expect(notices.get("fp-legacy-m")[:newsletter_sha256s]).to eq(%w[sha-a sha-b])
+    end
+
+    it "retains more than MAX_MENTIONS SHAs and truncates at the separate 20 cap, primary first" do
+      seven = (1..7).map { |i| "sha-#{i}" }
+      record = SchoolBell::Store::Notice::Normalizer.normalize(
+        "fp-cap", { newsletter_sha256: "sha-1", newsletter_sha256s: seven }
+      )
+      expect(record[:newsletter_sha256s]).to eq(seven)
+
+      many = (1..21).map { |i| "sha-#{i}" }
+      capped = SchoolBell::Store::Notice::Normalizer.normalize(
+        "fp-cap-21", { newsletter_sha256: "sha-0", newsletter_sha256s: many }
+      )
+      expect(capped[:newsletter_sha256s].size).to eq(20)
+      expect(capped[:newsletter_sha256s].first).to eq("sha-0")
+      expect(capped[:newsletter_sha256s].last).to eq("sha-19")
+    end
+
+    it "records a second newsletter on re-upsert even when source_quote is identical" do
+      notices.upsert("fp-zoo", { title: "Zoo", newsletter_sha256: "sha-a",
+                                 source_quote: "Permission forms due Friday." })
+      updated = notices.upsert("fp-zoo", { title: "Zoo", newsletter_sha256: "sha-b",
+                                           source_quote: "Permission forms due Friday." })
+
+      expect(updated[:newsletter_sha256]).to eq("sha-a")
+      expect(updated[:newsletter_sha256s]).to eq(%w[sha-a sha-b])
+    end
+
+    it "records a second newsletter on re-upsert when source_quote is blank" do
+      notices.upsert("fp-blank", { title: "Zoo", newsletter_sha256: "sha-a", source_quote: "" })
+      updated = notices.upsert("fp-blank", { title: "Zoo", newsletter_sha256: "sha-b", source_quote: "" })
+
+      expect(updated[:newsletter_sha256]).to eq("sha-a")
+      expect(updated[:newsletter_sha256s]).to eq(%w[sha-a sha-b])
+    end
+
+    it "unions newsletter_sha256s on merge_into and merge_batch, keeping the target primary first" do
+      notices.upsert("fp-target", { title: "Zoo", newsletter_sha256: "sha-a", source_quote: "q target" })
+      notices.upsert("fp-source", { title: "Zoo", newsletter_sha256: "sha-b", source_quote: "q source longer" })
+      merged = notices.merge_into("fp-source", "fp-target")
+      expect(merged[:newsletter_sha256]).to eq("sha-a")
+      expect(merged[:newsletter_sha256s]).to eq(%w[sha-a sha-b])
+
+      notices.upsert("fp-t2", { title: "Fete", newsletter_sha256: "sha-a", source_quote: "fete target" })
+      notices.upsert("fp-s1", { title: "Fete", newsletter_sha256: "sha-b", source_quote: "fete one" })
+      notices.upsert("fp-s2", { title: "Fete", newsletter_sha256: "sha-c", source_quote: "fete two" })
+      batched = notices.merge_batch(%w[fp-s1 fp-s2], "fp-t2")
+      expect(batched[:newsletter_sha256]).to eq("sha-a")
+      expect(batched[:newsletter_sha256s]).to eq(%w[sha-a sha-b sha-c])
+    end
+
+    it "rewrites secondary SHAs and mention SHAs on reassign, deduplicating against existing entries" do
+      seed_immutable_notice("fp-secondary", newsletter_sha256: "sha-other",
+                                            newsletter_sha256s: %w[sha-other sha-orig],
+                                            mentions: [{ quote: "q", newsletter_sha256: "sha-orig" }])
+      seed_immutable_notice("fp-dedup", newsletter_sha256: "sha-other",
+                                        newsletter_sha256s: %w[sha-other sha-new sha-orig])
+
+      moved = notices.reassign_newsletter_sha256(from_sha256: "sha-orig", to_sha256: "sha-new")
+
+      expect(moved).to eq(2)
+      secondary = notices.get("fp-secondary")
+      expect(secondary[:newsletter_sha256]).to eq("sha-other")
+      expect(secondary[:newsletter_sha256s]).to eq(%w[sha-other sha-new])
+      expect(secondary[:mentions].first[:newsletter_sha256]).to eq("sha-new")
+      expect(notices.get("fp-dedup")[:newsletter_sha256s]).to eq(%w[sha-other sha-new])
+    end
+  end
+
   describe "#reassign_newsletter_sha256" do
     it "moves matching notices (including merged) to another newsletter sha, preserving other fields" do
       seed_immutable_notice("fp-a")

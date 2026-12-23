@@ -19,6 +19,10 @@
         <% unless days_display.empty? %>
           <span class="skipped-date"><%= days_display %></span>
         <% end %>
+        <% primary_nl = record_newsletter_links(routine, defined?(newsletters_by_sha) ? newsletters_by_sha : {}, demo_mode: (defined?(demo_mode) && demo_mode)).find { |link| link[:primary] } %>
+        <% if primary_nl %>
+          <a class="skipped-source-link" href="<%= primary_nl[:href] %>" title="Main source: <%= primary_nl[:full_label] %>"><%= primary_nl[:short_label] %></a>
+        <% end %>
       </div>
       <button type="button" class="btn btn-ghost btn-sm"
               hx-post="<%= base_path %>/restore"
@@ -88,6 +92,20 @@
           <div class="year-tags">
             <% child_matches.each do |child| %>
               <span class="year-tag">For <%= child[:name] %></span>
+            <% end %>
+          </div>
+        <% end %>
+
+        <% nl_links = record_newsletter_links(routine, defined?(newsletters_by_sha) ? newsletters_by_sha : {}, demo_mode: (defined?(demo_mode) && demo_mode)) %>
+        <% unless nl_links.empty? %>
+          <div class="newsletter-sources" aria-label="Source newsletters">
+            <% nl_links.each do |link| %>
+              <a class="newsletter-source-link <%= link[:primary] ? "is-primary" : "is-secondary" %>"
+                 href="<%= link[:href] %>"
+                 title="<%= link[:primary] ? "Main source: #{link[:full_label]}" : "Also mentioned in: #{link[:full_label]}" %>">
+                <span class="newsletter-source-prefix"><%= link[:primary] ? "From:" : "Also in:" %></span>
+                <span><%= link[:short_label] %></span>
+              </a>
             <% end %>
           </div>
         <% end %>

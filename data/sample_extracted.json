@@ -21,6 +21,7 @@
     {
       "title": "Stage 2 Zoo Excursion",
       "newsletter_sha256": "demo-n-1",
+      "newsletter_sha256s": ["demo-n-1", "demo-n-2"],
       "status": "approved",
       "start_date": "2030-09-26",
       "end_date": "2030-09-26",
@@ -85,6 +86,7 @@
     {
       "title": "Library Day",
       "newsletter_sha256": "demo-n-1",
+      "newsletter_sha256s": ["demo-n-1", "demo-n-2"],
       "status": "synced",
       "year_groups": ["Year 2", "Year 3"],
       "days_of_week": ["WE"],

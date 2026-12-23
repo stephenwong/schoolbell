@@ -51,6 +51,14 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.body).to include("For Jack")
       end
 
+      it "renders primary and secondary demo newsletter source chips (BL-027)" do
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include(%(class="newsletter-source-link is-primary"))
+        expect(last_response.body).to include(%(href="/demo/newsletters#nl-demo-n-1"))
+        expect(last_response.body).to include(%(class="newsletter-source-link is-secondary"))
+        expect(last_response.body).to include(%(href="/demo/newsletters#nl-demo-n-2"))
+      end
+
       it "wraps date-tile and event-icon in .notice-media for responsive mobile card layout" do
         expect(last_response.status).to eq(200)
         media_pattern = %r{
@@ -247,6 +255,15 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.body).to include("For Mia")
         expect(last_response.body).to include("For Jack")
       end
+
+      it "renders demo newsletter source chips and the compact skipped-routine link (BL-027)" do
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include(%(class="newsletter-source-link is-primary"))
+        expect(last_response.body).to include(%(href="/demo/newsletters#nl-demo-n-1"))
+        expect(last_response.body).to include(%(class="newsletter-source-link is-secondary"))
+        expect(last_response.body).to include(%(href="/demo/newsletters#nl-demo-n-2"))
+        expect(last_response.body).to include(%(class="skipped-source-link"))
+      end
     end
 
     describe "POST /demo/routines" do
@@ -341,7 +358,8 @@ RSpec.describe "SchoolBell /demo" do
       expect(last_response.body).to include(">2 events</strong>")
       expect(last_response.body).to include(">3 routines</strong>")
       expect(last_response.body).not_to include("found-link")
-      expect(last_response.body).not_to include("?tab=")
+      expect(last_response.body).to include("/demo?tab=")
+      expect(last_response.body).to include("/demo/routines?tab=skipped")
       expect(last_response.body).to include(%(<span class="found-segment">2 to review</span>))
       expect(last_response.body).to include(%(<span class="found-segment">1 added</span>))
       expect(last_response.body).to include(%(<span class="found-segment">skipped</span>))
@@ -355,6 +373,22 @@ RSpec.describe "SchoolBell /demo" do
       expect(last_response.body).not_to include("sign in with Google to scan")
       expect(last_response.body).not_to include("data-busy-form")
       expect(last_response.body).not_to include("data-ingest-status")
+    end
+
+    it "renders expandable newsletter dropdowns with Events and Routines sub-sections (BL-027)" do
+      get "/demo/newsletters"
+
+      expect(last_response.status).to eq(200)
+      body = last_response.body
+      expect(body).to include(%(id="nl-demo-n-1"))
+      expect(body).to include(%(data-newsletter-toggle="nl-items-demo-n-1"))
+      expect(body).to include(%(<tr id="nl-items-demo-n-1" class="newsletter-items-row" hidden>))
+      expect(body).to include("Events (2)")
+      expect(body).to include("Routines (3)")
+      expect(body).to include("/demo?tab=approved#notice-demo-2")
+      expect(body).to include("/demo/routines?tab=synced#routine-demo-r-2")
+      expect(body).to include("/demo/routines?tab=skipped#routine-demo-r-4")
+      expect(body).to include("Also mentioned")
     end
 
     it "links every demo event and routine to a demo newsletter with a valid status" do

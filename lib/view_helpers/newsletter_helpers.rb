@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "newsletter_presenter"
+require_relative "newsletter_linking_presenter"
 
 module SchoolBell
   module ViewHelpers
@@ -48,6 +49,30 @@ module SchoolBell
 
       def newsletter_source_url(url)
         NewsletterPresenter.newsletter_source_url(url)
+      end
+
+      def newsletter_short_label(newsletter)
+        NewsletterLinkingPresenter.newsletter_short_label(newsletter)
+      end
+
+      def group_newsletter_items(notices, routines, today: Date.today, default_year_groups: [], demo_mode: false)
+        NewsletterLinkingPresenter.group_newsletter_items(
+          notices, routines, today: today, default_year_groups: default_year_groups, demo_mode: demo_mode
+        )
+      end
+
+      def newsletter_item_href(record, kind:, today: Date.today, default_year_groups: [], demo_mode: false)
+        NewsletterLinkingPresenter.newsletter_item_href(
+          record, kind: kind, today: today, default_year_groups: default_year_groups, demo_mode: demo_mode
+        )
+      end
+
+      def newsletter_item_status_badge(record, kind:, today: Date.today)
+        NewsletterLinkingPresenter.newsletter_item_status_badge(record, kind: kind, today: today)
+      end
+
+      def record_newsletter_links(record, newsletters_by_sha, demo_mode: false)
+        NewsletterLinkingPresenter.record_newsletter_links(record, newsletters_by_sha, demo_mode: demo_mode)
       end
     end
   end

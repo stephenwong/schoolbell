@@ -107,6 +107,46 @@ RSpec.describe "Server-rendered UI contracts" do
       expect(app_js).to match(/xhr\.status < 200 \|\| xhr\.status >= 300/)
     end
 
+    it "pins BL-027 deep-link tab reading, hash reveal, and newsletter dropdown contracts in the shipped JS" do
+      expect(filters_js).to include("function readTabParam(allowed)")
+      expect(filters_js).to include("function scrollAndHighlight(el)")
+      expect(filters_js).to include("readTabParam: readTabParam")
+      expect(filters_js).to include("scrollAndHighlight: scrollAndHighlight")
+
+      init = js_slice(filters_js, /function initFilters\(\) \{.*?\n  \}/m, "initFilters")
+      expect_ordered(init, "readTabParam(STATUS_FILTERS)", "setStatusFilter(", "applyFilters()", "revealHashTarget()")
+
+      reveal = js_slice(filters_js, /function revealHashTarget\(\) \{.*?\n  \}/m, "revealHashTarget")
+      expect(reveal).to include('"#notice-"')
+      expect(reveal).to include("hidePastSkipped = false")
+      first_apply = reveal.index("applyFilters()")
+      clear_years = reveal.index("selectedYears = []")
+      second_apply = reveal.index("applyFilters()", first_apply + 1)
+      expect(clear_years).to be > first_apply
+      expect(second_apply).to be > clear_years
+      expect(reveal).to include("scrollAndHighlight(target)")
+
+      expect(routines_js).to include("filters.readTabParam(ROUTINE_STATUS_KEYS)")
+      init_routines = js_slice(routines_js, /function initRoutines\(\) \{.*?\n  \}/m, "initRoutines")
+      expect_ordered(init_routines, "applyRoutineStatusFilter(initialTab)", "revealRoutineHashTarget()")
+      reveal_routine = js_slice(routines_js, /function revealRoutineHashTarget\(\) \{.*?\n  \}/m,
+                                "revealRoutineHashTarget")
+      expect(reveal_routine).to include('"#routine-"')
+      expect(reveal_routine).to include("reloadShowingAllYears()")
+      expect(routines_js).to include("window.location.href")
+      expect(routines_js).to include("window.location.hash")
+      expect(routines_js).to include('params.set("all", "1")')
+
+      expect(app_js).to include("function toggleNewsletterRow(btn, forceOpen)")
+      expect(app_js).to include("function initNewsletters()")
+      expect(app_js).to include('closest("[data-newsletter-toggle]")')
+      expect(app_js).to include('.newsletter-row[data-has-items="true"]')
+      expect(app_js).to include("initNewsletters();")
+      init_newsletters = js_slice(app_js, /function initNewsletters\(\) \{.*?\n  \}/m, "initNewsletters")
+      expect(init_newsletters).to include('"#nl-"')
+      expect(init_newsletters).to include("filters.scrollAndHighlight(row)")
+    end
+
     it "clears stale HTMX error banners in the afterRequest empty-2xx branch (#124)" do
       after_request = js_slice(app_js, /htmx:afterRequest.*?runPostSwapCleanup\(event\);/m, "htmx:afterRequest handler")
       expect(after_request).to include("clearHtmxErrors()")

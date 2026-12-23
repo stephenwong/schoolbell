@@ -46,9 +46,24 @@
           <% scanned_date = newsletter_scanned_date(nl) %>
           <% scanned_tooltip = newsletter_scanned_tooltip(nl) %>
           <% source_url = newsletter_source_url(nl[:source_url]) %>
-          <tr>
+          <% nl_group = (defined?(newsletter_items) && newsletter_items ? newsletter_items[nl[:sha256]] : nil) || { events: [], routines: [] } %>
+          <% nl_events = Array(nl_group[:events]) %>
+          <% nl_routines = Array(nl_group[:routines]) %>
+          <% has_items = !nl_events.empty? || !nl_routines.empty? %>
+          <tr id="nl-<%= nl[:sha256] %>" class="newsletter-row"<% if has_items %> data-has-items="true"<% end %>>
             <td>
-              <strong><%= newsletter_issue_label(nl) %></strong>
+              <% if has_items %>
+                <button type="button"
+                        class="newsletter-toggle"
+                        aria-expanded="false"
+                        aria-controls="nl-items-<%= nl[:sha256] %>"
+                        data-newsletter-toggle="nl-items-<%= nl[:sha256] %>">
+                  <span class="newsletter-toggle-caret" aria-hidden="true">&#9656;</span>
+                  <span class="newsletter-toggle-label"><%= newsletter_issue_label(nl) %></span>
+                </button>
+              <% else %>
+                <strong><%= newsletter_issue_label(nl) %></strong>
+              <% end %>
               <% if duplicate_week %>
                 <span class="badge badge-warn">Duplicate week</span>
               <% end %>
@@ -95,6 +110,50 @@
               <% end %>
             </td>
           </tr>
+          <% if has_items %>
+            <tr id="nl-items-<%= nl[:sha256] %>" class="newsletter-items-row" hidden>
+              <td colspan="4">
+                <div class="newsletter-items-panel">
+                  <% unless nl_events.empty? %>
+                    <div class="newsletter-items-section">
+                      <h4 class="newsletter-items-heading">Events (<%= nl_events.size %>)</h4>
+                      <ul class="newsletter-item-list">
+                        <% nl_events.each do |item| %>
+                          <li class="newsletter-item-row">
+                            <span class="newsletter-item-date"><%= item[:date_label] %></span>
+                            <a class="newsletter-item-link" href="<%= item[:href] %>"><%= item[:title] %></a>
+                            <span class="newsletter-item-tags">
+                              <% if item[:secondary] %><span class="badge badge-neutral">Also mentioned</span><% end %>
+                              <% if item[:other_years] %><span class="badge badge-neutral">Other years</span><% end %>
+                              <span class="badge <%= item[:status_badge][:css] %>"><%= item[:status_badge][:label] %></span>
+                            </span>
+                          </li>
+                        <% end %>
+                      </ul>
+                    </div>
+                  <% end %>
+                  <% unless nl_routines.empty? %>
+                    <div class="newsletter-items-section">
+                      <h4 class="newsletter-items-heading">Routines (<%= nl_routines.size %>)</h4>
+                      <ul class="newsletter-item-list">
+                        <% nl_routines.each do |item| %>
+                          <li class="newsletter-item-row">
+                            <span class="newsletter-item-date"><%= item[:date_label] %></span>
+                            <a class="newsletter-item-link" href="<%= item[:href] %>"><%= item[:title] %></a>
+                            <span class="newsletter-item-tags">
+                              <% if item[:secondary] %><span class="badge badge-neutral">Also mentioned</span><% end %>
+                              <% if item[:other_years] %><span class="badge badge-neutral">Other years</span><% end %>
+                              <span class="badge <%= item[:status_badge][:css] %>"><%= item[:status_badge][:label] %></span>
+                            </span>
+                          </li>
+                        <% end %>
+                      </ul>
+                    </div>
+                  <% end %>
+                </div>
+              </td>
+            </tr>
+          <% end %>
         <% end %>
       </tbody>
     </table>

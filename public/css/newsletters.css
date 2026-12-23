@@ -93,6 +93,129 @@
   font-size: 0.82rem;
 }
 
+/* BL-027 expandable per-issue dropdown */
+.newsletter-row[data-has-items="true"] {
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.newsletter-row[data-has-items="true"]:hover td {
+  background: var(--surface-muted);
+}
+
+.newsletter-row.is-target-highlight td {
+  background: var(--teal-soft);
+}
+
+.newsletter-toggle {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.newsletter-toggle:focus-visible,
+.newsletter-item-link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.newsletter-toggle-caret {
+  display: inline-block;
+  flex-shrink: 0;
+  transition: transform 0.14s ease;
+  color: var(--primary);
+}
+
+.newsletter-toggle[aria-expanded="true"] .newsletter-toggle-caret {
+  transform: rotate(90deg);
+}
+
+.newsletter-items-row td {
+  padding: 0;
+  background: var(--bg);
+  border-bottom: 1.5px solid var(--border-soft);
+}
+
+.newsletter-items-panel {
+  padding: 0.75rem 1rem 0.85rem 1.35rem;
+  border-left: 3px solid var(--primary);
+}
+
+.newsletter-items-section + .newsletter-items-section {
+  margin-top: 0.75rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--border-soft);
+}
+
+.newsletter-items-heading {
+  margin: 0 0 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.newsletter-item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.newsletter-item-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  padding: 0.32rem 0.45rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+}
+
+.newsletter-item-date {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 6.5rem;
+  flex-shrink: 0;
+}
+
+.newsletter-item-link {
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+  flex: 1;
+  min-width: 10rem;
+}
+
+.newsletter-item-link:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.newsletter-item-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: auto;
+}
+
 /* Ingestion status */
 .ingest-status {
   margin-top: 1rem;
@@ -143,6 +266,10 @@
   .btn.is-busy::before,
   .ingest-progress-bar {
     animation: none;
+  }
+
+  .newsletter-toggle-caret {
+    transition: none;
   }
 
   .ingest-progress-bar {

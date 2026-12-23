@@ -37,6 +37,7 @@ flowchart LR
 ## ✨ Features
 
 - 🔗 **One-Link Newsletter Ingestion**: Paste a link and SchoolBell fetches the page plus up to 6 flyer images, skipping ads and galleries. Issues are labelled by their printed heading, and **Rescan** refreshes older newsletters, headings included.
+- 🔗 **Every event links back to its newsletter**: Event and routine cards show short source chips (e.g. "Term 4 Wk 1 · 12 Oct") that jump to the issue on the Newsletters page; each issue expands to list its events and routines in date order with statuses — click any item to jump straight to its card on the exact tab.
 - 🤖 **Smart AI Extraction & Deduplication**: One Gemini call extracts events and weekly routines into validated JSON, then merges duplicates and flags possible duplicates for one-click merging.
 - 📋 **Fast 5-Tab Review Queue**: Upcoming, To review, Added, Skipped, and Past tabs with inline edits, Undo on skip, and one-click **Convert to Routine**.
 - 🎒 **Per-Child Year Groups & Routines**: Filter everything by your kids' years and sync recurring routines (sports, library, band) as morning reminders grouped by school term.

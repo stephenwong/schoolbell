@@ -72,7 +72,8 @@ module SchoolBell
         confidence: entry["confidence"].to_f,
         needs_review: entry["confidence"].to_f < ValidationConstants::REVIEW_THRESHOLD,
         source_quote: entry["source_quote"], section_name: entry["section_name"],
-        newsletter_sha256: entry["newsletter_sha256"], status: status,
+        newsletter_sha256: entry["newsletter_sha256"],
+        newsletter_sha256s: Array(entry["newsletter_sha256s"]).freeze, status: status,
         sync_status: status == "approved" ? "demo_synced" : "unsynced"
       }.freeze
     end
@@ -105,6 +106,7 @@ module SchoolBell
         reminder_time: entry["reminder_time"] || ValidationConstants::DEFAULT_REMINDER_TIME,
         section_name: entry["section_name"],
         source_quote: entry["source_quote"], newsletter_sha256: entry["newsletter_sha256"],
+        newsletter_sha256s: Array(entry["newsletter_sha256s"]).freeze,
         status: demo_status(entry["status"], %w[pending synced skipped]),
         sync_status: entry["status"] == "synced" ? "demo_synced" : "unsynced"
       }.freeze
@@ -112,9 +114,14 @@ module SchoolBell
 
     private
 
+    def demo_newsletters_by_sha
+      DEMO_NEWSLETTERS.to_h { |nl| [nl[:sha256], nl] }
+    end
+
     def handle_demo_routes(req)
       @demo_mode = true
       @children = DEMO_CHILDREN
+      @newsletters_by_sha = demo_newsletters_by_sha
       req.is { req.get { @notices = sort_notices_by_date(load_demo_events) and view("demo") } }
       req.on("notices") { handle_demo_notices(req) }
       req.on("routines") { handle_demo_routines(req) }
@@ -138,7 +145,7 @@ module SchoolBell
 
     def render_demo_newsletters(req)
       @show_demo_action = req.params["demo_action"] == "1"
-      assign_newsletters_state(DEMO_NEWSLETTERS, load_demo_events, load_demo_routines)
+      assign_newsletters_state(DEMO_NEWSLETTERS, load_demo_events, load_demo_routines, demo_mode: true)
       view("demo_newsletters")
     end
 
@@ -146,7 +153,8 @@ module SchoolBell
       check_csrf!
       req.post "skip_remaining" do
         skipped = sort_notices_by_date(load_demo_events).map { |ev| ev.merge(status: "skipped") }
-        render_notice_list_htmx(notices: skipped, demo_mode: true, children: DEMO_CHILDREN)
+        render_notice_list_htmx(notices: skipped, demo_mode: true, children: DEMO_CHILDREN,
+                                newsletters_by_sha: demo_newsletters_by_sha)
       end
       req.on String do |id|
         notice = load_demo_events.find { |ev| ev[:id] == id }
@@ -189,11 +197,13 @@ module SchoolBell
     end
 
     def render_demo_notice(notice)
-      render("_notice_card", locals: { notice: notice, demo_mode: true, children: DEMO_CHILDREN })
+      render("_notice_card", locals: { notice: notice, demo_mode: true, children: DEMO_CHILDREN,
+                                       newsletters_by_sha: demo_newsletters_by_sha })
     end
 
     def render_demo_routine(routine)
-      render("_routine_card", locals: { routine: routine, demo_mode: true, children: DEMO_CHILDREN })
+      render("_routine_card", locals: { routine: routine, demo_mode: true, children: DEMO_CHILDREN,
+                                        newsletters_by_sha: demo_newsletters_by_sha })
     end
 
     def load_demo_events

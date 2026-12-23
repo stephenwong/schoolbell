@@ -5,7 +5,7 @@
 <% action_needed = notice_action_required?(notice) %>
 
 <% if notice[:status] == "skipped" %>
-  <%== render("_notice_card_skipped", locals: { notice: notice, card_id: card_id, base_path: base_path }) %>
+  <%== render("_notice_card_skipped", locals: { notice: notice, card_id: card_id, base_path: base_path, newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {}) }) %>
 <% else %>
   <article id="notice-<%= card_id %>"
            class="notice-card status-<%= notice[:status] %><%= " needs-review" if notice[:needs_review] %>"
@@ -123,10 +123,29 @@
                   <% if section && !section.to_s.strip.empty? %>
                     <span class="section-tag"><%= section %></span>
                   <% end %>
+                  <% mention_sha = m[:newsletter_sha256] || m["newsletter_sha256"] %>
+                  <% mention_nl = mention_sha && defined?(newsletters_by_sha) && newsletters_by_sha ? newsletters_by_sha[mention_sha.to_s] : nil %>
+                  <% if mention_nl %>
+                    <span class="mention-newsletter" title="<%= newsletter_issue_label(mention_nl) %>"><%= newsletter_short_label(mention_nl) %></span>
+                  <% end %>
                 </li>
               <% end %>
             </ul>
           </details>
+        <% end %>
+
+        <% nl_links = record_newsletter_links(notice, defined?(newsletters_by_sha) ? newsletters_by_sha : {}, demo_mode: (defined?(demo_mode) && demo_mode)) %>
+        <% unless nl_links.empty? %>
+          <div class="newsletter-sources" aria-label="Source newsletters">
+            <% nl_links.each do |link| %>
+              <a class="newsletter-source-link <%= link[:primary] ? "is-primary" : "is-secondary" %>"
+                 href="<%= link[:href] %>"
+                 title="<%= link[:primary] ? "Main source: #{link[:full_label]}" : "Also mentioned in: #{link[:full_label]}" %>">
+                <span class="newsletter-source-prefix"><%= link[:primary] ? "From:" : "Also in:" %></span>
+                <span><%= link[:short_label] %></span>
+              </a>
+            <% end %>
+          </div>
         <% end %>
       </div>
 

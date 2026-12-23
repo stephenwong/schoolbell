@@ -14,7 +14,7 @@
   </section>
 <% else %>
   <%== render("_event_toolbar", locals: { notices: @notices, demo_mode: false, default_year_groups: @default_year_groups, show_all: @show_all }) %>
-  <%== render("_notice_list", locals: { notices: @notices, demo_mode: false, children: @children }) %>
+  <%== render("_notice_list", locals: { notices: @notices, demo_mode: false, children: @children, newsletters_by_sha: @newsletters_by_sha }) %>
 
   <div class="merge-bar" data-merge-bar hidden role="region" aria-label="Merge selected events">
     <span class="merge-bar-count"><strong data-merge-count>0</strong> selected</span>

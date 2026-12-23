@@ -43,6 +43,55 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(last_response.body).to include("For Jack")
       end
 
+      it "renders primary and secondary newsletter source chips on event cards (BL-027)" do
+        sha_a = "d" * 64
+        sha_b = "e" * 64
+        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
+                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+                                             newsletter_heading_date: "2026-10-12",
+                                             newsletter_date: "2026-10-12" })
+        deps[:repo].save_newsletter(sha_b, { status: "ok", newsletter_title: "Title B",
+                                             newsletter_heading: "Newsletter 19th October, Term 4 Week 2",
+                                             newsletter_heading_date: "2026-10-19",
+                                             newsletter_date: "2026-10-19" })
+        seed_notice(fp1, title: "Zoo Excursion", start_date: "2099-06-10",
+                         newsletter_sha256: sha_a, newsletter_sha256s: [sha_a, sha_b])
+
+        get "/events"
+        body = last_response.body
+
+        expect(body).to include(%(class="newsletter-sources"))
+        expect(body).to include(%(class="newsletter-source-link is-primary"))
+        expect(body).to include(%(href="/newsletters#nl-#{sha_a}"))
+        expect(body).to include(%(title="Main source: Newsletter 12th October, Term 4 Week 1"))
+        expect(body).to include("Term 4 Wk 1 · 12 Oct")
+        expect(body).to include(%(class="newsletter-source-link is-secondary"))
+        expect(body).to include(%(href="/newsletters#nl-#{sha_b}"))
+        expect(body).to include("Also in:")
+      end
+
+      it "renders no source chip when the newsletter SHA is unknown (BL-027)" do
+        seed_notice(fp1, title: "Orphan Event", start_date: "2099-06-10", newsletter_sha256: "f" * 64)
+
+        get "/events"
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).not_to include("newsletter-source-link")
+      end
+
+      it "renders the compact primary source link on skipped event cards (BL-027)" do
+        sha_a = "d" * 64
+        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
+                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+                                             newsletter_heading_date: "2026-10-12",
+                                             newsletter_date: "2026-10-12" })
+        seed_notice(fp1, title: "Skipped Zoo", start_date: "2099-06-10", status: "skipped",
+                         newsletter_sha256: sha_a)
+
+        get "/events"
+        expect(last_response.body).to include(%(class="skipped-source-link"))
+        expect(last_response.body).to include(%(href="/newsletters#nl-#{sha_a}"))
+      end
+
       it "confirms before permanently deleting a skipped notice (#75)" do
         seed_notice(status: "skipped")
 
@@ -193,6 +242,19 @@ RSpec.describe "SchoolBell /events and /notices" do
           "/notices/#{fp_non_htmx}/edit",
           { "title" => "School Assembly", "start_date" => "2026-06-12", "all_day" => "1" },
           csrf: csrf
+        )
+        expect(last_response.status).to eq(302)
+      end
+
+      it "does not fetch newsletters on a non-HTMX notice edit redirect (BL-027 code review)" do
+        seed_notice(fp_non_htmx, title: "Assembly", start_date: "2026-06-12", newsletter_sha256: "d" * 64)
+        token = csrf # evaluate now: fetching the token GETs /events, which legitimately lists newsletters
+        expect(deps[:repo]).not_to receive(:list_newsletters)
+
+        post_with_csrf(
+          "/notices/#{fp_non_htmx}/edit",
+          { "title" => "School Assembly", "start_date" => "2026-06-12", "all_day" => "1" },
+          csrf: token
         )
         expect(last_response.status).to eq(302)
       end
@@ -457,6 +519,24 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(deps[:repo].get_notice(fp1)[:status]).to eq("pending")
       end
 
+      it "preserves the compact source link on HTMX skip and the chip on HTMX restore (BL-027)" do
+        sha_a = "d" * 64
+        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
+                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+                                             newsletter_heading_date: "2026-10-12",
+                                             newsletter_date: "2026-10-12" })
+        seed_notice(fp1, title: "Zoo Excursion", start_date: "2099-06-10", newsletter_sha256: sha_a)
+
+        post_with_csrf("/notices/#{fp1}/skip", {}, csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include(%(class="skipped-source-link"))
+        expect(last_response.body).to include(%(href="/newsletters#nl-#{sha_a}"))
+
+        post_with_csrf("/notices/#{fp1}/restore", {}, csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include(%(class="newsletter-source-link is-primary"))
+      end
+
       [
         { description: "returns 404 when skipping an unknown notice", fingerprint: "does-not-exist" },
         { description: "returns 404 when skipping a valid-format but missing notice", fingerprint: "f" * 64 }
@@ -482,6 +562,21 @@ RSpec.describe "SchoolBell /events and /notices" do
 
     describe "POST /notices/skip_remaining" do
       let(:future_date) { (Date.today + 7).iso8601 }
+
+      it "preserves newsletter chips through the HTMX list funnel (BL-027 code review)" do
+        sha_a = "d" * 64
+        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
+                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+                                             newsletter_heading_date: "2026-10-12",
+                                             newsletter_date: "2026-10-12" })
+        seed_notice(fp1, start_date: future_date, status: "pending", newsletter_sha256: sha_a)
+
+        post_with_csrf("/notices/skip_remaining", {}, csrf: csrf, htmx: true)
+
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include(%(class="skipped-source-link"))
+        expect(last_response.body).to include(%(href="/newsletters#nl-#{sha_a}"))
+      end
 
       it "bulk skips only remaining non-past pending notices" do
         seed_notice(fp1, start_date: future_date, status: "pending", sync_status: "unsynced")
@@ -649,6 +744,21 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(routines.first[:title]).to eq("Library Day")
         expect(routines.first[:days_of_week]).to eq(["WE"])
         expect(routines.first[:year_groups]).to eq(["Year 2"])
+      end
+
+      it "carries newsletter_sha256s provenance onto the converted routine (BL-027 code review)" do
+        sha_a = "d" * 64
+        sha_b = "e" * 64
+        seed_notice(fp1, title: "Library Day", start_date: "2026-11-11",
+                         year_groups: ["Year 2"], status: "pending", likely_routine: true,
+                         newsletter_sha256: sha_a, newsletter_sha256s: [sha_a, sha_b])
+
+        post_with_csrf("/notices/#{fp1}/convert_to_routine", {}, csrf: csrf, htmx: true)
+
+        expect(last_response.status).to eq(200)
+        routine = deps[:repo].list_routines.first
+        expect(routine[:newsletter_sha256]).to eq(sha_a)
+        expect(routine[:newsletter_sha256s]).to eq([sha_a, sha_b])
       end
 
       it "redirects to /routines on non-HTMX convert_to_routine" do

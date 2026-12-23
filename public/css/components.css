@@ -161,6 +161,11 @@ textarea:focus-visible {
   color: var(--marigold-ink);
 }
 
+.badge-review {
+  background: var(--marigold-soft);
+  color: var(--marigold-ink);
+}
+
 .badge-action,
 .badge-danger {
   background: var(--coral-soft);

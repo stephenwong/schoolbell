@@ -100,10 +100,39 @@
     });
   }
 
+  // Reload showing every year group (preserving tab + hash) when the
+  // deep-linked routine is server-filtered out of the DOM. One-shot:
+  // after the reload all=1 is present, so this cannot loop.
+  function reloadShowingAllYears() {
+    if (typeof URLSearchParams === "undefined") return;
+    var params = new URLSearchParams(window.location.search);
+    if (params.get("all") === "1") return;
+    params.set("all", "1");
+    window.location.href = window.location.pathname + "?" + params.toString() + window.location.hash;
+  }
+
+  // BL-027 hash-reveal safety net: switch to the tab holding the
+  // #routine-* target; a missing target means an other-year routine was
+  // filtered out server-side, so reload with ?all=1.
+  function revealRoutineHashTarget() {
+    if (window.location.hash.indexOf("#routine-") !== 0) return;
+    var target = document.getElementById(window.location.hash.slice(1));
+    if (target && target.hidden) {
+      applyRoutineStatusFilter(target.getAttribute("data-routine-status") || "pending");
+    }
+    if (!target || target.hidden) {
+      reloadShowingAllYears();
+      return;
+    }
+    if (filters.scrollAndHighlight) filters.scrollAndHighlight(target);
+  }
+
   function initRoutines() {
     if (!document.querySelector("[data-routine-list]")) return;
     syncRoutineCounts();
-    applyRoutineStatusFilter("active");
+    var initialTab = filters.readTabParam(ROUTINE_STATUS_KEYS) || "active";
+    applyRoutineStatusFilter(initialTab);
+    revealRoutineHashTarget();
   }
 
   window.SchoolBellRoutines = {

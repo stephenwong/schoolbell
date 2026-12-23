@@ -32,6 +32,7 @@ module SchoolBell
       @routines = sort_routines_by_term(
         ItemCounts.filter_by_year_groups(all_routines, default_year_groups: @default_year_groups, show_all: @show_all)
       )
+      @newsletters_by_sha = newsletters_by_sha_map
       view("admin/routines")
     end
 

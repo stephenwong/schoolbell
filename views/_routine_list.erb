@@ -11,7 +11,7 @@
         <% end %>
       </div>
     <% end %>
-    <%== render("_routine_card", locals: { routine: routine, demo_mode: demo_mode, children: children }) %>
+    <%== render("_routine_card", locals: { routine: routine, demo_mode: demo_mode, children: children, newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {}) }) %>
   <% end %>
   <div class="empty-filter-state card" data-routine-empty-filter hidden>
     <p>No routines match this filter.</p>

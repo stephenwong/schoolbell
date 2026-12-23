@@ -9,6 +9,24 @@
     return (text || "").trim().charAt(0) !== "<";
   }
 
+  // BL-027: expandable per-newsletter dropdown rows on /newsletters.
+  function toggleNewsletterRow(btn, forceOpen) {
+    if (!btn) return;
+    var panel = document.getElementById(btn.getAttribute("data-newsletter-toggle"));
+    if (!panel) return;
+    var open = typeof forceOpen === "boolean" ? forceOpen : panel.hidden;
+    panel.hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  function initNewsletters() {
+    if (window.location.hash.indexOf("#nl-") !== 0) return;
+    var row = document.getElementById(window.location.hash.slice(1));
+    if (!row) return;
+    toggleNewsletterRow(row.querySelector("[data-newsletter-toggle]"), true);
+    filters.scrollAndHighlight(row);
+  }
+
   document.addEventListener("htmx:beforeSwap", function (event) {
     var detail = event && event.detail;
     var xhr = detail && detail.xhr;
@@ -43,6 +61,18 @@
     if (event.target.closest("[data-hide-past-skipped]")) {
       filters.toggleHidePastSkipped();
       filters.applyFilters();
+      return;
+    }
+
+    var nlToggle = event.target.closest("[data-newsletter-toggle]");
+    if (nlToggle) {
+      toggleNewsletterRow(nlToggle);
+      return;
+    }
+
+    var nlRow = event.target.closest('.newsletter-row[data-has-items="true"]');
+    if (nlRow && !event.target.closest("a, button, form, input, label, summary")) {
+      toggleNewsletterRow(nlRow.querySelector("[data-newsletter-toggle]"));
       return;
     }
 
@@ -142,6 +172,7 @@
   document.addEventListener("DOMContentLoaded", function () {
     filters.initFilters();
     routines.initRoutines();
+    initNewsletters();
   });
 
   function clearHtmxErrors() {

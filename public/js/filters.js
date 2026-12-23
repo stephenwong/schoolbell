@@ -396,9 +396,57 @@
     }
   }
 
+  // BL-027: read (and validate) the ?tab= deep-link parameter so a link
+  // from the newsletters dropdown lands on the tab holding the card.
+  function readTabParam(allowed) {
+    if (typeof URLSearchParams === "undefined") return null;
+    var val = new URLSearchParams(window.location.search).get("tab");
+    return val && allowed.indexOf(val) !== -1 ? val : null;
+  }
+
+  function scrollAndHighlight(el) {
+    if (!el || !el.scrollIntoView) return;
+    var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+    el.classList.add("is-target-highlight");
+    window.setTimeout(function () {
+      el.classList.remove("is-target-highlight");
+    }, 2400);
+  }
+
+  // BL-027 hash-reveal safety net: switch to whichever tab actually holds
+  // the #notice-* target (status may have drifted since the link was
+  // rendered); if it is still hidden, the year gate is the cause, so
+  // clear selectedYears and re-apply before scrolling.
+  function revealHashTarget() {
+    if (window.location.hash.indexOf("#notice-") !== 0) return;
+    var target = document.getElementById(window.location.hash.slice(1));
+    if (!target) return;
+    if (target.hidden) {
+      var status = target.getAttribute("data-status") || "pending";
+      var effectiveEnd = target.getAttribute("data-end-date") || target.getAttribute("data-start-date") || "";
+      var isPast = effectiveEnd !== "" && effectiveEnd < formatTodayInfo().iso;
+      if (isPast) {
+        hidePastSkipped = false;
+        setStatusFilter("past");
+      } else if (STATUS_FILTERS.indexOf(status) !== -1) {
+        setStatusFilter(status);
+      }
+      applyFilters();
+      if (target.hidden) {
+        selectedYears = [];
+        applyFilters();
+      }
+    }
+    if (!target.hidden) scrollAndHighlight(target);
+  }
+
   function initFilters() {
     selectedYears = serverSelectedYears(document.querySelector("[data-default-years]"));
+    var initialStatus = readTabParam(STATUS_FILTERS);
+    if (initialStatus) setStatusFilter(initialStatus);
     applyFilters();
+    revealHashTarget();
   }
 
   global.SchoolBellFilters = {
@@ -409,7 +457,9 @@
     createAlert: createAlert,
     getSelectedYears: getSelectedYears,
     initFilters: initFilters,
+    readTabParam: readTabParam,
     removeElements: removeElements,
+    scrollAndHighlight: scrollAndHighlight,
     serverSelectedYears: serverSelectedYears,
     setStatusFilter: setStatusFilter,
     syncPillGroup: syncPillGroup,

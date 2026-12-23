@@ -217,6 +217,49 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
   end
 
+  describe "newsletter_sha256s multi-newsletter tracking (BL-027)" do
+    it "derives newsletter_sha256s from a legacy primary-only routine and [] for manual routines" do
+      store["test_routines"] = {
+        "fp-legacy" => { "title" => "Legacy", "newsletter_sha256" => "sha-a" },
+        "fp-manual" => { "title" => "Manual", "source" => "manual" }
+      }
+
+      expect(routines.get("fp-legacy")[:newsletter_sha256s]).to eq(["sha-a"])
+      expect(routines.get("fp-manual")[:newsletter_sha256s]).to eq([])
+    end
+
+    it "records a second newsletter on re-upsert while preserving the primary SHA" do
+      routines.upsert("fp-1", { title: "Library", days_of_week: ["WE"], newsletter_sha256: "sha-a" }, now: now)
+      updated = routines.upsert("fp-1", { title: "Library", days_of_week: ["WE"],
+                                          newsletter_sha256: "sha-b" }, now: now + 60)
+
+      expect(updated[:newsletter_sha256]).to eq("sha-a")
+      expect(updated[:newsletter_sha256s]).to eq(%w[sha-a sha-b])
+    end
+
+    it "truncates newsletter_sha256s at the separate 20 cap, primary first" do
+      many = (1..21).map { |i| "sha-#{i}" }
+      record = routines.normalize("fp-cap", { newsletter_sha256: "sha-0", newsletter_sha256s: many })
+
+      expect(record[:newsletter_sha256s].size).to eq(20)
+      expect(record[:newsletter_sha256s].first).to eq("sha-0")
+      expect(record[:newsletter_sha256s].last).to eq("sha-19")
+    end
+
+    it "rewrites newsletter_sha256s on reassign, including secondary-only matches, deduplicating" do
+      routines.upsert("fp-secondary", { title: "Library", days_of_week: ["WE"],
+                                        newsletter_sha256: "sha-other",
+                                        newsletter_sha256s: %w[sha-other sha-new sha-old] }, now: now)
+
+      moved = routines.reassign_newsletter_sha256(from_sha256: "sha-old", to_sha256: "sha-new")
+
+      expect(moved).to eq(1)
+      record = routines.get("fp-secondary")
+      expect(record[:newsletter_sha256]).to eq("sha-other")
+      expect(record[:newsletter_sha256s]).to eq(%w[sha-other sha-new])
+    end
+  end
+
   describe "#reassign_newsletter_sha256" do
     it "moves matching routines to another newsletter sha, recomputing TTL from the unchanged end_date" do
       routines.upsert("fp-a", { title: "Library", days_of_week: ["TU"], end_date: "2030-01-01",

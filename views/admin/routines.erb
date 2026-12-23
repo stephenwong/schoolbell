@@ -11,5 +11,5 @@
     <p>No routines yet. Use <strong>+ Add Routine</strong> above to add a weekly reminder.</p>
   </section>
 <% else %>
-  <%== render("_routine_list", locals: { routines: @routines, demo_mode: false, children: @children }) %>
+  <%== render("_routine_list", locals: { routines: @routines, demo_mode: false, children: @children, newsletters_by_sha: @newsletters_by_sha }) %>
 <% end %>

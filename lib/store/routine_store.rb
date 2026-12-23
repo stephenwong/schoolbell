@@ -3,6 +3,7 @@
 require "securerandom"
 require_relative "../validation_constants"
 require_relative "collection_helpers"
+require_relative "notice/normalizer"
 
 module SchoolBell
   module Store
@@ -17,7 +18,8 @@ module SchoolBell
         title year_groups days_of_week effective_label start_date end_date reminder_time
       ].freeze
       UPSERTABLE_ROUTINE_FIELDS = (MUTABLE_ROUTINE_FIELDS + %i[
-        status cal_event_id sync_status source newsletter_sha256 source_quote confidence needs_review
+        status cal_event_id sync_status source newsletter_sha256 newsletter_sha256s source_quote confidence
+        needs_review
       ]).freeze
       ENRICHABLE_FIELDS = %i[effective_label start_date end_date].freeze
 
@@ -79,8 +81,9 @@ module SchoolBell
         true
       end
 
-      # Reconciliation-only (BL-025): move attribution for every routine
-      # stamped with +from_sha256+ to +to_sha256+, changing no other field
+      # Reconciliation-only (BL-025/BL-027): move attribution for every
+      # routine stamped with +from_sha256+ — as primary or anywhere inside
+      # newsletter_sha256s — to +to_sha256+, changing no other field
       # (update_existing recomputes expires_at from the unchanged end_date).
       # Goes through update_existing directly because update_fields slices
       # to mutable fields only and upsert preserves the existing SHA.
@@ -89,9 +92,15 @@ module SchoolBell
         to = to_sha256.to_s
         return 0 if from.empty? || to.empty? || from == to
 
-        records = list(newsletter_sha256: from)
-        records.each { |r| update_existing(r[:fingerprint], { newsletter_sha256: to }, now: Time.now.utc) }
-        records.size
+        count = 0
+        list.each do |record|
+          updates = newsletter_reassign_updates(record, from, to)
+          next unless updates
+
+          update_existing(record[:fingerprint], updates, now: Time.now.utc)
+          count += 1
+        end
+        count
       end
 
       def normalize(id, raw)
@@ -110,6 +119,7 @@ module SchoolBell
           cal_event_id: data[:cal_event_id],
           sync_status: data[:sync_status] || "unsynced",
           newsletter_sha256: data[:newsletter_sha256],
+          newsletter_sha256s: normalize_newsletter_sha256s(data[:newsletter_sha256], data[:newsletter_sha256s]),
           source_quote: data[:source_quote],
           confidence: data[:confidence],
           needs_review: data[:needs_review],
@@ -120,6 +130,26 @@ module SchoolBell
       end
 
       private
+
+      # BL-027: routines share the notice normalizer's provenance rules
+      # (ordered, deduplicated, primary first, MAX_NEWSLETTER_SHA256S cap).
+      def normalize_newsletter_sha256s(primary_sha, raw_shas)
+        Notice::Normalizer.normalize_newsletter_sha256s(primary_sha, raw_shas)
+      end
+
+      # Minimal rewrite moving +from+ to +to+ in whichever provenance
+      # fields carry it, or nil when the record never references +from+.
+      def newsletter_reassign_updates(record, from, to)
+        shas = Array(record[:newsletter_sha256s])
+        primary_match = record[:newsletter_sha256].to_s == from
+        sha_match = shas.include?(from)
+        return nil unless primary_match || sha_match
+
+        updates = {}
+        updates[:newsletter_sha256] = to if primary_match
+        updates[:newsletter_sha256s] = shas.map { |sha| sha == from ? to : sha }.uniq if sha_match
+        updates
+      end
 
       def build_routine_payload(data, id:, now:, source:, force_state:)
         payload = { fingerprint: id }.merge(data.slice(*UPSERTABLE_ROUTINE_FIELDS)).merge(updated_at: now)
@@ -148,14 +178,23 @@ module SchoolBell
       def merge_upsert_payload(existing_data, write_payload, now, existing:)
         if existing
           preserve_existing_fields!(write_payload, existing_data, %i[status sync_status cal_event_id])
+          incoming_sha = write_payload[:newsletter_sha256]
+          incoming_shas = Array(write_payload[:newsletter_sha256s])
           unless blank_value?(existing_data[:newsletter_sha256])
             write_payload[:newsletter_sha256] = existing_data[:newsletter_sha256]
           end
+          write_payload[:newsletter_sha256s] = normalize_newsletter_sha256s(
+            write_payload[:newsletter_sha256],
+            [*Array(existing_data[:newsletter_sha256s]), incoming_sha, *incoming_shas]
+          )
           preserve_blank_enrichable_fields!(write_payload, existing_data)
         else
           routine_state_defaults(source: "extracted").each do |field, value|
             write_payload[field] ||= value
           end
+          write_payload[:newsletter_sha256s] = normalize_newsletter_sha256s(
+            write_payload[:newsletter_sha256], write_payload[:newsletter_sha256s]
+          )
         end
         apply_routine_ttl!(
           write_payload, write_payload[:end_date], now, calendar_linked: calendar_linked?(write_payload)

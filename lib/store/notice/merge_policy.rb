@@ -120,6 +120,12 @@ module SchoolBell
           updates[:source_quote] = best_quote if best_quote && !best_quote.to_s.strip.empty?
           mentions = collect_mentions(primary_data, secondary_data)
           updates[:mentions] = mentions unless mentions.empty?
+          # BL-027: union source-newsletter provenance (primary first via
+          # the primary datum). Deliberately does not flip the returned
+          # changed flag: a repeat mention from a new newsletter alone
+          # must not mark details_updated.
+          shas = collect_newsletter_sha256s(primary_data, secondary_data)
+          updates[:newsletter_sha256s] = shas unless shas.empty?
           all_day_cleared
         end
 
@@ -137,6 +143,18 @@ module SchoolBell
             }
           end
           Normalizer.normalize_mentions(combined, max_mentions: max_mentions)
+        end
+
+        def collect_newsletter_sha256s(primary_data, secondary_data)
+          Normalizer.normalize_newsletter_sha256s(
+            primary_data[:newsletter_sha256] || primary_data["newsletter_sha256"],
+            [
+              *Array(primary_data[:newsletter_sha256s] || primary_data["newsletter_sha256s"]),
+              secondary_data[:newsletter_sha256] || secondary_data["newsletter_sha256"],
+              *Array(secondary_data[:newsletter_sha256s] || secondary_data["newsletter_sha256s"])
+            ],
+            Array(primary_data[:mentions]) + Array(secondary_data[:mentions])
+          )
         end
 
         def preferred_source_quote(primary_quote, secondary_quote)
