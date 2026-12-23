@@ -235,6 +235,26 @@ RSpec.describe "SchoolBell /demo" do
       expect(css).not_to match(/\.notice-row\s*\{[^}]*padding:\s*0\.85rem 1rem;/m)
     end
 
+    it "puts card actions beside the text over two lines, and in a bottom row at 680px and below (BL-033)" do
+      css = File.read(File.expand_path("../public/css/notice-card.css", __dir__))
+      side_rule = css[/^\.notice-quick-actions \{.*?^\}/m].to_s
+      narrow_block = css[/^@media \(max-width: 680px\) \{\n  \.notice-quick-actions \{.*?^\}/m].to_s
+
+      expect(side_rule).to include("display: grid;", "grid-template-columns: 1fr 1fr;")
+      expect(side_rule).not_to include("border-top")
+      expect(side_rule).not_to include("width: 100%")
+      expect(side_rule).not_to include("align-self")
+      expect(css).to match(%r{^\.notice-quick-actions > :first-child \{\n  grid-column: 1 / -1;\n\}})
+
+      expect(narrow_block).to include("display: flex;", "flex-wrap: wrap;", "justify-content: flex-end;")
+      expect(narrow_block).to include("width: 100%;", "padding-top: 0.5rem;", "border-top: 1px dashed")
+      # flex-start keeps the buttons level with the title. Without the wrap,
+      # the full-width row squeezes the card text to nothing.
+      expect(css[/^\.notice-row \{.*?^\}/m]).to include("align-items: flex-start;", "flex-wrap: wrap;")
+      # The @container block fine-tunes phone spacing, so it must come later.
+      expect(css.index(narrow_block)).to be < css.index("@container notice-card (inline-size <= 540px)")
+    end
+
     it "spans the mentions drawer full width in the narrow card grid (#77)" do
       css = File.read(File.expand_path("../public/css/notice-card.css", __dir__))
       narrow_block = css[%r{\.notice-meta,.*?grid-column: 1 / -1;}m].to_s

@@ -25,11 +25,6 @@ RSpec.describe "SchoolBell /newsletters" do
     # BL-030 advisory: pin the ≤640px header-grid collapse too.
     expect(css).to include("@media (max-width: 640px)")
     expect(css).to include("grid-template-columns: 56px minmax(0, 1fr);")
-
-    notice_css = File.read(File.expand_path("../../public/css/notice-card.css", __dir__))
-    expect(notice_css).to include(".notice-quick-actions {\n  display: flex;\n  flex-wrap: wrap;")
-    expect(notice_css).to include("width: 100%;\n  padding-top: 0.5rem;")
-    expect(notice_css).to include("border-top: 1px dashed var(--border-soft);")
   end
 
   context "when authenticated" do

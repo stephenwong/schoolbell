@@ -300,18 +300,31 @@
   font-weight: 700;
 }
 
-/* BL-030: actions own a full-width dashed bottom row at every width so
-   .notice-body keeps the full card width. */
+/* BL-033: actions sit beside the text over two lines, level with the title. */
 .notice-quick-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.45rem;
-  width: 100%;
-  padding-top: 0.5rem;
-  margin-top: 0.45rem;
-  border-top: 1px dashed var(--border-soft);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.notice-quick-actions > :first-child {
+  grid-column: 1 / -1;
+}
+
+/* Must stay above the @container block, which fine-tunes phone spacing. */
+@media (max-width: 680px) {
+  .notice-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.45rem;
+    width: 100%;
+    padding-top: 0.5rem;
+    margin-top: 0.45rem;
+    border-top: 1px dashed var(--border-soft);
+  }
 }
 
 /* Richer, tighter event card details */
