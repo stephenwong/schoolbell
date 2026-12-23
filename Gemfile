@@ -19,8 +19,11 @@ gem "tilt"
 gem "tzinfo", ">= 2.0"
 
 group :development, :test do
+  gem "axe-core-api"
   gem "brakeman"
   gem "bundler-audit"
+  gem "capybara"
+  gem "cuprite"
   gem "rack-test"
   gem "rspec"
   gem "rubocop"

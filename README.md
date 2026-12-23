@@ -116,10 +116,22 @@ Open `http://localhost:8080/demo` 👀
 
 | Check | Command |
 |---|---|
-| 🧫 **Unit & Request Specs** | `bundle exec rspec` |
+| 🧫 **All Specs** | `bundle exec rspec` |
+| 🖥️ **Browser Specs** | `bundle exec rspec spec/browser` |
+| 📸 **Page Screenshots** | `SCREENSHOTS=1 bundle exec rspec spec/browser/pages_spec.rb` (saved to `tmp/screenshots/`) |
 | 🧹 **Linter** | `bundle exec rubocop` |
 | 🔒 **Security Scan** | `bundle exec brakeman --force --no-pager` |
 | 📦 **Gem Audit** | `bundle exec bundler-audit check --update` |
+
+The browser specs need a headless Chrome. Install it once per machine (needs Node's `npx`, about 280 MB):
+
+```bash
+npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/schoolbell-chrome
+```
+
+- **Different Chrome:** set `CHROME_PATH` to its executable.
+- **No Chrome:** the browser specs are skipped locally and fail in CI. A skipped spec has not checked anything.
+- **Running only some specs:** the command exits with an error because coverage falls below the 95% minimum, so go by the `examples` line.
 
 ---
 

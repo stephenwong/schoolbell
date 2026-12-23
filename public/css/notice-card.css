@@ -127,7 +127,6 @@
 }
 
 .newsletter-source-prefix {
-  opacity: 0.8;
   font-weight: 600;
 }
 
@@ -188,10 +187,9 @@
 
 .date-month {
   width: 100%;
-  padding: 0.14rem 0.2rem;
+  padding: 0.14rem 0;
   font-size: 0.65rem;
   font-weight: 800;
-  letter-spacing: 0.08em;
   background: var(--marigold);
   color: var(--ink);
   border-bottom: 1.5px solid var(--border);
@@ -428,10 +426,14 @@
     min-height: 56px;
   }
 
+  .routine-tile-time {
+    padding-bottom: 1rem;
+  }
+
   .event-icon {
     position: absolute;
     inset-block-end: -7px;
-    inset-inline-end: -7px;
+    inset-inline-end: -11px;
     width: 22px;
     height: 22px;
     border-radius: 6px;

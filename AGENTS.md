@@ -4,7 +4,7 @@ Instructions and conventions for coding agents working in **SchoolBell**.
 
 ## Architecture Overview
 
-- **Runtime**: latest Ruby 4 (floating patch/minor per ADR-021/BL-020), Roda (`app.rb`), Puma, Erubi, vendored HTMX (`public/htmx.min.js`), modular CSS (`public/css/*`), and plain JS (`public/js/*`). No Node/webpack build step and no headless browser or native HTML parser binaries.
+- **Runtime**: latest Ruby 4 (floating patch/minor per ADR-021/BL-020), Roda (`app.rb`), Puma, Erubi, vendored HTMX (`public/htmx.min.js`), modular CSS (`public/css/*`), and plain JS (`public/js/*`). No Node/webpack build step, and no headless browser or native HTML parser binaries in the runtime image (specs use headless Chrome, and Capybara brings in Nokogiri — ADR-025).
 - **Composition & Routing**:
   - `SchoolBell::Container` (`lib/container.rb`) — boot requires (lightweight files only), lazy memoized dependency wiring (`LazyDeps` in `lib/lazy_deps.rb`, built on first access; the plain-Hash spec-override path and `DepsInjector` middleware are unchanged, and `validate_deps!` checks keys only on the lazy path), and `DEP_KEYS` contract; Bootsnap is set up at the top of `app.rb` and precompiled into the image (`tmp/cache`, production `readonly`) — BL-021.
   - `lib/routes/` — `demo_handlers.rb`, `auth_handlers.rb`, `admin_events_handlers.rb` (5-tab Events lifecycle views: Upcoming default, To review, Added, Skipped, Past; 2-row shared `_list_toolbar.erb` / `_year_filter_row.erb` with `Actions ▾` menu and sticky bottom floating merge bar; kids' years bar auto-hides other year groups by default (`?all=1` shows all; server-saved-children years are authoritative with no browser-storage selection); inline Undo on skip; `POST /notices/:fp/merge` for flagged duplicates; `POST /notices/deduplicate` one-click sweep to merge/flag existing duplicates), `admin_newsletters_handlers.rb` (including `POST /newsletters/:sha256/rescan`; the Recent Newsletters riso cards (BL-030 stacked `.nl-card` articles with status-toned Term/Week tiles and redundant term/week stripped from the visible title, sr-only retained — shared `_newsletters_page.erb` partial with `/demo/newsletters`) sort newest-first by heading-parsed date with the effective `newsletter_date` as fallback, label issues by their captured `<h1>` heading (stored title, then SHA placeholder, as fallbacks) with a short `Source` link (full HTTPS URL in `title`, no Source column), plain-text Events/Routines `Found` lines scoped to family year groups with `past` bucket and `+N other years` notes, compact single-date `Scanned` with full-timestamp tooltip, failed-only status, and duplicate-week chips; BL-027 bidirectional linking — each linked issue expands in place (`id="nl-<sha>"` card with internal tray) to its Events/Routines in ascending date order with status badges, `Also mentioned`/`Other years` tags, and exact-status `?tab=` (+ `&all=1` for other-year items) deep links that scroll/highlight the card (hash-reveal also covers status/year drift), while `Found` counts stay primary-only; event/routine cards (incl. compact skipped cards) link back via short `"Term N Wk M · D Mon"` source chips (`NewsletterLinkingPresenter`, full heading in `title`) to `/newsletters#nl-<sha>`, which auto-expands/highlights the issue), and `/routines` (recurring routines auto-filtered to saved Family Year Groups, defaulting to `Active` non-skipped tab via the shared `_list_toolbar.erb`, grouped under chronological term dividers via `TermCalendar.term_group_for` in the shared `_routine_list.erb` partial). Settings routes live in `admin_events/settings_handlers.rb` (included by `AdminEventsHandlers`); the newsletters dispatch is owned by `app.rb` downstream of its CSRF check (no handler-level CSRF there — do not move it above `check_csrf!`). Shared support lives in explicit `RouteParams`, `RouteResponses`, and `CalendarSyncAction` modules.
@@ -39,8 +39,14 @@ Follow Red → Green → Refactor for all feature and bug-fix work:
    bundle exec rubocop
    bundle exec brakeman --force --no-pager
    ```
-5. **Pre-commit rubber-duck review**: Before committing, run a single fresh-context `rubber-duck-reviewer` subagent over the diff. Present the findings to the user and loop (address → re-review) until the reviewer APPROVEs and the user approves (or record a user waiver); commit only after both. For backlog items, record each round and the dual approval in the detail file §7 (Code review).
-6. **Keep Documentation Up to Date**: Update `README.md`, `AGENTS.md`, and relevant ADRs in `docs/adr/` whenever architecture, ingestion/extraction behavior, routes, security invariants, or workflows change.
+5. **UI changes** (any change to `views/`, `public/css/` or `public/js/`): do this before the review in step 6.
+   - Write the failing browser spec first, in `spec/browser/`. New UI behaviour gets a browser spec, not a CSS or JS text check.
+   - Take screenshots with `SCREENSHOTS=1 bundle exec rspec spec/browser/pages_spec.rb`, then open the images of every affected page at all three widths, both as first seen and `-open`. Look for cut-off content, which the specs cannot catch inside cards.
+   - Capture any changed state those images do not show, such as the Skipped tab or the merge dialog.
+   - Pending browser specs do not count as checked, even though the run shows 0 failures. Install Chrome (`README.md`, Testing) and run them again.
+   - Show the user the images that changed.
+6. **Pre-commit rubber-duck review**: Before committing, run a single fresh-context `rubber-duck-reviewer` subagent over the diff. Present the findings to the user and loop (address → re-review) until the reviewer APPROVEs and the user approves (or record a user waiver); commit only after both. For backlog items, record each round and the dual approval in the detail file §7 (Code review).
+7. **Keep Documentation Up to Date**: Update `README.md`, `AGENTS.md`, and relevant ADRs in `docs/adr/` whenever architecture, ingestion/extraction behavior, routes, security invariants, or workflows change.
 
 ## ADR Policy (Mandatory)
 
@@ -75,7 +81,7 @@ Follow Red → Green → Refactor for all feature and bug-fix work:
 
 ## Useful Commands
 
-- Run tests: `bundle exec rspec`
+- Run tests: `bundle exec rspec` (browser specs only: `bundle exec rspec spec/browser`)
 - Lint: `bundle exec rubocop`
 - Security scan: `bundle exec brakeman --force --no-pager`
 - Dependency audit: `bundle exec bundler-audit check --update`

@@ -30,6 +30,7 @@ This directory records the significant architectural, security, and operational 
 | [022-rest-clients-over-google-sdks.md](022-rest-clients-over-google-sdks.md) | Hand-Written REST Clients over the Google SDKs | Accepted | 2026-12-22 |
 | [023-rescan-document-identity-and-duplicate-week-reconciliation.md](023-rescan-document-identity-and-duplicate-week-reconciliation.md) | Rescan Document Identity and Duplicate-Week Reconciliation | Accepted | 2026-12-23 |
 | [024-per-instance-static-asset-throttling.md](024-per-instance-static-asset-throttling.md) | Per-Instance Static-Asset Throttling | Accepted | 2026-12-23 |
+| [025-real-browser-ui-specs.md](025-real-browser-ui-specs.md) | Real-Browser UI Specs with Capybara and Cuprite | Accepted | 2026-12-23 |
 
 Start new records from [000-template.md](000-template.md).
 

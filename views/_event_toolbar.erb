@@ -77,7 +77,7 @@ HTML
 <% primary_actions_html = <<~HTML
   <details class="toolbar-menu" data-toolbar-actions#{" hidden" unless has_any_action}>
     <summary class="btn btn-ghost btn-sm toolbar-menu-trigger">Actions &#9662;</summary>
-    <div class="toolbar-menu-panel" role="menu">
+    <div class="toolbar-menu-panel">
       #{action_items.join("\n")}
     </div>
   </details>
@@ -86,8 +86,7 @@ HTML
 
 <% secondary_controls_html = <<~HTML
   <button type="button" class="btn btn-ghost btn-sm sort-btn" data-sort-toggle data-sort-dir="desc"
-          data-label-asc="Date: Soonest &uarr;" data-label-desc="Date: Latest &darr;"
-          aria-label="Toggle date sort order">
+          data-label-asc="Date: Soonest &uarr;" data-label-desc="Date: Latest &darr;">
     Date: Latest &darr;
   </button>
   <button type="button" class="btn btn-ghost btn-sm" data-hide-past-skipped aria-pressed="false" hidden>Hide skipped</button>

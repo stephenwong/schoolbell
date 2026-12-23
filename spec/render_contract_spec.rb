@@ -71,8 +71,8 @@ RSpec.describe "Server-rendered UI contracts" do
     expect(last_response.body).to match(/data-routine-count="active"[^>]*>\s*0\s*</)
   end
 
-  # No browser harness in this repo: JS behaviour is pinned by static-content
-  # contracts on the shipped files.
+  # Text checks on the shipped files. New UI behaviour gets a browser spec
+  # in spec/browser instead (ADR-025).
   describe "static JS contracts" do
     let(:app_js) { File.read(File.expand_path("../public/js/app.js", __dir__)) }
     let(:filters_js) { File.read(File.expand_path("../public/js/filters.js", __dir__)) }
