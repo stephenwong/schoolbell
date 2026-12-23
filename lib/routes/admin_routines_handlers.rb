@@ -33,6 +33,7 @@ module SchoolBell
         ItemCounts.filter_by_year_groups(all_routines, default_year_groups: @default_year_groups, show_all: @show_all)
       )
       @newsletters_by_sha = newsletters_by_sha_map
+      @guide = load_guide("/routines", routines: all_routines, newsletters: @newsletters_by_sha.values)
       view("admin/routines")
     end
 
@@ -60,7 +61,7 @@ module SchoolBell
         ensure_routine_weekdays!(req, attrs)
         respond_routine(req, deps[:repo].update_routine_fields(fingerprint, attrs))
       end
-      req.post("sync") { respond_routine(req, sync_routine_to_calendar(routine)) }
+      req.post("sync") { respond_routine(req, track_calendar_save(sync_routine_to_calendar(routine))) }
       req.post("skip") { respond_routine(req, deps[:repo].update_routine_sync(fingerprint, status: "skipped")) }
       req.post("restore") { respond_routine(req, deps[:repo].update_routine_sync(fingerprint, status: "pending")) }
       req.post("delete") { handle_delete_routine(req, routine) }

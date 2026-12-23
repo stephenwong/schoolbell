@@ -19,6 +19,7 @@ module SchoolBell
           view("admin/settings")
         end
       end
+      req.post("guide", "close") { close_guide(req) }
       req.post "children" do
         children = sanitize_children_params(req.params["children"])
         if distinct_child_count(children) > ValidationConstants::MAX_CHILDREN

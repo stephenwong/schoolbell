@@ -7,11 +7,17 @@
   <div class="alert alert-info" role="status" aria-live="polite"><%= @dedup_summary %></div>
 <% end %>
 
+<% if @guide %>
+  <%== render("_getting_started", locals: { guide: @guide, oob: false }) %>
+<% end %>
+
 <% if @notices.empty? %>
+  <% unless @guide %>
   <section class="card empty-state">
     <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" class="empty-illustration">
     <p>No events to review yet. <a href="/newsletters">Add a school newsletter link</a> to get started.</p>
   </section>
+  <% end %>
 <% else %>
   <%== render("_event_toolbar", locals: { notices: @notices, demo_mode: false, default_year_groups: @default_year_groups, show_all: @show_all }) %>
   <%== render("_notice_list", locals: { notices: @notices, demo_mode: false, children: @children, newsletters_by_sha: @newsletters_by_sha }) %>

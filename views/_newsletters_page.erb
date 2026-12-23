@@ -3,28 +3,15 @@
   <p>Pull the events and routines out of a school newsletter link, and revisit every issue you've scanned.</p>
 </section>
 
+<% if guide&.dig(:step) == 1 %>
+<%== render("_getting_started", locals: { guide: guide, oob: false }) %>
+<% else %>
 <section class="card">
   <h3>Add a Newsletter</h3>
   <p class="card-subtitle">Paste the web link to your school's online newsletter and we'll pull out the dates for you.</p>
-  <form method="post" action="<%= fetch_action %>" class="form-grid"<% unless demo_mode %> data-busy-form data-busy-label="Finding events…"<% end %>>
-    <%== csrf_tag(fetch_action) %>
-    <div class="form-field form-field-wide">
-      <label for="newsletter-url">Newsletter web link (e.g. Schoolzine)</label>
-      <input id="newsletter-url" type="url" name="url" placeholder="https://school.example.edu.au/enews?nid=1" required>
-    </div>
-    <div class="form-actions">
-      <button type="submit" class="btn btn-primary btn-sm">Find Events</button>
-    </div>
-  </form>
-  <% unless demo_mode %>
-    <div class="ingest-status" role="status" aria-live="polite" hidden data-ingest-status>
-      <p class="ingest-status-text">Scanning newsletter for events and routines — this usually takes 10–20 seconds…</p>
-      <div class="ingest-progress" aria-hidden="true">
-        <div class="ingest-progress-bar"></div>
-      </div>
-    </div>
-  <% end %>
+  <%== render("_newsletter_fetch_form", locals: { fetch_action: fetch_action, demo_mode: demo_mode }) %>
 </section>
+<% end %>
 
 <% if newsletters.empty? %>
 <section class="card">
@@ -93,12 +80,12 @@
               <button type="button" class="nl-expand-pill" aria-expanded="false" aria-controls="nl-items-<%= nl[:sha256] %>" data-newsletter-toggle="nl-items-<%= nl[:sha256] %>" data-item-count="<%= total_count %>"><span class="nl-expand-label"><%= total_count %> <%= total_count == 1 ? "item" : "items" %></span><span class="sr-only">for <%= tile[:display_title] %></span><svg class="nl-expand-chevron" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             <% end %>
             <% if nl[:status] == "failed" && source_url %>
-              <form method="post" action="<%= retry_action %><%= nl[:sha256] %>/retry"<% unless demo_mode %> data-busy-form data-busy-label="Retrying…"<% end %>>
+              <form method="post" action="<%= retry_action %><%= nl[:sha256] %>/retry"<% unless demo_mode %> data-busy-form data-busy-scan data-busy-label="Retrying…"<% end %>>
                 <%== csrf_tag("#{retry_action}#{nl[:sha256]}/retry") %>
                 <button type="submit" class="btn btn-ghost btn-sm">Try Again</button>
               </form>
             <% elsif nl[:status] == "ok" && source_url %>
-              <form method="post" action="<%= rescan_action %><%= nl[:sha256] %>/rescan"<% unless demo_mode %> data-busy-form data-busy-label="Rescanning…"<% end %>>
+              <form method="post" action="<%= rescan_action %><%= nl[:sha256] %>/rescan"<% unless demo_mode %> data-busy-form data-busy-scan data-busy-label="Rescanning…"<% end %>>
                 <%== csrf_tag("#{rescan_action}#{nl[:sha256]}/rescan") %>
                 <button type="submit" class="btn btn-ghost btn-sm">Rescan</button>
               </form>

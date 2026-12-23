@@ -87,10 +87,12 @@ module SchoolBell
     end
 
     def render_sources_view
+      newsletters = deps[:repo].list_newsletters
+      notices = deps[:repo].list_notices
+      routines = deps[:repo].list_routines
+      @guide = load_guide("/newsletters", newsletters: newsletters, notices: notices, routines: routines)
       assign_newsletters_state(
-        deps[:repo].list_newsletters,
-        deps[:repo].list_notices,
-        deps[:repo].list_routines,
+        newsletters, notices, routines,
         default_year_groups: Array(deps[:repo].get_default_year_groups)
       )
       view("admin/sources")

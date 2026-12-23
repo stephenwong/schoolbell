@@ -181,4 +181,45 @@ RSpec.describe SchoolBell::Store::SettingsStore do
       expect(settings.get_default_year_groups).to eq([])
     end
   end
+
+  describe "#guide_finished? / #finish_guide" do
+    it "is unfinished until that person finishes it" do
+      expect(settings.guide_finished?("sub-1")).to be(false)
+
+      settings.finish_guide("sub-1")
+
+      expect(settings.guide_finished?("sub-1")).to be(true)
+      expect(settings.guide_finished?("sub-2")).to be(false)
+    end
+
+    it "keeps everyone who has finished, once each" do
+      %w[sub-1 sub-2 sub-1].each { |sub| settings.finish_guide(sub) }
+
+      expect(store.dig("test_settings", "family", :guide_finished_by)).to eq(%w[sub-1 sub-2])
+    end
+
+    it "leaves the children and year groups alone" do
+      settings.save_children(TEST_CHILDREN[0, 2])
+      years = settings.get_default_year_groups
+
+      settings.finish_guide("sub-1")
+
+      expect(settings.get_children).to eq(TEST_CHILDREN[0, 2])
+      expect(settings.get_default_year_groups).to eq(years)
+    end
+
+    it "does not make unsaved children look saved" do
+      settings.finish_guide("sub-1")
+
+      expect(settings.get_children).to be_nil
+      expect(settings.get_default_year_groups).to eq([])
+    end
+
+    it "survives saving children afterwards" do
+      settings.finish_guide("sub-1")
+      settings.save_children(TEST_CHILDREN[0, 1])
+
+      expect(settings.guide_finished?("sub-1")).to be(true)
+    end
+  end
 end

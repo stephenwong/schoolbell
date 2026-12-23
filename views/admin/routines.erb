@@ -3,6 +3,10 @@
   <p>Manage weekly recurring reminders like library day, sport uniform, or music lessons.</p>
 </section>
 
+<% if @guide %>
+  <%== render("_getting_started", locals: { guide: @guide, oob: false }) %>
+<% end %>
+
 <%== render("_routine_toolbar", locals: { routines: @routines, demo_mode: false, default_year_groups: @default_year_groups, show_all: @show_all }) %>
 
 <% if @routines.empty? %>

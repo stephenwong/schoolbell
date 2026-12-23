@@ -165,6 +165,7 @@ RSpec.describe "SchoolBell /events and /notices" do
       end
 
       it "serves versioned brand and empty-state artwork (#135)" do
+        deps[:repo].finish_guide("sub-parent-1") # the Getting started card replaces the empty state until then
         get "/events"
         expect(last_response.status).to eq(200)
         expect(last_response.body).to match(%r{/images/riso-bell\.jpg\?v=[0-9a-f]{12}})

@@ -7,5 +7,7 @@
   <p>Check the events found in your school newsletters, make any quick edits, and add them to your family calendar.</p>
 </section>
 
+<%== render("_demo_guide", locals: { other_path: "/demo/routines", other_label: "See routines" }) %>
+
 <%== render("_event_toolbar", locals: { notices: @notices, demo_mode: true, default_year_groups: [], show_all: false }) %>
 <%== render("_notice_list", locals: { notices: @notices, demo_mode: true, children: @children, newsletters_by_sha: @newsletters_by_sha }) %>

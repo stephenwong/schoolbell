@@ -1,0 +1,18 @@
+<form method="post" action="<%= fetch_action %>" class="form-grid"<% unless demo_mode %> data-busy-form data-busy-scan data-busy-label="Finding events…"<% end %>>
+  <%== csrf_tag(fetch_action) %>
+  <div class="form-field form-field-wide">
+    <label for="newsletter-url">Newsletter web link (e.g. Schoolzine)</label>
+    <input id="newsletter-url" type="url" name="url" placeholder="https://school.example.edu.au/enews?nid=1" required>
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary btn-sm">Find Events</button>
+  </div>
+</form>
+<% unless demo_mode %>
+  <div class="ingest-status" role="status" aria-live="polite" hidden data-ingest-status>
+    <p class="ingest-status-text">Scanning newsletter for events and routines — this usually takes 10–20 seconds…</p>
+    <div class="ingest-progress" aria-hidden="true">
+      <div class="ingest-progress-bar"></div>
+    </div>
+  </div>
+<% end %>

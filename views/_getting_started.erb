@@ -1,0 +1,104 @@
+<%# BL-034: the three steps, for anyone who hasn't finished them. `guide` comes from
+    GuideResponses; `oob` marks a refreshed copy sent beside a swapped card. %>
+<%
+  step = guide[:step]
+  on_routines = guide[:page] == "/routines"
+  count_label = ->(count, noun) { "#{count} #{noun}#{"s" unless count == 1}" }
+  events, routines = guide.values_at(:events_to_review, :routines_to_review)
+  to_check = [[events, "event"], [routines, "routine"]].select { |count, _| count.positive? }
+  left_here = on_routines ? routines : events
+  other_path, other_left, other_noun = on_routines ? ["/events", events, "event"] : ["/routines", routines, "routine"]
+  step_attrs = lambda do |number|
+    next %(class="guide-step is-now" aria-current="step") if number == step
+
+    %(class="guide-step #{number < step ? "is-done" : "is-later"}")
+  end
+%>
+<% other_button_html = other_left.positive? ? <<~HTML : ""
+  <a class="btn btn-secondary btn-sm" href="#{other_path}">See #{count_label.call(other_left, other_noun)}</a>
+HTML
+%>
+<% close_html = <<~HTML
+  <form method="post" action="/settings/guide/close">
+    #{csrf_tag("/settings/guide/close")}
+    <input type="hidden" name="return_to" value="#{guide[:page]}">
+    <button type="submit" class="btn btn-ghost btn-sm">Close<span class="sr-only"> getting started</span></button>
+  </form>
+HTML
+%>
+<section id="getting-started" class="guide" aria-label="Getting started"<% if oob %> hx-swap-oob="true"<% end %>>
+<% if guide[:finished] %>
+  <div class="guide-finish" role="status">
+    <span class="done-pip" aria-hidden="true">✓</span>
+    <p><strong>You're set up.</strong> Keep adding the ones you want. When the next newsletter comes out, paste its link under <a href="/newsletters">Newsletters</a>.</p>
+    <%== other_button_html %>
+    <%== close_html %>
+  </div>
+<% else %>
+  <div class="guide-head">
+    <h3>Getting started</h3>
+    <div class="guide-head-side">
+      <span class="guide-count">Step <%= step %> of 3</span>
+      <%== close_html %>
+    </div>
+  </div>
+  <ol class="guide-steps">
+    <li <%== step_attrs.call(1) %>>
+      <span class="done-pip" aria-hidden="true"><%= step > 1 ? "✓" : 1 %></span>
+      <div>
+        <h4>Add a school newsletter<% if step > 1 %><span class="sr-only"> (done)</span><% end %></h4>
+        <% if step > 1 %>
+          <% if guide[:newsletter_label] %><p><%= guide[:newsletter_label] %></p><% end %>
+        <% else %>
+          <% if guide[:scanned] %>
+            <p>No events or routines yet. Try another newsletter.</p>
+          <% else %>
+            <p>Paste the web link to your school's online newsletter. We'll read it and pull out the dates.</p>
+          <% end %>
+          <div class="guide-action">
+            <%== render("_newsletter_fetch_form", locals: { fetch_action: "/newsletters/fetch", demo_mode: false }) %>
+          </div>
+        <% end %>
+      </div>
+    </li>
+    <li <%== step_attrs.call(2) %>>
+      <span class="done-pip" aria-hidden="true"><%= step > 2 ? "✓" : 2 %></span>
+      <div>
+        <h4>Check what we found<% if step > 2 %><span class="sr-only"> (done)</span><% end %></h4>
+        <% if step < 2 %>
+          <p>One-off events like excursions, and weekly routines like library day.</p>
+        <% elsif step > 2 %>
+          <p>Keep fixing or skipping others as you go.</p>
+        <% elsif to_check.any? %>
+          <p>You have <%= to_check.map { |count, noun| count_label.call(count, noun) }.join(" and ") %> to check. Fix anything that looks wrong, and skip what you don't need.</p>
+        <% elsif guide[:hidden_by_years] %>
+          <p>Nothing to check for your year groups right now. <a href="/newsletters">Add another newsletter</a></p>
+        <% else %>
+          <p>Everything we found is in the past. <a href="/newsletters">Try a newer newsletter</a></p>
+        <% end %>
+        <% if step == 2 && other_left.positive? %><div class="guide-action"><%== other_button_html %></div><% end %>
+      </div>
+    </li>
+    <li <%== step_attrs.call(3) %>>
+      <span class="done-pip" aria-hidden="true">3</span>
+      <div>
+        <h4>Add them to your Google Calendar</h4>
+        <p>
+          <% if step == 3 && guide[:added].positive? %>Your family has already added <%= guide[:added] %>.<% end %>
+          <% if step < 3 || left_here.positive? %>
+            Press <strong>Add to Calendar</strong> on each one you want to keep.
+          <% elsif other_left.positive? %>
+            There's nothing left to add on this page.
+          <% else %>
+            There's nothing left to add right now. Close this card, or <a href="/newsletters">add another newsletter</a>.
+          <% end %>
+        </p>
+        <% if step == 3 && other_left.positive? %><div class="guide-action"><%== other_button_html %></div><% end %>
+      </div>
+    </li>
+  </ol>
+  <% if guide[:suggest_children] %>
+    <p class="guide-foot">Only want your own kids' years? <a href="/settings">Add your children in Settings</a></p>
+  <% end %>
+<% end %>
+</section>

@@ -40,6 +40,7 @@ module SchoolBell
       @show_all = req.params["all"] == "1"
       @children = saved_children
       @newsletters_by_sha = newsletters_by_sha_map
+      @guide = load_guide("/events", notices: @notices, newsletters: @newsletters_by_sha.values)
       @dedup_summary = parse_dedup_summary(req.params)
       view("admin/queue")
     end
@@ -60,11 +61,11 @@ module SchoolBell
       req.post("edit") do
         respond_notice(req, deps[:repo].update_notice_fields(fingerprint, sanitize_notice_params(req.params)))
       end
-      req.post("approve") { respond_notice(req, sync_notice_to_calendar(notice)) }
+      req.post("approve") { respond_notice(req, track_calendar_save(sync_notice_to_calendar(notice))) }
       req.post("recreate") do
         req.halt 409, "Event is not detached" unless notice[:sync_status] == "detached"
 
-        respond_notice(req, sync_notice_to_calendar(notice))
+        respond_notice(req, track_calendar_save(sync_notice_to_calendar(notice)))
       end
       req.post("skip") { respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: "skipped")) }
       req.post("restore") { respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: "pending")) }

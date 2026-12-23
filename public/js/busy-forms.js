@@ -42,7 +42,8 @@
 
     var banner = document.querySelector("[data-ingest-status]");
     if (banner) {
-      if (active) {
+      // Only newsletter scans have the slow wait this banner describes.
+      if (active && form && form.hasAttribute("data-busy-scan")) {
         banner.hidden = false;
         var prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         if (banner.scrollIntoView) {

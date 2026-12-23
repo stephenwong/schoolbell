@@ -41,6 +41,21 @@ module SchoolBell
         save_family_field(:children, sanitize_children(children), now)
       end
 
+      # BL-034: who has finished or closed the Getting started card, by account
+      # `sub`. Purely additive; a missing field means nobody has.
+      def guide_finished?(sub)
+        Array(fetch_family_data&.fetch(:guide_finished_by, nil)).include?(sub.to_s)
+      end
+
+      # Adds to the list inside the transaction, so two parents finishing at
+      # the same moment are both kept.
+      def finish_guide(sub, now: Time.now.utc)
+        doc_ref = col(COLLECTION).doc(FAMILY_DOC_ID)
+        transactional_upsert(doc_ref, { updated_at: now }, now) do |existing, payload, _exists|
+          payload.merge(guide_finished_by: Array(existing[:guide_finished_by]) | [sub.to_s])
+        end
+      end
+
       private
 
       def fetch_family_data

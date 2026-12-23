@@ -9,7 +9,7 @@
 Turn Australian school web eNewsletters (like Schoolzine) into reviewed Google Calendar events—without the weekly copy-paste chore! 🏫✨📅
 
 <p align="center">
-  <img src="docs/screenshots/demo.jpg" alt="SchoolBell event review queue screenshot" width="720">
+  <img src="docs/screenshots/demo.jpg" alt="SchoolBell demo: the three-step guide above the event review queue" width="720">
 </p>
 
 ## 💡 Why SchoolBell?
@@ -27,7 +27,7 @@ flowchart LR
     S3 --> S4["4. Sync to Calendar<br/>(Google Calendar)"]
 ```
 
-1. **Paste a link** 🔗 — Drop your school's eNewsletter URL into `/newsletters`.
+1. **Paste a link** 🔗 — Drop your school's eNewsletter URL into `/newsletters`, or into the Getting started card the first time you sign in.
 2. **Let AI extract** 🤖 — SchoolBell reads the page and flyer images to pull out dates, times, year groups, deadlines, and weekly routines.
 3. **Review in seconds** ✅ — Filter by your kids' year groups, tweak any details, or skip events that don't apply.
 4. **Sync to Calendar** 📅 — Click **Add to Calendar** to push approved events and routines to your shared family Google Calendar.
@@ -36,6 +36,7 @@ flowchart LR
 
 ## ✨ Features
 
+- 🧭 **Getting Started Card**: New users see the three steps (add a newsletter, check what was found, add it to the calendar) with the current one ready to act on. Each person sees it until their first calendar save or until they close it.
 - 🔗 **One-Link Newsletter Ingestion**: Paste a link and SchoolBell fetches the page plus up to 6 flyer images, skipping ads and galleries. Issues are labelled by their printed heading, and **Rescan** refreshes older newsletters, headings included.
 - 🔗 **Every event links back to its newsletter**: Event and routine cards show short source chips (e.g. "Term 4 Wk 1 · 12 Oct") that jump to the issue on the Newsletters page; each issue expands to list its events and routines in date order with statuses — click any item to jump straight to its card on the exact tab.
 - 🤖 **Smart AI Extraction & Deduplication**: One Gemini call extracts events and weekly routines into validated JSON, then merges duplicates and flags possible duplicates for one-click merging.

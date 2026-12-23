@@ -2,10 +2,12 @@
 
 require_relative "../app_helpers"
 require_relative "../view_helpers"
+require_relative "guide_responses"
 
 module SchoolBell
   module RouteResponses
     include ViewHelpers
+    include GuideResponses
 
     private
 
@@ -65,7 +67,8 @@ module SchoolBell
     end
 
     def respond_card(req, record, template:, locals:, redirect_to:)
-      return render(template, locals: locals) if htmx_request?
+      guide = guide_update(redirect_to)
+      return "#{render(template, locals: locals)}#{guide}" if htmx_request?
       return req.redirect "/auth/login?reconsent=1" if record[:sync_reconsent]
 
       req.redirect redirect_to
