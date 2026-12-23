@@ -1,6 +1,7 @@
 "use strict";
 
 (function () {
+  var search = window.SchoolBellSearch;
   var filters = window.SchoolBellFilters;
   var routines = window.SchoolBellRoutines;
   var merge = window.SchoolBellMerge;
@@ -120,6 +121,7 @@
         routineSessionSkipped[r].removeAttribute("data-session-skipped");
       }
       routines.applyRoutineStatusFilter(routineStatusBtn.getAttribute("data-routine-status-filter"));
+      if (search.isActive()) search.syncAddress();
       return;
     }
 
@@ -131,6 +133,18 @@
       }
       filters.setStatusFilter(statusBtn.getAttribute("data-status-filter"));
       filters.applyFilters();
+      if (search.isActive()) search.syncAddress();
+      return;
+    }
+
+    // "Show 2 in Past" under an empty search. Past counts include skipped
+    // events, so they must be showing before the tab opens.
+    var searchTabBtn = event.target.closest("[data-search-tab]");
+    if (searchTabBtn) {
+      var tabPill = search.pillFor(searchTabBtn.getAttribute("data-search-tab"));
+      filters.showPastSkipped();
+      tabPill.click();
+      tabPill.focus();
       return;
     }
 
@@ -184,9 +198,25 @@
     }
   });
 
+  function applyPageFilters() {
+    filters.applyFilters();
+    routines.syncRoutineCounts();
+    var activeRoutinePill = document.querySelector('[data-routine-status-filter][aria-pressed="true"]');
+    if (activeRoutinePill && document.querySelector("[data-routine-list]")) {
+      routines.applyRoutineStatusFilter(activeRoutinePill.getAttribute("data-routine-status-filter"));
+    }
+  }
+
+  function applySearch() {
+    applyPageFilters();
+    merge.keepMatching(search.matches);
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
+    search.init(applySearch, merge.forgetUnticked);
     filters.initFilters();
     routines.initRoutines();
+    search.syncLinks();
     initNewsletters();
   });
 
@@ -194,24 +224,26 @@
     filters.removeElements(document.querySelectorAll("[data-htmx-error]"));
   }
 
+  // Reads the status, not the class: htmx gives a new card the old card's
+  // class until the swap settles, which is after this runs.
+  function isSkippedCard(element) {
+    var status = element.getAttribute("data-status") || element.getAttribute("data-routine-status");
+    return element.classList.contains("notice-card") && status === "skipped";
+  }
+
   function runPostSwapCleanup(event) {
     var target = event && event.detail && (event.detail.elt || event.target);
-    var swapped = target && target.classList && target.classList.contains("notice-card-skipped") ? target : null;
+    var swapped = target && target.classList && isSkippedCard(target) ? target : null;
     if (!swapped && target && target.querySelectorAll) {
       var cards = target.querySelectorAll(".notice-card");
-      if (cards.length === 1 && cards[0].classList.contains("notice-card-skipped")) {
+      if (cards.length === 1 && isSkippedCard(cards[0])) {
         swapped = cards[0];
       }
     }
     if (swapped) {
       swapped.setAttribute("data-session-skipped", "true");
     }
-    filters.applyFilters();
-    routines.syncRoutineCounts();
-    var activeRoutinePill = document.querySelector('[data-routine-status-filter][aria-pressed="true"]');
-    if (activeRoutinePill && document.querySelector("[data-routine-list]")) {
-      routines.applyRoutineStatusFilter(activeRoutinePill.getAttribute("data-routine-status-filter"));
-    }
+    applyPageFilters();
     // layout.erb loads merge-dialog.js before app.js, so SchoolBellMerge is always available here.
     var mergeToggle = document.querySelector("[data-merge-mode-toggle]");
     merge.setMode(!!mergeToggle && mergeToggle.getAttribute("aria-pressed") === "true");
@@ -228,13 +260,15 @@
   });
 
   // Empty-body deletes (2xx, "") never fire afterSwap under HTMX outerHTML
-  // swaps, so rerun the same cleanup from afterRequest for those responses.
+  // swaps, so refresh the page's counts from afterRequest instead. Not the full
+  // swap cleanup: here the event names the whole list, which would end a merge.
   document.addEventListener("htmx:afterRequest", function (event) {
     var xhr = event && event.detail && event.detail.xhr;
     if (!xhr || xhr.status < 200 || xhr.status >= 300) return;
-    if (!xhr.responseText || xhr.responseText.trim() !== "") return;
+    if (xhr.responseText.trim() !== "") return;
     clearHtmxErrors();
-    runPostSwapCleanup(event);
+    applyPageFilters();
+    merge.updateBar();
   });
 
   function showHtmxError(message) {

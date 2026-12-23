@@ -1,6 +1,7 @@
 <article id="notice-<%= card_id %>"
          class="notice-card notice-card-skipped status-skipped"
          <% notice_card_data_attrs(notice).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>
+         data-search-text="<%= search_text %>"
          <% unless base_path.start_with?("/demo/") %>
          data-merge-fp="<%= card_id %>"
          data-merge-title="<%= notice[:title] %>"

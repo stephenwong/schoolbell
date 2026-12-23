@@ -7,13 +7,14 @@
   <%== render("_getting_started", locals: { guide: @guide, oob: false }) %>
 <% end %>
 
-<%== render("_routine_toolbar", locals: { routines: @routines, demo_mode: false, default_year_groups: @default_year_groups, show_all: @show_all }) %>
+<%== render("_routine_toolbar", locals: { routines: @routines, demo_mode: false, default_year_groups: @default_year_groups, show_all: @show_all, searchable: @has_routines }) %>
 
 <% if @routines.empty? %>
-  <section class="card empty-state">
+  <section class="card empty-state" data-hide-while-searching>
     <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" class="empty-illustration">
     <p>No routines yet. Use <strong>+ Add Routine</strong> above to add a weekly reminder.</p>
   </section>
-<% else %>
+<% end %>
+<% if @has_routines %>
   <%== render("_routine_list", locals: { routines: @routines, demo_mode: false, children: @children, newsletters_by_sha: @newsletters_by_sha }) %>
 <% end %>

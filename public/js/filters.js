@@ -1,10 +1,10 @@
 "use strict";
 
 // Data-attr contract (frozen; server renderers own these keys/values and
-// views/layout.erb owns script order — filters.js loads first):
+// views/layout.erb owns script order — search.js, then filters.js):
 // this file reads data-default-years, data-show-all-years, data-year-groups,
 // data-status-filter, data-count, data-meta-action, data-meta-review,
-// data-skip-remaining, data-clear-skipped, data-hide-past-skipped,
+// data-bulk-action, data-skip-remaining, data-clear-skipped, data-hide-past-skipped,
 // data-status, data-session-skipped, data-end-date, data-start-date,
 // data-start-time, data-action-required, data-needs-review,
 // data-empty-filter, data-today-iso, data-week-key, data-week-label,
@@ -13,11 +13,21 @@
 // below instead of re-reading that contract themselves.
 
 (function (global) {
+  var search = global.SchoolBellSearch;
   var statusFilter = "upcoming";
   var sortDir = "desc";
   var hidePastSkipped = false;
   var selectedYears = [];
   var STATUS_FILTERS = ["upcoming", "pending", "approved", "skipped", "past"];
+  // Together these three hold every event; To review and Added repeat Upcoming.
+  var SEPARATE_TABS = ["upcoming", "skipped", "past"];
+  var TAB_PHRASES = {
+    upcoming: "upcoming events",
+    pending: "events to review",
+    approved: "added events",
+    skipped: "skipped events",
+    past: "past events"
+  };
 
   function readDefaultYears(row) {
     if (!row) return [];
@@ -105,6 +115,10 @@
     return hidePastSkipped;
   }
 
+  function showPastSkipped() {
+    hidePastSkipped = false;
+  }
+
   function updateToolbarSummary(summary) {
     var countKeys = STATUS_FILTERS;
     for (var i = 0; i < countKeys.length; i += 1) {
@@ -125,12 +139,18 @@
       reviewEl.hidden = summary.reviewCount === 0;
     }
 
+    // Bulk actions reach every event in the year groups, not just the matches,
+    // so they are out of reach during a search.
+    var searching = search.isActive();
+    var bulkActions = document.querySelectorAll("[data-bulk-action]");
+    for (var b = 0; b < bulkActions.length; b += 1) bulkActions[b].hidden = searching;
+
     var skipRemainingBtn = document.querySelector("[data-skip-remaining]");
-    if (skipRemainingBtn) skipRemainingBtn.hidden = summary.pendingCount === 0;
+    if (skipRemainingBtn) skipRemainingBtn.hidden = searching || summary.pendingCount === 0;
 
     var clearSkippedBtn = document.querySelector("[data-clear-skipped]");
     if (clearSkippedBtn) {
-      clearSkippedBtn.hidden = summary.skippedCount === 0;
+      clearSkippedBtn.hidden = searching || summary.skippedCount === 0;
       var skippedWord = summary.skippedCount === 1 ? "event" : "events";
       clearSkippedBtn.setAttribute(
         "hx-confirm",
@@ -169,6 +189,44 @@
     return false;
   }
 
+  function tabCounts() {
+    return { upcoming: 0, pending: 0, approved: 0, skipped: 0, past: 0 };
+  }
+
+  function tallyTabs(counts, status, isPast) {
+    if (isPast) {
+      counts.past += 1;
+      return;
+    }
+    if (status !== "skipped") counts.upcoming += 1;
+    if (status === "pending" || status === "approved" || status === "skipped") counts[status] += 1;
+  }
+
+  // The link reloads the page, so it opens this tab if it has a match there,
+  // or else the first that does.
+  function otherYearsOffer(counts) {
+    var total = SEPARATE_TABS.reduce(function (sum, tab) { return sum + counts[tab]; }, 0);
+    if (total === 0) return null;
+    var tab = [statusFilter].concat(SEPARATE_TABS).filter(function (name) { return counts[name] > 0; })[0];
+    return { label: "Show " + total + " in other year groups", tab: tab };
+  }
+
+  function refreshSearch(list, emptyState, visibleCount, counts, otherYearCounts) {
+    search.refresh({
+      list: list,
+      emptyState: emptyState,
+      visibleCount: visibleCount,
+      tab: statusFilter,
+      tabPhrase: TAB_PHRASES[statusFilter],
+      noun: "events",
+      offers: SEPARATE_TABS.filter(function (tab) {
+        return counts[tab] > 0 && (tab !== statusFilter || (tab === "past" && hidePastSkipped));
+      }).map(function (tab) { return { tab: tab, count: counts[tab] }; }),
+      yearsFiltered: selectedYears.length > 0,
+      otherYears: otherYearsOffer(otherYearCounts)
+    });
+  }
+
   function applyFilters() {
     var list = document.getElementById("notice-list");
     if (!list) return;
@@ -179,11 +237,8 @@
     var today = formatTodayInfo();
     var todayIso = today.iso;
     var visibleCount = 0;
-    var upcomingCount = 0;
-    var pendingCount = 0;
-    var approvedCount = 0;
-    var skippedCount = 0;
-    var pastCount = 0;
+    var counts = tabCounts();
+    var otherYearCounts = tabCounts();
     var actionCount = 0;
     var reviewCount = 0;
 
@@ -195,45 +250,38 @@
       var isPast = effectiveEndDate !== "" && effectiveEndDate < todayIso;
 
       var matchesYear = cardMatchesYears(card, years);
+      var matchesSearch = search.matches(card);
 
-      if (matchesYear) {
-        if (isPast) {
-          pastCount += 1;
-        } else {
-          if (status !== "skipped") {
-            upcomingCount += 1;
-            if (card.getAttribute("data-action-required") === "true") actionCount += 1;
-            if (card.getAttribute("data-needs-review") === "true") reviewCount += 1;
-          }
-          if (status === "pending") pendingCount += 1;
-          else if (status === "approved") approvedCount += 1;
-          else if (status === "skipped") skippedCount += 1;
-        }
+      if (matchesSearch) tallyTabs(matchesYear ? counts : otherYearCounts, status, isPast);
+      if (matchesSearch && matchesYear && !isPast && status !== "skipped") {
+        if (card.getAttribute("data-action-required") === "true") actionCount += 1;
+        if (card.getAttribute("data-needs-review") === "true") reviewCount += 1;
       }
 
       var matchesStatus = matchesStatusFilter(
         status, sessionSkipped, isPast, statusFilter, hidePastSkipped
       );
 
-      var visible = matchesStatus && matchesYear;
+      var visible = matchesStatus && matchesYear && matchesSearch;
       card.hidden = !visible;
       if (visible) visibleCount += 1;
     }
 
     updateToolbarSummary({
-      upcomingCount: upcomingCount,
-      pendingCount: pendingCount,
-      approvedCount: approvedCount,
-      skippedCount: skippedCount,
-      pastCount: pastCount,
+      upcomingCount: counts.upcoming,
+      pendingCount: counts.pending,
+      approvedCount: counts.approved,
+      skippedCount: counts.skipped,
+      pastCount: counts.past,
       actionCount: actionCount,
       reviewCount: reviewCount,
     });
 
     var emptyState = list.querySelector("[data-empty-filter]");
-    if (emptyState) emptyState.hidden = visibleCount > 0 || cards.length === 0;
+    if (emptyState) emptyState.hidden = visibleCount > 0 || (cards.length === 0 && !search.isActive());
     syncWeekDividers(list);
     syncTodayMarker(list, today);
+    refreshSearch(list, emptyState, visibleCount, counts, otherYearCounts);
   }
 
   function parseIsoDate(value) {
@@ -461,6 +509,7 @@
     scrollAndHighlight: scrollAndHighlight,
     serverSelectedYears: serverSelectedYears,
     setStatusFilter: setStatusFilter,
+    showPastSkipped: showPastSkipped,
     syncPillGroup: syncPillGroup,
     toggleHidePastSkipped: toggleHidePastSkipped,
     toggleSortDir: toggleSortDir,

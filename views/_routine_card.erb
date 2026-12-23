@@ -9,9 +9,10 @@
 <% sync_label = friendly_sync_status(routine[:sync_status]) %>
 <% is_skipped = routine[:status] == "skipped" %>
 <% term_attrs = routine_card_data_attrs(routine) %>
+<% search_text = routine_search_text(routine, children: (defined?(children) ? children : []), newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {})) %>
 
 <% if is_skipped %>
-  <article id="routine-<%= card_id %>" class="notice-card notice-card-skipped status-skipped" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-year-groups="<%= term_attrs["data-year-groups"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>">
+  <article id="routine-<%= card_id %>" class="notice-card notice-card-skipped status-skipped" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-year-groups="<%= term_attrs["data-year-groups"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>" data-search-text="<%= search_text %>">
     <div class="skipped-row">
       <div class="skipped-info">
         <span class="badge badge-neutral">Skipped</span>
@@ -33,7 +34,7 @@
     </div>
   </article>
 <% else %>
-  <article id="routine-<%= card_id %>" class="notice-card status-<%= routine[:status] || "pending" %><%= " needs-review" if term_attrs["data-needs-review"] == "true" %>" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-year-groups="<%= term_attrs["data-year-groups"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>">
+  <article id="routine-<%= card_id %>" class="notice-card status-<%= routine[:status] || "pending" %><%= " needs-review" if term_attrs["data-needs-review"] == "true" %>" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-year-groups="<%= term_attrs["data-year-groups"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>" data-search-text="<%= search_text %>">
     <div class="notice-row">
       <div class="notice-media">
         <div class="date-tile date-tile-<%= date_tile_tone(routine) %>" aria-hidden="true">
@@ -71,7 +72,7 @@
           <% expires_raw = routine[:expires_at] %>
           <% expires_iso = expires_raw.respond_to?(:to_date) ? expires_raw.to_date.iso8601 : expires_raw.to_s.strip[0, 10] %>
           <% unless expires_linked || expires_iso.to_s.empty? %>
-            <span class="meta-item">Not in calendar · kept until <%= format_short_date(expires_iso) %></span>
+            <span class="meta-item meta-kept">Not in calendar · kept until <%= format_short_date(expires_iso) %></span>
           <% end %>
           <% effective_label_text = routine[:effective_label].to_s.strip %>
           <% if !effective_label_text.empty? && !effective_label_text.match?(/\ATerm\s*[1-4]\z/i) %>

@@ -29,6 +29,41 @@ RSpec.describe "Interactions in a real browser" do
     expect(deps[:repo].get_notice("1" * 64)[:status]).to eq("skipped")
   end
 
+  it "keeps a skipped event in place with Undo until the tab changes" do
+    page.visit "/events"
+    card = "#notice-#{"1" * 64}"
+    page.find(card).click_button("Skip")
+    page.find(card).click_button("Undo")
+    expect(page.find(card).has_button?("Skip")).to be(true)
+
+    page.find(card).click_button("Skip")
+    expect(page.find(card).has_button?("Undo")).to be(true)
+    page.find("[data-status-filter=pending]").click
+    page.find("[data-status-filter=upcoming]").click
+    expect(page.has_css?("#notice-#{"2" * 64}")).to be(true)
+    expect(page.has_no_css?(card)).to be(true)
+  end
+
+  it "updates the counts after a delete, without ending a merge" do
+    seed_notice("4" * 64, title: "Zoo Trip", start_date: (Date.today + 8).iso8601, status: "skipped")
+    page.visit "/events"
+    page.find("summary", text: "Actions").click
+    page.click_button("Select to merge")
+    page.find("[data-status-filter=skipped]").click
+    page.all("[data-merge-select]", minimum: 2).each(&:check)
+
+    page.accept_confirm { page.find("[aria-label='Delete Zoo Trip']").click }
+    expect(page.has_css?("[data-count=skipped]", exact_text: "1")).to be(true)
+    expect(page.has_css?("[data-merge-count]", exact_text: "1")).to be(true)
+  end
+
+  it "keeps a skipped routine in place with Undo" do
+    seed_routine("a" * 64, title: "Library Day", year_groups: [])
+    page.visit "/routines"
+    page.find("#routine-#{"a" * 64}").click_button("Skip")
+    expect(page.find("#routine-#{"a" * 64}").has_button?("Undo")).to be(true)
+  end
+
   it "opens the edit form on an event" do
     page.visit "/events"
     card = page.find("#notice-#{"1" * 64}")

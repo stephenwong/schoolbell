@@ -43,7 +43,7 @@ HTML
 <% end %>
 <% if can_dedupe %>
   <% action_items << <<~HTML
-    <form method="post" action="/notices/deduplicate" data-busy-form data-busy-label="Checking…" data-toolbar-action-item>
+    <form method="post" action="/notices/deduplicate" data-busy-form data-busy-label="Checking…" data-toolbar-action-item data-bulk-action>
       #{csrf_tag("/notices/deduplicate")}
       <button type="submit" class="toolbar-menu-item">Clean up duplicates</button>
     </form>
@@ -51,7 +51,7 @@ HTML
   %>
 <% end %>
 <% action_items << <<~HTML
-  <button type="button" class="toolbar-menu-item" data-toolbar-action-item data-skip-remaining#{" hidden" if counts[:pending] == 0}
+  <button type="button" class="toolbar-menu-item" data-toolbar-action-item data-bulk-action data-skip-remaining#{" hidden" if counts[:pending] == 0}
           hx-post="#{skip_remaining_path}"
           hx-target="#notice-list"
           hx-swap="outerHTML">
@@ -62,7 +62,7 @@ HTML
 <% unless demo_mode %>
   <% skipped_word = counts[:skipped] == 1 ? "event" : "events" %>
   <% action_items << <<~HTML
-    <button type="button" class="toolbar-menu-item toolbar-menu-item-danger" data-toolbar-action-item
+    <button type="button" class="toolbar-menu-item toolbar-menu-item-danger" data-toolbar-action-item data-bulk-action
             data-clear-skipped#{" hidden" if counts[:skipped] == 0}
             hx-post="#{clear_skipped_path}"
             hx-target="#notice-list"
@@ -97,6 +97,7 @@ HTML
 
 <%== render("_list_toolbar", locals: {
   aria_label: "Event filters and actions",
+  search_label: "Search events",
   pills_html: pills_html,
   primary_actions_html: primary_actions_html,
   secondary_controls_html: secondary_controls_html,

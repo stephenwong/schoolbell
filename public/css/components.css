@@ -226,6 +226,21 @@ textarea:focus-visible {
   margin: 0 0 0.75rem;
 }
 
+.search-empty p {
+  overflow-wrap: anywhere;
+}
+
+.search-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.search-empty-tabs {
+  display: contents;
+}
+
 .htmx-indicator {
   display: none;
 }

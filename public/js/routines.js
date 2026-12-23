@@ -2,8 +2,15 @@
 
 (function () {
   var filters = window.SchoolBellFilters;
+  var search = window.SchoolBellSearch;
 
   var ROUTINE_STATUS_KEYS = ["active", "pending", "synced", "skipped"];
+  var TAB_PHRASES = {
+    active: "active routines",
+    pending: "routines to review",
+    synced: "added routines",
+    skipped: "skipped routines"
+  };
 
   function matchesRoutineStatus(status, sessionSkipped, filter) {
     if (filter === "active") return status !== "skipped" || sessionSkipped;
@@ -17,19 +24,36 @@
     var selectedYears = filters.serverSelectedYears(document.querySelector("[data-default-years]"));
     var cards = document.querySelectorAll("[data-routine-list] [data-routine-status]");
     var visibleCount = 0;
+    var matchCounts = { active: 0, skipped: 0 };
     for (var j = 0; j < cards.length; j += 1) {
       var status = cards[j].getAttribute("data-routine-status") || "pending";
       var sessionSkipped = cards[j].getAttribute("data-session-skipped") === "true";
       var yearMismatch = !filters.cardMatchesYears(cards[j], selectedYears);
-      var visible = matchesRoutineStatus(status, sessionSkipped, activeFilter) && !yearMismatch;
+      var inScope = !yearMismatch && search.matches(cards[j]);
+      if (inScope) matchCounts[status === "skipped" ? "skipped" : "active"] += 1;
+      var visible = matchesRoutineStatus(status, sessionSkipped, activeFilter) && inScope;
       cards[j].hidden = !visible;
       if (visible) visibleCount += 1;
     }
     var list = document.querySelector("[data-routine-list]");
     if (list) {
       var emptyState = list.querySelector("[data-routine-empty-filter]");
-      if (emptyState) emptyState.hidden = visibleCount > 0 || cards.length === 0;
+      if (emptyState) emptyState.hidden = visibleCount > 0 || (cards.length === 0 && !search.isActive());
       syncRoutineList(list);
+      search.refresh({
+        list: list,
+        emptyState: emptyState,
+        visibleCount: visibleCount,
+        tab: activeFilter,
+        tabPhrase: TAB_PHRASES[activeFilter],
+        noun: "routines",
+        offers: ["active", "skipped"].filter(function (tab) {
+          return tab !== activeFilter && matchCounts[tab] > 0;
+        }).map(function (tab) { return { tab: tab, count: matchCounts[tab] }; }),
+        yearsFiltered: selectedYears.length > 0,
+        // Other years' routines aren't sent to the page, so there is no count.
+        otherYears: selectedYears.length > 0 ? { label: "Search all year groups", tab: activeFilter } : null
+      });
     }
   }
 
@@ -89,7 +113,7 @@
     var counts = {};
     ROUTINE_STATUS_KEYS.forEach(function (key) { counts[key] = 0; });
     for (var i = 0; i < cards.length; i += 1) {
-      if (!filters.cardMatchesYears(cards[i], selectedYears)) continue;
+      if (!filters.cardMatchesYears(cards[i], selectedYears) || !search.matches(cards[i])) continue;
       var st = cards[i].getAttribute("data-routine-status") || "pending";
       if (st !== "skipped") counts.active += 1;
       if (Object.prototype.hasOwnProperty.call(counts, st) && st !== "active") counts[st] += 1;

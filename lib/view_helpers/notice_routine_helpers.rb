@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "card_search_text"
 require_relative "icon_presenter"
 require_relative "notice_routine_presenter"
 
@@ -49,6 +50,14 @@ module SchoolBell
 
       def notice_card_data_attrs(notice)
         NoticeRoutinePresenter.notice_card_data_attrs(notice)
+      end
+
+      def event_search_text(notice, children: [], newsletters_by_sha: {})
+        CardSearchText.event(notice, children: children, newsletters_by_sha: newsletters_by_sha)
+      end
+
+      def routine_search_text(routine, children: [], newsletters_by_sha: {})
+        CardSearchText.routine(routine, children: children, newsletters_by_sha: newsletters_by_sha)
       end
 
       def sort_notices_by_date(notices)

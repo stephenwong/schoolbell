@@ -6,6 +6,8 @@
   var MERGE_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   var MERGE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+  var unticked = [];
+
   function setMode(active) {
     var toggle = document.querySelector("[data-merge-mode-toggle]");
     if (toggle) toggle.setAttribute("aria-pressed", active ? "true" : "false");
@@ -20,6 +22,7 @@
     }
 
     if (!active) {
+      forgetUnticked();
       var boxes = document.querySelectorAll("[data-merge-select]");
       for (var j = 0; j < boxes.length; j += 1) {
         boxes[j].checked = false;
@@ -46,6 +49,24 @@
     if (countEl) countEl.textContent = String(cards.length);
     var openBtn = document.querySelector("[data-merge-open]");
     if (openBtn) openBtn.disabled = cards.length < MIN_MERGE || cards.length > MAX_MERGE;
+  }
+
+  // Unticks the cards a search hides. A pause at "2" on the way to "28 Dec"
+  // hides cards that the finished search shows, so their ticks come back until
+  // forgetUnticked() marks the search as finished.
+  function keepMatching(matches) {
+    var cards = getSelectedMergeCards().concat(unticked);
+    unticked = cards.filter(function (card) { return !matches(card); });
+    cards.forEach(function (card) {
+      var keep = unticked.indexOf(card) === -1;
+      card.querySelector("[data-merge-select]").checked = keep;
+      card.classList.toggle("is-merge-selected", keep);
+    });
+    updateBar();
+  }
+
+  function forgetUnticked() {
+    unticked = [];
   }
 
   function createFieldset(legendText) {
@@ -281,6 +302,8 @@
   window.SchoolBellMerge = {
     setMode: setMode,
     updateBar: updateBar,
+    keepMatching: keepMatching,
+    forgetUnticked: forgetUnticked,
     openDialog: openDialog,
     closeDialog: closeDialog
   };

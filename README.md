@@ -9,7 +9,7 @@
 Turn Australian school web eNewsletters (like Schoolzine) into reviewed Google Calendar events—without the weekly copy-paste chore! 🏫✨📅
 
 <p align="center">
-  <img src="docs/screenshots/demo.jpg" alt="SchoolBell demo: the three-step guide above the event review queue" width="720">
+  <img src="docs/screenshots/demo.jpg" alt="SchoolBell demo: the three-step guide above the search box and event review queue" width="720">
 </p>
 
 ## 💡 Why SchoolBell?
@@ -41,6 +41,7 @@ flowchart LR
 - 🔗 **Every event links back to its newsletter**: Event and routine cards show short source chips (e.g. "Term 4 Wk 1 · 12 Oct") that jump to the issue on the Newsletters page; each issue expands to list its events and routines in date order with statuses — click any item to jump straight to its card on the exact tab.
 - 🤖 **Smart AI Extraction & Deduplication**: One Gemini call extracts events and weekly routines into validated JSON, then merges duplicates and flags possible duplicates for one-click merging.
 - 📋 **Fast 5-Tab Review Queue**: Upcoming, To review, Added, Skipped, and Past tabs with inline edits, Undo on skip, and one-click **Convert to Routine**.
+- 🔎 **Search**: One box on Events and Routines finds anything on a card, including the newsletter quote: "swimming", "gold coin", "term 4 week 3", "12 Oct" or a child's name. Each tab shows its number of matches, matched words are highlighted, and the search survives a refresh.
 - 🎒 **Per-Child Year Groups & Routines**: Filter everything by your kids' years and sync recurring routines (sports, library, band) as morning reminders grouped by school term.
 - 📅 **Idempotent Google Calendar Sync**: Approved items sync without duplicates — even after re-ingesting a newsletter — with locations, deadlines, and source quotes carried into each entry.
 - 🛡️ **Defense-in-Depth Security**: Strict CSP, SSRF-pinned fetching, encrypted tokens, and daily Gemini cost caps. See [SECURITY.md](SECURITY.md).

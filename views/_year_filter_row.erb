@@ -3,14 +3,14 @@
   <div class="year-filter-row" data-default-years="<%= Array(default_year_groups).join("|") %>" data-show-all-years="<%= show_all_years %>">
     <% if show_all_years %>
       <span class="year-filter-label">Showing all year groups</span>
-      <a class="year-reset" href="<%= base_path %>">Show family year groups</a>
+      <a class="year-reset" data-search-link href="<%= base_path %>">Show family year groups</a>
     <% else %>
       <span class="year-filter-label">My kids' years:</span>
       <div class="year-chips">
         <% Array(default_year_groups).each do |yg| %>
           <span class="year-tag"><%= yg %></span>
         <% end %>
-        <a class="year-reset" href="<%= base_path %>?all=1">Show all year groups</a>
+        <a class="year-reset" data-search-link href="<%= base_path %>?all=1">Show all year groups</a>
       </div>
     <% end %>
   </div>

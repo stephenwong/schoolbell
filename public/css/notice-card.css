@@ -525,3 +525,8 @@
   }
 }
 
+/* Words a search matched (BL-004). search.js sets the ranges. */
+::highlight(card-search) {
+  background-color: var(--marigold);
+  color: var(--text);
+}

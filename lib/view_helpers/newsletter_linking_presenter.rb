@@ -34,6 +34,15 @@ module SchoolBell
         date.strftime("%-d %b %Y")
       end
 
+      # Dates of a card's source newsletters in full, for search (BL-004).
+      # Unknown and undated newsletters are skipped.
+      def newsletter_search_dates(record, newsletters_by_sha)
+        record_newsletter_shas(record).filter_map do |sha|
+          newsletter = newsletter_for_sha(newsletters_by_sha, sha)
+          linking_effective_date(newsletter)&.strftime("%-d %B %Y") if newsletter
+        end
+      end
+
       # { sha256 => { events: [...], routines: [...] } } placing every item
       # under each of its newsletter_sha256s (primary fallback), merged
       # notices excluded, each bucket sorted ascending by date (undated last).

@@ -29,6 +29,7 @@ module SchoolBell
       @default_year_groups = Array(deps[:repo].get_default_year_groups)
       @show_all = req.params["all"] == "1"
       all_routines = Array(deps[:repo].list_routines)
+      @has_routines = all_routines.any?
       @routines = sort_routines_by_term(
         ItemCounts.filter_by_year_groups(all_routines, default_year_groups: @default_year_groups, show_all: @show_all)
       )

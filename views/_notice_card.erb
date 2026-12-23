@@ -3,13 +3,15 @@
 <% date_parts = format_date_parts(notice[:start_date]) %>
 <% sync_label = friendly_sync_status(notice[:sync_status]) %>
 <% action_needed = notice_action_required?(notice) %>
+<% search_text = event_search_text(notice, children: (defined?(children) ? children : []), newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {})) %>
 
 <% if notice[:status] == "skipped" %>
-  <%== render("_notice_card_skipped", locals: { notice: notice, card_id: card_id, base_path: base_path, newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {}) }) %>
+  <%== render("_notice_card_skipped", locals: { notice: notice, card_id: card_id, base_path: base_path, search_text: search_text, newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {}) }) %>
 <% else %>
   <article id="notice-<%= card_id %>"
            class="notice-card status-<%= notice[:status] %><%= " needs-review" if notice[:needs_review] %>"
            <% notice_card_data_attrs(notice).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>
+           data-search-text="<%= search_text %>"
            <% unless demo_mode %>
            data-merge-fp="<%= card_id %>"
            data-merge-title="<%= notice[:title] %>"

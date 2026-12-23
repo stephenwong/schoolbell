@@ -108,6 +108,77 @@
   gap: 0.5rem;
 }
 
+/* Search box beside the main actions (BL-004). */
+.toolbar-tools {
+  display: flex;
+  flex: 1 1 16rem;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+/* Leaves no gap beside the box when the Actions menu is hidden. */
+.toolbar-tools > .toolbar-primary-actions:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.search-box {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* 16px: iPhones zoom the page when a smaller field gets focus. */
+.search-input {
+  display: block;
+  width: 100%;
+  height: 2.05rem;
+  padding: 0.2rem 2.1rem 0.2rem 0.65rem;
+  border: 1.5px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 16px;
+  appearance: none;
+  text-overflow: ellipsis;
+}
+
+.search-input::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+.search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 2.2rem;
+  height: 2.05rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.search-clear:hover {
+  color: var(--text);
+}
+
+.search-input:focus-visible,
+.search-clear:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
 .toolbar-secondary {
   display: flex;
   flex-wrap: wrap;

@@ -22,7 +22,8 @@ RSpec.describe "Server-rendered UI contracts" do
 
     scripts = body.scan(%r{<script src="([^"]+)" defer></script>}).flatten
     expect(scripts.map { |src| src.split("?").first }).to eq(
-      ["/htmx.min.js", "/js/filters.js", "/js/merge-dialog.js", "/js/routines.js", "/js/busy-forms.js", "/js/app.js"]
+      ["/htmx.min.js", "/js/search.js", "/js/filters.js", "/js/merge-dialog.js", "/js/routines.js",
+       "/js/busy-forms.js", "/js/app.js"]
     )
     expect(scripts).to all(include("?v="))
   end
@@ -99,10 +100,9 @@ RSpec.describe "Server-rendered UI contracts" do
       end
     end
 
-    it "re-runs post-swap cleanup from afterRequest for empty 2xx deletes (#36)" do
-      expect(app_js).to include("htmx:afterRequest")
-      expect(app_js).to include("runPostSwapCleanup")
-      expect(app_js.scan("runPostSwapCleanup(event)").size).to be >= 2
+    it "re-runs the filters from afterRequest for empty 2xx deletes (#36)" do
+      after_request = js_slice(app_js, /"htmx:afterRequest".*?\n  \}\);/m, "htmx:afterRequest handler")
+      expect(after_request).to include("applyPageFilters()")
       expect(app_js).to include('xhr.responseText.trim() !== ""')
       expect(app_js).to match(/xhr\.status < 200 \|\| xhr\.status >= 300/)
     end
@@ -157,9 +157,9 @@ RSpec.describe "Server-rendered UI contracts" do
     end
 
     it "clears stale HTMX error banners in the afterRequest empty-2xx branch (#124)" do
-      after_request = js_slice(app_js, /htmx:afterRequest.*?runPostSwapCleanup\(event\);/m, "htmx:afterRequest handler")
+      after_request = js_slice(app_js, /"htmx:afterRequest".*?\n  \}\);/m, "htmx:afterRequest handler")
       expect(after_request).to include("clearHtmxErrors()")
-      expect_ordered(after_request, "clearHtmxErrors()", "runPostSwapCleanup(event)")
+      expect_ordered(after_request, "clearHtmxErrors()", "applyPageFilters()")
     end
 
     it "clears stale HTMX error banners at the top of afterSwap on success (#124)" do

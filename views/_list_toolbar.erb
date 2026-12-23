@@ -1,13 +1,21 @@
 <% show_all_years = defined?(show_all) && show_all %>
 <% has_year_row = show_all_years || !Array(default_year_groups).empty? %>
+<% has_search = defined?(search_label) && search_label %>
 <% secondary_html = defined?(secondary_controls_html) ? secondary_controls_html.to_s : "" %>
 
 <section class="toolbar" aria-label="<%= aria_label %>">
   <div class="toolbar-top">
     <%== pills_html %>
+    <% if has_search %>
+      <div class="toolbar-tools">
+        <%== render("_search_box", locals: { label: search_label }) %>
+    <% end %>
     <% if defined?(primary_actions_html) && !primary_actions_html.to_s.strip.empty? %>
       <div class="toolbar-primary-actions">
         <%== primary_actions_html %>
+      </div>
+    <% end %>
+    <% if has_search %>
       </div>
     <% end %>
   </div>

@@ -15,7 +15,10 @@
   <% end %>
   <div class="empty-filter-state card" data-routine-empty-filter hidden>
     <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" class="empty-illustration">
-    <p>No routines match your current filters.</p>
-    <button type="button" class="btn btn-secondary btn-sm" data-routine-clear-filters>Show upcoming routines</button>
+    <div data-plain-empty>
+      <p>No routines match your current filters.</p>
+      <button type="button" class="btn btn-secondary btn-sm" data-routine-clear-filters>Show upcoming routines</button>
+    </div>
+    <%== render("_search_empty", locals: { other_path: (demo_mode ? "/demo" : "/events"), other_label: "Search events" }) %>
   </div>
 </section>
