@@ -235,7 +235,6 @@
     var cards = list.querySelectorAll(".notice-card");
     var years = getSelectedYears();
     var today = formatTodayInfo();
-    var todayIso = today.iso;
     var visibleCount = 0;
     var counts = tabCounts();
     var otherYearCounts = tabCounts();
@@ -246,8 +245,7 @@
       var card = cards[i];
       var status = card.getAttribute("data-status") || "pending";
       var sessionSkipped = card.getAttribute("data-session-skipped") === "true";
-      var effectiveEndDate = card.getAttribute("data-end-date") || card.getAttribute("data-start-date") || "";
-      var isPast = effectiveEndDate !== "" && effectiveEndDate < todayIso;
+      var isPast = isPastEvent(card.getAttribute("data-start-date"), card.getAttribute("data-end-date"));
 
       var matchesYear = cardMatchesYears(card, years);
       var matchesSearch = search.matches(card);
@@ -361,6 +359,11 @@
     return divider;
   }
 
+  function isPastEvent(startDate, endDate) {
+    var lastDay = endDate || startDate || "";
+    return lastDay !== "" && lastDay < formatTodayInfo().iso;
+  }
+
   function syncTodayMarker(list, today) {
     removeElements(list.querySelectorAll(".today-marker"));
     var currentToday = today || formatTodayInfo();
@@ -461,19 +464,29 @@
     }, 2400);
   }
 
+  // Reload showing every year group (preserving tab + hash) when the
+  // deep-linked card belongs to another year group. One-shot:
+  // after the reload all=1 is present, so this cannot loop.
+  function reloadShowingAllYears() {
+    if (typeof URLSearchParams === "undefined") return;
+    var params = new URLSearchParams(window.location.search);
+    if (params.get("all") === "1") return;
+    params.set("all", "1");
+    window.location.href = window.location.pathname + "?" + params.toString() + window.location.hash;
+  }
+
   // BL-027 hash-reveal safety net: switch to whichever tab actually holds
   // the #notice-* target (status may have drifted since the link was
-  // rendered); if it is still hidden, the year gate is the cause, so
-  // clear selectedYears and re-apply before scrolling.
+  // rendered); if it is still hidden, the year gate is the cause, so reload
+  // with every year group. Clearing the filter here instead would leave the
+  // server's year label and delete count wrong.
   function revealHashTarget() {
     if (window.location.hash.indexOf("#notice-") !== 0) return;
     var target = document.getElementById(window.location.hash.slice(1));
     if (!target) return;
     if (target.hidden) {
       var status = target.getAttribute("data-status") || "pending";
-      var effectiveEnd = target.getAttribute("data-end-date") || target.getAttribute("data-start-date") || "";
-      var isPast = effectiveEnd !== "" && effectiveEnd < formatTodayInfo().iso;
-      if (isPast) {
+      if (isPastEvent(target.getAttribute("data-start-date"), target.getAttribute("data-end-date"))) {
         hidePastSkipped = false;
         setStatusFilter("past");
       } else if (STATUS_FILTERS.indexOf(status) !== -1) {
@@ -481,8 +494,8 @@
       }
       applyFilters();
       if (target.hidden) {
-        selectedYears = [];
-        applyFilters();
+        reloadShowingAllYears();
+        return;
       }
     }
     if (!target.hidden) scrollAndHighlight(target);
@@ -504,7 +517,9 @@
     createAlert: createAlert,
     getSelectedYears: getSelectedYears,
     initFilters: initFilters,
+    isPastEvent: isPastEvent,
     readTabParam: readTabParam,
+    reloadShowingAllYears: reloadShowingAllYears,
     removeElements: removeElements,
     scrollAndHighlight: scrollAndHighlight,
     serverSelectedYears: serverSelectedYears,

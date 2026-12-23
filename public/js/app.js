@@ -59,6 +59,18 @@
   });
 
   document.addEventListener("click", function (event) {
+    // First, because most of the handlers below stop here once they match.
+    var openMenus = document.querySelectorAll("[data-toolbar-actions][open]");
+    for (var m = 0; m < openMenus.length; m += 1) {
+      if (!openMenus[m].contains(event.target)) openMenus[m].removeAttribute("open");
+    }
+
+    var actionItem = event.target.closest("[data-toolbar-action-item]");
+    if (actionItem) {
+      var parentMenu = actionItem.closest("[data-toolbar-actions]");
+      if (parentMenu) parentMenu.removeAttribute("open");
+    }
+
     var sortBtn = event.target.closest("[data-sort-toggle]");
     if (sortBtn) {
       var sortDir = filters.toggleSortDir();
@@ -101,17 +113,6 @@
         editBtn.setAttribute("aria-expanded", opening ? "true" : "false");
       }
       return;
-    }
-
-    var openMenus = document.querySelectorAll("[data-toolbar-actions][open]");
-    for (var m = 0; m < openMenus.length; m += 1) {
-      if (!openMenus[m].contains(event.target)) openMenus[m].removeAttribute("open");
-    }
-
-    var actionItem = event.target.closest("[data-toolbar-action-item]");
-    if (actionItem) {
-      var parentMenu = actionItem.closest("[data-toolbar-actions]");
-      if (parentMenu) parentMenu.removeAttribute("open");
     }
 
     var routineStatusBtn = event.target.closest("[data-routine-status-filter]");

@@ -65,6 +65,13 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     expect(workflow_union).not_to include("ubuntu-24.04")
   end
 
+  it "runs the Firestore emulator specs that the full run skips" do
+    expect(workflow).to include("docker compose up --detach --wait firestore")
+    expect(workflow).to match(
+      %r{FIRESTORE_EMULATOR_HOST: 127\.0\.0\.1:8085.*?rspec spec/store/firestore_rest_client_emulator_spec\.rb}m
+    )
+  end
+
   it "splits CI into parallel jobs that publish-image needs alongside changes" do
     %w[ruby-ci secrets-scan terraform-check changes keep-warm].each do |job|
       expect(workflow).to match(/^  #{job}:\s*$/), "missing #{job} job"

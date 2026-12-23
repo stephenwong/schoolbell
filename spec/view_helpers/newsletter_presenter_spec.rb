@@ -294,6 +294,23 @@ RSpec.describe SchoolBell::ViewHelpers::NewsletterPresenter do
       expect(presenter.newsletter_found_lines(nil)).to eq([])
     end
 
+    it "omits zero-total lines, renders unknown-status-only lines segmentless, and yields no lines when empty" do
+      events_only = { events: { total: 1, pending: 0, approved: 1, skipped: 0, past: 0, other_years: 0 },
+                      routines: { total: 0, pending: 0, synced: 0, skipped: 0, other_years: 0 } }
+      events_only_lines = presenter.newsletter_found_lines(events_only)
+      expect(events_only_lines.map { |l| l[:prefix] }).to eq(["1 event"])
+
+      unknown_only = { events: { total: 0, pending: 0, approved: 0, skipped: 0, past: 0, other_years: 0 },
+                       routines: { total: 1, pending: 0, synced: 0, skipped: 0, other_years: 0 } }
+      unknown_lines = presenter.newsletter_found_lines(unknown_only)
+      expect(unknown_lines.map { |l| [l[:prefix], l[:segments]] }).to eq([["1 routine", []]])
+
+      empty = { events: { total: 0, pending: 0, approved: 0, skipped: 0, past: 0, other_years: 0 },
+                routines: { total: 0, pending: 0, synced: 0, skipped: 0, other_years: 0 } }
+      expect(presenter.newsletter_found_lines(empty)).to eq([])
+      expect(presenter.newsletter_found_lines(nil)).to eq([])
+    end
+
     it "counts event statuses outside the known buckets toward total only" do
       yield_by_sha = presenter.group_newsletter_yield(
         [{ newsletter_sha256: "sha1", status: "synced" }],

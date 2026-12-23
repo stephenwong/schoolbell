@@ -10,7 +10,7 @@ header.app-header {
   background-color: var(--bg);
   background-image:
     linear-gradient(90deg, rgba(248, 245, 239, 0.96) 0%, rgba(248, 245, 239, 0.88) 48%, rgba(248, 245, 239, 0.25) 100%),
-    url("/images/riso-banner.jpg");
+    var(--riso-banner);
   background-size: cover;
   background-position: right center;
   border: 1.5px solid var(--border);
@@ -125,4 +125,13 @@ header.app-header {
   margin-bottom: var(--space-16);
   font-size: var(--text-md);
   box-shadow: var(--shadow-riso-sm);
+}
+
+@media (max-width: 680px) {
+  header.app-header {
+    padding: var(--space-16) var(--space-16);
+    background-image:
+      linear-gradient(180deg, rgba(248, 245, 239, 0.94) 0%, rgba(248, 245, 239, 0.85) 100%),
+      var(--riso-banner);
+  }
 }

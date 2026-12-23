@@ -64,6 +64,21 @@ RSpec.describe "Interactions in a real browser" do
     expect(page.find("#routine-#{"a" * 64}").has_button?("Undo")).to be(true)
   end
 
+  it "closes the Actions menu when the list is sorted" do
+    page.visit "/events"
+    page.find("summary", text: "Actions").click
+    page.find("[data-sort-toggle]").click
+    expect(page.has_no_css?("[data-toolbar-actions][open]")).to be(true)
+  end
+
+  it "shows every year group when a link opens another year's event" do
+    deps[:repo].save_children([{ name: "Mia", year_group: "Year 3" }])
+    seed_notice("4" * 64, title: "Year 6 Camp", start_date: (Date.today + 8).iso8601, year_groups: ["Year 6"])
+    page.visit "/events?tab=pending#notice-#{"4" * 64}"
+    expect(page.has_text?("Year 6 Camp")).to be(true)
+    expect(page.has_text?("Showing all year groups")).to be(true)
+  end
+
   it "opens the edit form on an event" do
     page.visit "/events"
     card = page.find("#notice-#{"1" * 64}")

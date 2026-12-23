@@ -193,8 +193,8 @@ RSpec.describe "Getting started card" do
 
         visit "/events"
         expect(last_response.body).not_to include("getting-started")
-        expect(deps[:repo].guide_finished?("sub-parent-1")).to be(true)
-        expect(deps[:repo].guide_finished?("sub-parent-2")).to be(false)
+        expect(deps[:repo].family_settings.guide_finished?("sub-parent-1")).to be(true)
+        expect(deps[:repo].family_settings.guide_finished?("sub-parent-2")).to be(false)
       end
 
       it "finishes on a routine save, an update, and an event added back" do
@@ -207,7 +207,7 @@ RSpec.describe "Getting started card" do
           mocks[:store].dig("#{deps[:config].firestore_prefix}settings", "family")&.delete(:guide_finished_by)
           htmx_post(path)
           expect(last_response.body).to include("You're set up.")
-          expect(deps[:repo].guide_finished?("sub-parent-1")).to be(true)
+          expect(deps[:repo].family_settings.guide_finished?("sub-parent-1")).to be(true)
         end
       end
 
@@ -215,14 +215,14 @@ RSpec.describe "Getting started card" do
         stub_calendar(:sync_event)
         post_with_csrf("/notices/#{event_fp}/approve", csrf: csrf)
         expect(last_response.status).to eq(302)
-        expect(deps[:repo].guide_finished?("sub-parent-1")).to be(true)
+        expect(deps[:repo].family_settings.guide_finished?("sub-parent-1")).to be(true)
       end
 
       it "stays open when the event is gone from the calendar" do
         stub_calendar(:sync_event, sync_status: "detached")
         htmx_post("/notices/#{event_fp}/approve")
         expect(card).to include("Step ")
-        expect(deps[:repo].guide_finished?("sub-parent-1")).to be(false)
+        expect(deps[:repo].family_settings.guide_finished?("sub-parent-1")).to be(false)
       end
 
       it "stays open when the calendar save fails" do
@@ -232,20 +232,20 @@ RSpec.describe "Getting started card" do
         expect(last_response.status).to eq(502)
         expect(body).to include("Could not sync")
         expect(card).to include("Step 2 of 3")
-        expect(deps[:repo].guide_finished?("sub-parent-1")).to be(false)
+        expect(deps[:repo].family_settings.guide_finished?("sub-parent-1")).to be(false)
       end
 
       it "stays open when an added event is edited" do
         deps[:repo].update_notice_sync(event_fp, status: "approved", cal_event_id: "cal-1", sync_status: "synced")
         htmx_post("/notices/#{event_fp}/edit", { "title" => "P&C Meeting", "start_date" => soon, "all_day" => "1" })
         expect(card).to include("Step 3 of 3")
-        expect(deps[:repo].guide_finished?("sub-parent-1")).to be(false)
+        expect(deps[:repo].family_settings.guide_finished?("sub-parent-1")).to be(false)
       end
 
       it "still shows the event as added when the card cannot be saved or refreshed" do
         stub_calendar(:sync_event)
         csrf
-        %i[guide_finished? finish_guide list_routines].each do |failing|
+        %i[finish_guide list_routines].each do |failing|
           allow(deps[:repo]).to receive(failing).and_raise(StandardError, "firestore down")
           htmx_post("/notices/#{event_fp}/approve")
           expect(last_response.status).to eq(200)
@@ -287,8 +287,8 @@ RSpec.describe "Getting started card" do
           expect(last_response.status).to eq(302)
           expect(last_response.headers["location"]).to eq(path)
         end
-        expect(deps[:repo].guide_finished?("sub-parent-1")).to be(true)
-        expect(deps[:repo].guide_finished?("sub-parent-2")).to be(false)
+        expect(deps[:repo].family_settings.guide_finished?("sub-parent-1")).to be(true)
+        expect(deps[:repo].family_settings.guide_finished?("sub-parent-2")).to be(false)
       end
 
       it "never redirects anywhere else" do
@@ -301,7 +301,7 @@ RSpec.describe "Getting started card" do
       it "needs a CSRF token" do
         post "/settings/guide/close", { "return_to" => "/events" }
         expect(last_response.status).to eq(403)
-        expect(deps[:repo].guide_finished?("sub-parent-1")).to be(false)
+        expect(deps[:repo].family_settings.guide_finished?("sub-parent-1")).to be(false)
       end
     end
   end
@@ -313,7 +313,7 @@ RSpec.describe "Getting started card" do
 
   describe "the demo version" do
     it "explains the steps on demo Events and Routines without touching the database" do
-      expect(deps[:repo]).not_to receive(:guide_finished?)
+      expect(deps[:repo]).not_to receive(:family_settings)
       { "/demo" => ["/demo/routines", "See routines"], "/demo/routines" => ["/demo", "See events"] }
         .each do |path, (href, label)|
         get path

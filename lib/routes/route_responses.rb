@@ -1,18 +1,21 @@
 # frozen_string_literal: true
 
 require_relative "../app_helpers"
+require_relative "../newsletter_provenance"
 require_relative "../view_helpers"
 require_relative "guide_responses"
+require_relative "request_records"
 
 module SchoolBell
   module RouteResponses
     include ViewHelpers
     include GuideResponses
+    include RequestRecords
 
     private
 
     def saved_children
-      deps[:repo].get_children || []
+      family_settings.children || []
     end
 
     def halt_unless_valid_fingerprint!(value, status:, message:)
@@ -27,25 +30,13 @@ module SchoolBell
                                                  default_year_groups: default_year_groups, demo_mode: demo_mode)
     end
 
-    def newsletters_by_sha_map
-      Array(deps[:repo].list_newsletters).to_h { |nl| [nl[:sha256].to_s, nl] }
-    end
-
     def render_notice_list_htmx(notices: nil, demo_mode: false, children: nil, merge_message: nil,
                                 newsletters_by_sha: nil)
       notices ||= sort_notices_by_date(deps[:repo].list_notices)
       children ||= saved_children
-      newsletters_by_sha ||= resolved_newsletters_by_sha(demo_mode)
+      newsletters_by_sha ||= newsletters_by_sha_map
       render("_notice_list", locals: { notices: notices, demo_mode: demo_mode, merge_message: merge_message,
                                        children: children, newsletters_by_sha: newsletters_by_sha })
-    end
-
-    # BL-027: resolve the source-newsletter map once here so every HTMX
-    # funnel (merge/clear/skip_remaining card swaps) keeps card chips.
-    def resolved_newsletters_by_sha(demo_mode)
-      return demo_newsletters_by_sha if demo_mode && respond_to?(:demo_newsletters_by_sha, true)
-
-      newsletters_by_sha_map
     end
 
     def render_notice_list_or_redirect(req, redirect_to:, merge_message: nil)
@@ -94,23 +85,9 @@ module SchoolBell
     # resolve to no links.
     def card_newsletters_by_sha(record)
       return {} unless htmx_request?
-      return {} unless record_has_newsletter_shas?(record)
+      return {} if NewsletterProvenance.for_record(record).empty?
 
       newsletters_by_sha_map
-    end
-
-    def record_has_newsletter_shas?(record)
-      return false unless record.is_a?(Hash)
-      return true unless dual_record_value(record, :newsletter_sha256).to_s.empty?
-      return true if Array(dual_record_value(record, :newsletter_sha256s)).any? { |s| !s.to_s.empty? }
-
-      Array(dual_record_value(record, :mentions)).any? do |mention|
-        mention.is_a?(Hash) && !dual_record_value(mention, :newsletter_sha256).to_s.empty?
-      end
-    end
-
-    def dual_record_value(hash, key)
-      hash[key] || hash[key.to_s]
     end
   end
 end

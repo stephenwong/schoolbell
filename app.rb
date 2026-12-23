@@ -25,6 +25,7 @@ require_relative "lib/routes/auth_handlers"
 require_relative "lib/routes/admin_events_handlers"
 require_relative "lib/routes/admin_routines_handlers"
 require_relative "lib/routes/admin_newsletters_handlers"
+require_relative "lib/routes/admin_settings_handlers"
 
 module SchoolBell
   class App < Roda
@@ -35,6 +36,7 @@ module SchoolBell
     include AdminEventsHandlers
     include AdminRoutinesHandlers
     include AdminNewslettersHandlers
+    include AdminSettingsHandlers
 
     DepsInjector = Container::DepsInjector
 
@@ -169,8 +171,9 @@ module SchoolBell
       end
       check_csrf!
       r.on("routines") { handle_admin_routines(r) }
-      r.on("newsletters") { handle_admin_sources(r) }
-      handle_admin_routes(r)
+      r.on("newsletters") { handle_admin_newsletters(r) }
+      r.on("settings") { handle_admin_settings(r) }
+      handle_admin_events(r)
     end
   end
 end

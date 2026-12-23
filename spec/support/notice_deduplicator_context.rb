@@ -20,7 +20,7 @@ RSpec.shared_context "notice deduplicator" do
 
   def build_deduper(**overrides)
     defaults = { repo: repo, decisions_client: decisions_client, logger: logger }
-    SchoolBell::Calendar::NoticeDeduplicator.new(**defaults, **overrides)
+    SchoolBell::Dedup::NoticeDeduplicator.new(**defaults, **overrides)
   end
 
   def expected_counts(merged: 0, routine_overlaps: 0, flagged: 0)

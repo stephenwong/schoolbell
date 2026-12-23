@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "field_lookup"
+require_relative "../field_lookup"
 require_relative "text_cleaner"
 require_relative "wall_clock"
 

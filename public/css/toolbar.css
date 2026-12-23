@@ -19,13 +19,6 @@
   gap: var(--space-10);
 }
 
-.toolbar-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8);
-}
-
 .toolbar > .edit-drawer {
   margin-top: var(--space-2);
 }
@@ -290,43 +283,4 @@
 
 .sort-btn {
   font-variant-numeric: tabular-nums;
-}
-
-.merge-bar {
-  position: fixed;
-  bottom: 1rem;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(34rem, calc(100vw - 2rem));
-  z-index: 40;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-10);
-  padding: var(--space-10) var(--space-14);
-  border: 1.5px solid var(--primary);
-  border-radius: var(--radius);
-  background: var(--teal-soft);
-  box-shadow: var(--shadow-riso);
-}
-
-body.is-merge-mode {
-  padding-bottom: 5.5rem;
-}
-
-.merge-bar[hidden] {
-  display: none;
-}
-
-.merge-bar-count {
-  font-size: var(--text-md);
-  font-weight: 700;
-  color: var(--teal-ink);
-}
-
-.merge-bar-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-8);
 }

@@ -10,15 +10,15 @@ RSpec.describe SchoolBell::Store::SettingsStore do
   include_context "fake firestore"
   let(:settings) { described_class.new(client: fake_client, prefix: "test_") }
 
-  describe "#get_default_year_groups" do
+  describe "#family_settings default year groups" do
     it "returns an empty array when no family settings document exists" do
-      expect(settings.get_default_year_groups).to eq([])
+      expect(settings.family_settings.default_year_groups).to eq([])
     end
 
     it "returns saved default year groups" do
       settings.save_default_year_groups(["Year 3", "Kindergarten"])
 
-      expect(settings.get_default_year_groups).to eq(["Kindergarten", "Year 3"])
+      expect(settings.family_settings.default_year_groups).to eq(["Kindergarten", "Year 3"])
     end
 
     it "filters a poisoned legacy default_year_groups document on read (#102)" do
@@ -28,18 +28,18 @@ RSpec.describe SchoolBell::Store::SettingsStore do
         }
       }
 
-      expect(settings.get_default_year_groups).to eq(["Year 2", "Year 3"])
+      expect(settings.family_settings.default_year_groups).to eq(["Year 2", "Year 3"])
     end
   end
 
-  describe "#get_children / #save_children" do
+  describe "#save_children" do
     it "returns nil when the family document has no children key (legacy settings)" do
-      expect(settings.get_children).to be_nil
+      expect(settings.family_settings.children).to be_nil
 
       settings.save_default_year_groups(["Year 4"])
 
-      expect(settings.get_children).to be_nil
-      expect(settings.get_default_year_groups).to eq(["Year 4"])
+      expect(settings.family_settings.children).to be_nil
+      expect(settings.family_settings.default_year_groups).to eq(["Year 4"])
     end
 
     it "trims names and accepts string-keyed children" do
@@ -50,7 +50,7 @@ RSpec.describe SchoolBell::Store::SettingsStore do
 
       expected = TEST_CHILDREN[0, 2]
       expect(result).to eq(expected)
-      expect(settings.get_children).to eq(expected)
+      expect(settings.family_settings.children).to eq(expected)
       expect(store.dig("test_settings", "family", :children)).to eq(expected)
     end
 
@@ -80,7 +80,7 @@ RSpec.describe SchoolBell::Store::SettingsStore do
       result = settings.save_children([{ name: "<b>Mia</b> \u0001\u202Eevil", year_group: "Year 3" }])
 
       expect(result).to eq([{ name: "Mia evil", year_group: "Year 3" }])
-      expect(settings.get_children).to eq(result)
+      expect(settings.family_settings.children).to eq(result)
     end
 
     it "scrubs invalid UTF-8 in names and drops invalid year groups on save" do
@@ -102,11 +102,11 @@ RSpec.describe SchoolBell::Store::SettingsStore do
         }
       }
 
-      expect(settings.get_children).to eq([
-                                            { name: "xAnn", year_group: "Year 2" },
-                                            { name: "BadName", year_group: "Year 4" }
-                                          ])
-      expect(settings.get_default_year_groups).to eq(["Year 2", "Year 4"])
+      expect(settings.family_settings.children).to eq([
+                                                        { name: "xAnn", year_group: "Year 2" },
+                                                        { name: "BadName", year_group: "Year 4" }
+                                                      ])
+      expect(settings.family_settings.default_year_groups).to eq(["Year 2", "Year 4"])
     end
 
     it "truncates child names to MAX_CHILD_NAME_LENGTH" do
@@ -134,7 +134,7 @@ RSpec.describe SchoolBell::Store::SettingsStore do
 
     it "derives default year groups from children once children are configured" do
       settings.save_default_year_groups(["Year 6"])
-      expect(settings.get_default_year_groups).to eq(["Year 6"])
+      expect(settings.family_settings.default_year_groups).to eq(["Year 6"])
 
       settings.save_children([
                                { name: "Jack", year_group: "Year 5" },
@@ -142,7 +142,7 @@ RSpec.describe SchoolBell::Store::SettingsStore do
                                { name: "Sam", year_group: "Year 3" }
                              ])
 
-      expect(settings.get_default_year_groups).to eq(["Year 3", "Year 5"])
+      expect(settings.family_settings.default_year_groups).to eq(["Year 3", "Year 5"])
     end
 
     it "caps stored children and derived defaults at MAX_CHILDREN, dropping later years (#69 store verify)" do
@@ -154,7 +154,7 @@ RSpec.describe SchoolBell::Store::SettingsStore do
 
       expect(result.size).to eq(SchoolBell::ValidationConstants::MAX_CHILDREN)
       expect(result.map { |c| c[:year_group] }).to eq(years.first(SchoolBell::ValidationConstants::MAX_CHILDREN))
-      expect(settings.get_default_year_groups).to eq(years.first(SchoolBell::ValidationConstants::MAX_CHILDREN))
+      expect(settings.family_settings.default_year_groups).to eq(years.first(SchoolBell::ValidationConstants::MAX_CHILDREN))
     end
 
     it "treats an explicitly saved empty children list as configured (no legacy fallback)" do
@@ -162,8 +162,8 @@ RSpec.describe SchoolBell::Store::SettingsStore do
       settings.save_children(TEST_CHILDREN[0, 1].map(&:dup))
 
       expect(settings.save_children([])).to eq([])
-      expect(settings.get_children).to eq([])
-      expect(settings.get_default_year_groups).to eq([])
+      expect(settings.family_settings.children).to eq([])
+      expect(settings.family_settings.default_year_groups).to eq([])
     end
   end
 
@@ -178,18 +178,18 @@ RSpec.describe SchoolBell::Store::SettingsStore do
     it "accepts empty or nil input and clears saved groups" do
       settings.save_default_year_groups(["Year 1"])
       expect(settings.save_default_year_groups(nil)).to eq([])
-      expect(settings.get_default_year_groups).to eq([])
+      expect(settings.family_settings.default_year_groups).to eq([])
     end
   end
 
-  describe "#guide_finished? / #finish_guide" do
+  describe "#finish_guide" do
     it "is unfinished until that person finishes it" do
-      expect(settings.guide_finished?("sub-1")).to be(false)
+      expect(settings.family_settings.guide_finished?("sub-1")).to be(false)
 
       settings.finish_guide("sub-1")
 
-      expect(settings.guide_finished?("sub-1")).to be(true)
-      expect(settings.guide_finished?("sub-2")).to be(false)
+      expect(settings.family_settings.guide_finished?("sub-1")).to be(true)
+      expect(settings.family_settings.guide_finished?("sub-2")).to be(false)
     end
 
     it "keeps everyone who has finished, once each" do
@@ -200,26 +200,26 @@ RSpec.describe SchoolBell::Store::SettingsStore do
 
     it "leaves the children and year groups alone" do
       settings.save_children(TEST_CHILDREN[0, 2])
-      years = settings.get_default_year_groups
+      years = settings.family_settings.default_year_groups
 
       settings.finish_guide("sub-1")
 
-      expect(settings.get_children).to eq(TEST_CHILDREN[0, 2])
-      expect(settings.get_default_year_groups).to eq(years)
+      expect(settings.family_settings.children).to eq(TEST_CHILDREN[0, 2])
+      expect(settings.family_settings.default_year_groups).to eq(years)
     end
 
     it "does not make unsaved children look saved" do
       settings.finish_guide("sub-1")
 
-      expect(settings.get_children).to be_nil
-      expect(settings.get_default_year_groups).to eq([])
+      expect(settings.family_settings.children).to be_nil
+      expect(settings.family_settings.default_year_groups).to eq([])
     end
 
     it "survives saving children afterwards" do
       settings.finish_guide("sub-1")
       settings.save_children(TEST_CHILDREN[0, 1])
 
-      expect(settings.guide_finished?("sub-1")).to be(true)
+      expect(settings.family_settings.guide_finished?("sub-1")).to be(true)
     end
   end
 end

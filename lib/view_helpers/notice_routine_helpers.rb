@@ -8,10 +8,6 @@ require_relative "notice_routine_presenter"
 module SchoolBell
   module ViewHelpers
     module NoticeRoutineHelpers
-      EVENT_CATEGORY_ICONS = IconPresenter::EVENT_CATEGORY_ICONS
-      EVENT_ICON_RULES = IconPresenter::EVENT_ICON_RULES
-      DEFAULT_EVENT_ICON = IconPresenter::DEFAULT_EVENT_ICON
-
       def event_icon_for(notice)
         asset_path(IconPresenter.event_icon_path(notice))
       end

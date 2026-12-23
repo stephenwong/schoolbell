@@ -21,7 +21,7 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
   it "wraps long calendar IDs and groups each label with its value on phones (BL-035)" do
     expect(read_css("components.css")[/^\.settings-list dd \{.*?^\}/m]).to include("overflow-wrap: anywhere;")
 
-    phone_rules = read_css("notice-card.css").scan(/^@media \(max-width: 680px\) \{.*?^\}/m).last
+    phone_rules = read_css("components.css").scan(/^@media \(max-width: 680px\) \{.*?^\}/m).last
     expect(phone_rules[/^  \.settings-list \{.*?^  \}/m]).to include("grid-template-columns: 1fr;",
                                                                      "row-gap: var(--space-2);")
     expect(phone_rules[/^  \.settings-list dd \+ dt \{.*?^  \}/m].to_s).to include("margin-top: var(--space-10);")
@@ -123,11 +123,11 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       )
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/settings")
-      expect(deps[:repo].get_children).to eq([
-                                               { name: "Jack", year_group: "Year 5" },
-                                               { name: "Mia", year_group: "Year 2" }
-                                             ])
-      expect(deps[:repo].get_default_year_groups).to eq(["Year 2", "Year 5"])
+      expect(deps[:repo].family_settings.children).to eq([
+                                                           { name: "Jack", year_group: "Year 5" },
+                                                           { name: "Mia", year_group: "Year 2" }
+                                                         ])
+      expect(deps[:repo].family_settings.default_year_groups).to eq(["Year 2", "Year 5"])
 
       get "/events"
       expect(last_response.status).to eq(200)
@@ -153,7 +153,7 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
         "Please remove the extra children and try again.</div>"
       )
       expect(last_response.body).to include("Kid7")
-      expect(deps[:repo].get_children).to eq(previous)
+      expect(deps[:repo].family_settings.children).to eq(previous)
     end
 
     it "saves seven submitted rows when they contain a duplicate child so only six distinct children remain" do
@@ -163,7 +163,7 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       post_with_csrf("/settings/children", { "children" => children }, csrf: csrf)
 
       expect(last_response.status).to eq(302)
-      expect(deps[:repo].get_children.size).to eq(6)
+      expect(deps[:repo].family_settings.children.size).to eq(6)
     end
 
     it "does not count blank or invalid rows towards the maximum distinct children" do
@@ -174,7 +174,7 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       post_with_csrf("/settings/children", { "children" => children }, csrf: csrf)
 
       expect(last_response.status).to eq(302)
-      expect(deps[:repo].get_children.map { |child| child[:name] }).to eq(%w[Kid1 Kid2 Kid3 Kid4 Kid5 Kid6])
+      expect(deps[:repo].family_settings.children.map { |child| child[:name] }).to eq(%w[Kid1 Kid2 Kid3 Kid4 Kid5 Kid6])
     end
 
     it "falls back to legacy default year groups on /events until children are configured" do

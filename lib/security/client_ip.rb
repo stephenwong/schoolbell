@@ -79,10 +79,6 @@ module SchoolBell
       def self.trusted_proxy_ip?(ip, networks)
         networks.any? { |network| network.include?(ip) }
       end
-
-      def self.safe_info(logger, **fields)
-        SafeLog.info(logger, **fields)
-      end
     end
   end
 end

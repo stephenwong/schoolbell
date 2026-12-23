@@ -1,0 +1,16 @@
+<% unless Array(record[:year_groups]).empty? %>
+  <div class="year-tags">
+    <% Array(record[:year_groups]).each do |yg| %>
+      <span class="year-tag"><%= yg %></span>
+    <% end %>
+  </div>
+<% end %>
+
+<% child_matches = matching_children_for(record, children) %>
+<% unless child_matches.empty? %>
+  <div class="year-tags">
+    <% child_matches.each do |child| %>
+      <span class="year-tag">For <%= child[:name] %></span>
+    <% end %>
+  </div>
+<% end %>

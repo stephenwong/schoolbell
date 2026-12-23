@@ -170,6 +170,7 @@ Without Chrome, the browser specs are skipped and check nothing. Running only so
 | For | Read |
 |---|---|
 | Step-by-step guides: UI testing, running locally, production problems, settings, AI extraction | [Runbooks](docs/runbooks/README.md) |
+| What each part of the code does | [Architecture](docs/architecture.md) |
 | Why things are built this way | [Decision records](docs/adr/README.md) |
 | Cloud setup and deploys | [Terraform guide](terraform/README.md) |
 | Rules for coding agents and contributors | [AGENTS.md](AGENTS.md) |

@@ -16,7 +16,7 @@
 <% if newsletters.empty? %>
 <section class="card">
   <h3>Recent Newsletters</h3>
-  <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" class="empty-illustration">
+  <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" loading="lazy" class="empty-illustration">
   <p class="muted-text">No newsletters added yet.</p>
 </section>
 <% else %>

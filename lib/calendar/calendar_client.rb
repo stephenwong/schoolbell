@@ -30,13 +30,6 @@ module SchoolBell
         end
       end
 
-      TRANSPORT_ERRORS = [
-        SocketError, Timeout::Error, EOFError, IOError, Errno::ECONNREFUSED, Errno::ECONNRESET,
-        Errno::ECONNABORTED, Errno::ETIMEDOUT, Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::EPIPE,
-        OpenSSL::SSL::SSLError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError, Net::ProtocolError
-      ].freeze
-      private_constant :TRANSPORT_ERRORS
-
       QUERY_PARAM_NAMES = {
         private_extended_property: "privateExtendedProperty",
         time_min: "timeMin",
@@ -92,7 +85,7 @@ module SchoolBell
         response = RestHttpSession.perform(
           { key: session_key(uri), host: uri.host, port: uri.port, use_ssl: uri.scheme == "https",
             open_timeout: OPEN_TIMEOUT, read_timeout: READ_TIMEOUT },
-          retry_on_stale: retry_on_stale, transport_errors: TRANSPORT_ERRORS
+          retry_on_stale: retry_on_stale
         ) do |http|
           http.request(build_request(method, uri, body))
         end
@@ -104,7 +97,7 @@ module SchoolBell
         parse_body(response.body)
       rescue Error
         raise
-      rescue *TRANSPORT_ERRORS => e
+      rescue *RestHttpSession::TRANSPORT_ERRORS => e
         raise Error.new("Google Calendar transport failure: #{e.class}", status_code: nil)
       end
 

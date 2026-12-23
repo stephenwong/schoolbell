@@ -14,13 +14,12 @@ require_relative "auth/token_cipher"
 require_relative "auth/allowlist_gate"
 require_relative "store/firestore_repo"
 
-# BL-021 Phase 1: boot must not load the heavy SDKs (google-cloud-firestore,
-# google-apis-calendar_v3, faraday, jwt) that anonymous pages never use.
-# Only lightweight files are required above; every heavy dep is built lazily
-# on first access by LazyDeps (requiring its gem/file inside the builder),
-# behind Monitor-synchronized memoization.
+# BL-021 Phase 1: boot loads only the lightweight files above. Everything else
+# (Google sign-in and its Faraday/JWT gems, newsletter reading, calendar sync)
+# is built on first use by LazyDeps, which requires the file inside its builder,
+# because the anonymous demo pages never need it.
 module SchoolBell
-  module Container # rubocop:disable Metrics/ModuleLength
+  module Container
     DEP_KEYS = %i[
       config logger repo token_cipher oauth url_fetcher html_extractor gemini_client
       decisions_client duplicate_matcher notice_deduplicator sanitizer ingestion_pipeline
@@ -126,13 +125,13 @@ module SchoolBell
     end
 
     def self.build_duplicate_matcher(deps)
-      require_relative "calendar/duplicate_matcher"
-      Calendar::DuplicateMatcher.new(decisions_client: deps[:decisions_client], logger: deps[:logger])
+      require_relative "dedup/duplicate_matcher"
+      Dedup::DuplicateMatcher.new(decisions_client: deps[:decisions_client], logger: deps[:logger])
     end
 
     def self.build_notice_deduplicator(deps)
-      require_relative "calendar/notice_deduplicator"
-      Calendar::NoticeDeduplicator.new(
+      require_relative "dedup/notice_deduplicator"
+      Dedup::NoticeDeduplicator.new(
         repo: deps[:repo], decisions_client: deps[:decisions_client], logger: deps[:logger]
       )
     end

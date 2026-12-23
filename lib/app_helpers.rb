@@ -9,7 +9,6 @@ module SchoolBell
   module AppHelpers
     include RouteParams
 
-    SAMPLE_JSON_PATH = File.expand_path("../data/sample_extracted.json", __dir__)
     FINGERPRINT_REGEX = /\A[a-f0-9]{64}\z/
 
     def ingestion_deadline

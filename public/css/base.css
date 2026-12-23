@@ -46,6 +46,8 @@
   --radius-pill: 999px;
 
   --shadow-riso: 3px 3px 0 #1c252c;
+  /* Update v= when the image changes; asset_images_spec.rb prints the new value. */
+  --riso-banner: url("/images/riso-banner.jpg?v=5810361ee800");
   --shadow-riso-sm: 2px 2px 0 #1c252c;
   --shadow-riso-hover: 4px 4px 0 #0f766e;
 }
@@ -80,4 +82,23 @@ button {
   max-width: 780px;
   margin: 0 auto;
   padding: var(--space-20) var(--space-16) var(--space-48);
+}
+
+/* Read out by screen readers but not shown */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 680px) {
+  .container {
+    padding: var(--space-16) var(--space-12) var(--space-40);
+  }
 }

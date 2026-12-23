@@ -21,7 +21,6 @@ RSpec.describe "SchoolBell /newsletters" do
     expect(css).not_to include(".newsletters-table")
     expect(css).not_to include(".table-wrap")
     expect(css).not_to include("min-width: 560px")
-    expect(css).to include(".sr-only {")
     # BL-030 advisory: pin the ≤640px header-grid collapse too.
     expect(css).to include("@media (max-width: 640px)")
     expect(css).to include("grid-template-columns: 56px minmax(0, 1fr);")
@@ -188,6 +187,19 @@ RSpec.describe "SchoolBell /newsletters" do
         post_with_csrf("/newsletters/#{row[:sha]}/rescan", csrf: csrf)
         expect(last_response.status).to eq(404)
       end
+    end
+
+    it "opens the other issue when the rescanned link now serves a different one" do
+      sha = "a" * 64
+      other_sha = "b" * 64
+      deps[:repo].save_newsletter(sha, source_url: "https://school.example.edu.au/latest", status: "ok")
+      allow(mocks[:url_fetcher]).to receive(:fetch_with_final_url)
+        .and_return(data: "<html></html>", final_url: "https://school.example.edu.au/latest")
+      allow(deps[:ingestion_pipeline]).to receive(:ingest).and_return(newsletter: { sha256: other_sha })
+
+      post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
+
+      expect(last_response.headers["location"]).to end_with("/newsletters#nl-#{other_sha}")
     end
 
     it "returns 422 when rescanning a newsletter without a source_url" do

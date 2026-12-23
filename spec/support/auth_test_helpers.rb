@@ -4,7 +4,7 @@ require "json"
 require "jwt"
 require "openssl"
 
-module AuthTestHelpers # rubocop:disable Metrics/ModuleLength
+module AuthTestHelpers
   JSON_HEADERS = { "Content-Type" => "application/json" }.freeze
   JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
   TOKEN_URL = "https://oauth2.googleapis.com/token"

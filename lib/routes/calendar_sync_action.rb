@@ -2,11 +2,14 @@
 
 require_relative "../auth/errors"
 require_relative "../calendar/errors"
-require_relative "../calendar/field_lookup"
+require_relative "../field_lookup"
 require_relative "../year_groups"
+require_relative "request_records"
 
 module SchoolBell
   module CalendarSyncAction
+    include RequestRecords
+
     CALENDAR_AUTH_EXPIRED_MESSAGE = "Google Calendar authorization expired. Please reconnect."
 
     private
@@ -15,12 +18,12 @@ module SchoolBell
     # child are passed through unchanged so builder output stays year-based.
     def with_matching_children(record)
       year_groups = record.is_a?(Hash) ? record.transform_keys(&:to_sym)[:year_groups] : record[:year_groups]
-      matches = YearGroups.matching_children(deps[:repo].get_children, year_groups)
+      matches = YearGroups.matching_children(family_settings.children, year_groups)
       matches.empty? ? record : record.merge(matching_children: matches)
     end
 
     def calendar_linked?(record)
-      Calendar::FieldLookup.calendar_linked?(record)
+      FieldLookup.calendar_linked?(record)
     end
 
     def sync_record_to_calendar(record, sync_method:, success_status:, &persist_block)

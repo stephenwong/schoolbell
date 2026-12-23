@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require "net/http"
+require "openssl"
+require "socket"
+require "timeout"
 
 # Thread-local persistent Net::HTTP sessions for the REST clients (BL-022
 # Gate 1). Sessions are created lazily on first use per thread (boot stays
@@ -16,6 +19,11 @@ require "net/http"
 module SchoolBell
   module RestHttpSession
     KEEP_ALIVE_TIMEOUT = 30
+    TRANSPORT_ERRORS = [
+      SocketError, Timeout::Error, EOFError, IOError, Errno::ECONNREFUSED, Errno::ECONNRESET,
+      Errno::ECONNABORTED, Errno::ETIMEDOUT, Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::EPIPE,
+      OpenSSL::SSL::SSLError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError, Net::ProtocolError
+    ].freeze
 
     class << self
       def session_for(options)
@@ -26,12 +34,12 @@ module SchoolBell
         )
       end
 
-      def perform(options, retry_on_stale:, transport_errors:)
+      def perform(options, retry_on_stale:)
         attempts = 0
         begin
           attempts += 1
           yield session_for(options)
-        rescue *transport_errors
+        rescue *TRANSPORT_ERRORS
           drop(options[:key])
           retry if retry_on_stale && attempts < 2
 

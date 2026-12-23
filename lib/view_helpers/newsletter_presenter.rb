@@ -8,12 +8,11 @@ require_relative "../year_groups"
 
 module SchoolBell
   module ViewHelpers
-    module NewsletterPresenter # rubocop:disable Metrics/ModuleLength
+    module NewsletterPresenter
       EVENT_FOUND_SEGMENTS = [
         ["pending", "to review"], ["approved", "added"], ["skipped", "skipped"], ["past", "past"]
       ].freeze
       ROUTINE_FOUND_SEGMENTS = [["pending", "to review"], ["synced", "added"], ["skipped", "skipped"]].freeze
-      TERM_WEEK_LABEL_REGEX = /\ATerm (\d+) · Week (\d+)\z/
       TRAILING_TERM_WEEK_REGEX = /[,\s]*Term \d+ Week \d+\s*\z/i
 
       module_function
@@ -34,14 +33,12 @@ module SchoolBell
       end
 
       # BL-030 riso-card tile parts: term/week band when the effective date
-      # lands in term (label parsed like NewsletterLinkingPresenter), else
-      # the dated month/day or undated ISSUE fallback with the full title.
+      # lands in term, else the dated month/day or undated ISSUE fallback with the full title.
       # Tone keys off the primary-only yield buckets, nil-safely.
       def newsletter_tile_data(newsletter, yield_counts)
         label = newsletter_issue_label(newsletter)
-        date = newsletter_effective_date(newsletter)
-        match = TERM_WEEK_LABEL_REGEX.match(TermCalendar.week_group_for(date&.iso8601)[:label].to_s)
-        top, num, sub, display_title, term_week = tile_parts(label, date, match)
+        date = TermCalendar.newsletter_date(newsletter)
+        top, num, sub, display_title, term_week = tile_parts(label, date, TermCalendar.term_week_for(date))
 
         { top:, num:, sub:, tone: tile_tone(newsletter, yield_counts),
           display_title:, term_week: }
@@ -116,15 +113,8 @@ module SchoolBell
         TermCalendar.value_for(newsletter, key)
       end
 
-      # Heading-parsed date names the issue; the effective newsletter_date
-      # (stored, else scanned local date) is only the fallback.
-      def newsletter_effective_date(newsletter)
-        TermCalendar.parse_iso_date(newsletter_value(newsletter, :newsletter_heading_date)) ||
-          TermCalendar.parse_iso_date(newsletter_value(newsletter, :newsletter_date))
-      end
-
       def newsletter_sort_key(newsletter)
-        date = newsletter_effective_date(newsletter)
+        date = TermCalendar.newsletter_date(newsletter)
         parsed = newsletter_time(newsletter_value(newsletter, :parsed_at))
         [date ? 0 : 1, date ? -date.jd : 0, -(parsed ? parsed.to_i : 0)]
       end
@@ -194,18 +184,18 @@ module SchoolBell
         nil
       end
 
-      def tile_parts(label, date, match)
-        return term_tile_parts(label, match) if match
+      def tile_parts(label, date, term_week)
+        return term_tile_parts(label, **term_week) if term_week
         return [date.strftime("%b").upcase, date.day.to_s, date.strftime("%a"), label, nil] if date
 
         ["ISSUE", "—", "", label, nil]
       end
 
-      def term_tile_parts(label, match)
+      def term_tile_parts(label, term:, week:)
         stripped = label.sub(TRAILING_TERM_WEEK_REGEX, "").strip
-        return ["Term #{match[1]}", match[2], "Week", label, nil] if stripped.empty?
+        return ["Term #{term}", week.to_s, "Week", label, nil] if stripped.empty?
 
-        ["Term #{match[1]}", match[2], "Week", stripped, "Term #{match[1]} Week #{match[2]}"]
+        ["Term #{term}", week.to_s, "Week", stripped, "Term #{term} Week #{week}"]
       end
 
       def tile_tone(newsletter, yield_counts)
@@ -219,7 +209,7 @@ module SchoolBell
       end
 
       class << self
-        private :newsletter_value, :newsletter_effective_date, :newsletter_sort_key,
+        private :newsletter_value, :newsletter_sort_key,
                 :newsletter_parsed_time, :newsletter_found_line, :found_kind_word,
                 :other_years_only_line, :known_found_segments, :format_other_years_note,
                 :newsletter_found_segment, :newsletter_time, :tile_parts, :term_tile_parts,

@@ -4,9 +4,9 @@ require "date"
 require_relative "sync_service/adoption_search"
 require "digest"
 require_relative "calendar_client"
-require_relative "deduper"
+require_relative "../dedup/deduper"
 require_relative "event_builder"
-require_relative "field_lookup"
+require_relative "../field_lookup"
 require_relative "errors"
 require_relative "routine_builder"
 
@@ -61,7 +61,7 @@ module SchoolBell
         stored = FieldLookup.non_empty_str(data, :fingerprint)
         return stored if stored
 
-        kind == "routine" ? Deduper.routine_fingerprint(data) : Deduper.fingerprint(data)
+        kind == "routine" ? Dedup::Deduper.routine_fingerprint(data) : Dedup::Deduper.fingerprint(data)
       end
 
       # record_fingerprint always yields a non-empty string (stored value

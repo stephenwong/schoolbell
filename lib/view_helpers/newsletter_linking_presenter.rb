@@ -2,7 +2,7 @@
 
 require "date"
 require_relative "../item_counts"
-require_relative "../store/notice/normalizer"
+require_relative "../newsletter_provenance"
 require_relative "../term_calendar"
 require_relative "../year_groups"
 require_relative "newsletter_presenter"
@@ -13,10 +13,9 @@ module SchoolBell
     # routines they contained: short source labels on cards, per-newsletter
     # dropdown groupings with status badges, and filter-aware deep links.
     # Pure presenter logic — no I/O; callers pass already-fetched records.
-    module NewsletterLinkingPresenter # rubocop:disable Metrics/ModuleLength
+    module NewsletterLinkingPresenter
       DAY_LABELS = { "MO" => "Mon", "TU" => "Tue", "WE" => "Wed", "TH" => "Thu",
                      "FR" => "Fri" }.freeze
-      TERM_LABEL_REGEX = /\ATerm (\d+) · Week (\d+)\z/
       SHORT_LABEL_MAX = 32
 
       module_function
@@ -25,11 +24,11 @@ module SchoolBell
       # dated issues, else the issue label truncated to 32 chars + "…".
       # The heading-parsed date names the issue; newsletter_date falls back.
       def newsletter_short_label(newsletter)
-        date = linking_effective_date(newsletter)
+        date = TermCalendar.newsletter_date(newsletter)
         return truncated_issue_label(newsletter) unless date
 
-        match = TERM_LABEL_REGEX.match(TermCalendar.week_group_for(date.iso8601)[:label].to_s)
-        return "Term #{match[1]} Wk #{match[2]} · #{date.strftime("%-d %b")}" if match
+        term_week = TermCalendar.term_week_for(date)
+        return "Term #{term_week[:term]} Wk #{term_week[:week]} · #{date.strftime("%-d %b")}" if term_week
 
         date.strftime("%-d %b %Y")
       end
@@ -37,9 +36,9 @@ module SchoolBell
       # Dates of a card's source newsletters in full, for search (BL-004).
       # Unknown and undated newsletters are skipped.
       def newsletter_search_dates(record, newsletters_by_sha)
-        record_newsletter_shas(record).filter_map do |sha|
+        NewsletterProvenance.for_record(record).filter_map do |sha|
           newsletter = newsletter_for_sha(newsletters_by_sha, sha)
-          linking_effective_date(newsletter)&.strftime("%-d %B %Y") if newsletter
+          TermCalendar.newsletter_date(newsletter)&.strftime("%-d %B %Y") if newsletter
         end
       end
 
@@ -65,7 +64,7 @@ module SchoolBell
         base = item_base(kind, demo_mode)
         tab = item_tab(record, kind, today)
         query = "?tab=#{tab}"
-        query += "&all=1" if other_years?(record, default_year_groups)
+        query += "&all=1" if ItemCounts.other_years?(record, default_year_groups)
         "#{base}#{query}##{kind == :events ? "notice" : "routine"}-#{record_anchor_id(record)}"
       end
 
@@ -84,7 +83,7 @@ module SchoolBell
       def record_newsletter_links(record, newsletters_by_sha, demo_mode: false)
         primary = record_value(record, :newsletter_sha256).to_s
         prefix = demo_mode ? "/demo/newsletters" : "/newsletters"
-        record_newsletter_shas(record).filter_map do |sha|
+        NewsletterProvenance.for_record(record).filter_map do |sha|
           newsletter = newsletter_for_sha(newsletters_by_sha, sha)
           next unless newsletter
 
@@ -92,11 +91,6 @@ module SchoolBell
             full_label: NewsletterPresenter.newsletter_issue_label(newsletter),
             href: "#{prefix}#nl-#{sha}", primary: sha == primary }
         end
-      end
-
-      def linking_effective_date(newsletter)
-        TermCalendar.parse_iso_date(TermCalendar.value_for(newsletter, :newsletter_heading_date)) ||
-          TermCalendar.parse_iso_date(TermCalendar.value_for(newsletter, :newsletter_date))
       end
 
       def truncated_issue_label(newsletter)
@@ -109,30 +103,16 @@ module SchoolBell
         data.is_a?(Hash) ? data[key] : nil
       end
 
-      def record_newsletter_shas(record)
-        Store::Notice::Normalizer.normalize_newsletter_sha256s(
-          record_value(record, :newsletter_sha256), record_value(record, :newsletter_sha256s),
-          record_value(record, :mentions)
-        )
-      end
-
       def newsletter_for_sha(newsletters_by_sha, sha)
         return nil unless newsletters_by_sha.respond_to?(:[])
 
         newsletters_by_sha[sha] || newsletters_by_sha[sha.to_s]
       end
 
-      def other_years?(record, default_year_groups)
-        selected = Array(default_year_groups).map { |g| g.to_s.strip }.reject(&:empty?)
-        return false if selected.empty?
-
-        !YearGroups.matches_selected_year_groups?(record_value(record, :year_groups), selected)
-      end
-
       def add_grouped_item(groups, record, kind, opts)
         return if kind == :events && record_value(record, :status).to_s == "merged"
 
-        record_newsletter_shas(record).each do |sha|
+        NewsletterProvenance.for_record(record).each do |sha|
           bucket = groups[sha] ||= { events: [], routines: [] }
           bucket[kind] << grouped_item(record, kind, sha, opts)
         end
@@ -146,7 +126,7 @@ module SchoolBell
           date_label: item_date_label(record, kind),
           status_badge: newsletter_item_status_badge(record, kind: kind, today: opts[:today]),
           secondary: sha != record_value(record, :newsletter_sha256).to_s,
-          other_years: other_years?(record, opts[:default_year_groups]),
+          other_years: ItemCounts.other_years?(record, opts[:default_year_groups]),
           href: newsletter_item_href(record, kind: kind, today: opts[:today],
                                              default_year_groups: opts[:default_year_groups],
                                              demo_mode: opts[:demo_mode])
@@ -229,8 +209,8 @@ module SchoolBell
       end
 
       class << self
-        private :linking_effective_date, :truncated_issue_label, :record_value,
-                :record_newsletter_shas, :newsletter_for_sha, :other_years?,
+        private :truncated_issue_label, :record_value,
+                :newsletter_for_sha,
                 :add_grouped_item, :grouped_item, :sort_bucket!, :event_sort_key,
                 :routine_sort_key, :item_date_label, :event_date_label,
                 :routine_date_label, :weekday_summary, :item_base, :item_tab,

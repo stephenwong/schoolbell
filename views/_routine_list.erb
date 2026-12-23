@@ -14,7 +14,7 @@
     <%== render("_routine_card", locals: { routine: routine, demo_mode: demo_mode, children: children, newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {}) }) %>
   <% end %>
   <div class="empty-filter-state card" data-routine-empty-filter hidden>
-    <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" class="empty-illustration">
+    <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" loading="lazy" class="empty-illustration">
     <div data-plain-empty>
       <p>No routines match your current filters.</p>
       <button type="button" class="btn btn-secondary btn-sm" data-routine-clear-filters>Show upcoming routines</button>

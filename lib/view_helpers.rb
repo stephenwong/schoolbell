@@ -16,12 +16,6 @@ module SchoolBell
     SYNC_STATUS_LABELS = { "synced" => "In Calendar", "demo_synced" => "Added (demo)",
                            "detached" => "Removed from Calendar" }.freeze
     NEWSLETTER_STATUS_LABELS = { "failed" => "Couldn't read" }.freeze
-    EVENT_FOUND_SEGMENTS = NewsletterHelpers::EVENT_FOUND_SEGMENTS
-    ROUTINE_FOUND_SEGMENTS = NewsletterHelpers::ROUTINE_FOUND_SEGMENTS
-    EVENT_CATEGORY_ICONS = NoticeRoutineHelpers::EVENT_CATEGORY_ICONS
-    EVENT_ICON_RULES = NoticeRoutineHelpers::EVENT_ICON_RULES
-    DEFAULT_EVENT_ICON = NoticeRoutineHelpers::DEFAULT_EVENT_ICON
-
     def asset_path(path)
       Security::StaticAssets.versioned_path(path)
     end

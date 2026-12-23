@@ -23,9 +23,9 @@ module SchoolBell
 
     private
 
-    def handle_admin_sources(req)
+    def handle_admin_newsletters(req)
       @demo_mode = false
-      req.is { req.get { render_sources_view } }
+      req.is { req.get { render_newsletters_view } }
       req.post("fetch") { handle_fetch_post(req) }
       req.post(String, "retry") { |sha256| handle_newsletter_retry(req, sha256) }
       req.post(String, "rescan") { |sha256| handle_newsletter_rescan(req, sha256) }
@@ -49,7 +49,7 @@ module SchoolBell
       newsletter = deps[:repo].get_newsletter(sha256)
       req.halt 404, "Newsletter not found" unless newsletter
       if newsletter[:source_url].to_s.empty?
-        return render_sources_error("Cannot #{action} newsletter without a source URL.")
+        return render_newsletters_error("Cannot #{action} newsletter without a source URL.")
       end
 
       fetch_and_ingest(req, newsletter[:source_url], force_retry: true, action: action, previous_sha256: sha256)
@@ -58,10 +58,11 @@ module SchoolBell
     def fetch_and_ingest(req, url, force_retry: false, action: "fetch", previous_sha256: nil)
       deadline = ingestion_deadline
       fetched = deps[:url_fetcher].fetch_with_final_url(url, deadline: deadline)
-      deps[:ingestion_pipeline].ingest(fetched[:data], source_url: url, final_url: fetched[:final_url],
-                                                       force_retry: force_retry, deadline: deadline,
-                                                       previous_sha256: previous_sha256)
-      req.redirect "/events"
+      result = deps[:ingestion_pipeline].ingest(
+        fetched[:data], source_url: url, final_url: fetched[:final_url], force_retry: force_retry,
+                        deadline: deadline, previous_sha256: previous_sha256
+      )
+      req.redirect ingest_redirect_path(result, previous_sha256)
     rescue *INGESTION_ERRORS => e
       deps[:logger].warn(
         event: "newsletter_ingest_failed",
@@ -69,7 +70,7 @@ module SchoolBell
         error_class: e.class.name,
         message: e.message
       )
-      render_sources_error(format_action_error(action, e.message))
+      render_newsletters_error(format_action_error(action, e.message))
     rescue StandardError => e
       deps[:logger].error(
         event: "newsletter_ingest_unexpected_error",
@@ -78,7 +79,16 @@ module SchoolBell
         message: e.message
       )
       friendly = "Something went wrong while scanning this newsletter. Please try again."
-      render_sources_error(format_action_error(action, friendly))
+      render_newsletters_error(format_action_error(action, friendly))
+    end
+
+    # A rescan whose link now serves another issue saves that issue on its own
+    # row, so show the user which one it was.
+    def ingest_redirect_path(result, previous_sha256)
+      saved_sha256 = result&.dig(:newsletter, :sha256)
+      return "/events" if previous_sha256.nil? || saved_sha256.nil? || saved_sha256 == previous_sha256
+
+      "/newsletters#nl-#{saved_sha256}"
     end
 
     def format_action_error(action, message)
@@ -86,22 +96,22 @@ module SchoolBell
       "#{prefix}: #{message}"
     end
 
-    def render_sources_view
-      newsletters = deps[:repo].list_newsletters
+    def render_newsletters_view
+      newsletters = newsletters_by_sha_map.values
       notices = deps[:repo].list_notices
       routines = deps[:repo].list_routines
       @guide = load_guide("/newsletters", newsletters: newsletters, notices: notices, routines: routines)
       assign_newsletters_state(
         newsletters, notices, routines,
-        default_year_groups: Array(deps[:repo].get_default_year_groups)
+        default_year_groups: family_settings.default_year_groups
       )
-      view("admin/sources")
+      view("admin/newsletters")
     end
 
-    def render_sources_error(message)
+    def render_newsletters_error(message)
       @error = message
       response.status = 422
-      render_sources_view
+      render_newsletters_view
     end
   end
 end

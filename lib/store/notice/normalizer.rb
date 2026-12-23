@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../../newsletter_provenance"
 require_relative "../../validation_constants"
 require_relative "../hash_helpers"
 
@@ -10,11 +11,6 @@ module SchoolBell
         extend HashHelpers
 
         MAX_MENTIONS = ValidationConstants::MAX_MENTIONS
-        # BL-027: separate provenance cap for newsletter_sha256s. Deliberately
-        # not ValidationConstants::MAX_MENTIONS (= 5, locked by the dedup
-        # parity spec for mention truncation): a weekly routine can be
-        # mentioned by far more than five newsletters.
-        MAX_NEWSLETTER_SHA256S = 20
 
         module_function
 
@@ -28,38 +24,13 @@ module SchoolBell
             location: data[:location], action_required: normalize_action_required(data.fetch(:action_required, false)),
             deadline: data[:deadline], status: data[:status] || "pending", cal_event_id: data[:cal_event_id],
             newsletter_sha256: data[:newsletter_sha256],
-            newsletter_sha256s: normalize_newsletter_sha256s(data[:newsletter_sha256],
-                                                             data[:newsletter_sha256s], mentions),
+            newsletter_sha256s: NewsletterProvenance.shas(data[:newsletter_sha256],
+                                                          data[:newsletter_sha256s], mentions),
             sync_status: data[:sync_status] || "unsynced",
             confidence: data[:confidence], source_quote: data[:source_quote], section_name: data[:section_name],
             mentions: mentions,
             needs_review: data[:needs_review], details_updated: data[:details_updated] == true
           }.merge(normalize_metadata(data))
-        end
-
-        # Ordered, deduplicated source-newsletter SHAs with the primary SHA
-        # first when present. Mention entries may carry string or symbol
-        # keys (legacy documents store nested hashes untouched by the
-        # top-level symbolize_keys), so both are read.
-        def normalize_newsletter_sha256s(primary_sha, raw_shas, mentions = [], max_shas: MAX_NEWSLETTER_SHA256S)
-          candidates = [primary_sha, *Array(raw_shas)]
-          Array(mentions).each do |entry|
-            next unless entry.is_a?(Hash)
-
-            candidates << (entry[:newsletter_sha256] || entry["newsletter_sha256"])
-          end
-          seen = {}
-          result = []
-          candidates.each do |sha|
-            break if result.size >= max_shas
-
-            value = sha.to_s
-            next if value.empty? || seen[value]
-
-            seen[value] = true
-            result << value
-          end
-          result
         end
 
         def normalize_metadata(data)

@@ -13,41 +13,34 @@ module SchoolBell
       COLLECTION = "settings"
       FAMILY_DOC_ID = "family"
 
-      # Derived from the configured children once a `children` key exists on the
-      # family document (even when empty); falls back to the legacy stored
-      # `default_year_groups` for documents predating children.
-      def get_default_year_groups # rubocop:disable Naming/AccessorMethodName
-        data = fetch_family_data
-        return [] unless data
-        return derived_year_groups(data[:children]) if data.key?(:children)
+      # Everything the family document holds. `children` is nil when no
+      # `children` key has ever been saved (legacy settings). A missing
+      # `guide_finished_by` means nobody has finished the guide.
+      FamilySettings = Data.define(:children, :default_year_groups, :guide_finished_by) do
+        def guide_finished?(sub)
+          guide_finished_by.include?(sub.to_s)
+        end
+      end
 
-        sanitize_default_year_groups(data[:default_year_groups])
+      def family_settings
+        data = fetch_family_data || {}
+        FamilySettings.new(
+          children: data.key?(:children) ? sanitize_children(data[:children]) : nil,
+          default_year_groups: year_groups_from(data),
+          guide_finished_by: Array(data[:guide_finished_by])
+        )
       end
 
       def save_default_year_groups(groups, now: Time.now.utc)
         save_family_field(:default_year_groups, sanitize_default_year_groups(groups), now)
       end
 
-      # Returns nil when no `children` key has ever been saved (legacy settings),
-      # otherwise the sanitized children array (possibly empty).
-      def get_children # rubocop:disable Naming/AccessorMethodName
-        data = fetch_family_data
-        return nil unless data&.key?(:children)
-
-        sanitize_children(data[:children])
-      end
-
       def save_children(children, now: Time.now.utc)
         save_family_field(:children, sanitize_children(children), now)
       end
 
-      # BL-034: who has finished or closed the Getting started card, by account
-      # `sub`. Purely additive; a missing field means nobody has.
-      def guide_finished?(sub)
-        Array(fetch_family_data&.fetch(:guide_finished_by, nil)).include?(sub.to_s)
-      end
-
-      # Adds to the list inside the transaction, so two parents finishing at
+      # BL-034: records who has finished or closed the Getting started card, by
+      # account `sub`. Adds to the list inside the transaction, so two parents finishing at
       # the same moment are both kept.
       def finish_guide(sub, now: Time.now.utc)
         doc_ref = col(COLLECTION).doc(FAMILY_DOC_ID)
@@ -57,6 +50,15 @@ module SchoolBell
       end
 
       private
+
+      # Derived from the configured children once a `children` key exists on the
+      # family document (even when empty); falls back to the legacy stored
+      # `default_year_groups` for documents predating children.
+      def year_groups_from(data)
+        return derived_year_groups(data[:children]) if data.key?(:children)
+
+        sanitize_default_year_groups(data[:default_year_groups])
+      end
 
       def fetch_family_data
         fetch_record(COLLECTION, FAMILY_DOC_ID) { |_id, data| symbolize_keys(data) }

@@ -6,8 +6,8 @@ require_relative "../../app"
 # BL-021 Phase 1: app boot no longer loads the heavy service classes, so the
 # test doubles here require their files explicitly.
 require_relative "../../lib/auth/google_oauth"
-require_relative "../../lib/calendar/duplicate_matcher"
-require_relative "../../lib/calendar/notice_deduplicator"
+require_relative "../../lib/dedup/duplicate_matcher"
+require_relative "../../lib/dedup/notice_deduplicator"
 require_relative "../../lib/calendar/sync_service"
 require_relative "../../lib/extraction/decisions_client"
 require_relative "../../lib/extraction/gemini_client"
@@ -16,7 +16,7 @@ require_relative "../../lib/ingestion/html_extractor"
 require_relative "../../lib/ingestion/pipeline"
 require_relative "../../lib/ingestion/url_fetcher"
 
-module FakeDepsHelper # rubocop:disable Metrics/ModuleLength
+module FakeDepsHelper
   def build_test_deps
     mem_store = {}
     cfg = SchoolBell::Config.new(ENV)
@@ -26,7 +26,7 @@ module FakeDepsHelper # rubocop:disable Metrics/ModuleLength
     cipher = SchoolBell::Auth::TokenCipher.new(key: cfg.token_encryption_key, key_version: 1)
     logger = SchoolBell::Security::LogRedactor.new(io: StringIO.new)
     mocks = build_service_mocks
-    duplicate_matcher = SchoolBell::Calendar::DuplicateMatcher.new(decisions_client: nil, logger: logger)
+    duplicate_matcher = SchoolBell::Dedup::DuplicateMatcher.new(decisions_client: nil, logger: logger)
 
     html_extractor = SchoolBell::Ingestion::HtmlExtractor.new
     sanitizer = SchoolBell::Extraction::Sanitizer.new
@@ -37,7 +37,7 @@ module FakeDepsHelper # rubocop:disable Metrics/ModuleLength
       duplicate_matcher: duplicate_matcher, logger: logger
     )
 
-    notice_deduplicator = SchoolBell::Calendar::NoticeDeduplicator.new(
+    notice_deduplicator = SchoolBell::Dedup::NoticeDeduplicator.new(
       repo: repo, decisions_client: mocks[:decisions_client], logger: logger
     )
     deps = {

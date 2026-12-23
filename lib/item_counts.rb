@@ -5,7 +5,7 @@ require_relative "term_calendar"
 require_relative "year_groups"
 
 module SchoolBell
-  module ItemCounts # rubocop:disable Metrics/ModuleLength
+  module ItemCounts
     EVENT_STATUSES = %w[pending approved skipped].freeze
     ROUTINE_STATUSES = %w[pending synced skipped].freeze
 
@@ -42,6 +42,12 @@ module SchoolBell
         record = YearGroups.symbolize_keys(item)
         YearGroups.matches_selected_year_groups?(record[:year_groups], selected)
       end
+    end
+
+    # True when a family has chosen year groups and this item is for others.
+    def other_years?(record, default_year_groups)
+      selected = normalized_selected_years(default_year_groups)
+      !matches_selected?(YearGroups.symbolize_keys(record), selected)
     end
 
     def notice_tab_counts(notices, today: Date.today, default_year_groups: [], show_all: false)

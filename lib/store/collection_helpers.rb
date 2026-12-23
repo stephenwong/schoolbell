@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
-require_relative "../calendar/field_lookup"
+require_relative "../field_lookup"
 require_relative "hash_helpers"
 require_relative "retention"
 
@@ -60,7 +60,7 @@ module SchoolBell
       end
 
       def calendar_linked?(data)
-        Calendar::FieldLookup.calendar_linked?(data)
+        FieldLookup.calendar_linked?(data)
       end
 
       def read_in_transaction(transaction, doc_ref, not_found_message)

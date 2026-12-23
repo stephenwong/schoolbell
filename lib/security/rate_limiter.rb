@@ -10,7 +10,7 @@ require_relative "rate_limit_guard"
 
 module SchoolBell
   module Security
-    module RateLimiter # rubocop:disable Metrics/ModuleLength
+    module RateLimiter
       SCANNER_PREFIXES = %w[
         /.env /.git /.aws /wp-admin /wp-login.php /phpmyadmin /phpinfo /xmlrpc.php /actuator /cgi-bin
       ].freeze
@@ -66,10 +66,6 @@ module SchoolBell
           SCANNER_SUFFIXES.any? { |suffix| segment.end_with?(suffix) }
       end
       private_class_method :scanner_segment?
-
-      def self.safe_warn(logger, **fields)
-        SafeLog.warn(logger, **fields)
-      end
 
       def self.retry_after_seconds(match_data)
         period = (match_data[:period] || RETRY_AFTER_FALLBACK_SECONDS).to_i

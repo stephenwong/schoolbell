@@ -1,0 +1,12 @@
+<% unless links.empty? %>
+  <div class="newsletter-sources" aria-label="Source newsletters">
+    <% links.each do |link| %>
+      <a class="newsletter-source-link <%= link[:primary] ? "is-primary" : "is-secondary" %>"
+         href="<%= link[:href] %>"
+         title="<%= link[:primary] ? "Main source: #{link[:full_label]}" : "Also mentioned in: #{link[:full_label]}" %>">
+        <span class="newsletter-source-prefix"><%= link[:primary] ? "From:" : "Also in:" %></span>
+        <span><%= link[:short_label] %></span>
+      </a>
+    <% end %>
+  </div>
+<% end %>

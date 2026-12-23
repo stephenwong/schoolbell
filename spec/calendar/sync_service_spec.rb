@@ -312,7 +312,7 @@ RSpec.describe SchoolBell::Calendar::SyncService do
     it "derives the stamp fingerprint via Deduper when the record carries none" do
       data = { title: "Pupil Free Day", start_date: "2026-10-12", all_day: true,
                year_groups: ["K-6"], location: "School Campus" }
-      expected_fingerprint = SchoolBell::Calendar::Deduper.fingerprint(data)
+      expected_fingerprint = SchoolBell::Dedup::Deduper.fingerprint(data)
       captured = nil
       expect(calendar_client).to receive(:list_events)
         .with(anything, hash_including(private_extended_property: "fingerprint=#{expected_fingerprint}"))

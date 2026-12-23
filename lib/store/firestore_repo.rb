@@ -33,7 +33,6 @@ module SchoolBell
       def_delegator :@notices, :update_sync, :update_notice_sync
       def_delegator :@notices, :bulk_update_sync, :bulk_update_notice_sync
       def_delegator :@notices, :reassign_newsletter_sha256, :reassign_notice_newsletter_sha256
-      def_delegator :@notices, :flag_possible_duplicate, :flag_notice_possible_duplicate
       # Deduper-sweep-only conditional writes: applied only when the notice
       # is still pending with no cal_event_id; return the notice or nil.
       def_delegator :@notices, :skip_if_pending_unlinked, :skip_notice_if_pending_unlinked
@@ -57,11 +56,9 @@ module SchoolBell
       def_delegator :@oauth_tokens, :upsert, :upsert_oauth_token
       def_delegator :@oauth_tokens, :delete, :delete_oauth_token
 
-      def_delegator :@settings, :get_default_year_groups
+      def_delegator :@settings, :family_settings
       def_delegator :@settings, :save_default_year_groups
-      def_delegator :@settings, :get_children
       def_delegator :@settings, :save_children
-      def_delegator :@settings, :guide_finished?
       def_delegator :@settings, :finish_guide
 
       def_delegator :@session_revocations, :min_version, :session_min_version

@@ -7,8 +7,8 @@
 # requested count.
 RSpec.shared_context "duplicate matcher fixtures" do
   let(:decisions_client) { instance_double(SchoolBell::Extraction::DecisionsClient) }
-  let(:matcher) { SchoolBell::Calendar::DuplicateMatcher.new(decisions_client: decisions_client, enabled: true) }
-  let(:fallback_matcher) { SchoolBell::Calendar::DuplicateMatcher.new(decisions_client: nil, enabled: false) }
+  let(:matcher) { SchoolBell::Dedup::DuplicateMatcher.new(decisions_client: decisions_client, enabled: true) }
+  let(:fallback_matcher) { SchoolBell::Dedup::DuplicateMatcher.new(decisions_client: nil, enabled: false) }
 
   let(:base_event) do
     {
@@ -46,6 +46,6 @@ RSpec.shared_context "duplicate matcher fixtures" do
   end
 
   def band_concert_quote
-    quote_with_tokens(SchoolBell::Calendar::DuplicateMatcherFallback::MIN_QUOTE_TOKENS)
+    quote_with_tokens(SchoolBell::Dedup::DuplicateMatcherFallback::MIN_QUOTE_TOKENS)
   end
 end

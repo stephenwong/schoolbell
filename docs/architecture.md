@@ -1,0 +1,130 @@
+# Architecture
+
+What each part of SchoolBell does and where it lives. For the reasons behind it, see the [decision records](adr/README.md). For step-by-step guides, see the [runbooks](runbooks/README.md).
+
+## How a newsletter becomes calendar events
+
+1. **Fetch:** `Ingestion::UrlFetcher` downloads the page safely.
+2. **Read:** `Ingestion::HtmlExtractor` pulls out the text, the heading and any flyer images.
+3. **Extract:** `Extraction::GeminiClient` asks Gemini for events and weekly routines.
+4. **Clean:** `Extraction::Sanitizer` treats the answer as untrusted and checks every field.
+5. **Compare:** `Dedup::DuplicateMatcher` merges, flags or drops anything already saved.
+6. **Save:** `Store::FirestoreRepo` writes to Firestore.
+7. **Approve:** a parent approves an item, and `Calendar::SyncService` adds it to Google Calendar.
+
+Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-second Firebase Hosting timeout.
+
+## Start-up: `app.rb` and `lib/container.rb`
+
+- **`app.rb`** sets up the middleware and sends each request to its handler. Bootsnap is loaded first, and its cache is built into the image.
+- **`Container`** requires only light files at boot and builds each dependency on first use, through `LazyDeps`. `DEP_KEYS` lists them all.
+
+## Pages: `lib/routes/` and `views/`
+
+- **`admin_events_handlers.rb`** runs Events, with five tabs: Upcoming, To review, Added, Skipped and Past. Merging is in `admin_events/merge_handlers.rb`.
+- **`admin_routines_handlers.rb`** runs Routines, grouped by school term.
+- **`admin_newsletters_handlers.rb`** runs Newsletters, including Rescan.
+- **`admin_settings_handlers.rb`** runs Settings.
+- **`demo_handlers.rb`** runs the public demo. Its made-up records come from `demo/sample_data.rb` and `data/sample_extracted.json`.
+- **`auth_handlers.rb`** runs Google sign-in.
+- **Shared modules:**
+  - `RouteParams` cleans submitted forms.
+  - `RouteResponses` renders cards and errors.
+  - `RequestRecords` reads family settings and newsletters once per request.
+  - `CalendarSyncAction` saves the result of a calendar sync.
+  - `GuideResponses` runs the Getting started card. A failure while refreshing the card is logged, and never hides a save that worked.
+
+Some behaviour is easy to miss:
+
+- **Year filter:** pages show the children's year groups by default, and `?all=1` shows every year. The saved children decide this, not the browser.
+- **Links between pages:** a newsletter lists its events, and each event links back to its newsletters. These links carry the tab, plus `&all=1` for other years. The page then scrolls to the card and highlights it.
+- **Newsletter labels:** an issue is named by its printed heading, then its saved title, then its ID.
+- **"Found" counts** include only items whose main source is that newsletter.
+- **Shared views:** Events and Routines use the same toolbar (`_list_toolbar.erb`) and card parts (`_card_*.erb`). Real and demo newsletters share `_newsletters_page.erb`.
+- **Scanning banner:** a form shows it by carrying `data-busy-scan`.
+
+## Display helpers: `lib/view_helpers/`
+
+Presenters hold the logic and the helper modules pass calls to them. `CardSearchText` builds the text that search looks through.
+
+## Browser code: `public/js/` and `public/css/`
+
+- **`search.js`** owns the search box, matching, highlights and the `?q=` and `?tab=` address.
+- **`filters.js`** owns tabs, year filtering, sorting, past dates and week dividers for Events.
+- **`routines.js`** does the same for Routines, using the `filters.js` functions.
+- **`merge-dialog.js`** owns choosing and merging events.
+- **`busy-forms.js`** shows progress on slow forms.
+- **`app.js`** connects clicks and HTMX events to the others, so it loads last.
+- **Stylesheets** each cover one part of the page. Sizes come from `base.css`, and the order in `layout.erb` matters.
+
+## Ingestion: `lib/ingestion/`
+
+- **`pipeline.rb`** runs steps 1 to 6 and records failures.
+  - `pipeline/rescan_identity.rb` decides which newsletter a rescan updates (ADR-023, rescan identity, and ADR-026, reused links).
+  - `pipeline/failure_marking.rb` records a newsletter that couldn't be read or saved.
+  - `pipeline/sibling_reconciliation.rb` tidies up duplicate copies of the same issue after a rescan.
+- **`url_fetcher.rb`** accepts pages up to 5 MiB and same-site images up to 2 MiB. Its rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken).
+- **`html_extractor.rb`** cleans the page and hashes its text. `CandidateImageExtractor` picks up to six flyer images. `HeadingDateParser` reads the printed date (ADR-016, newsletter heading identity).
+- **`quota_breaker.rb`** limits Gemini calls per day, counted in the family's timezone. If it can't count, it blocks the call.
+
+## AI extraction: `lib/extraction/`
+
+- **`gemini_client.rb`** makes one call with the text and images, and gets JSON back in the shape set by `Schema`.
+- **`sanitizer.rb`** and its folder strip HTML and unknown links, check dates, limit lengths and mark low-confidence items for review.
+- **`decisions_client.rb`** asks Gemini whether two items are the same.
+
+## Duplicates: `lib/dedup/`
+
+- **`deduper.rb`** makes the fingerprint that is each item's ID.
+- **`duplicate_matcher.rb`** compares newly scanned items with saved ones.
+- **`notice_deduplicator.rb`** runs **Clean up duplicates** over events already saved.
+- **`dedup_policy.rb`** holds the limits both of them use.
+- **`decision_enricher.rb`** applies extra details from the Decisions API, such as the event category.
+
+Both use plain Ruby rules when the Decisions API is unavailable or time is short.
+
+## Google Calendar: `lib/calendar/`
+
+- **`sync_service.rb`** adds or updates an item without creating a second copy. It looks for an existing calendar event first (ADR-020, adopt before insert).
+- **`event_builder.rb`** and **`routine_builder.rb`** build what is sent. Routines become weekly repeating events.
+- **`calendar_client.rb`** is a small hand-written REST client (ADR-022, REST clients over Google SDKs).
+
+## Storage: `lib/store/`
+
+`FirestoreRepo` is the only way in. It passes calls to one store per collection:
+
+| Store | Collection | Removed after |
+|---|---|---|
+| `NoticeStore` | `notices` | 180 days, and at least 30 from saving |
+| `RoutineStore` | `routines` | 180 days after the end date. Kept if on the calendar with no end date |
+| `NewsletterStore` | `newsletters` | 365 days after it was last saved |
+| `SettingsStore` | `settings` | Kept |
+| `UsageCounterStore` | `usage_counters` | 90 days |
+| `RateLimitStore` | `rate_limits` | Up to 7 days |
+| `SessionRevocationStore` | `session_revocations` | 7 days |
+
+- **Collection names** start with `FIRESTORE_PREFIX`. The automatic removal rules are in `terraform/firestore.tf`.
+- **`firestore_rest_client.rb`** is a hand-written REST client. Its folder holds queries, document references, sending requests and value conversion. Transactions that clash are retried with a random delay.
+- **Saving an item again** keeps its title, dates, status and calendar link, and adds new year groups and details. The rules are in `notice/merge_policy.rb` and `notice/normalizer.rb`.
+- **Items on the calendar** are never merged away or deleted automatically.
+- **Newsletter sources:** each item keeps up to 20 newsletter IDs, main one first (`NewsletterProvenance`). `NewsletterReassignment` moves items from one newsletter to another.
+
+## Security: `lib/security/` and `lib/auth/`
+
+The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `RequestGuard` checks each request, `RateLimiter` limits and bans, `StaticAssets` lists the files that may be served, and `TokenCompare` compares secrets safely. `lib/auth/` handles Google sign-in and encrypted tokens.
+
+## Shared modules: `lib/*.rb`
+
+- **`ItemCounts`:** year filtering, past dates, and tab and newsletter counts.
+- **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels.
+- **`YearGroups`:** the list of year groups, and matching children to items.
+- **`GettingStarted`:** which step the guide is on.
+- **`FieldLookup`:** reads a field whether its key is a string or a symbol.
+- **`TextScrub`** and **`ValidationConstants`:** text cleaning and shared limits.
+- **`RestHttpSession`:** reused HTTP connections for the REST clients and sign-in. Only safe requests are retried.
+
+## Infrastructure: `terraform/` and `.github/workflows/`
+
+- **Terraform** owns every Google Cloud resource. Non-secret production settings are in `terraform/prod.tfvars`. See the [Terraform guide](../terraform/README.md).
+- **GitHub Actions** runs the tests, including the Firestore client against an emulator. On `main` it then publishes the image and applies Terraform, unless only docs changed.
+- **Trust between them** is split so that each job has only the access it needs (ADR-019, least-privilege deploys).

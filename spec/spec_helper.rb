@@ -3,7 +3,8 @@
 require "simplecov"
 SimpleCov.start do
   enable_coverage :branch
-  minimum_coverage line: 95, branch: 95
+  # CI runs the emulator specs on their own, which covers only part of lib.
+  minimum_coverage line: 95, branch: 95 unless ENV["SKIP_COVERAGE_MINIMUM"] == "1"
   skip "/spec/"
 end
 

@@ -160,20 +160,9 @@
     return hour12 + ":" + match[2] + suffix;
   }
 
-  function todayIsoLabel() {
-    var list = document.getElementById("notice-list");
-    var value = list ? (list.getAttribute("data-today-iso") || "") : "";
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
-    var now = new Date();
-    var month = String(now.getMonth() + 1).padStart(2, "0");
-    var day = String(now.getDate()).padStart(2, "0");
-    return now.getFullYear() + "-" + month + "-" + day;
-  }
-
   function statusLabelFor(item) {
     var base = item.status === "approved" ? "Added" : item.status === "skipped" ? "Skipped" : "To review";
-    var effectiveEnd = item.endDate || item.date;
-    if (effectiveEnd && effectiveEnd < todayIsoLabel()) {
+    if (window.SchoolBellFilters.isPastEvent(item.date, item.endDate)) {
       return item.status === "pending" || !item.status ? "Past" : "Past \u00b7 " + base;
     }
     return base;

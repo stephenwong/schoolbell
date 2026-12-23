@@ -1,0 +1,37 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require_relative "../support/fake_deps"
+
+RSpec.describe "Firestore reads per request" do
+  include_context "rack app with fake deps"
+
+  let(:repo) { deps[:repo] }
+
+  before do
+    sign_in_via_callback(mocks[:oauth])
+    repo.save_newsletter("c" * 64, source_url: "https://school.example.edu.au/enews?nid=1", status: "ok")
+    seed_notice("1" * 64, start_date: (Date.today + 7).iso8601, newsletter_sha256: "c" * 64)
+    csrf
+    allow(repo).to receive(:family_settings).and_call_original
+    allow(repo).to receive(:list_newsletters).and_call_original
+  end
+
+  %w[/events /routines /newsletters].each do |path|
+    it "reads family settings and newsletters once for #{path}" do
+      get path
+
+      expect(last_response.status).to eq(200)
+      expect(repo).to have_received(:family_settings).once
+      expect(repo).to have_received(:list_newsletters).once
+    end
+  end
+
+  it "reads them once when an event is skipped, card and guide included" do
+    post_with_csrf("/notices/#{"1" * 64}/skip", csrf: csrf, htmx: true)
+
+    expect(last_response.body).to include("getting-started")
+    expect(repo).to have_received(:family_settings).once
+    expect(repo).to have_received(:list_newsletters).once
+  end
+end

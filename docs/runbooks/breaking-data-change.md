@@ -27,7 +27,7 @@ needs it.
     the only three `where` clauses in `lib/store/`.
   - **Identity** (document IDs, not fields): notice fingerprints and
     extracted-routine fingerprints (`Deduper.fingerprint`,
-    `Deduper.routine_fingerprint` in `lib/calendar/deduper.rb`; manually
+    `Deduper.routine_fingerprint` in `lib/dedup/deduper.rb`; manually
     created routines instead get random `SecureRandom.hex(32)` IDs in
     `RoutineStore#create`), newsletter SHA-256 document IDs, usage-counter
     documents keyed by local `date_key`, the settings `family` document, and

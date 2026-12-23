@@ -3,7 +3,7 @@
 require "date"
 
 module SchoolBell
-  module TermCalendar # rubocop:disable Metrics/ModuleLength
+  module TermCalendar
     # NSW Eastern division term dates for government schools. The 2025–2027
     # rows are retained from the original table; 2028–2030 are from the official
     # NSW future/past calendars page (checked 2026-12-22). Refresh this table
@@ -65,33 +65,39 @@ module SchoolBell
       sunday = monday + 6
       {
         key: monday.iso8601,
-        label: label_for(monday, sunday),
+        label: label_for(monday),
         date_range: format_date_range(monday, sunday)
       }
     end
 
-    # Shared newsletter issue week (BL-025): the heading-parsed date names
-    # the issue, the effective newsletter_date is the fallback, and an
-    # undated record has no week (nil, never the "tbd" group key).
-    def self.newsletter_week_key(record)
-      date = parse_iso_date(value_for(record, :newsletter_heading_date)) ||
-             parse_iso_date(value_for(record, :newsletter_date))
-      return nil unless date
-
-      key = week_group_for(date.iso8601)[:key]
-      key == "tbd" ? nil : key
+    # The date that names a newsletter issue (ADR-016): the one printed in its
+    # heading, else the effective newsletter_date (stored, else scanned).
+    def self.newsletter_date(record)
+      parse_iso_date(value_for(record, :newsletter_heading_date)) ||
+        parse_iso_date(value_for(record, :newsletter_date))
     end
 
-    def self.label_for(monday, sunday)
-      terms = NSW_TERMS[monday.year]
-      return "Week of #{monday.strftime("%-d %b")}" unless terms
+    # Shared newsletter issue week (BL-025), or nil for an undated record.
+    def self.newsletter_week_key(record)
+      date = newsletter_date(record)
+      date && monday_of(date).iso8601
+    end
 
-      match = terms.find { |t| monday <= t[:finish] && sunday >= t[:start] }
-      return "School Holidays" unless match
+    # {term:, week:} for a date in a mapped school term, else nil. A week that
+    # only touches the term counts, matching label_for.
+    def self.term_week_for(date)
+      return nil unless date
 
-      term_monday = monday_of(match[:start])
-      week_num = ((monday - term_monday).to_i / 7) + 1
-      "Term #{match[:term]} · Week #{week_num}"
+      monday = monday_of(date)
+      match = NSW_TERMS[monday.year]&.find { |t| monday <= t[:finish] && monday + 6 >= t[:start] }
+      match && { term: match[:term], week: ((monday - monday_of(match[:start])).to_i / 7) + 1 }
+    end
+
+    def self.label_for(monday)
+      return "Week of #{monday.strftime("%-d %b")}" unless NSW_TERMS.key?(monday.year)
+
+      term_week = term_week_for(monday)
+      term_week ? "Term #{term_week[:term]} · Week #{term_week[:week]}" : "School Holidays"
     end
 
     # Groups a routine under its school term. A term number in the effective

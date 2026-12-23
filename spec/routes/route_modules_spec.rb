@@ -7,7 +7,7 @@ require_relative "../support/children_fixtures"
 RSpec.describe "Shared route support modules" do
   it "includes shared modules explicitly in route handlers without sibling route inclusion" do
     expect(SchoolBell::AdminEventsHandlers.ancestors).to include(
-      SchoolBell::AdminEventsMergeHandlers, SchoolBell::AdminEventsSettingsHandlers, SchoolBell::CalendarSyncAction,
+      SchoolBell::AdminEventsMergeHandlers, SchoolBell::CalendarSyncAction,
       SchoolBell::RouteParams, SchoolBell::RouteResponses
     )
     expect(SchoolBell::AdminRoutinesHandlers.ancestors).to include(
@@ -22,7 +22,7 @@ RSpec.describe "Shared route support modules" do
     expect(SchoolBell::AdminEventsMergeHandlers.ancestors).to include(
       SchoolBell::RouteParams, SchoolBell::RouteResponses
     )
-    expect(SchoolBell::AdminEventsSettingsHandlers.ancestors).to include(
+    expect(SchoolBell::AdminSettingsHandlers.ancestors).to include(
       SchoolBell::RouteParams, SchoolBell::RouteResponses
     )
     expect(SchoolBell::AdminRoutinesHandlers.ancestors).not_to include(SchoolBell::AdminEventsHandlers)
@@ -52,7 +52,7 @@ RSpec.describe SchoolBell::CalendarSyncAction do
     end.new
   end
 
-  let(:repo) { double("repo", get_children: [TEST_CHILDREN[0]]) }
+  let(:repo) { double("repo", family_settings: double(children: [TEST_CHILDREN[0]])) }
   let(:logger) { double("logger") }
 
   before do

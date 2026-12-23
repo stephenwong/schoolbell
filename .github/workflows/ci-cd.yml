@@ -54,6 +54,17 @@ jobs:
       - name: RSpec
         run: bundle exec rspec
 
+      # The only specs that check our Firestore client against real Firestore
+      # behaviour. They skip themselves in the full run above.
+      - name: Start Firestore emulator
+        run: docker compose up --detach --wait firestore
+
+      - name: RSpec (Firestore emulator)
+        env:
+          FIRESTORE_EMULATOR_HOST: 127.0.0.1:8085
+          SKIP_COVERAGE_MINIMUM: "1"
+        run: bundle exec rspec spec/store/firestore_rest_client_emulator_spec.rb
+
   secrets-scan:
     name: Secret scan (gitleaks)
     if: github.event_name == 'push' || github.event_name == 'pull_request'

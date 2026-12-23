@@ -72,7 +72,7 @@ module DeduperDecisionsHelper
   end
 
   def band_concert_quote
-    quote_with_tokens(SchoolBell::Calendar::DuplicateMatcherFallback::MIN_QUOTE_TOKENS)
+    quote_with_tokens(SchoolBell::Dedup::DuplicateMatcherFallback::MIN_QUOTE_TOKENS)
   end
 
   # Movable clock for the #13 in-flight deadline pair (#216 only — the

@@ -1,27 +1,25 @@
 # frozen_string_literal: true
 
 require_relative "../app_helpers"
-require_relative "../calendar/deduper"
+require_relative "../dedup/deduper"
 require_relative "../item_counts"
 require_relative "../term_calendar"
 require_relative "../validation_constants"
 require_relative "admin_events/merge_handlers"
-require_relative "admin_events/settings_handlers"
 require_relative "calendar_sync_action"
 require_relative "route_params"
 require_relative "route_responses"
 
 module SchoolBell
-  module AdminEventsHandlers # rubocop:disable Metrics/ModuleLength
+  module AdminEventsHandlers
     include AdminEventsMergeHandlers
-    include AdminEventsSettingsHandlers
     include CalendarSyncAction
     include RouteParams
     include RouteResponses
 
     private
 
-    def handle_admin_routes(req)
+    def handle_admin_events(req)
       @demo_mode = false
       req.get("events") { handle_events_index(req) }
       req.on "notices" do
@@ -31,18 +29,17 @@ module SchoolBell
         req.post("clear_skipped") { handle_clear_skipped(req) }
         req.on(String) { |fingerprint| handle_admin_notice_action(req, fingerprint) }
       end
-      req.on("settings") { handle_admin_settings(req) }
     end
 
     def handle_events_index(req)
       @notices = sort_notices_by_date(deps[:repo].list_notices)
-      @default_year_groups = deps[:repo].get_default_year_groups
+      @default_year_groups = family_settings.default_year_groups
       @show_all = req.params["all"] == "1"
       @children = saved_children
       @newsletters_by_sha = newsletters_by_sha_map
       @guide = load_guide("/events", notices: @notices, newsletters: @newsletters_by_sha.values)
       @dedup_summary = parse_dedup_summary(req.params)
-      view("admin/queue")
+      view("admin/events")
     end
 
     def handle_admin_notice_action(req, fingerprint)
@@ -87,7 +84,7 @@ module SchoolBell
         confidence: notice[:confidence], newsletter_sha256: notice[:newsletter_sha256],
         newsletter_sha256s: Array(notice[:newsletter_sha256s]), needs_review: false
       }
-      deps[:repo].upsert_routine(Calendar::Deduper.routine_fingerprint(routine), routine)
+      deps[:repo].upsert_routine(Dedup::Deduper.routine_fingerprint(routine), routine)
       skip_converted_notice(req, notice)
       render_notice_list_or_redirect(req, redirect_to: "/routines")
     end
@@ -155,7 +152,7 @@ module SchoolBell
     end
 
     def scoped_non_past_notices(notices, status:, show_all:)
-      default_years = Array(deps[:repo].get_default_year_groups)
+      default_years = family_settings.default_year_groups
       ItemCounts.filter_by_year_groups(notices, default_year_groups: default_years, show_all: show_all).select do |n|
         n[:status] == status && !ItemCounts.notice_past?(n)
       end

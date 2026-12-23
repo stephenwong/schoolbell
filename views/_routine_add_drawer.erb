@@ -1,0 +1,11 @@
+<div id="add-routine-drawer" class="edit-drawer" data-edit-drawer hidden>
+  <div class="edit-drawer-content">
+    <form class="form-grid" method="post" action="<%= demo_mode ? "/demo/routines" : "/routines" %>" aria-label="Add a new routine"<% unless demo_mode %> data-busy-form data-busy-label="Saving…"<% end %>>
+      <input type="hidden" name="_csrf" value="<%= csrf_token %>">
+      <%== render("_routine_form", locals: { routine: { reminder_time: SchoolBell::ValidationConstants::DEFAULT_REMINDER_TIME, days_of_week: [] }, id_prefix: "routine-new" }) %>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary btn-sm">Save Routine</button>
+      </div>
+    </form>
+  </div>
+</div>

@@ -1,106 +1,17 @@
 <% show_all_years = defined?(show_all) && show_all %>
 <% counts = notice_tab_counts(notices, default_year_groups: default_year_groups, show_all: show_all_years) %>
-<% action_count = counts[:action_count] %>
-<% review_count = counts[:review_count] %>
-<% active_count = counts[:active_count] %>
-<% all_query = show_all_years ? "?all=1" : "" %>
-<% skip_remaining_path = demo_mode ? "/demo/notices/skip_remaining" : "/notices/skip_remaining#{all_query}" %>
-<% clear_skipped_path = "/notices/clear_skipped#{all_query}" %>
-<% mergeable_count = counts[:upcoming] + counts[:skipped] + counts[:past] %>
-<% can_merge = !demo_mode && mergeable_count >= 2 %>
-<% can_dedupe = !demo_mode && active_count >= 2 %>
-<% has_any_action = can_merge || counts[:pending].positive? || (!demo_mode && counts[:skipped].positive?) %>
-
-<% pills_html = +<<~HTML
-  <div class="status-pills" role="group" aria-label="Show events by status">
-    <button type="button" class="pill-btn" data-status-filter="upcoming" aria-pressed="true">
-      Upcoming <span class="pill-count" data-count="upcoming">#{counts[:upcoming]}</span>
-    </button>
-    <button type="button" class="pill-btn" data-status-filter="pending" aria-pressed="false">
-      To review <span class="pill-count" data-count="pending">#{counts[:pending]}</span>
-    </button>
-    <button type="button" class="pill-btn" data-status-filter="approved" aria-pressed="false">
-      Added <span class="pill-count" data-count="approved">#{counts[:approved]}</span>
-    </button>
-    <button type="button" class="pill-btn" data-status-filter="skipped" aria-pressed="false">
-      Skipped <span class="pill-count" data-count="skipped">#{counts[:skipped]}</span>
-    </button>
-    <button type="button" class="pill-btn" data-status-filter="past" aria-pressed="false">
-      Past <span class="pill-count" data-count="past">#{counts[:past]}</span>
-    </button>
-  </div>
-HTML
-%>
-
-<% action_items = [] %>
-<% if can_merge %>
-  <% action_items << <<~HTML
-    <button type="button" class="toolbar-menu-item" data-toolbar-action-item data-merge-mode-toggle aria-pressed="false">
-      Select to merge
-    </button>
-  HTML
-  %>
-<% end %>
-<% if can_dedupe %>
-  <% action_items << <<~HTML
-    <form method="post" action="/notices/deduplicate" data-busy-form data-busy-label="Checking…" data-toolbar-action-item data-bulk-action>
-      #{csrf_tag("/notices/deduplicate")}
-      <button type="submit" class="toolbar-menu-item">Clean up duplicates</button>
-    </form>
-  HTML
-  %>
-<% end %>
-<% action_items << <<~HTML
-  <button type="button" class="toolbar-menu-item" data-toolbar-action-item data-bulk-action data-skip-remaining#{" hidden" if counts[:pending] == 0}
-          hx-post="#{skip_remaining_path}"
-          hx-target="#notice-list"
-          hx-swap="outerHTML">
-    Skip remaining
-  </button>
-HTML
-%>
-<% unless demo_mode %>
-  <% skipped_word = counts[:skipped] == 1 ? "event" : "events" %>
-  <% action_items << <<~HTML
-    <button type="button" class="toolbar-menu-item toolbar-menu-item-danger" data-toolbar-action-item data-bulk-action
-            data-clear-skipped#{" hidden" if counts[:skipped] == 0}
-            hx-post="#{clear_skipped_path}"
-            hx-target="#notice-list"
-            hx-swap="outerHTML"
-            hx-confirm="Permanently delete all #{counts[:skipped]} skipped #{skipped_word}?">
-      Clear skipped
-    </button>
-  HTML
-  %>
-<% end %>
-
-<% primary_actions_html = <<~HTML
-  <details class="toolbar-menu" data-toolbar-actions#{" hidden" unless has_any_action}>
-    <summary class="btn btn-ghost btn-sm toolbar-menu-trigger">Actions &#9662;</summary>
-    <div class="toolbar-menu-panel">
-      #{action_items.join("\n")}
-    </div>
-  </details>
-HTML
-%>
-
-<% secondary_controls_html = <<~HTML
-  <button type="button" class="btn btn-ghost btn-sm sort-btn" data-sort-toggle data-sort-dir="desc"
-          data-label-asc="Date: Soonest &uarr;" data-label-desc="Date: Latest &darr;">
-    Date: Latest &darr;
-  </button>
-  <button type="button" class="btn btn-ghost btn-sm" data-hide-past-skipped aria-pressed="false" hidden>Hide skipped</button>
-  <span class="meta-chip meta-chip-action" data-meta-action#{" hidden" if action_count == 0}>#{action_count} action needed</span>
-  <span class="meta-chip meta-chip-warn" data-meta-review#{" hidden" if review_count == 0}>#{review_count} to review</span>
-HTML
-%>
+<% can_merge = !demo_mode && counts.values_at(:upcoming, :skipped, :past).sum >= 2 %>
 
 <%== render("_list_toolbar", locals: {
   aria_label: "Event filters and actions",
   search_label: "Search events",
-  pills_html: pills_html,
-  primary_actions_html: primary_actions_html,
-  secondary_controls_html: secondary_controls_html,
+  pills_html: render("_event_toolbar_pills", locals: { counts: counts }),
+  primary_actions_html: render("_event_toolbar_actions", locals: {
+    counts: counts, demo_mode: demo_mode, can_merge: can_merge, all_query: show_all_years ? "?all=1" : ""
+  }),
+  secondary_controls_html: render("_event_toolbar_controls", locals: {
+    action_count: counts[:action_count], review_count: counts[:review_count]
+  }),
   default_year_groups: default_year_groups,
   show_all: show_all_years,
   base_path: "/events"

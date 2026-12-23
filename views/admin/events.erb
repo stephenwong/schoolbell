@@ -1,0 +1,56 @@
+<section class="page-intro">
+  <h2>Upcoming Events</h2>
+  <p>Check the events found in your school newsletters, make any quick edits, and add them to your family calendar.</p>
+</section>
+
+<% if @dedup_summary %>
+  <div class="alert alert-info" role="status" aria-live="polite"><%= @dedup_summary %></div>
+<% end %>
+
+<% if @guide %>
+  <%== render("_getting_started", locals: { guide: @guide, oob: false }) %>
+<% end %>
+
+<% if @notices.empty? %>
+  <% unless @guide %>
+  <section class="card empty-state">
+    <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" loading="lazy" class="empty-illustration">
+    <p>No events to review yet. <a href="/newsletters">Add a school newsletter link</a> to get started.</p>
+  </section>
+  <% end %>
+<% else %>
+  <%== render("_event_toolbar", locals: { notices: @notices, demo_mode: false, default_year_groups: @default_year_groups, show_all: @show_all }) %>
+  <%== render("_notice_list", locals: { notices: @notices, demo_mode: false, children: @children, newsletters_by_sha: @newsletters_by_sha }) %>
+
+  <div class="merge-bar" data-merge-bar hidden role="region" aria-label="Merge selected events">
+    <span class="merge-bar-count"><strong data-merge-count>0</strong> selected</span>
+    <div class="merge-bar-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-merge-open disabled>Compare &amp; merge</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-merge-cancel>Cancel</button>
+    </div>
+  </div>
+
+  <dialog id="merge-dialog" class="merge-dialog" aria-labelledby="merge-dialog-title">
+    <form method="post" action="/notices/merge_batch"
+          class="merge-dialog-form"
+          hx-post="/notices/merge_batch"
+          hx-target="#notice-list"
+          hx-swap="outerHTML"
+          hx-sync="this:drop"
+          hx-disabled-elt="find button[type='submit']"
+          data-merge-form>
+      <%== csrf_tag("/notices/merge_batch") %>
+      <div class="merge-dialog-header">
+        <h3 id="merge-dialog-title">Compare &amp; merge events</h3>
+        <button type="button" class="btn btn-ghost btn-sm" data-merge-dialog-close aria-label="Close">Close</button>
+      </div>
+      <p class="merge-dialog-intro">Choose which event to keep and pick the details to preserve.</p>
+      <div class="merge-dialog-body" data-merge-dialog-body></div>
+      <div class="merge-dialog-hidden" data-merge-dialog-hidden></div>
+      <div class="merge-dialog-footer">
+        <button type="button" class="btn btn-ghost btn-sm" data-merge-dialog-close>Cancel</button>
+        <button type="submit" class="btn btn-primary btn-sm">Merge selected events</button>
+      </div>
+    </form>
+  </dialog>
+<% end %>

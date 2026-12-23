@@ -1,60 +1,14 @@
 <% show_all_years = defined?(show_all) && show_all %>
 <% counts = routine_tab_counts(routines, default_year_groups: default_year_groups, show_all: show_all_years) %>
-<% form_action = demo_mode ? "/demo/routines" : "/routines" %>
-
-<% pills_html = <<~HTML
-  <div class="status-pills" role="group" aria-label="Show routines by status">
-    <button type="button" class="pill-btn" data-routine-status-filter="active" aria-pressed="true">
-      Active <span class="pill-count" data-routine-count="active">#{counts[:active]}</span>
-    </button>
-    <button type="button" class="pill-btn" data-routine-status-filter="pending" aria-pressed="false">
-      To review <span class="pill-count" data-routine-count="pending">#{counts[:pending]}</span>
-    </button>
-    <button type="button" class="pill-btn" data-routine-status-filter="synced" aria-pressed="false">
-      Added <span class="pill-count" data-routine-count="synced">#{counts[:synced]}</span>
-    </button>
-    <button type="button" class="pill-btn" data-routine-status-filter="skipped" aria-pressed="false">
-      Skipped <span class="pill-count" data-routine-count="skipped">#{counts[:skipped]}</span>
-    </button>
-  </div>
-HTML
-%>
-
-<% primary_actions_html = <<~HTML
-  <button type="button" class="btn btn-primary btn-sm"
-          data-edit-toggle
-          aria-expanded="false"
-          aria-controls="add-routine-drawer">
-    + Add Routine
-  </button>
-HTML
-%>
-
-<% busy_attr = demo_mode ? "" : ' data-busy-form data-busy-label="Saving…"' %>
-<% routine_form_html = render("_routine_form", locals: { routine: { reminder_time: SchoolBell::ValidationConstants::DEFAULT_REMINDER_TIME, days_of_week: [] }, id_prefix: "routine-new" }) %>
-<% drawer_html = <<~HTML
-  <div id="add-routine-drawer" class="edit-drawer" data-edit-drawer hidden>
-    <div class="edit-drawer-content">
-      <form class="form-grid" method="post" action="#{form_action}" aria-label="Add a new routine"#{busy_attr}>
-        <input type="hidden" name="_csrf" value="#{csrf_token}">
-        #{routine_form_html}
-        <div class="form-actions">
-          <button type="submit" class="btn btn-primary btn-sm">Save Routine</button>
-        </div>
-      </form>
-    </div>
-  </div>
-HTML
-%>
 
 <%== render("_list_toolbar", locals: {
   aria_label: "Routine filters and actions",
   search_label: (searchable ? "Search routines" : nil),
-  pills_html: pills_html,
-  primary_actions_html: primary_actions_html,
+  pills_html: render("_routine_toolbar_pills", locals: { counts: counts }),
+  primary_actions_html: render("_routine_toolbar_actions"),
   secondary_controls_html: "",
   default_year_groups: default_year_groups,
   show_all: show_all_years,
   base_path: "/routines",
-  drawer_html: drawer_html
+  drawer_html: render("_routine_add_drawer", locals: { demo_mode: demo_mode })
 }) %>

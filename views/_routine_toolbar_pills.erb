@@ -1,0 +1,14 @@
+<div class="status-pills" role="group" aria-label="Show routines by status">
+  <button type="button" class="pill-btn" data-routine-status-filter="active" aria-pressed="true">
+    Active <span class="pill-count" data-routine-count="active"><%= counts[:active] %></span>
+  </button>
+  <button type="button" class="pill-btn" data-routine-status-filter="pending" aria-pressed="false">
+    To review <span class="pill-count" data-routine-count="pending"><%= counts[:pending] %></span>
+  </button>
+  <button type="button" class="pill-btn" data-routine-status-filter="synced" aria-pressed="false">
+    Added <span class="pill-count" data-routine-count="synced"><%= counts[:synced] %></span>
+  </button>
+  <button type="button" class="pill-btn" data-routine-status-filter="skipped" aria-pressed="false">
+    Skipped <span class="pill-count" data-routine-count="skipped"><%= counts[:skipped] %></span>
+  </button>
+</div>

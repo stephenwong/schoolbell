@@ -1,14 +1,16 @@
 # frozen_string_literal: true
 
 require "securerandom"
+require_relative "../newsletter_provenance"
 require_relative "../validation_constants"
 require_relative "collection_helpers"
-require_relative "notice/normalizer"
+require_relative "newsletter_reassignment"
 
 module SchoolBell
   module Store
     class RoutineStore
       include CollectionHelpers
+      include NewsletterReassignment
 
       COLLECTION = "routines"
       MAX_LIST_LIMIT = 500
@@ -81,28 +83,6 @@ module SchoolBell
         true
       end
 
-      # Reconciliation-only (BL-025/BL-027): move attribution for every
-      # routine stamped with +from_sha256+ — as primary or anywhere inside
-      # newsletter_sha256s — to +to_sha256+, changing no other field
-      # (update_existing recomputes expires_at from the unchanged end_date).
-      # Goes through update_existing directly because update_fields slices
-      # to mutable fields only and upsert preserves the existing SHA.
-      def reassign_newsletter_sha256(from_sha256:, to_sha256:)
-        from = from_sha256.to_s
-        to = to_sha256.to_s
-        return 0 if from.empty? || to.empty? || from == to
-
-        count = 0
-        list.each do |record|
-          updates = newsletter_reassign_updates(record, from, to)
-          next unless updates
-
-          update_existing(record[:fingerprint], updates, now: Time.now.utc)
-          count += 1
-        end
-        count
-      end
-
       def normalize(id, raw)
         data = symbolize_keys(raw)
         {
@@ -119,7 +99,7 @@ module SchoolBell
           cal_event_id: data[:cal_event_id],
           sync_status: data[:sync_status] || "unsynced",
           newsletter_sha256: data[:newsletter_sha256],
-          newsletter_sha256s: normalize_newsletter_sha256s(data[:newsletter_sha256], data[:newsletter_sha256s]),
+          newsletter_sha256s: NewsletterProvenance.shas(data[:newsletter_sha256], data[:newsletter_sha256s]),
           source_quote: data[:source_quote],
           confidence: data[:confidence],
           needs_review: data[:needs_review],
@@ -131,24 +111,8 @@ module SchoolBell
 
       private
 
-      # BL-027: routines share the notice normalizer's provenance rules
-      # (ordered, deduplicated, primary first, MAX_NEWSLETTER_SHA256S cap).
-      def normalize_newsletter_sha256s(primary_sha, raw_shas)
-        Notice::Normalizer.normalize_newsletter_sha256s(primary_sha, raw_shas)
-      end
-
-      # Minimal rewrite moving +from+ to +to+ in whichever provenance
-      # fields carry it, or nil when the record never references +from+.
-      def newsletter_reassign_updates(record, from, to)
-        shas = Array(record[:newsletter_sha256s])
-        primary_match = record[:newsletter_sha256].to_s == from
-        sha_match = shas.include?(from)
-        return nil unless primary_match || sha_match
-
-        updates = {}
-        updates[:newsletter_sha256] = to if primary_match
-        updates[:newsletter_sha256s] = shas.map { |sha| sha == from ? to : sha }.uniq if sha_match
-        updates
+      def reassignable_records
+        list
       end
 
       def build_routine_payload(data, id:, now:, source:, force_state:)
@@ -183,7 +147,7 @@ module SchoolBell
           unless blank_value?(existing_data[:newsletter_sha256])
             write_payload[:newsletter_sha256] = existing_data[:newsletter_sha256]
           end
-          write_payload[:newsletter_sha256s] = normalize_newsletter_sha256s(
+          write_payload[:newsletter_sha256s] = NewsletterProvenance.shas(
             write_payload[:newsletter_sha256],
             [*Array(existing_data[:newsletter_sha256s]), incoming_sha, *incoming_shas]
           )
@@ -192,7 +156,7 @@ module SchoolBell
           routine_state_defaults(source: "extracted").each do |field, value|
             write_payload[field] ||= value
           end
-          write_payload[:newsletter_sha256s] = normalize_newsletter_sha256s(
+          write_payload[:newsletter_sha256s] = NewsletterProvenance.shas(
             write_payload[:newsletter_sha256], write_payload[:newsletter_sha256s]
           )
         end
@@ -209,7 +173,7 @@ module SchoolBell
         end
       end
 
-      def update_existing(fingerprint, updates, now:)
+      def update_existing(fingerprint, updates, now: Time.now.utc)
         doc_ref = col(COLLECTION).doc(fingerprint.to_s)
         doc_id, merged = transactional_update(
           doc_ref, updates, now: now, not_found_message: "Routine #{fingerprint} not found"

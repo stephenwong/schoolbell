@@ -1,0 +1,33 @@
+<%# Hidden rather than left out, so filters.js can bring it back as counts change. %>
+<details class="toolbar-menu" data-toolbar-actions<%= " hidden" unless can_merge || counts[:pending].positive? || (!demo_mode && counts[:skipped].positive?) %>>
+  <summary class="btn btn-ghost btn-sm toolbar-menu-trigger">Actions &#9662;</summary>
+  <div class="toolbar-menu-panel">
+    <% if can_merge %>
+      <button type="button" class="toolbar-menu-item" data-toolbar-action-item data-merge-mode-toggle aria-pressed="false">
+        Select to merge
+      </button>
+    <% end %>
+    <% if !demo_mode && counts[:active_count] >= 2 %>
+      <form method="post" action="/notices/deduplicate" data-busy-form data-busy-label="Checking…" data-toolbar-action-item data-bulk-action>
+        <%== csrf_tag("/notices/deduplicate") %>
+        <button type="submit" class="toolbar-menu-item">Clean up duplicates</button>
+      </form>
+    <% end %>
+    <button type="button" class="toolbar-menu-item" data-toolbar-action-item data-bulk-action data-skip-remaining<%= " hidden" if counts[:pending] == 0 %>
+            hx-post="<%= demo_mode ? "/demo/notices/skip_remaining" : "/notices/skip_remaining#{all_query}" %>"
+            hx-target="#notice-list"
+            hx-swap="outerHTML">
+      Skip remaining
+    </button>
+    <% unless demo_mode %>
+      <button type="button" class="toolbar-menu-item toolbar-menu-item-danger" data-toolbar-action-item data-bulk-action
+              data-clear-skipped<%= " hidden" if counts[:skipped] == 0 %>
+              hx-post="/notices/clear_skipped<%= all_query %>"
+              hx-target="#notice-list"
+              hx-swap="outerHTML"
+              hx-confirm="Permanently delete all <%= counts[:skipped] %> skipped <%= counts[:skipped] == 1 ? "event" : "events" %>?">
+        Clear skipped
+      </button>
+    <% end %>
+  </div>
+</details>

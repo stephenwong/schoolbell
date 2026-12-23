@@ -231,13 +231,7 @@ module SchoolBell
       end
 
       def allowed_host?(host)
-        @allowed_hosts.any? do |pattern|
-          if pattern.start_with?(".")
-            host.end_with?(pattern) && host.length > pattern.length
-          else
-            host == pattern
-          end
-        end
+        @allowed_hosts.include?(host)
       end
 
       def log_ssrf_block!(reason, **context)

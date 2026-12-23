@@ -1,0 +1,17 @@
+<div class="status-pills" role="group" aria-label="Show events by status">
+  <button type="button" class="pill-btn" data-status-filter="upcoming" aria-pressed="true">
+    Upcoming <span class="pill-count" data-count="upcoming"><%= counts[:upcoming] %></span>
+  </button>
+  <button type="button" class="pill-btn" data-status-filter="pending" aria-pressed="false">
+    To review <span class="pill-count" data-count="pending"><%= counts[:pending] %></span>
+  </button>
+  <button type="button" class="pill-btn" data-status-filter="approved" aria-pressed="false">
+    Added <span class="pill-count" data-count="approved"><%= counts[:approved] %></span>
+  </button>
+  <button type="button" class="pill-btn" data-status-filter="skipped" aria-pressed="false">
+    Skipped <span class="pill-count" data-count="skipped"><%= counts[:skipped] %></span>
+  </button>
+  <button type="button" class="pill-btn" data-status-filter="past" aria-pressed="false">
+    Past <span class="pill-count" data-count="past"><%= counts[:past] %></span>
+  </button>
+</div>

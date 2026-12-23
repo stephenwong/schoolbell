@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
-require_relative "field_lookup"
+require_relative "../field_lookup"
 require_relative "matching_children"
 require_relative "text_cleaner"
 require_relative "wall_clock"

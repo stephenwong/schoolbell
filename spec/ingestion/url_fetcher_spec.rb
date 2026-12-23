@@ -470,16 +470,15 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       expect(logger).to have_received(:warn).with(hash_including(message: "ssrf_blocked")).at_least(1).times
     end
 
-    it "enforces allowed_hosts for exact and suffix matches" do
-      strict = described_class.new(resolver: resolver, allowed_hosts: ["school.example.edu.au", ".cdn.example"],
+    it "enforces allowed_hosts for exact matches only" do
+      strict = described_class.new(resolver: resolver, allowed_hosts: ["school.example.edu.au"],
                                    logger: logger)
       stub_html_get("https://school.example.edu.au/ok", body: "<html><body>OK</body></html>")
-      stub_html_get("https://img.cdn.example/ok", body: "<html><body>OK</body></html>")
 
       expect(strict.fetch("https://school.example.edu.au/ok")).to include("OK")
-      expect(strict.fetch("https://img.cdn.example/ok")).to include("OK")
-      expect { strict.fetch("https://evil.example/no") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /allowed hosts/i)
+      %w[https://evil.example/no https://sub.school.example.edu.au/no].each do |url|
+        expect { strict.fetch(url) }.to raise_error(SchoolBell::Ingestion::UrlFetchError, /allowed hosts/i)
+      end
     end
 
     it "rejects images whose bytes do not match declared Content-Type" do

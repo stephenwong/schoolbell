@@ -3,7 +3,7 @@
 require "date"
 require "tzinfo"
 require_relative "../validation_constants"
-require_relative "field_lookup"
+require_relative "../field_lookup"
 require_relative "matching_children"
 require_relative "text_cleaner"
 require_relative "wall_clock"

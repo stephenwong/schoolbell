@@ -1,0 +1,206 @@
+/* BL-034: Getting started card */
+.done-pip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--border);
+  font-size: var(--text-md);
+  font-weight: 800;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.guide {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-riso);
+  margin-bottom: var(--space-20);
+  overflow: hidden;
+}
+
+.guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-10) var(--space-16);
+  background: var(--marigold-soft);
+  border-bottom: 1.5px solid var(--border);
+}
+
+.guide-head h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.guide-count {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--marigold-ink);
+}
+
+.guide-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.guide-step {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 0 var(--space-14);
+  padding: var(--space-12) var(--space-16);
+}
+
+.guide-step + .guide-step {
+  border-top: 1px dashed var(--border-soft);
+}
+
+.guide-step h4 {
+  margin: 0;
+  padding: var(--space-4) 0; /* one line is as tall as the 30px number beside it */
+  font-size: var(--text-lg);
+  font-weight: 800;
+  line-height: 22px;
+  color: var(--text-muted);
+}
+
+.guide-step p {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.guide-step.is-now h4, .guide-step.is-done h4 {
+  color: var(--text);
+}
+
+.guide-step.is-now p {
+  color: var(--text);
+}
+
+.guide-step.is-now .done-pip {
+  background: var(--primary);
+  color: #fff;
+  box-shadow: var(--shadow-riso-sm);
+}
+
+.guide-step.is-done .done-pip {
+  background: var(--teal-soft);
+  color: var(--teal-ink);
+}
+
+.guide-action {
+  margin-top: var(--space-12);
+}
+
+.guide-foot {
+  margin: 0;
+  padding: var(--space-10) var(--space-16);
+  border-top: 1.5px solid var(--border);
+  background: var(--surface-muted);
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.guide-finish {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-10) var(--space-14);
+  padding: var(--space-14) var(--space-16);
+  background: var(--teal-soft);
+}
+
+.guide-finish .done-pip {
+  background: var(--primary);
+  color: #fff;
+}
+
+.guide-finish p {
+  flex: 1 1 260px;
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.guide-head-side {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+/* The demo's version collapses: the whole header is the button */
+.guide-details > .guide-head {
+  cursor: pointer;
+  list-style: none;
+}
+
+.guide-details > .guide-head::-webkit-details-marker {
+  display: none;
+}
+
+.guide-details > .guide-head:focus-visible {
+  outline-offset: -3px; /* .guide hides anything outside its edges */
+}
+
+.guide-details:not([open]) > .guide-head {
+  border-bottom: 0;
+}
+
+.guide-details[open] .guide-show, .guide-details:not([open]) .guide-hide {
+  display: none;
+}
+
+.guide a:not(.btn) {
+  font-weight: 700;
+  color: var(--primary);
+}
+
+/* The shared paste form, on one line inside the card */
+.guide-action .form-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-10);
+}
+
+.guide-action .form-field {
+  flex: 1 1 260px;
+}
+
+.guide-action .form-actions {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.guide-action .form-actions .btn {
+  min-height: 2.35rem;
+}
+
+@media (max-width: 680px) {
+  .guide-head, .guide-step, .guide-foot {
+    padding-left: var(--space-14);
+    padding-right: var(--space-14);
+  }
+
+  .guide-details .guide-count {
+    display: none; /* leaves the title on one line beside Hide */
+  }
+
+  .guide-action .form-actions, .guide-action .form-actions .btn {
+    width: 100%;
+  }
+
+  .guide-action .form-actions .btn {
+    min-height: 44px;
+  }
+}

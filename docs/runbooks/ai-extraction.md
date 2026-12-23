@@ -10,7 +10,7 @@ Use this guide to change the instructions given to Gemini, collect a new piece o
 | 2. Clean the page | Keeps the readable text and up to 6 flyer images | `lib/ingestion/html_extractor.rb` |
 | 3. Ask Gemini | Sends the text, images, instructions and answer format | `lib/extraction/gemini_client.rb`, `schema.rb` |
 | 4. Clean the answer | Treats it as untrusted: removes HTML, checks dates, shortens text, marks unsure items "To review" | `lib/extraction/sanitizer/` |
-| 5. Find duplicates | Compares with saved events; merges, flags or drops each one | `lib/calendar/duplicate_matcher.rb` |
+| 5. Find duplicates | Compares with saved events; merges, flags or drops each one | `lib/dedup/duplicate_matcher.rb` |
 | 6. Save | Writes to Firestore, keeping details people have already confirmed | `lib/store/notice_store.rb`, `notice/` |
 
 `lib/ingestion/pipeline.rb` runs steps 2 to 6. A scan has 50 seconds in total and normally uses two Gemini calls: one for step 3 and one for step 5.
@@ -19,7 +19,7 @@ Use this guide to change the instructions given to Gemini, collect a new piece o
 
 - **Write an ADR** if you change the model, the answer format or how duplicates are decided. [AGENTS.md](../../AGENTS.md) lists what needs one.
 - **Never skip step 4.** A newsletter can contain text that tries to trick the AI.
-- **Never change what goes into an event's fingerprint** (`lib/calendar/deduper.rb`). It is the event's ID, so every saved event would be added again. See [Breaking data changes](breaking-data-change.md).
+- **Never change what goes into an event's fingerprint** (`lib/dedup/deduper.rb`). It is the event's ID, so every saved event would be added again. See [Breaking data changes](breaking-data-change.md).
 
 ## Change the instructions
 
@@ -39,13 +39,13 @@ Work down the table, writing a failing spec for each row first. `location` is a 
 | 4 | `lib/store/notice_store.rb` | Add it to `MUTABLE_NOTICE_FIELDS` if people can edit it, or `UPSERTABLE_NOTICE_FIELDS` if not | Never saved |
 | 5 | `lib/store/notice/normalizer.rb` | Return it from `normalize` | Saved, but never read back |
 | 6 | `lib/store/notice/merge_policy.rb` | Add it to `ENRICHABLE_FIELDS` | Lost when a later newsletter leaves it out, or when two events are merged |
-| 7 | `lib/calendar/duplicate_matcher/consolidation.rb` | Add it to the list in `merge_blank_fields!` | Lost if only the second mention in a newsletter has it |
+| 7 | `lib/dedup/duplicate_matcher/consolidation.rb` | Add it to the list in `merge_blank_fields!` | Lost if only the second mention in a newsletter has it |
 | 8 | `views/_notice_card.erb` | Show it | Not visible |
 | 9 | `lib/view_helpers/card_search_text.rb` | Add it to `event` | Search can't find it |
 | 10 | `views/_notice_edit_drawer.erb` **and** `lib/routes/route_params.rb` | Add the form box, and read it in `sanitize_notice_params` | Can't be edited. Always change both: reading a field that the form doesn't have **wipes the saved value** |
 | 11 | `views/_notice_card.erb`, `views/_notice_card_skipped.erb`, `public/js/merge-dialog.js` **and** `lib/routes/admin_events/merge_handlers.rb` | Add it to the merge dialog, copying how `location` is done | People can't choose which value to keep when they merge two cards |
 | 12 | `lib/calendar/event_builder.rb` | Add it to the description | Missing from Google Calendar |
-| 13 | `lib/routes/demo_handlers.rb` and `data/sample_extracted.json` | Add it to the demo | Missing from the demo |
+| 13 | `lib/routes/demo/sample_data.rb` and `data/sample_extracted.json` | Add it to the demo | Missing from the demo |
 
 Skip rows 8 to 13 if you don't want the field in that place. Weekly routines have their own version of most of these: `ROUTINE_PROPERTIES`, `sanitize_routine`, `lib/store/routine_store.rb`, `views/_routine_card.erb` and `lib/calendar/routine_builder.rb`.
 
@@ -60,7 +60,7 @@ Each new event goes through these checks, stopping at the first match:
 3. Nearly the same title, or the same quote, on the same date.
 4. Gemini compares the rest with events from around the same dates. If that fails, simpler title matching is used and `decisions_fallback` is logged.
 
-The limits for step 4 are in `lib/calendar/dedup_policy.rb`. Each is a score from 0 to 1:
+The limits for step 4 are in `lib/dedup/dedup_policy.rb`. Each is a score from 0 to 1:
 
 | Setting | Now | Effect |
 |---|---|---|

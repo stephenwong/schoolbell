@@ -6,9 +6,6 @@ require_relative "newsletter_linking_presenter"
 module SchoolBell
   module ViewHelpers
     module NewsletterHelpers
-      EVENT_FOUND_SEGMENTS = NewsletterPresenter::EVENT_FOUND_SEGMENTS
-      ROUTINE_FOUND_SEGMENTS = NewsletterPresenter::ROUTINE_FOUND_SEGMENTS
-
       def newsletter_issue_label(newsletter)
         NewsletterPresenter.newsletter_issue_label(newsletter)
       end

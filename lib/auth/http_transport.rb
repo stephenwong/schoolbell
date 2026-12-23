@@ -22,13 +22,6 @@ module SchoolBell
     class PersistentHttpTransport
       Response = Struct.new(:status, :body)
 
-      TRANSPORT_ERRORS = [
-        SocketError, Timeout::Error, EOFError, IOError, Errno::ECONNREFUSED, Errno::ECONNRESET,
-        Errno::ECONNABORTED, Errno::ETIMEDOUT, Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::EPIPE,
-        OpenSSL::SSL::SSLError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError, Net::ProtocolError
-      ].freeze
-      private_constant :TRANSPORT_ERRORS
-
       def self.clear_sessions!
         RestHttpSession.clear_prefix!("schoolbell_http_oauth_")
       end
@@ -53,7 +46,7 @@ module SchoolBell
         response = RestHttpSession.perform(
           { key: session_key(uri), host: uri.host, port: uri.port, use_ssl: uri.scheme == "https",
             open_timeout: @open_timeout, read_timeout: @read_timeout },
-          retry_on_stale: method == :get, transport_errors: TRANSPORT_ERRORS
+          retry_on_stale: method == :get
         ) do |http|
           http.request(build_request(method, uri, body, headers))
         end
@@ -62,7 +55,7 @@ module SchoolBell
         raise Faraday::TimeoutError, e.message
       rescue OpenSSL::SSL::SSLError => e
         raise Faraday::SSLError, e.message
-      rescue *TRANSPORT_ERRORS => e
+      rescue *RestHttpSession::TRANSPORT_ERRORS => e
         raise Faraday::ConnectionFailed, e.message
       end
 

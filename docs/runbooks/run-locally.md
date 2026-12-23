@@ -76,13 +76,13 @@ Settings are only read at startup, so restart the app after changing `.env`.
 
 ## Step 4: Test the Firestore code
 
-`spec/store/firestore_rest_client_emulator_spec.rb` checks our Firestore client against the emulator. It is skipped unless `FIRESTORE_EMULATOR_HOST` is set, and **CI never runs it**, so run it yourself when you change `lib/store/firestore_rest_client.rb`:
+`spec/store/firestore_rest_client_emulator_spec.rb` checks our Firestore client against the emulator. CI runs it on pull requests to `main` and pushes to `main`. On your machine it is skipped unless `FIRESTORE_EMULATOR_HOST` is set, so run it yourself when you change `lib/store/firestore_rest_client.rb` or its folder:
 
 ```bash
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 bundle exec rspec spec/store/firestore_rest_client_emulator_spec.rb
 ```
 
-Verify: `12 examples, 0 failures`, with no `pending`. Ignore the coverage warning; it always appears when you run only some specs.
+Verify: `13 examples, 0 failures`, with no `pending`. Ignore the coverage warning; it always appears when you run only some specs.
 
 ## When it doesn't work
 

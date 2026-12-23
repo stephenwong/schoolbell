@@ -60,7 +60,7 @@ RSpec.describe SchoolBell::RestHttpSession do
     expect(Net::HTTP).to receive(:start).twice.and_return(http)
     attempts = [0]
 
-    result = described_class.perform(options, retry_on_stale: true, transport_errors: [EOFError]) do |_session|
+    result = described_class.perform(options, retry_on_stale: true) do |_session|
       attempts[0] += 1
       raise EOFError, "closed" if attempts[0] == 1
 
@@ -79,7 +79,7 @@ RSpec.describe SchoolBell::RestHttpSession do
     described_class.session_for(options)
 
     expect do
-      described_class.perform(options, retry_on_stale: false, transport_errors: [EOFError]) do |_session|
+      described_class.perform(options, retry_on_stale: false) do |_session|
         raise EOFError, "closed"
       end
     end.to raise_error(EOFError)
@@ -95,7 +95,7 @@ RSpec.describe SchoolBell::RestHttpSession do
     attempts = [0]
 
     expect do
-      described_class.perform(options, retry_on_stale: true, transport_errors: [EOFError]) do |_session|
+      described_class.perform(options, retry_on_stale: true) do |_session|
         attempts[0] += 1
         raise EOFError, "closed"
       end

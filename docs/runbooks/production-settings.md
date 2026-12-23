@@ -136,7 +136,7 @@ Everything else updates itself on each build ([ADR-021](../adr/021-latest-versio
 | [Google's proxy addresses](#refresh-googles-proxy-addresses) | Every few months, or when every page says `Forbidden` | The whole site can be blocked |
 | Gemini models | When Google announces a retirement date | Scans fail |
 | htmx (`public/htmx.min.js`) | When a release fixes something you need. Replace the file, then run `bundle exec rspec spec/browser` | You miss fixes |
-| Demo events (`data/sample_extracted.json`) | Before October 2030 | Every demo event moves to the Past tab |
+| Demo events (`data/sample_extracted.json`) and routines (`fallback_year` in `lib/routes/demo/sample_data.rb`) | Before October 2030. Change both together | Every demo event moves to the Past tab, and the routines show a finished term |
 
 ### Add school term dates
 

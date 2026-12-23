@@ -109,11 +109,11 @@ RSpec.describe "FirestoreRestClient against the emulator" do
 
   it "round-trips empty settings children (key present, reads back [])" do
     repo.save_children([])
-    expect(repo.get_children).to eq([])
-    expect(repo.get_default_year_groups).to eq([])
+    expect(repo.family_settings.children).to eq([])
+    expect(repo.family_settings.default_year_groups).to eq([])
 
     repo.save_children([{ name: "Mia", year_group: "Year 3" }])
-    expect(repo.get_children).to eq([{ name: "Mia", year_group: "Year 3" }])
+    expect(repo.family_settings.children).to eq([{ name: "Mia", year_group: "Year 3" }])
   end
 
   it "increments, reads and clears rate-limit entries" do
@@ -141,16 +141,23 @@ RSpec.describe "FirestoreRestClient against the emulator" do
     expect(repo.get_routine(created[:fingerprint])[:title]).to eq("Library Day")
   end
 
-  it "paginates plain collection listing across internal pages" do
+  it "reads every page of a plain collection query" do
     paging_client = SchoolBell::Store::FirestoreRestClient.new(
       project_id: ENV.fetch("FIRESTORE_PROJECT_ID", "schoolbell-local"),
       emulator_host: ENV.fetch("FIRESTORE_EMULATOR_HOST", nil), page_size: 2
     )
-    paging_repo = SchoolBell::Store::FirestoreRepo.new(client: paging_client, prefix: prefix)
-    %w[8 9 a].each { |digit| repo.upsert_notice(digit * 64, notice_attrs) }
+    collection = paging_client.col("#{prefix}paging")
+    ids = %w[a b c d e]
+    ids.each { |id| collection.doc(id).set({ title: id }) }
 
-    titles = paging_repo.list_notices.map { |n| n[:fingerprint] }
+    expect(collection.get.map(&:document_id)).to eq(ids)
+  end
 
-    expect(titles).to include("8" * 64, "9" * 64, "a" * 64)
+  it "reads every page of the stores' cursor paging" do
+    stub_const("SchoolBell::Store::NoticeStore::MAX_LIST_LIMIT", 2)
+    fingerprints = %w[8 9 a b c].map { |digit| digit * 64 }
+    fingerprints.each { |fingerprint| repo.upsert_notice(fingerprint, notice_attrs) }
+
+    expect(repo.list_notices.map { |notice| notice[:fingerprint] }).to include(*fingerprints)
   end
 end

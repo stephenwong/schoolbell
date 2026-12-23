@@ -6,7 +6,7 @@ require_relative "normalizer"
 module SchoolBell
   module Store
     module Notice
-      module MergePolicy # rubocop:disable Metrics/ModuleLength
+      module MergePolicy
         extend HashHelpers
 
         ENRICHABLE_FIELDS = %i[start_time end_time location action_required deadline section_name].freeze
@@ -146,7 +146,7 @@ module SchoolBell
         end
 
         def collect_newsletter_sha256s(primary_data, secondary_data)
-          Normalizer.normalize_newsletter_sha256s(
+          NewsletterProvenance.shas(
             primary_data[:newsletter_sha256] || primary_data["newsletter_sha256"],
             [
               *Array(primary_data[:newsletter_sha256s] || primary_data["newsletter_sha256s"]),

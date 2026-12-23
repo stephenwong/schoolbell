@@ -2,7 +2,7 @@
 
 module SchoolBell
   module Store
-    module NoticeStoreMergeOps # rubocop:disable Metrics/ModuleLength
+    module NoticeStoreMergeOps
       MERGE_CALENDAR_ERROR = "Cannot merge an event linked to Google Calendar; " \
                              "keep it as the target or remove it from Google Calendar first"
 
@@ -11,44 +11,16 @@ module SchoolBell
         target_id = target_fingerprint.to_s
         raise ArgumentError, "Cannot merge notice into itself" if source_id == target_id
 
-        source_ref = col(NoticeStore::COLLECTION).doc(source_id)
-        now = Time.now.utc
-        resolved_target_id = target_id
-
-        merged = @client.transaction do |tx|
-          source_snap = tx.get(source_ref)
-          raise NotFoundError, "Source notice #{source_id} not found" unless source_snap.exists?
-
-          source_data = symbolize_keys(source_snap.data)
-          if source_data[:status] == "merged"
-            # Already merged elsewhere (#16): same root as requested is an
-            # idempotent no-op success; any other (or blank) root refuses.
-            resolved_target_id, target_data =
-              resolve_already_merged_target(tx, source_id, source_data, target_id)
-            target_data
-          else
-            assert_mergeable_source!(source_data)
-            resolved_target_id, target_ref, target_data = resolve_merge_target(tx, target_id, source_id)
-            target_updates = Notice::MergePolicy.build_merge_target_updates(source_data, target_data, now)
-            clear_reciprocal_duplicate!(target_updates, target_data, source_id)
-            source_updates = merged_source_updates(resolved_target_id, now)
-
-            tx.set(target_ref, target_updates, merge: true)
-            tx.set(source_ref, source_updates, merge: true)
-            target_data.merge(target_updates)
-          end
-        end
-
-        normalize(resolved_target_id, merged)
+        merge_batch([source_id], target_id)
       end
 
       # All-or-nothing batch merge (#72): every source and the target root
       # are read inside one transaction (reads before writes), sources are
       # folded cumulatively into the target updates, mutable field
       # overrides are folded into the same write, and the target is set
-      # once plus each source once. Already-merged sources follow the same
-      # target-aware rule as merge_into (#16): same root is a no-op for
-      # that source, a different/blank root aborts the whole batch.
+      # once plus each source once. A source already merged into the same
+      # target is skipped; one merged elsewhere, or with no target recorded,
+      # aborts the whole batch (#16).
       def merge_batch(source_fingerprints, target_fingerprint, field_overrides: {}) # rubocop:disable Metrics/AbcSize
         target_id = target_fingerprint.to_s
         source_ids = Array(source_fingerprints).map(&:to_s).uniq.reject { |id| id.empty? || id == target_id }
@@ -180,19 +152,6 @@ module SchoolBell
         end
       end
 
-      # For an already-merged source (#16): returns [requested root id,
-      # root data] when the source's existing root equals the requested
-      # root (no-op success), otherwise raises ArgumentError.
-      def resolve_already_merged_target(transaction, source_id, source_data, target_id)
-        resolved_target_id, _target_ref, target_data = resolve_merge_target(transaction, target_id, source_id)
-        existing_root = existing_merge_root(transaction, source_data)
-        if existing_root.nil? || existing_root != resolved_target_id
-          raise ArgumentError, already_merged_message(source_id, existing_root, resolved_target_id)
-        end
-
-        [resolved_target_id, target_data]
-      end
-
       def already_merged_message(source_id, existing_root, requested_root)
         "Source notice #{source_id} already merged into #{existing_root || "another event"}; " \
           "cannot merge into #{requested_root}"
@@ -202,14 +161,6 @@ module SchoolBell
         return unless data[:status] == "approved" || calendar_linked?(data)
 
         raise ArgumentError, MERGE_CALENDAR_ERROR
-      end
-
-      def resolve_merge_target(transaction, target_id, source_id)
-        walk_merge_target(
-          target_id,
-          visited: { source_id => true },
-          not_found_message: ->(id) { "Target notice #{id} not found" }
-        ) { |_id, ref| transaction.get(ref) }
       end
 
       def walk_merge_target(target_id, visited:, not_found_message:)

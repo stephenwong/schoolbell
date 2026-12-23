@@ -26,7 +26,7 @@ module SchoolBell
 
     def render_routines_index(req)
       @children = saved_children
-      @default_year_groups = Array(deps[:repo].get_default_year_groups)
+      @default_year_groups = family_settings.default_year_groups
       @show_all = req.params["all"] == "1"
       all_routines = Array(deps[:repo].list_routines)
       @has_routines = all_routines.any?

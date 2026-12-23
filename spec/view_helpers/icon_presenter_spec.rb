@@ -1,10 +1,15 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require_relative "../../lib/dedup/decision_enricher"
 require_relative "../../lib/view_helpers"
 require_relative "../support/view_helpers_context"
 
 RSpec.describe SchoolBell::ViewHelpers::IconPresenter do
+  it "has an icon for exactly the categories the AI can choose" do
+    expect(described_class::EVENT_CATEGORY_ICONS.keys).to match_array(SchoolBell::Dedup::DecisionEnricher::EVENT_CATEGORIES.keys)
+  end
+
   include_context "view helpers"
 
   subject(:presenter) { described_class }

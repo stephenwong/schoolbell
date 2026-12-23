@@ -2,7 +2,6 @@
 
 require "spec_helper"
 require_relative "../lib/app_helpers"
-require_relative "../lib/routes/demo_handlers"
 require_relative "support/invalid_utf8"
 require_relative "support/children_fixtures"
 
@@ -71,14 +70,6 @@ RSpec.describe SchoolBell::AppHelpers do
     end
   end
 
-  describe ".demo_status (DemoHandlers)" do
-    it "keeps allowed demo statuses and falls back to pending for anything else" do
-      expect(SchoolBell::DemoHandlers.demo_status("approved", %w[pending approved skipped])).to eq("approved")
-      expect(SchoolBell::DemoHandlers.demo_status("bogus", %w[pending approved skipped])).to eq("pending")
-      expect(SchoolBell::DemoHandlers.demo_status(nil, %w[pending approved skipped])).to eq("pending")
-    end
-  end
-
   describe "#sanitize_children_params" do
     it "returns no children for non-Array input and skips non-Hash rows" do
       expect(helper.send(:sanitize_children_params, nil)).to eq([])
@@ -95,13 +86,6 @@ RSpec.describe SchoolBell::AppHelpers do
         { name: "Sam", year_group: "Year 9" }
       ]
       expect(helper.send(:sanitize_children_params, rows)).to eq(TEST_CHILDREN[0, 2])
-    end
-  end
-
-  describe ".sample_json (DemoHandlers)" do
-    it "memoizes the parsed sample fixture shared by demo event/routine templates" do
-      expect(SchoolBell::DemoHandlers.sample_json).to be(SchoolBell::DemoHandlers.sample_json)
-      expect(SchoolBell::DemoHandlers.sample_json).to include("events", "routines")
     end
   end
 

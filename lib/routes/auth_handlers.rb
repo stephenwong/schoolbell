@@ -4,7 +4,7 @@ require_relative "../auth/errors"
 require_relative "../session_keys"
 
 module SchoolBell
-  module AuthHandlers # rubocop:disable Metrics/ModuleLength
+  module AuthHandlers
     OAUTH_CALLBACK_MAX_AGE_SECONDS = 300
     OAUTH_SESSION_KEYS = SessionKeys::OAUTH
 
