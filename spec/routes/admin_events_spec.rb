@@ -39,6 +39,7 @@ RSpec.describe "SchoolBell /events and /notices" do
         seed_notice(title: "Whole School Mass", start_date: "2099-06-10", year_groups: ["K-6"])
 
         get "/events"
+        expect(last_response.body).to include("<title>Events · SchoolBell</title>")
         expect(last_response.body).to include("For Mia")
         expect(last_response.body).to include("For Jack")
       end

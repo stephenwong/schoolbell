@@ -14,13 +14,14 @@
   box-shadow: var(--shadow-riso-hover);
 }
 
-.notice-card.needs-review {
-  border-left: 5px solid var(--marigold);
-}
-
 .notice-card.status-approved,
 .notice-card.status-synced {
   border-left: 5px solid var(--primary);
+}
+
+/* BL-028: needs-review wins over added when both apply (matches tile tone). */
+.notice-card.needs-review {
+  border-left: 5px solid var(--marigold);
 }
 
 .notice-card-skipped {

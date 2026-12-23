@@ -4,7 +4,7 @@
     <dt>Google Calendar</dt>
     <dd>
       <% connected = @token_record && !(@token_record[:encrypted_refresh_token] || @token_record["encrypted_refresh_token"]).to_s.empty? %>
-      <span class="badge <%= connected ? "badge-sync" : "badge-warn" %>">
+      <span class="badge <%= connected ? "badge-added" : "badge-review" %>">
         <%= connected ? "Connected" : "Not connected" %>
       </span>
     </dd>

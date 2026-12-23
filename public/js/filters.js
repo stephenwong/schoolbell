@@ -121,7 +121,7 @@
 
     var reviewEl = document.querySelector("[data-meta-review]");
     if (reviewEl) {
-      reviewEl.textContent = summary.reviewCount + " to double-check";
+      reviewEl.textContent = summary.reviewCount + " to review";
       reviewEl.hidden = summary.reviewCount === 0;
     }
 
@@ -344,7 +344,11 @@
       }
     }
 
-    if (insertBeforeEl && insertBeforeEl.previousElementSibling) {
+    // BL-028: no visible card crosses today — suppress the marker rather than
+    // leaving it dangling at the end of the list.
+    if (!insertBeforeEl) return;
+
+    if (insertBeforeEl.previousElementSibling) {
       if (insertBeforeEl.previousElementSibling.classList.contains("week-divider")) {
         insertBeforeEl = insertBeforeEl.previousElementSibling;
       }
@@ -360,12 +364,7 @@
     pill.textContent = currentToday.label;
     marker.appendChild(pill);
 
-    if (insertBeforeEl) {
-      list.insertBefore(marker, insertBeforeEl);
-    } else {
-      var lastDated = datedCards[datedCards.length - 1];
-      list.insertBefore(marker, lastDated.nextSibling);
-    }
+    list.insertBefore(marker, insertBeforeEl);
   }
 
   function syncWeekDividers(list) {

@@ -1,5 +1,10 @@
+<section class="page-intro">
+  <h2>Newsletters</h2>
+  <p>Pull the events and routines out of a school newsletter link, and revisit every issue you've scanned.</p>
+</section>
+
 <section class="card">
-  <h2>Add a Newsletter</h2>
+  <h3>Add a Newsletter</h3>
   <p class="card-subtitle">Paste the web link to your school's online newsletter and we'll pull out the dates for you.</p>
   <form method="post" action="<%= fetch_action %>" class="form-grid"<% unless demo_mode %> data-busy-form data-busy-label="Finding events…"<% end %>>
     <%== csrf_tag(fetch_action) %>
@@ -8,7 +13,7 @@
       <input id="newsletter-url" type="url" name="url" placeholder="https://school.example.edu.au/enews?nid=1" required>
     </div>
     <div class="form-actions">
-      <button type="submit" class="btn btn-primary">Find Events</button>
+      <button type="submit" class="btn btn-primary btn-sm">Find Events</button>
     </div>
   </form>
   <% unless demo_mode %>
@@ -24,6 +29,7 @@
 <section class="card">
   <h3>Recent Newsletters</h3>
   <% if newsletters.empty? %>
+    <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" class="empty-illustration">
     <p class="muted-text">No newsletters added yet.</p>
   <% else %>
     <div class="table-wrap">
@@ -33,7 +39,7 @@
           <th>Issue</th>
           <th>Found</th>
           <th>Scanned</th>
-          <th><span class="sr-only">Action</span></th>
+          <th>Action</th>
         </tr>
       </thead>
       <tbody>
@@ -53,19 +59,18 @@
           <tr id="nl-<%= nl[:sha256] %>" class="newsletter-row"<% if has_items %> data-has-items="true"<% end %>>
             <td>
               <% if has_items %>
-                <button type="button"
-                        class="newsletter-toggle"
-                        aria-expanded="false"
-                        aria-controls="nl-items-<%= nl[:sha256] %>"
-                        data-newsletter-toggle="nl-items-<%= nl[:sha256] %>">
-                  <span class="newsletter-toggle-caret" aria-hidden="true">&#9656;</span>
-                  <span class="newsletter-toggle-label"><%= newsletter_issue_label(nl) %></span>
-                </button>
+                <span role="button" tabindex="0"
+                      class="newsletter-toggle"
+                      aria-expanded="false"
+                      aria-controls="nl-items-<%= nl[:sha256] %>"
+                      data-newsletter-toggle="nl-items-<%= nl[:sha256] %>">
+                  <span class="newsletter-toggle-caret" aria-hidden="true">&#9656;</span><span class="newsletter-toggle-label"><%= newsletter_issue_label(nl) %></span>
+                </span>
               <% else %>
                 <strong><%= newsletter_issue_label(nl) %></strong>
               <% end %>
               <% if duplicate_week %>
-                <span class="badge badge-warn">Duplicate week</span>
+                <span class="badge badge-review">Duplicate week</span>
               <% end %>
               <% if source_url %>
                 <small class="cell-sub"><a href="<%= source_url %>" title="<%= source_url %>" target="_blank" rel="noopener noreferrer">Source</a></small>
@@ -74,7 +79,7 @@
             <td>
               <% found_lines = newsletter_found_lines(yield_counts) %>
               <% if nl[:status] == "failed" %>
-                <span class="badge badge-danger">
+                <span class="badge badge-action">
                   <%= friendly_newsletter_status(nl[:status]) %>
                 </span>
                 <% if nl[:error_reason] %>
@@ -100,7 +105,7 @@
               <% if nl[:status] == "failed" && source_url %>
                 <form method="post" action="<%= retry_action %><%= nl[:sha256] %>/retry"<% unless demo_mode %> data-busy-form data-busy-label="Retrying…"<% end %>>
                   <%== csrf_tag("#{retry_action}#{nl[:sha256]}/retry") %>
-                  <button type="submit" class="btn btn-secondary btn-sm">Try Again</button>
+                  <button type="submit" class="btn btn-ghost btn-sm">Try Again</button>
                 </form>
               <% elsif nl[:status] == "ok" && source_url %>
                 <form method="post" action="<%= rescan_action %><%= nl[:sha256] %>/rescan"<% unless demo_mode %> data-busy-form data-busy-label="Rescanning…"<% end %>>
@@ -119,7 +124,7 @@
                       <h4 class="newsletter-items-heading">Events (<%= nl_events.size %>)</h4>
                       <ul class="newsletter-item-list">
                         <% nl_events.each do |item| %>
-                          <li class="newsletter-item-row">
+                          <li class="newsletter-item-row<%= " is-not-counted" if item[:secondary] || item[:other_years] %>">
                             <span class="newsletter-item-date"><%= item[:date_label] %></span>
                             <a class="newsletter-item-link" href="<%= item[:href] %>"><%= item[:title] %></a>
                             <span class="newsletter-item-tags">
@@ -137,7 +142,7 @@
                       <h4 class="newsletter-items-heading">Routines (<%= nl_routines.size %>)</h4>
                       <ul class="newsletter-item-list">
                         <% nl_routines.each do |item| %>
-                          <li class="newsletter-item-row">
+                          <li class="newsletter-item-row<%= " is-not-counted" if item[:secondary] || item[:other_years] %>">
                             <span class="newsletter-item-date"><%= item[:date_label] %></span>
                             <a class="newsletter-item-link" href="<%= item[:href] %>"><%= item[:title] %></a>
                             <span class="newsletter-item-tags">

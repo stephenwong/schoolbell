@@ -43,9 +43,34 @@
 }
 
 .cell-sub {
-  display: block;
-  margin-top: 0.2rem;
+  display: inline-block;
+  margin-left: 0.35rem;
   font-size: 0.8rem;
+  vertical-align: middle;
+}
+
+/* BL-028: match the card source-link pills (.skipped-source-link) */
+.cell-sub a {
+  display: inline-block;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--teal-ink);
+  text-decoration: none;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+}
+
+.cell-sub a:hover {
+  border-color: var(--primary);
+  background: var(--teal-soft);
+}
+
+.cell-sub a:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 999px;
 }
 
 .sr-only {
@@ -108,9 +133,7 @@
 }
 
 .newsletter-toggle {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: 0.35rem;
+  display: inline;
   padding: 0;
   margin: 0;
   border: 0;
@@ -120,6 +143,7 @@
   color: var(--text);
   text-align: left;
   cursor: pointer;
+  user-select: none;
 }
 
 .newsletter-toggle:focus-visible,
@@ -131,7 +155,7 @@
 
 .newsletter-toggle-caret {
   display: inline-block;
-  flex-shrink: 0;
+  margin-right: 0.35rem;
   transition: transform 0.14s ease;
   color: var(--primary);
 }
@@ -206,6 +230,13 @@
 .newsletter-item-link:hover {
   color: var(--primary);
   text-decoration: underline;
+}
+
+/* BL-028: rows excluded from the primary-only Found counts (Also mentioned /
+   Other years) recede via muted title text; badges keep full strength. */
+.newsletter-item-row.is-not-counted .newsletter-item-link {
+  color: var(--text-muted);
+  font-weight: 600;
 }
 
 .newsletter-item-tags {

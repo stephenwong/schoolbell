@@ -33,7 +33,7 @@
     </div>
   </article>
 <% else %>
-  <article id="routine-<%= card_id %>" class="notice-card status-<%= routine[:status] || "pending" %>" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-year-groups="<%= term_attrs["data-year-groups"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>">
+  <article id="routine-<%= card_id %>" class="notice-card status-<%= routine[:status] || "pending" %><%= " needs-review" if term_attrs["data-needs-review"] == "true" %>" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-year-groups="<%= term_attrs["data-year-groups"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>">
     <div class="notice-row">
       <div class="notice-media">
         <div class="date-tile date-tile-<%= date_tile_tone(routine) %>" aria-hidden="true">
@@ -50,12 +50,12 @@
           <h3 class="notice-title"><%= routine[:title] %></h3>
           <div class="badges">
             <% if sync_label %>
-              <span class="badge <%= routine[:sync_status] == "detached" ? "badge-warn" : "badge-sync" %>"><%= sync_label %></span>
+              <span class="badge <%= routine[:sync_status] == "detached" ? "badge-review" : "badge-added" %>"><%= sync_label %></span>
             <% elsif routine[:status] == "synced" %>
-              <span class="badge badge-sync">In Calendar</span>
+              <span class="badge badge-added">In Calendar</span>
             <% end %>
-            <% if routine[:needs_review] %>
-              <span class="badge badge-warn">Double-check details</span>
+            <% if term_attrs["data-needs-review"] == "true" %>
+              <span class="badge badge-review">To review</span>
             <% end %>
           </div>
         </div>

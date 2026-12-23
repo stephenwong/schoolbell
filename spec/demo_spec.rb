@@ -15,10 +15,11 @@ RSpec.describe "SchoolBell /demo" do
 
       it "renders the interactive demo page with plain-English copy, compact cards, and filter controls" do
         expect(last_response.status).to eq(200)
+        expect(last_response.body).to include("<title>Events · SchoolBell</title>")
         expect(last_response.body).to include("Demo mode")
         expect(last_response.body).to include("<h2>Upcoming Events</h2>")
         expect(last_response.body).to include("Zone Athletics Carnival")
-        expect(last_response.body).to include("Double-check details")
+        expect(last_response.body).to include(%(badge badge-review">To review</span>))
         expect(last_response.body).to include("From newsletter")
         expect(last_response.body).to include("Skip remaining")
         expect(last_response.body).to include("Add to Calendar")
@@ -51,12 +52,31 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.body).to include("For Jack")
       end
 
+      it "renders the shared toolbar slots (top row, primary actions, secondary row) (BL-028 Step 5)" do
+        expect(last_response.body).to include(%(class="toolbar-top"))
+        expect(last_response.body).to include(%(class="toolbar-primary-actions"))
+        expect(last_response.body).to include(%(class="toolbar-secondary"))
+      end
+
       it "renders primary and secondary demo newsletter source chips (BL-027)" do
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include(%(class="newsletter-source-link is-primary"))
         expect(last_response.body).to include(%(href="/demo/newsletters#nl-demo-n-1"))
         expect(last_response.body).to include(%(class="newsletter-source-link is-secondary"))
         expect(last_response.body).to include(%(href="/demo/newsletters#nl-demo-n-2"))
+      end
+
+      it "associates every event edit drawer label with its input (BL-028 Step 6)" do
+        expect(last_response.body).to include(%(<label for="notice-demo-1-title">Event name</label>))
+        expect(last_response.body).to include(%(id="notice-demo-1-title"))
+        expect(last_response.body).to include(%(<label for="notice-demo-1-deadline">Due date</label>))
+        %w[start_date end_date start_time end_time location year_groups].each do |field|
+          expect(last_response.body).to include(%(for="notice-demo-1-#{field}"))
+          expect(last_response.body).to include(%(id="notice-demo-1-#{field}"))
+        end
+        expect(last_response.body).to include(%(for="notice-demo-2-title"))
+        expect(last_response.body.scan(%(id="notice-demo-1-title")).size).to eq(1)
+        expect(last_response.body.scan(%(id="notice-demo-2-title")).size).to eq(1)
       end
 
       it "wraps date-tile and event-icon in .notice-media for responsive mobile card layout" do
@@ -77,9 +97,10 @@ RSpec.describe "SchoolBell /demo" do
       end
     end
 
-    it "includes multiple events well into the future and exactly one event in the past" do
+    it "includes multiple events well into the future, exactly one dated event in the past, and one undated event" do
       raw = JSON.parse(File.read(SchoolBell::DemoHandlers::SAMPLE_JSON_PATH))
-      dates = raw.fetch("events").map { |ev| Date.parse(ev.fetch("start_date")) }
+      events = raw.fetch("events")
+      dates = events.filter_map { |ev| ev["start_date"] && Date.parse(ev["start_date"]) }
       reference_today = Date.new(2026, 12, 21)
 
       past_dates = dates.select { |date| date < reference_today }
@@ -88,6 +109,7 @@ RSpec.describe "SchoolBell /demo" do
       expect(past_dates.size).to eq(1)
       expect(future_dates.size).to eq(dates.size - 1)
       expect(future_dates.size).to be >= 3
+      expect(events.count { |ev| ev["start_date"].nil? }).to eq(1)
     end
 
     describe "POST /demo/notices/:id/edit" do
@@ -193,6 +215,18 @@ RSpec.describe "SchoolBell /demo" do
       end
     end
 
+    it "keeps needs-review border priority and plain-link focus rules (BL-028 advisories)" do
+      notice_card_css = File.read(File.expand_path("../public/css/notice-card.css", __dir__))
+      expect(notice_card_css.index(".notice-card.needs-review {"))
+        .to be > notice_card_css.index(".notice-card.status-approved,")
+
+      toolbar_css = File.read(File.expand_path("../public/css/toolbar.css", __dir__))
+      expect(toolbar_css).to include(".year-reset:focus-visible")
+
+      components_css = File.read(File.expand_path("../public/css/components.css", __dir__))
+      expect(components_css).to include(".empty-state a:focus-visible")
+    end
+
     it "configures container queries and removes duplicate .notice-row padding in notice-card.css" do
       css = File.read(File.expand_path("../public/css/notice-card.css", __dir__))
 
@@ -223,6 +257,7 @@ RSpec.describe "SchoolBell /demo" do
 
       it "renders the interactive demo routines page with term dates inferred from the newsletter" do
         expect(last_response.status).to eq(200)
+        expect(last_response.body).to include("<title>Routines · SchoolBell</title>")
         expect(last_response.body).to include("Demo mode")
         expect(last_response.body).to include("data-routine-status-filter=\"active\"")
         expect(last_response.body).to include("Sports Days")
@@ -254,6 +289,17 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("For Mia")
         expect(last_response.body).to include("For Jack")
+      end
+
+      it "renders the shared toolbar slots (top row, primary actions) (BL-028 Step 5)" do
+        expect(last_response.body).to include(%(class="toolbar-top"))
+        expect(last_response.body).to include(%(class="toolbar-primary-actions"))
+      end
+
+      it "renders the routines empty-filter state with illustration and reset button (BL-028)" do
+        expect(last_response.body).to include("empty-illustration")
+        expect(last_response.body).to include("No routines match your current filters.")
+        expect(last_response.body).to include(%(data-routine-clear-filters>Show upcoming routines</button>))
       end
 
       it "renders demo newsletter source chips and the compact skipped-routine link (BL-027)" do
@@ -352,10 +398,14 @@ RSpec.describe "SchoolBell /demo" do
       get "/demo/newsletters"
 
       expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("<title>Newsletters · SchoolBell</title>")
       expect(last_response.body).to include("Demo mode")
+      expect(last_response.body).to include("<h2>Newsletters</h2>")
+      expect(last_response.body).to include("<h3>Add a Newsletter</h3>")
+      expect(last_response.body).to include("<th>Action</th>")
       expect(last_response.body).to include('href="/demo/newsletters"')
       expect(last_response.body).to include("Newsletter 12th October, Term 4 Week 1")
-      expect(last_response.body).to include(">2 events</strong>")
+      expect(last_response.body).to include(">3 events</strong>")
       expect(last_response.body).to include(">3 routines</strong>")
       expect(last_response.body).not_to include("found-link")
       expect(last_response.body).to include("/demo?tab=")
@@ -363,12 +413,13 @@ RSpec.describe "SchoolBell /demo" do
       expect(last_response.body).to include(%(<span class="found-segment">2 to review</span>))
       expect(last_response.body).to include(%(<span class="found-segment">1 added</span>))
       expect(last_response.body).to include(%(<span class="found-segment">skipped</span>))
-      expect(last_response.body).to include(">1 event</strong>")
+      expect(last_response.body).to include(">1 routine</strong>")
       expect(last_response.body).not_to include("0 routines")
       expect(last_response.body).to include("Couldn&#39;t read")
-      expect(last_response.body).to include(%(class="btn btn-secondary btn-sm">Try Again</button>))
+      expect(last_response.body).to include(%(class="btn btn-ghost btn-sm">Try Again</button>))
       expect(last_response.body).to include(%(class="btn btn-ghost btn-sm">Rescan</button>))
-      expect(last_response.body.scan(">Source</a>").size).to eq(4)
+      expect(last_response.body).to include(%(class="btn btn-primary btn-sm">Find Events</button>))
+      expect(last_response.body.scan(">Source</a>").size).to eq(6)
       expect(last_response.body).to match(/title="Rescanned 12 Oct,[^"]*· first scanned 5 Oct"/)
       expect(last_response.body).not_to include("sign in with Google to scan")
       expect(last_response.body).not_to include("data-busy-form")
@@ -382,23 +433,26 @@ RSpec.describe "SchoolBell /demo" do
       body = last_response.body
       expect(body).to include(%(id="nl-demo-n-1"))
       expect(body).to include(%(data-newsletter-toggle="nl-items-demo-n-1"))
+      expect(body).to include(%(role="button" tabindex="0"))
       expect(body).to include(%(<tr id="nl-items-demo-n-1" class="newsletter-items-row" hidden>))
-      expect(body).to include("Events (2)")
-      expect(body).to include("Routines (3)")
+      expect(body).to include("Events (3)")
+      expect(body).to include("Routines (4)")
       expect(body).to include("/demo?tab=approved#notice-demo-2")
       expect(body).to include("/demo/routines?tab=synced#routine-demo-r-2")
       expect(body).to include("/demo/routines?tab=skipped#routine-demo-r-4")
       expect(body).to include("Also mentioned")
+      expect(body.scan("newsletter-item-row is-not-counted").size).to eq(3)
     end
 
-    it "links every demo event and routine to a demo newsletter with a valid status" do
+    it "links demo events and routines to demo newsletters (except the manual routine) with valid statuses" do
       events = SchoolBell::DemoHandlers.demo_events_template
       routines = SchoolBell::DemoHandlers.demo_routines_template
       newsletter_ids = SchoolBell::DemoHandlers::DEMO_NEWSLETTERS.map { |nl| nl[:sha256] }
       linked = events + routines
 
-      expect(linked.map { |record| record[:newsletter_sha256] }.uniq).to match_array(%w[demo-n-1 demo-n-2 demo-n-3])
-      expect(linked.map { |record| record[:newsletter_sha256] } - newsletter_ids).to be_empty
+      expect(linked.map { |record| record[:newsletter_sha256] }.uniq)
+        .to match_array(["demo-n-1", "demo-n-2", "demo-n-3", "demo-n-6", nil])
+      expect(linked.map { |record| record[:newsletter_sha256] } - newsletter_ids - [nil]).to be_empty
       expect(events.map { |ev| ev[:status] } - %w[pending approved skipped]).to be_empty
       expect(routines.map { |rt| rt[:status] } - %w[pending synced skipped]).to be_empty
       expect(events.select { |ev| ev[:status] == "approved" }.map { |ev| ev[:sync_status] }).to all(eq("demo_synced"))

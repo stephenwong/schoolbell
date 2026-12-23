@@ -151,14 +151,12 @@ textarea:focus-visible {
   border: 1px solid var(--border);
 }
 
-.badge-sync {
+/* BL-028 status-to-colour map (subset surfaces): Added = teal, To review =
+   amber, Action needed = rose, neutral = grey. Date tile carries the full map
+   (pending = marigold); border and badge show subsets only (see BL-028 §2). */
+.badge-added {
   background: var(--teal-soft);
   color: var(--teal-ink);
-}
-
-.badge-warn {
-  background: var(--marigold-soft);
-  color: var(--marigold-ink);
 }
 
 .badge-review {
@@ -166,8 +164,7 @@ textarea:focus-visible {
   color: var(--marigold-ink);
 }
 
-.badge-action,
-.badge-danger {
+.badge-action {
   background: var(--coral-soft);
   color: var(--coral-ink);
 }
@@ -219,6 +216,12 @@ textarea:focus-visible {
   text-align: center;
   color: var(--text-muted);
   padding: 1.5rem;
+}
+
+.empty-state a:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 3px;
 }
 
 .empty-illustration {

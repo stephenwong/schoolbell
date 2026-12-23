@@ -41,21 +41,21 @@
           <h3 class="notice-title"><%= notice[:title] %></h3>
           <div class="badges">
             <% if sync_label %>
-              <span class="badge <%= notice[:sync_status] == "detached" ? "badge-warn" : "badge-sync" %>"><%= sync_label %></span>
+              <span class="badge <%= notice[:sync_status] == "detached" ? "badge-review" : "badge-added" %>"><%= sync_label %></span>
             <% elsif notice[:status] != "pending" %>
-              <span class="badge"><%= friendly_status(notice[:status]) %></span>
+              <span class="badge badge-added"><%= friendly_status(notice[:status]) %></span>
             <% end %>
             <% if action_needed %>
               <span class="badge badge-action">Action needed</span>
             <% end %>
             <% if notice[:needs_review] %>
-              <span class="badge badge-warn">Double-check details</span>
+              <span class="badge badge-review">To review</span>
             <% end %>
             <% if notice[:likely_routine] %>
-              <span class="badge badge-warn">Looks like a routine</span>
+              <span class="badge badge-review">Looks like a routine</span>
             <% end %>
             <% if notice[:status] == "approved" && notice[:details_updated] %>
-              <span class="badge badge-warn">Updated in newsletter</span>
+              <span class="badge badge-review">Updated in newsletter</span>
             <% end %>
           </div>
         </div>

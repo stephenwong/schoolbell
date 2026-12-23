@@ -136,10 +136,15 @@ RSpec.describe "Server-rendered UI contracts" do
       expect(routines_js).to include("window.location.href")
       expect(routines_js).to include("window.location.hash")
       expect(routines_js).to include('params.set("all", "1")')
+      expect(routines_js).to include("data-routine-clear-filters")
+      expect(routines_js).to include('applyRoutineStatusFilter("active")')
+      expect(routines_js).to include('params.delete("tab")')
 
       expect(app_js).to include("function toggleNewsletterRow(btn, forceOpen)")
       expect(app_js).to include("function initNewsletters()")
       expect(app_js).to include('closest("[data-newsletter-toggle]")')
+      expect(app_js).to include('event.key === "Enter"')
+      expect(app_js).to include('event.key === " "')
       expect(app_js).to include('.newsletter-row[data-has-items="true"]')
       expect(app_js).to include("initNewsletters();")
       init_newsletters = js_slice(app_js, /function initNewsletters\(\) \{.*?\n  \}/m, "initNewsletters")
@@ -278,6 +283,7 @@ RSpec.describe "Server-rendered UI contracts" do
       expect(term_dividers).to include('current: card.getAttribute("data-term-current") === "true"')
       today_marker = js_slice(filters_js, /function syncTodayMarker\(list, today\) \{.*?\n  \}/m, "syncTodayMarker")
       expect(today_marker).to include("is-current-week")
+      expect(today_marker).not_to include("lastDated.nextSibling")
     end
 
     it "owns alert banner construction in filters for weekday and HTMX sites (#82)" do

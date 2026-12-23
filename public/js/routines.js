@@ -127,8 +127,24 @@
     if (filters.scrollAndHighlight) filters.scrollAndHighlight(target);
   }
 
+  // BL-028: reset to the default tab; if year filtering still hides every
+  // routine, reload showing all year groups (dropping tab, keeping hash).
+  function clearRoutineFilters() {
+    applyRoutineStatusFilter("active");
+    var visibleCards = document.querySelectorAll("[data-routine-list] [data-routine-status]:not([hidden])");
+    if (visibleCards.length > 0 || typeof URLSearchParams === "undefined") return;
+    var selectedYears = filters.serverSelectedYears(document.querySelector("[data-default-years]"));
+    if (selectedYears.length === 0) return;
+    var params = new URLSearchParams(window.location.search);
+    params.delete("tab");
+    params.set("all", "1");
+    window.location.href = window.location.pathname + "?" + params.toString() + window.location.hash;
+  }
+
   function initRoutines() {
     if (!document.querySelector("[data-routine-list]")) return;
+    var clearBtn = document.querySelector("[data-routine-clear-filters]");
+    if (clearBtn) clearBtn.addEventListener("click", clearRoutineFilters);
     syncRoutineCounts();
     var initialTab = filters.readTabParam(ROUTINE_STATUS_KEYS) || "active";
     applyRoutineStatusFilter(initialTab);

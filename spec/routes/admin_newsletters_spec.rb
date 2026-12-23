@@ -286,7 +286,7 @@ RSpec.describe "SchoolBell /newsletters" do
         expect(body).to include("<th>Issue</th>")
         expect(body).to include("<th>Found</th>")
         expect(body).not_to include("<th>Result</th>")
-        expect(body).to include('<span class="sr-only">Action</span>')
+        expect(body).to include("<th>Action</th>")
         expect(body).to include(%(class="table-wrap"))
         expect(body).to include(%(class="table newsletters-table"))
       end
@@ -294,7 +294,7 @@ RSpec.describe "SchoolBell /newsletters" do
       it "shows the failed-only status and Found breakdown with the duplicate-week chip" do
         body = last_response.body
         expect(body).not_to include(">Ready<")
-        expect(body).to include("badge badge-danger")
+        expect(body).to include("badge badge-action")
         expect(body).to include("timeout")
         expect(body).to include(">2 events</strong>")
         expect(body).not_to include("found-link")
@@ -346,6 +346,7 @@ RSpec.describe "SchoolBell /newsletters" do
         expect(body).to include("/events?tab=pending&amp;all=1#notice-fp-other-year")
         expect(body).to include("/routines?tab=pending#routine-rfp-future")
         expect(body).to include("Other years")
+        expect(body).to include("newsletter-item-row is-not-counted")
       end
 
       it "renders Source links, scanned dates, and row buttons" do
@@ -356,9 +357,18 @@ RSpec.describe "SchoolBell /newsletters" do
         expect(body).not_to include(">school.example.edu.au</a>")
         expect(body).to include(%(title="12 Oct, 12:00pm"))
         expect(body).to include(">12 Oct</span>")
-        expect(body).to include(%(class="btn btn-secondary btn-sm">Try Again</button>))
+        expect(body).to include("<h2>Newsletters</h2>")
+        expect(body).to include(%(class="btn btn-ghost btn-sm">Try Again</button>))
         expect(body).to include(%(class="btn btn-ghost btn-sm">Rescan</button>))
       end
+    end
+
+    it "shows the illustration and message when no newsletters have been added yet (BL-028)" do
+      get "/newsletters"
+
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("empty-illustration")
+      expect(last_response.body).to include("No newsletters added yet.")
     end
 
     it "renders found counts alongside the failed badge for a failed row with linked yield (#76)" do

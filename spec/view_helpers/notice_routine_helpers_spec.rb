@@ -45,11 +45,26 @@ RSpec.describe SchoolBell::ViewHelpers do
   end
 
   describe "#date_tile_tone" do
-    it "assigns coral for action_required, marigold for needs_review, teal for approved, and cycles otherwise" do
+    it "assigns coral/marigold/teal tones, marigold for pending, hash only outside the map" do
       expect(helper.date_tile_tone(title: "Excursion", action_required: true)).to eq("coral")
       expect(helper.date_tile_tone(title: "Book Fair", needs_review: true)).to eq("marigold")
       expect(helper.date_tile_tone(title: "Carnival", status: "approved")).to eq("teal")
+      expect(helper.date_tile_tone(title: "Carnival", status: "pending")).to eq("marigold")
       expect(%w[teal marigold coral]).to include(helper.date_tile_tone(title: "Assembly"))
+    end
+  end
+
+  describe "#page_title" do
+    def title_for(path)
+      helper.request = Struct.new(:path).new(path)
+      helper.page_title
+    end
+
+    it "names the section with the longest segment winning, plain SchoolBell otherwise" do
+      expect(title_for("/demo/routines")).to eq("Routines · SchoolBell")
+      expect(title_for("/events")).to eq("Events · SchoolBell")
+      expect(title_for("/settings")).to eq("Settings · SchoolBell")
+      expect(title_for("/auth/login")).to eq("SchoolBell")
     end
   end
 
@@ -186,7 +201,8 @@ RSpec.describe SchoolBell::ViewHelpers do
         "data-term-label" => "Term 4 · 2026",
         "data-term-range" => "12 Oct – 18 Dec 2026",
         "data-term-current" => "true",
-        "data-term-sort-key" => "0|2026-10-12|4"
+        "data-term-sort-key" => "0|2026-10-12|4",
+        "data-needs-review" => "false"
       )
     end
 

@@ -104,6 +104,20 @@ module SchoolBell
       request.path.start_with?(path_prefix) ? 'aria-current="page"' : ""
     end
 
+    # BL-028: distinct document title per section. Longest segment wins, so
+    # /demo/routines is Routines rather than Events (bare start_with? on
+    # "/demo" would also match it).
+    def page_title
+      segments = request.path.split("/").reject(&:empty?)
+      return "Routines · SchoolBell" if segments.include?("routines")
+      return "Newsletters · SchoolBell" if segments.include?("newsletters")
+      return "Settings · SchoolBell" if segments.include?("settings")
+      return "Events · SchoolBell" if segments.empty?
+      return "Events · SchoolBell" if segments.include?("events") || segments.include?("demo")
+
+      "SchoolBell"
+    end
+
     def week_group_for(iso_date)
       TermCalendar.week_group_for(iso_date)
     end

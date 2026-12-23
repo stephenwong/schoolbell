@@ -162,11 +162,24 @@
   });
 
   document.addEventListener("keydown", function (event) {
+    // The newsletter toggle is a span[role=button] so its title flows inline
+    // with the Source pill; mirror native button keys (Enter/Space).
+    var nlToggle = event.target.closest && event.target.closest("[data-newsletter-toggle]");
+    if (nlToggle && event.key === "Enter") {
+      toggleNewsletterRow(nlToggle);
+      return;
+    }
+    if (nlToggle && event.key === " ") event.preventDefault();
     if (event.key !== "Escape") return;
     var openMenus = document.querySelectorAll("[data-toolbar-actions][open]");
     for (var i = 0; i < openMenus.length; i += 1) {
       openMenus[i].removeAttribute("open");
     }
+  });
+
+  document.addEventListener("keyup", function (event) {
+    var nlToggle = event.target.closest && event.target.closest("[data-newsletter-toggle]");
+    if (nlToggle && event.key === " ") toggleNewsletterRow(nlToggle);
   });
 
   document.addEventListener("DOMContentLoaded", function () {

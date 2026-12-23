@@ -10,10 +10,11 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
   subject(:presenter) { described_class }
 
   describe "#date_tile_tone" do
-    it "assigns coral for action_required, marigold for needs_review, teal for approved, and cycles otherwise" do
+    it "assigns coral/marigold/teal tones, marigold for pending, hash only outside the map" do
       expect(presenter.date_tile_tone(title: "Excursion", action_required: true)).to eq("coral")
       expect(presenter.date_tile_tone(title: "Book Fair", needs_review: true)).to eq("marigold")
       expect(presenter.date_tile_tone(title: "Carnival", status: "approved")).to eq("teal")
+      expect(presenter.date_tile_tone(title: "Carnival", status: "pending")).to eq("marigold")
       expect(%w[teal marigold coral]).to include(presenter.date_tile_tone(title: "Assembly"))
     end
   end
@@ -151,8 +152,19 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         "data-term-label" => "Term 4 · 2026",
         "data-term-range" => "12 Oct – 18 Dec 2026",
         "data-term-current" => "true",
-        "data-term-sort-key" => "0|2026-10-12|4"
+        "data-term-sort-key" => "0|2026-10-12|4",
+        "data-needs-review" => "false"
       )
+    end
+
+    it "derives data-needs-review from the persisted flag or present low confidence only" do
+      today = Date.new(2026, 11, 2)
+      expect(presenter.routine_card_data_attrs({ needs_review: true }, today: today)["data-needs-review"])
+        .to eq("true")
+      expect(presenter.routine_card_data_attrs({ confidence: 0.58 }, today: today)["data-needs-review"])
+        .to eq("true")
+      expect(presenter.routine_card_data_attrs({ confidence: 0.95 }, today: today)["data-needs-review"])
+        .to eq("false")
     end
 
     it "normalizes routines with no term information" do

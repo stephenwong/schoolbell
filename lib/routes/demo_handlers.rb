@@ -40,7 +40,16 @@ module SchoolBell
       { sha256: "demo-n-4", status: "failed", newsletter_heading: "Newsletter 2nd November, Term 4 Week 4",
         newsletter_heading_date: "2026-11-02", source_url: "https://school.example.edu.au/enews?nid=104",
         error_reason: "Timed out",
-        parsed_at: Time.utc(2026, 11, 2, 1), created_at: Time.utc(2026, 11, 2, 1) }
+        parsed_at: Time.utc(2026, 11, 2, 1), created_at: Time.utc(2026, 11, 2, 1) },
+      # Duplicate-week orphan (same heading/week as demo-n-1) with nothing linked to it,
+      # so the table's Duplicate week badge + "Nothing found" row have a live example.
+      { sha256: "demo-n-5", status: "ok", newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+        newsletter_heading_date: "2026-10-12", source_url: "https://school.example.edu.au/enews?nid=105",
+        parsed_at: Time.utc(2026, 10, 12, 0, 30), created_at: Time.utc(2026, 10, 12, 0, 30) },
+      # Routines-only issue: its sole linked item is the Choir rehearsal routine.
+      { sha256: "demo-n-6", status: "ok", newsletter_heading: "Newsletter 28th September, Term 3 Week 10",
+        newsletter_heading_date: "2026-09-28", source_url: "https://school.example.edu.au/enews?nid=106",
+        parsed_at: Time.utc(2026, 9, 28, 1), created_at: Time.utc(2026, 9, 28, 1) }
     ].freeze
 
     DEMO_ROUTINE_UPDATES = {
@@ -104,6 +113,7 @@ module SchoolBell
         start_date: entry["start_date"] || term_info[:start_date],
         end_date: entry["end_date"] || term_info[:end_date],
         reminder_time: entry["reminder_time"] || ValidationConstants::DEFAULT_REMINDER_TIME,
+        confidence: entry["confidence"],
         section_name: entry["section_name"],
         source_quote: entry["source_quote"], newsletter_sha256: entry["newsletter_sha256"],
         newsletter_sha256s: Array(entry["newsletter_sha256s"]).freeze,

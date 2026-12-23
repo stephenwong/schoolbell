@@ -205,11 +205,17 @@ RSpec.describe SchoolBell::TermCalendar do
       JSON.parse(File.read(File.expand_path("../data/sample_extracted.json", __dir__)))["events"]
     end
 
-    it "resolves every demo event date to a term week in the NSW table" do
+    it "resolves every demo event to an NSW table group (term week, school holidays, or date TBC)" do
       sample_events.each do |event|
         group = described_class.week_group_for(event["start_date"])
-        expect(group[:label]).to match(/\ATerm \d · Week \d+\z/), event["start_date"]
-        expect(group[:date_range]).not_to be_empty
+        if event["start_date"].nil?
+          # Deliberate visual-coverage fixture: the undated photo-day event.
+          expect(group[:label]).to eq("Date TBC")
+        else
+          # School Holidays is likewise deliberate: the skipped coding-club event.
+          expect(group[:label]).to match(/\A(?:Term \d · Week \d+|School Holidays)\z/), event["start_date"]
+          expect(group[:date_range]).not_to be_empty
+        end
       end
     end
 

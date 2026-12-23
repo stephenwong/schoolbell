@@ -208,8 +208,8 @@ module SchoolBell
 
       def status_badge(status, sync_status)
         detached = sync_status == "detached"
-        return { label: "Removed from Calendar", css: "badge-warn" } if detached && added_status?(status)
-        return { label: "Added", css: "badge-sync" } if added_status?(status)
+        return { label: "Removed from Calendar", css: "badge-review" } if detached && added_status?(status)
+        return { label: "Added", css: "badge-added" } if added_status?(status)
         return { label: "Skipped", css: "badge-neutral" } if status == "skipped"
 
         { label: "To review", css: "badge-review" }

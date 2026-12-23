@@ -2,36 +2,36 @@
   <div class="edit-drawer-content">
     <form hx-post="<%= base_path %>/edit" hx-target="#notice-<%= card_id %>" hx-swap="outerHTML" class="form-grid">
       <div class="form-field form-field-wide">
-        <label>Event name</label>
-        <input type="text" name="title" value="<%= notice[:title] %>" required>
+        <label for="notice-<%= card_id %>-title">Event name</label>
+        <input id="notice-<%= card_id %>-title" type="text" name="title" value="<%= notice[:title] %>" required>
       </div>
       <div class="form-field">
-        <label>Date</label>
-        <input type="date" name="start_date" value="<%= notice[:start_date] %>" required>
+        <label for="notice-<%= card_id %>-start_date">Date</label>
+        <input id="notice-<%= card_id %>-start_date" type="date" name="start_date" value="<%= notice[:start_date] %>" required>
       </div>
       <div class="form-field">
-        <label>End date (optional)</label>
-        <input type="date" name="end_date" value="<%= notice[:end_date] %>">
+        <label for="notice-<%= card_id %>-end_date">End date (optional)</label>
+        <input id="notice-<%= card_id %>-end_date" type="date" name="end_date" value="<%= notice[:end_date] %>">
       </div>
       <div class="form-field">
-        <label>Start time</label>
-        <input type="time" name="start_time" value="<%= notice[:start_time] %>">
+        <label for="notice-<%= card_id %>-start_time">Start time</label>
+        <input id="notice-<%= card_id %>-start_time" type="time" name="start_time" value="<%= notice[:start_time] %>">
       </div>
       <div class="form-field">
-        <label>End time</label>
-        <input type="time" name="end_time" value="<%= notice[:end_time] %>">
+        <label for="notice-<%= card_id %>-end_time">End time</label>
+        <input id="notice-<%= card_id %>-end_time" type="time" name="end_time" value="<%= notice[:end_time] %>">
       </div>
       <div class="form-field">
-        <label>Location</label>
-        <input type="text" name="location" value="<%= notice[:location] %>" placeholder="e.g. School Hall">
+        <label for="notice-<%= card_id %>-location">Location</label>
+        <input id="notice-<%= card_id %>-location" type="text" name="location" value="<%= notice[:location] %>" placeholder="e.g. School Hall">
       </div>
       <div class="form-field">
-        <label>Year groups</label>
-        <input type="text" name="year_groups" value="<%= Array(notice[:year_groups]).join(", ") %>" placeholder="e.g. Year 3, Year 4 or K-6">
+        <label for="notice-<%= card_id %>-year_groups">Year groups</label>
+        <input id="notice-<%= card_id %>-year_groups" type="text" name="year_groups" value="<%= Array(notice[:year_groups]).join(", ") %>" placeholder="e.g. Year 3, Year 4 or K-6">
       </div>
       <div class="form-field">
-        <label>Reply / permission due</label>
-        <input type="date" name="deadline" value="<%= notice[:deadline] %>">
+        <label for="notice-<%= card_id %>-deadline">Due date</label>
+        <input id="notice-<%= card_id %>-deadline" type="date" name="deadline" value="<%= notice[:deadline] %>">
       </div>
       <div class="form-field checkbox-group">
         <label class="checkbox-label"><input type="checkbox" name="all_day" value="1" <%= "checked" if notice[:all_day] %>> All day</label>

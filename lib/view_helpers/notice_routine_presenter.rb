@@ -3,6 +3,7 @@
 require "date"
 require_relative "../item_counts"
 require_relative "../term_calendar"
+require_relative "../validation_constants"
 require_relative "../year_groups"
 
 module SchoolBell
@@ -15,6 +16,7 @@ module SchoolBell
         return "coral" if notice_action_required?(record)
         return "marigold" if record[:needs_review]
         return "teal" if %w[approved synced].include?(record[:status])
+        return "marigold" if record[:status].to_s == "pending"
 
         %w[teal marigold coral][record[:title].to_s.bytes.sum % 3]
       end
@@ -40,8 +42,17 @@ module SchoolBell
           "data-term-label" => group[:label],
           "data-term-range" => group[:date_range],
           "data-term-current" => group[:current].to_s,
-          "data-term-sort-key" => group[:sort_key].join("|")
+          "data-term-sort-key" => group[:sort_key].join("|"),
+          "data-needs-review" => routine_needs_review?(record).to_s
         }
+      end
+
+      # Routines persist needs_review folded from confidence OR year-drift OR
+      # routine-end-review; present low confidence also flags (manual routines
+      # carry neither field and stay unflagged).
+      def routine_needs_review?(record)
+        record[:needs_review] == true ||
+          (!record[:confidence].nil? && record[:confidence].to_f < ValidationConstants::REVIEW_THRESHOLD)
       end
 
       def notice_past?(notice, today: Date.today)

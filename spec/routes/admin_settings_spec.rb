@@ -16,6 +16,7 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
     it "renders /settings with configured timezone and a children form" do
       get "/settings"
       expect(last_response.status).to eq(200)
+      expect(last_response.body).to include("<title>Settings · SchoolBell</title>")
       expect(last_response.body).to include("Australia/Sydney")
       expect(last_response.body).to include('action="/settings/children"')
       expect(last_response.body).to include('class="settings-bullets"')

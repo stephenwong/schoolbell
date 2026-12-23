@@ -254,13 +254,13 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.body).to include('data-show-all-years="true"')
       end
 
-      it "shows the Double-check details badge for a needs_review routine (#127)" do
+      it "shows the To review badge for a needs_review routine (#127)" do
         flagged = sample_routine.merge(needs_review: true)
         allow(deps[:repo]).to receive(:list_routines).and_return([flagged])
 
         get "/routines"
         expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("Double-check details")
+        expect(last_response.body).to include(%(badge badge-review">To review</span>))
       end
 
       it "does not contain inline script or style attributes" do

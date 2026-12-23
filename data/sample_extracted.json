@@ -69,6 +69,57 @@
       "confidence": 0.58,
       "source_quote": "The Library Book Fair may also open Friday afternoon 27 September from 2:00pm pending hall availability.",
       "section_name": "Important Dates"
+    },
+    {
+      "title": "Year 5 coding club taster session",
+      "newsletter_sha256": "demo-n-2",
+      "status": "skipped",
+      "start_date": "2030-10-03",
+      "end_date": "2030-10-03",
+      "start_time": "15:30",
+      "end_time": "16:30",
+      "all_day": false,
+      "year_groups": ["Year 5"],
+      "location": "Library",
+      "action_required": false,
+      "deadline": null,
+      "confidence": 0.9,
+      "source_quote": "Year 5 students can try a coding club taster session in the library from 3:30pm on 3 October.",
+      "section_name": "Clubs"
+    },
+    {
+      "title": "Whole-school photo day (date to be confirmed)",
+      "newsletter_sha256": "demo-n-3",
+      "status": "pending",
+      "start_date": null,
+      "end_date": null,
+      "start_time": null,
+      "end_time": null,
+      "all_day": false,
+      "year_groups": ["K-6"],
+      "location": null,
+      "action_required": false,
+      "deadline": null,
+      "confidence": 0.9,
+      "source_quote": "We are looking forward to our whole-school photo day and will confirm the date once the photographer is booked.",
+      "section_name": null
+    },
+    {
+      "title": "Year 6 Canberra excursion",
+      "newsletter_sha256": "demo-n-1",
+      "status": "pending",
+      "start_date": "2030-10-21",
+      "end_date": "2030-10-22",
+      "start_time": "08:30",
+      "end_time": "15:00",
+      "all_day": false,
+      "year_groups": ["Year 6"],
+      "location": "Canberra",
+      "action_required": false,
+      "deadline": null,
+      "confidence": 0.93,
+      "source_quote": "Year 6 students travel to Canberra on Monday 21 October and return on Tuesday 22 October.",
+      "section_name": "Excursions"
     }
   ],
   "routines": [
@@ -116,6 +167,28 @@
       "confidence": 0.89,
       "source_quote": "The school canteen is open Monday, Thursday, and Friday for online lunch orders.",
       "section_name": "Canteen"
+    },
+    {
+      "title": "Daily fruit and water bottle check",
+      "status": "pending",
+      "year_groups": ["Year 3"],
+      "days_of_week": ["MO", "TU", "WE", "TH", "FR"],
+      "reminder_time": "07:00",
+      "effective_label": "Term 4",
+      "source_quote": null,
+      "section_name": null
+    },
+    {
+      "title": "Choir rehearsal",
+      "newsletter_sha256": "demo-n-6",
+      "newsletter_sha256s": ["demo-n-6", "demo-n-1"],
+      "status": "pending",
+      "year_groups": ["Year 4", "Year 5"],
+      "days_of_week": ["TU"],
+      "reminder_time": "07:00",
+      "confidence": 0.58,
+      "source_quote": "Choir rehearses every Tuesday morning in the hall for Years 4 and 5.",
+      "section_name": "Music"
     }
   ]
 }

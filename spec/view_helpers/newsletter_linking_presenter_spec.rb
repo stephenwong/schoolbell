@@ -183,9 +183,9 @@ RSpec.describe SchoolBell::ViewHelpers::NewsletterLinkingPresenter do
 
     it "badges future events by status and detached state" do
       expect(badge(notice(fp: "f", status: "approved", sync_status: "detached"), kind: :events))
-        .to eq({ label: "Removed from Calendar", css: "badge-warn" })
+        .to eq({ label: "Removed from Calendar", css: "badge-review" })
       expect(badge(notice(fp: "f", status: "approved"), kind: :events))
-        .to eq({ label: "Added", css: "badge-sync" })
+        .to eq({ label: "Added", css: "badge-added" })
       expect(badge(notice(fp: "f", status: "skipped"), kind: :events))
         .to eq({ label: "Skipped", css: "badge-neutral" })
       expect(badge(notice(fp: "f"), kind: :events)).to eq({ label: "To review", css: "badge-review" })
@@ -193,9 +193,9 @@ RSpec.describe SchoolBell::ViewHelpers::NewsletterLinkingPresenter do
 
     it "badges routines by status and detached state" do
       expect(badge(routine(fp: "r", status: "synced", sync_status: "detached"), kind: :routines))
-        .to eq({ label: "Removed from Calendar", css: "badge-warn" })
+        .to eq({ label: "Removed from Calendar", css: "badge-review" })
       expect(badge(routine(fp: "r", status: "synced"), kind: :routines))
-        .to eq({ label: "Added", css: "badge-sync" })
+        .to eq({ label: "Added", css: "badge-added" })
       expect(badge(routine(fp: "r", status: "skipped"), kind: :routines))
         .to eq({ label: "Skipped", css: "badge-neutral" })
       expect(badge(routine(fp: "r"), kind: :routines)).to eq({ label: "To review", css: "badge-review" })
