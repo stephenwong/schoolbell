@@ -4,9 +4,9 @@ header.app-header {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 1.25rem;
-  padding: 1.15rem 1.35rem;
+  gap: var(--space-16);
+  margin-bottom: var(--space-20);
+  padding: var(--space-20) var(--space-20);
   background-color: var(--bg);
   background-image:
     linear-gradient(90deg, rgba(248, 245, 239, 0.96) 0%, rgba(248, 245, 239, 0.88) 48%, rgba(248, 245, 239, 0.25) 100%),
@@ -21,7 +21,7 @@ header.app-header {
 .brand {
   display: flex;
   align-items: center;
-  gap: 0.85rem;
+  gap: var(--space-14);
 }
 
 .brand-mark {
@@ -30,7 +30,7 @@ header.app-header {
   justify-content: center;
   width: 50px;
   height: 50px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--bg);
   border: 1.5px solid var(--border);
   box-shadow: var(--shadow-riso-sm);
@@ -47,16 +47,16 @@ header.app-header {
 
 .app-title {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: var(--text-2xl);
   font-weight: 800;
   letter-spacing: -0.025em;
   line-height: 1.15;
 }
 
 .app-subtitle {
-  margin: 0.2rem 0 0;
+  margin: var(--space-4) 0 0;
   color: var(--text-muted);
-  font-size: 0.88rem;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 
@@ -64,7 +64,7 @@ header.app-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45rem;
+  gap: var(--space-8);
   width: 100%;
 }
 
@@ -75,9 +75,9 @@ header.app-header {
 .nav-link {
   display: inline-flex;
   align-items: center;
-  padding: 0.42rem 0.85rem;
+  padding: var(--space-6) var(--space-14);
   border-radius: var(--radius-sm);
-  font-size: 0.88rem;
+  font-size: var(--text-md);
   font-weight: 700;
   color: var(--text);
   background: rgba(255, 253, 249, 0.92);
@@ -100,20 +100,20 @@ header.app-header {
 
 /* Page intro & Banners */
 .page-intro {
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-16);
 }
 
 .page-intro h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: var(--text-xl);
   font-weight: 800;
   letter-spacing: -0.015em;
 }
 
 .page-intro p {
-  margin: 0.25rem 0 0;
+  margin: var(--space-4) 0 0;
   color: var(--text-muted);
-  font-size: 0.92rem;
+  font-size: var(--text-md);
 }
 
 .demo-banner {
@@ -121,8 +121,8 @@ header.app-header {
   border: 1.5px solid var(--border);
   color: var(--text);
   border-radius: var(--radius-sm);
-  padding: 0.6rem 0.95rem;
-  margin-bottom: 1rem;
-  font-size: 0.88rem;
+  padding: var(--space-10) var(--space-16);
+  margin-bottom: var(--space-16);
+  font-size: var(--text-md);
   box-shadow: var(--shadow-riso-sm);
 }

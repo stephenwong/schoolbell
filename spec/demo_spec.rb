@@ -237,7 +237,7 @@ RSpec.describe "SchoolBell /demo" do
 
       expect(css).to include("container: notice-card / inline-size;")
       expect(css).to match(/\.notice-row\s*\{[^}]*padding:\s*0;/m)
-      expect(css).not_to match(/\.notice-row\s*\{[^}]*padding:\s*0\.85rem 1rem;/m)
+      expect(css).not_to match(/\.notice-row\s*\{[^}]*padding:\s*(?!0;)\S/m)
     end
 
     it "puts card actions beside the text over two lines, and in a bottom row at 680px and below (BL-033)" do
@@ -252,7 +252,7 @@ RSpec.describe "SchoolBell /demo" do
       expect(css).to match(%r{^\.notice-quick-actions > :first-child \{\n  grid-column: 1 / -1;\n\}})
 
       expect(narrow_block).to include("display: flex;", "flex-wrap: wrap;", "justify-content: flex-end;")
-      expect(narrow_block).to include("width: 100%;", "padding-top: 0.5rem;", "border-top: 1px dashed")
+      expect(narrow_block).to include("width: 100%;", "padding-top: var(--space-8);", "border-top: 1px dashed")
       # flex-start keeps the buttons level with the title. Without the wrap,
       # the full-width row squeezes the card text to nothing.
       expect(css[/^\.notice-row \{.*?^\}/m]).to include("align-items: flex-start;", "flex-wrap: wrap;")

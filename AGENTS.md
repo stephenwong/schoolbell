@@ -41,6 +41,7 @@ Follow Red → Green → Refactor for all feature and bug-fix work:
    ```
 5. **UI changes** (any change to `views/`, `public/css/` or `public/js/`): do this before the review in step 6.
    - Write the failing browser spec first, in `spec/browser/`. New UI behaviour gets a browser spec, not a CSS or JS text check.
+   - Take font sizes, spacing and corner radii from the variables in `public/css/base.css`. `spec/assets/css_scale_spec.rb` rejects anything else. A new step or exception needs a reason, written in that spec.
    - Take screenshots with `SCREENSHOTS=1 bundle exec rspec spec/browser/pages_spec.rb`, then open the images of every affected page at all three widths, both as first seen and `-open`. Look for cut-off content, which the specs cannot catch inside cards.
    - Capture any changed state those images do not show, such as the Skipped tab or the merge dialog.
    - Pending browser specs do not count as checked, even though the run shows 0 failures. Install Chrome (`README.md`, Testing) and run them again.

@@ -1,7 +1,7 @@
 /* Expand-to-Edit Disclosure */
 .edit-drawer {
-  margin-top: 0.85rem;
-  padding: 0.85rem 1rem 1rem;
+  margin-top: var(--space-14);
+  padding: var(--space-14) var(--space-16) var(--space-16);
   background: var(--surface-muted);
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-sm);
@@ -11,13 +11,13 @@
   list-style: none;
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  font-size: 0.82rem;
+  gap: var(--space-6);
+  font-size: var(--text-sm);
   font-weight: 700;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 0.15rem 0.4rem;
-  border-radius: 6px;
+  padding: var(--space-2) var(--space-6);
+  border-radius: var(--radius-sm);
 }
 
 .edit-toggle::-webkit-details-marker {
@@ -27,7 +27,7 @@
 .edit-toggle::before {
   content: "▸";
   display: inline-block;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   transition: rotate 0.2s ease;
 }
 
@@ -64,12 +64,12 @@
 }
 
 .source-quote {
-  margin: 0.75rem 0 0;
-  padding: 0.55rem 0.75rem;
+  margin: var(--space-12) 0 0;
+  padding: var(--space-8) var(--space-12);
   background: var(--surface);
   border: 1px solid var(--border-soft);
   border-left: 3px solid var(--primary);
-  border-radius: 6px;
-  font-size: 0.82rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }

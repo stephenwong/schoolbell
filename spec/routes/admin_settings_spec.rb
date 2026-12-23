@@ -22,8 +22,9 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
     expect(read_css("components.css")[/^\.settings-list dd \{.*?^\}/m]).to include("overflow-wrap: anywhere;")
 
     phone_rules = read_css("notice-card.css").scan(/^@media \(max-width: 680px\) \{.*?^\}/m).last
-    expect(phone_rules[/^  \.settings-list \{.*?^  \}/m]).to include("grid-template-columns: 1fr;", "row-gap: 0.1rem;")
-    expect(phone_rules[/^  \.settings-list dd \+ dt \{.*?^  \}/m].to_s).to include("margin-top: 0.6rem;")
+    expect(phone_rules[/^  \.settings-list \{.*?^  \}/m]).to include("grid-template-columns: 1fr;",
+                                                                     "row-gap: var(--space-2);")
+    expect(phone_rules[/^  \.settings-list dd \+ dt \{.*?^  \}/m].to_s).to include("margin-top: var(--space-10);")
   end
 
   context "when authenticated" do

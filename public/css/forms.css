@@ -2,29 +2,29 @@
 .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 0.75rem;
+  gap: var(--space-12);
 }
 
 .children-rows {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-8);
 }
 
 .child-row {
   display: grid;
   grid-template-columns: minmax(0, 16rem) 9.5rem;
-  gap: 0.6rem;
+  gap: var(--space-10);
 }
 
 .children-form .form-actions {
-  margin-top: 1rem;
+  margin-top: var(--space-16);
 }
 
 .form-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-4);
 }
 
 .form-field-wide {
@@ -32,7 +32,7 @@
 }
 
 .form-field label {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   font-weight: 700;
   color: var(--text);
 }
@@ -41,10 +41,10 @@
 .form-field select,
 .form-field textarea {
   width: 100%;
-  padding: 0.45rem 0.6rem;
+  padding: var(--space-8) var(--space-10);
   border: 1.5px solid var(--border);
-  border-radius: 6px;
-  font-size: 0.9rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
   font-family: inherit;
   background: var(--surface);
   color: var(--text);
@@ -54,25 +54,25 @@
 .child-row .form-field input[type="text"],
 .child-row .form-field select {
   height: 2.1rem;
-  padding-block: 0.2rem;
-  font-size: 0.88rem;
+  padding-block: var(--space-4);
+  font-size: var(--text-md);
 }
 
 .checkbox-group {
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
-  gap: 1rem;
+  gap: var(--space-16);
   align-self: end;
-  padding: 0.35rem 0;
+  padding: var(--space-6) 0;
 }
 
 .checkbox-label {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--space-6);
   cursor: pointer;
-  font-size: 0.86rem;
+  font-size: var(--text-md);
   font-weight: 700;
   color: var(--text);
   white-space: nowrap;
@@ -91,14 +91,14 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.55rem;
-  margin-top: 0.15rem;
-  padding-top: 0.75rem;
+  gap: var(--space-8);
+  margin-top: var(--space-2);
+  padding-top: var(--space-12);
   border-top: 1px dashed var(--border-soft);
 }
 
 .edit-drawer-actions {
-  margin-top: 0.75rem;
+  margin-top: var(--space-12);
   justify-content: space-between;
 }
 
@@ -114,29 +114,29 @@
 }
 
 .day-picker-fieldset > legend {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   font-weight: 700;
   color: var(--text);
   padding: 0;
-  margin-bottom: 0.35rem;
+  margin-bottom: var(--space-6);
 }
 
 .day-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: var(--space-6);
 }
 
 .day-chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.32rem 0.7rem;
-  border-radius: 999px;
+  gap: var(--space-6);
+  padding: var(--space-6) var(--space-12);
+  border-radius: var(--radius-pill);
   border: 1.5px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   font-weight: 700;
   cursor: pointer;
   transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
