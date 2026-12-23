@@ -1,33 +1,39 @@
 <%# BL-034: how the app works, for signed-out visitors. Fixed text: the demo saves
-    nothing, so there are no ticks and nothing to close. %>
+    nothing, so there are no ticks and nothing to close. It can be
+    collapsed, but opens again on the next page. %>
 <section class="guide" aria-label="How SchoolBell works">
-  <div class="guide-head">
-    <h3>How SchoolBell works</h3>
-    <span class="guide-count">3 steps</span>
-  </div>
-  <ol class="guide-steps">
-    <li class="guide-step is-now">
-      <span class="done-pip" aria-hidden="true">1</span>
-      <div>
-        <h4>Add a school newsletter</h4>
-        <p>Sign in and paste the web link to your school's online newsletter. We'll read it and pull out the dates.</p>
-        <div class="guide-action"><a class="btn btn-primary btn-sm" href="/auth/login">Sign in with Google</a></div>
-      </div>
-    </li>
-    <li class="guide-step is-now">
-      <span class="done-pip" aria-hidden="true">2</span>
-      <div>
-        <h4>Check what we found</h4>
-        <p>Try it with the samples below. Fix anything that looks wrong, and skip what you don't need.</p>
-        <div class="guide-action"><a class="btn btn-secondary btn-sm" href="<%= other_path %>"><%= other_label %></a></div>
-      </div>
-    </li>
-    <li class="guide-step is-now">
-      <span class="done-pip" aria-hidden="true">3</span>
-      <div>
-        <h4>Add them to your Google Calendar</h4>
-        <p>Press <strong>Add to Calendar</strong> on each one you want to keep.</p>
-      </div>
-    </li>
-  </ol>
+  <details class="guide-details" open>
+    <summary class="guide-head">
+      <h3>How SchoolBell works</h3>
+      <span class="guide-head-side">
+        <span class="guide-count">3 steps</span>
+        <span class="btn btn-secondary btn-sm guide-toggle"><span class="guide-hide">Hide</span><span class="guide-show">Show</span></span>
+      </span>
+    </summary>
+    <ol class="guide-steps">
+      <li class="guide-step is-now">
+        <span class="done-pip" aria-hidden="true">1</span>
+        <div>
+          <h4>Add a school newsletter</h4>
+          <p>Sign in and paste the web link to your school's online newsletter. We'll read it and pull out the dates.</p>
+          <div class="guide-action"><a class="btn btn-primary btn-sm" href="/auth/login">Sign in with Google</a></div>
+        </div>
+      </li>
+      <li class="guide-step is-now">
+        <span class="done-pip" aria-hidden="true">2</span>
+        <div>
+          <h4>Check what we found</h4>
+          <p>Try it with the samples below. Fix anything that looks wrong, and skip what you don't need.</p>
+          <div class="guide-action"><a class="btn btn-secondary btn-sm" href="<%= other_path %>"><%= other_label %></a></div>
+        </div>
+      </li>
+      <li class="guide-step is-now">
+        <span class="done-pip" aria-hidden="true">3</span>
+        <div>
+          <h4>Add them to your Google Calendar</h4>
+          <p>Press <strong>Add to Calendar</strong> on each one you want to keep.</p>
+        </div>
+      </li>
+    </ol>
+  </details>
 </section>

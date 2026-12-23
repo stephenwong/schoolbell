@@ -411,6 +411,28 @@ textarea:focus-visible {
   gap: var(--space-12);
 }
 
+/* The demo's version collapses: the whole header is the button */
+.guide-details > .guide-head {
+  cursor: pointer;
+  list-style: none;
+}
+
+.guide-details > .guide-head::-webkit-details-marker {
+  display: none;
+}
+
+.guide-details > .guide-head:focus-visible {
+  outline-offset: -3px; /* .guide hides anything outside its edges */
+}
+
+.guide-details:not([open]) > .guide-head {
+  border-bottom: 0;
+}
+
+.guide-details[open] .guide-show, .guide-details:not([open]) .guide-hide {
+  display: none;
+}
+
 .guide a:not(.btn) {
   font-weight: 700;
   color: var(--primary);
@@ -442,6 +464,10 @@ textarea:focus-visible {
   .guide-head, .guide-step, .guide-foot {
     padding-left: var(--space-14);
     padding-right: var(--space-14);
+  }
+
+  .guide-details .guide-count {
+    display: none; /* leaves the title on one line beside Hide */
   }
 
   .guide-action .form-actions, .guide-action .form-actions .btn {

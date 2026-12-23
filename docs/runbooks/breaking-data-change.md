@@ -41,7 +41,9 @@ needs it.
     collections in `terraform/locals.tf` (must remain a Firestore timestamp
     or TTL silently stops expiring those documents), and
     `encrypted_refresh_token` (`Auth::TokenCipher`'s `key_version`/keyring
-    versions decryption keys — the existing precedent for key rotation; the
+    can hold several decryption keys, but `lib/container.rb` only loads one,
+    so changing the key makes every stored token unreadable and everyone must
+    [reconnect](production-settings.md#change-a-secret); the
     algorithm, AAD, and IV/tag lengths are fixed constants, so format changes
     beyond key rotation need more than a new key version).
   - **Collection names and the `prod_` prefix**: renaming strands settings,

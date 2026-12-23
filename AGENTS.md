@@ -88,7 +88,10 @@ Follow Red → Green → Refactor for all feature and bug-fix work:
 - Dependency audit: `bundle exec bundler-audit check --update`
 - Terraform format: `terraform fmt -check -recursive terraform`
 - Terraform validate (no backend): `(cd terraform && terraform init -backend=false -input=false && terraform validate)`
-- Local server (demo mode):
+- Local server (demo mode). Every page needs Firestore, so start the emulator first, in its own terminal (`docs/runbooks/run-locally.md` covers Docker and real sign-in):
   ```bash
-  set -a && source .env.example && set +a && bundle exec puma -b tcp://0.0.0.0:8080
+  gcloud emulators firestore start --host-port=127.0.0.1:8085
+  ```
+  ```bash
+  set -a && source .env.example && set +a && FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 bundle exec puma -b tcp://127.0.0.1:8080
   ```
