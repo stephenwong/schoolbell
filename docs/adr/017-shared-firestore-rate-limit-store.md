@@ -22,6 +22,8 @@ Options evaluated:
 
 Back Rack::Attack with `SchoolBell::Store::RateLimitStore` in the `{prefix}rate_limits` collection, exposed as `FirestoreRepo#rate_limits` and wired into `RateLimiter.configure!` from `App.rack_app`. Entries are keyed by SHA-256-hashed cache keys and always carry `value` plus `expires_at` (caller TTL, or a seven-day fallback for permanent entries); increments run in Firestore transactions and preserve a live entry's expiry, as `MemoryStore` does. The one deliberate divergence is the fallback: permanent entries expire after seven days instead of living forever, so the TTL policy can reclaim them. Terraform manages an `expires_at` TTL policy for the collection alongside the existing app collections. ADR-007's scanner-detection rules, thresholds, and responders are unchanged; only the storage substrate moves.
 
+> **Operational note (ADR-024):** Static asset requests no longer use this store. Their throttle counts in a per-instance `MemoryStore` and they skip the scanner-ban check, because parallel assets on one page load contended on a single counter and returned 503. All other throttles and scanner bans still use this store. This also supersedes the statement below that `MemoryStore` remains only as a unit-test/default double.
+
 ## Rationale
 
 - **Limits become global and durable:** One counter and ban set serves every instance and survives scale-to-zero, which is the invariant ADR-007 intended.

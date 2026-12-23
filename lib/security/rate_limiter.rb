@@ -32,6 +32,17 @@ module SchoolBell
       RETRY_AFTER_FALLBACK_SECONDS = 60
       CONFIGURE_MUTEX = Mutex.new
 
+      # Counts in this process, not the shared store: a page loads ~25 static
+      # files at once, and one Firestore counter cannot take that (ADR-024).
+      class LocalThrottle < Rack::Attack::Throttle
+        attr_reader :cache
+
+        def initialize(...)
+          super
+          @cache = Rack::Attack::Cache.new(store: MemoryStore.new)
+        end
+      end
+
       def self.normalized_path(req)
         req.path.to_s.squeeze("/")
       end
@@ -118,7 +129,8 @@ module SchoolBell
           resolver.call(req) unless static_request?(req)
         end
 
-        Rack::Attack.throttle("static/ip", limit: STATIC_IP_LIMIT, period: THROTTLE_PERIOD_SECONDS) do |req|
+        static_options = { limit: STATIC_IP_LIMIT, period: THROTTLE_PERIOD_SECONDS }
+        Rack::Attack.throttles["static/ip"] = LocalThrottle.new("static/ip", static_options) do |req|
           resolver.call(req) if static_request?(req)
         end
 
@@ -143,6 +155,9 @@ module SchoolBell
         # expiry on increment) with an explicit 60s TTL; the ban key stays
         # Fail2Ban-compatible so `banned?` and pre-existing bans still read.
         Rack::Attack.blocklist("scanner/fail2ban") do |req|
+          # Public files must load without Firestore, so they skip the ban read.
+          next false if static_request?(req)
+
           ip = resolver.call(req)
           discriminator = "scanner:#{ip}"
           next true if Rack::Attack::Fail2Ban.banned?(discriminator)

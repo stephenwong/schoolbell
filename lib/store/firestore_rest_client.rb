@@ -32,8 +32,8 @@ module SchoolBell
       # Full-jitter backoff between ABORTED retries: the sleep before
       # attempt n+1 is uniform in [0, BACKOFF_BASE_SECONDS * 2**(n-1)]
       # (caps 20/40/80/160ms). Spreading rival retries out lets hot-document
-      # contention (e.g. parallel static-asset rate-limit increments from
-      # one IP) clear instead of re-colliding on every immediate retry.
+      # contention (e.g. parallel rate-limit increments from one IP) clear
+      # instead of re-colliding on every immediate retry.
       BACKOFF_BASE_SECONDS = 0.02
       DATABASE_PATH = "/databases/(default)/documents"
 

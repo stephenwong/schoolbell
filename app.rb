@@ -64,8 +64,9 @@ module SchoolBell
       ENV["TZ"] = cfg.calendar_timezone
       logger = effective_deps[:logger]
       # Lazy store (BL-021 Phase 1): the Firestore-backed rate-limit store
-      # resolves on first non-/healthz request, so boot and /healthz never
-      # build the repo. Fail-visible ADR-017 semantics are unchanged.
+      # resolves on the first request that is neither /healthz nor a static
+      # asset (ADR-024), so boot, /healthz and assets never build the repo.
+      # Fail-visible ADR-017 semantics are unchanged for everything else.
       Security::RateLimiter.configure!(
         store: Security::LazyStore.new(-> { effective_deps[:repo].rate_limits }),
         trusted_hops: cfg.trusted_proxy_hops,

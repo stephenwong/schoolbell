@@ -52,6 +52,10 @@ RSpec.describe SchoolBell::App do
       get "/healthz"
       expect(last_response.status).to eq(200)
 
+      get "/css/base.css"
+      expect(last_response.status).to eq(200)
+      expect(last_response.headers["cache-control"]).to start_with("public")
+
       get "/demo"
       expect(last_response.status).to eq(503)
       expect(last_response.headers["content-security-policy"]).to include("script-src 'self'")

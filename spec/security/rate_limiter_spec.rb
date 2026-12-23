@@ -131,6 +131,38 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       end
     end
 
+    it "throttles static assets after 300 hits per IP" do
+      allow(Time).to receive(:now).and_return(Time.utc(2026, 1, 1, 12, 0, 5))
+
+      hit_endpoint(:get, "/css/base.css", limit: 300, env: { "REMOTE_ADDR" => "203.0.113.50" }) do |response|
+        expect(response.headers["retry-after"]).to eq("55")
+      end
+
+      get "/css/base.css", {}, { "REMOTE_ADDR" => "203.0.113.53" }
+      expect(last_response.status).to eq(200)
+    end
+
+    it "never touches the shared store for static assets" do
+      store = instance_spy(SchoolBell::Store::RateLimitStore)
+      described_class.configure!(store: store)
+
+      get "/css/base.css", {}, { "REMOTE_ADDR" => "203.0.113.51" }
+
+      expect(last_response.status).to eq(200)
+      %i[read write increment].each { |operation| expect(store).not_to have_received(operation) }
+    ensure
+      described_class.configure!
+    end
+
+    it "still serves static assets to a banned scanner" do
+      3.times { get "/.env", {}, { "REMOTE_ADDR" => "203.0.113.52" } }
+
+      get "/demo", {}, { "REMOTE_ADDR" => "203.0.113.52" }
+      expect(last_response.status).to eq(403)
+      get "/css/base.css", {}, { "REMOTE_ADDR" => "203.0.113.52" }
+      expect(last_response.status).to eq(200)
+    end
+
     it "registers exactly one healthz safelist and stays idempotent across re-configure" do
       described_class.configure!
       expect(Rack::Attack.safelists.keys).to eq(["healthz"])
