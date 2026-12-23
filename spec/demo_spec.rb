@@ -227,6 +227,11 @@ RSpec.describe "SchoolBell /demo" do
       expect(components_css).to include(".empty-state a:focus-visible")
     end
 
+    it "gives buttons the page font instead of the browser default (BL-035)" do
+      base_css = File.read(File.expand_path("../public/css/base.css", __dir__))
+      expect(base_css).to match(/^button \{\n  font-family: inherit;\n\}/)
+    end
+
     it "configures container queries and removes duplicate .notice-row padding in notice-card.css" do
       css = File.read(File.expand_path("../public/css/notice-card.css", __dir__))
 

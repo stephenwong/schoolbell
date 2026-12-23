@@ -491,6 +491,11 @@
 
   .settings-list {
     grid-template-columns: 1fr;
+    row-gap: 0.1rem;
+  }
+
+  .settings-list dd + dt {
+    margin-top: 0.6rem;
   }
 }
 

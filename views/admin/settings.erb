@@ -30,26 +30,22 @@
 
 <section class="card">
   <h2>Children</h2>
-  <ul class="settings-bullets">
-    <li>Pre-selects matching events and routines by school year.</li>
-    <li>Adds each child's name to calendar events (whole-school events include all children).</li>
-    <li>Clear a name and save to remove; use <strong>Update Calendar</strong> to refresh already-added events.</li>
-  </ul>
-  <p class="settings-note">You can save up to <%= SchoolBell::ValidationConstants::MAX_CHILDREN %> children.</p>
+  <p class="card-subtitle">We use each child's school year to pick out their events and routines, and add their name to your calendar events.</p>
   <form class="children-form" method="post" action="/settings/children">
     <%== csrf_tag("/settings/children") %>
     <div class="children-rows">
       <% saved_children = Array(@children) %>
       <% child_rows = saved_children.size < SchoolBell::ValidationConstants::MAX_CHILDREN ? saved_children + [{}] : saved_children %>
       <% child_rows.each_with_index do |child, index| %>
-        <div class="form-grid">
+        <% label_class = index.zero? ? "" : ' class="sr-only"' %>
+        <div class="child-row">
           <div class="form-field">
-            <label for="child-name-<%= index %>">Child name</label>
+            <label for="child-name-<%= index %>"<%== label_class %>>Child name</label>
             <input id="child-name-<%= index %>" type="text" name="children[][name]"
-                   value="<%= child[:name] || child["name"] %>" maxlength="30" placeholder="e.g. Mia">
+                   value="<%= child[:name] || child["name"] %>" maxlength="30" placeholder="<%= child.empty? ? "Add a child" : "Removed on save" %>">
           </div>
           <div class="form-field">
-            <label for="child-year-<%= index %>">School year</label>
+            <label for="child-year-<%= index %>"<%== label_class %>>School year</label>
             <select id="child-year-<%= index %>" name="children[][year_group]">
               <option value="">Select year</option>
               <% SchoolBell::YearGroups::PRIMARY_YEAR_GROUPS.each do |group| %>
@@ -64,4 +60,5 @@
       <button type="submit" class="btn btn-primary">Save Children</button>
     </div>
   </form>
+  <p class="settings-note">You can save up to <%= SchoolBell::ValidationConstants::MAX_CHILDREN %> children. To remove one, clear the name and save. Whole-school events include every child's name. For events already in your calendar, use <strong>Update Calendar</strong> to refresh the names.</p>
 </section>

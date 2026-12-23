@@ -27,6 +27,14 @@ RSpec.describe "SchoolBell /newsletters" do
     expect(css).to include("grid-template-columns: 56px minmax(0, 1fr);")
   end
 
+  it "keeps tray item names below the newsletter title and the tray background full height (BL-035)" do
+    css = File.read(File.expand_path("../../public/css/newsletters.css", __dir__))
+
+    expect(css[/^\.newsletter-item-link \{.*?^\}/m]).to include("font-size: 0.85rem;", "font-weight: 600;")
+    expect(css[/^\.nl-item\.is-not-counted \.newsletter-item-link \{.*?^\}/m]).to include("font-weight: 400;")
+    expect(css[/^\.nl-tray \{.*?^\}/m]).to include("display: flow-root;")
+  end
+
   context "when authenticated" do
     before do
       sign_in_via_callback(mocks[:oauth])

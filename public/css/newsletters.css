@@ -245,8 +245,10 @@
   transform: rotate(180deg);
 }
 
-/* BL-027 expandable per-issue tray, now inside the card border. */
+/* BL-027 expandable per-issue tray, now inside the card border.
+   flow-root keeps .nl-sub-box's bottom margin inside the background. */
 .nl-tray {
+  display: flow-root;
   background: var(--bg);
   border-top: 1.5px dashed var(--border-soft);
 }
@@ -303,7 +305,8 @@
 }
 
 .newsletter-item-link {
-  font-weight: 700;
+  font-size: 0.85rem;
+  font-weight: 600;
   color: var(--text);
   text-decoration: none;
   flex: 1;
@@ -319,7 +322,7 @@
    Other years) recede via muted title text; badges keep full strength. */
 .nl-item.is-not-counted .newsletter-item-link {
   color: var(--text-muted);
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .nl-item-tags {

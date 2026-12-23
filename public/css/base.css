@@ -46,6 +46,11 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Browsers give buttons their own font unless told otherwise. */
+button {
+  font-family: inherit;
+}
+
 .container {
   max-width: 780px;
   margin: 0 auto;

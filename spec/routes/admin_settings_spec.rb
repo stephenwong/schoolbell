@@ -8,6 +8,24 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
 
   let(:csrf_path) { "/settings" }
 
+  def read_css(name) = File.read(File.expand_path("../../public/css/#{name}", __dir__))
+
+  it "pins the compact children rows (BL-035)" do
+    css = read_css("forms.css")
+
+    expect(css[/^\.child-row \{.*?^\}/m]).to include("grid-template-columns: minmax(0, 16rem) 9.5rem;")
+    expect(css[/^\.child-row \.form-field input\[type="text"\],\n\.child-row \.form-field select \{.*?^\}/m])
+      .to include("height: 2.1rem;")
+  end
+
+  it "wraps long calendar IDs and groups each label with its value on phones (BL-035)" do
+    expect(read_css("components.css")[/^\.settings-list dd \{.*?^\}/m]).to include("overflow-wrap: anywhere;")
+
+    phone_rules = read_css("notice-card.css").scan(/^@media \(max-width: 680px\) \{.*?^\}/m).last
+    expect(phone_rules[/^  \.settings-list \{.*?^  \}/m]).to include("grid-template-columns: 1fr;", "row-gap: 0.1rem;")
+    expect(phone_rules[/^  \.settings-list dd \+ dt \{.*?^  \}/m].to_s).to include("margin-top: 0.6rem;")
+  end
+
   context "when authenticated" do
     before do
       sign_in_via_callback(mocks[:oauth])
@@ -19,12 +37,41 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       expect(last_response.body).to include("<title>Settings · SchoolBell</title>")
       expect(last_response.body).to include("Australia/Sydney")
       expect(last_response.body).to include('action="/settings/children"')
-      expect(last_response.body).to include('class="settings-bullets"')
       expect(last_response.body).to include('class="children-rows"')
       expect(last_response.body).to include('name="children[][name]"')
       expect(last_response.body).to include('name="children[][year_group]"')
       expect(last_response.body).to include("<option")
       expect(last_response.body).not_to include('action="/settings/year_groups"')
+    end
+
+    it "lays the children out as compact rows with the column labels shown once" do
+      deps[:repo].save_children([{ name: "Mia", year_group: "Year 2" }, { name: "Jack", year_group: "Year 5" }])
+
+      get "/settings"
+      body = last_response.body
+      expect(body.scan('class="child-row"').size).to eq(3)
+      expect(body).to include('<label for="child-name-0">Child name</label>')
+      expect(body).to include('<label for="child-year-0">School year</label>')
+      (1..2).each do |index|
+        expect(body).to include(%(<label for="child-name-#{index}" class="sr-only">Child name</label>))
+        expect(body).to include(%(<label for="child-year-#{index}" class="sr-only">School year</label>))
+      end
+      (0..2).each do |index|
+        expect(body).to include(%(<input id="child-name-#{index}" type="text" name="children[][name]"))
+        expect(body).to include(%(<select id="child-year-#{index}" name="children[][year_group]"))
+      end
+    end
+
+    it "explains adding and removing children without a bullet list" do
+      deps[:repo].save_children([{ name: "Mia", year_group: "Year 2" }])
+
+      get "/settings"
+      body = last_response.body
+      expect(body).not_to include("settings-bullets")
+      expect(body).to include('class="card-subtitle"')
+      expect(body.scan('placeholder="Removed on save"').size).to eq(1)
+      expect(body.scan('placeholder="Add a child"').size).to eq(1)
+      expect(body).to include("To remove one, clear the name and save.")
     end
 
     it "offers no blank extra row at the children maximum and states the maximum (#69)" do
