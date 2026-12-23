@@ -24,6 +24,109 @@ RSpec.describe SchoolBell::ViewHelpers::NewsletterPresenter do
       expect(presenter.newsletter_issue_label(Object.new)).to eq("Newsletter")
     end
 
+    it "builds the term/week tile and strips redundant term/week from the heading (BL-030)" do
+      row = { status: "ok", newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+              newsletter_heading_date: "2026-10-12", newsletter_date: "2026-10-12" }
+      tile = presenter.newsletter_tile_data(row, nil)
+
+      expect(tile[:top]).to eq("Term 4")
+      expect(tile[:num]).to eq("1")
+      expect(tile[:sub]).to eq("Week")
+      expect(tile[:display_title]).to eq("Newsletter 12th October")
+      expect(tile[:term_week]).to eq("Term 4 Week 1")
+    end
+
+    it "keeps the full label and nil term_week when stripping would empty the title (BL-030)" do
+      row = { status: "ok", newsletter_heading: "Term 4 Week 1", newsletter_heading_date: "2026-10-12" }
+      tile = presenter.newsletter_tile_data(row, nil)
+
+      expect(tile[:display_title]).to eq("Term 4 Week 1")
+      expect(tile[:term_week]).to be_nil
+      expect(tile[:top]).to eq("Term 4")
+      expect(tile[:num]).to eq("1")
+    end
+
+    it "still exposes term/week sr-only when the title itself carries none (BL-030)" do
+      # The tile is aria-hidden, so a title without trailing term/week (e.g. a
+      # stored-title fallback like "Failed Title") still needs term_week for
+      # the sr-only heading text — pinned against a literalist tightening.
+      row = { status: "failed", newsletter_title: "Failed Title", newsletter_date: "2026-10-19" }
+      tile = presenter.newsletter_tile_data(row, nil)
+
+      expect(tile[:top]).to eq("Term 4")
+      expect(tile[:num]).to eq("2")
+      expect(tile[:sub]).to eq("Week")
+      expect(tile[:display_title]).to eq("Failed Title")
+      expect(tile[:term_week]).to eq("Term 4 Week 2")
+    end
+
+    it "falls back to a dated month/day tile with the full title during holidays and unmapped years (BL-030)" do
+      holiday = { status: "ok", newsletter_heading: "Newsletter 28th September, Term 3 Week 10",
+                  newsletter_heading_date: "2026-09-28" }
+      holiday_tile = presenter.newsletter_tile_data(holiday, nil)
+      expect(holiday_tile[:top]).to eq("SEP")
+      expect(holiday_tile[:num]).to eq("28")
+      expect(holiday_tile[:sub]).to eq("Mon")
+      expect(holiday_tile[:display_title]).to eq("Newsletter 28th September, Term 3 Week 10")
+      expect(holiday_tile[:term_week]).to be_nil
+
+      unmapped = { status: "ok", newsletter_heading: "Newsletter 8th January", newsletter_date: "2031-01-08" }
+      unmapped_tile = presenter.newsletter_tile_data(unmapped, nil)
+      expect(unmapped_tile[:top]).to eq("JAN")
+      expect(unmapped_tile[:num]).to eq("8")
+      expect(unmapped_tile[:sub]).to eq("Wed")
+      expect(unmapped_tile[:display_title]).to eq("Newsletter 8th January")
+      expect(unmapped_tile[:term_week]).to be_nil
+    end
+
+    it "shows the ISSUE tile and full label for undated rows without raising on nil yields (BL-030)" do
+      tile = presenter.newsletter_tile_data({ status: "ok" }, nil)
+
+      expect(tile[:top]).to eq("ISSUE")
+      expect(tile[:num]).to eq("—")
+      expect(tile[:sub]).to eq("")
+      expect(tile[:display_title]).to eq("Newsletter")
+      expect(tile[:term_week]).to be_nil
+      expect(tile[:tone]).to eq("neutral")
+    end
+
+    it "tones tiles coral/neutral/marigold/teal from the primary-only pending bucket (BL-030)" do
+      base = { newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+               newsletter_heading_date: "2026-10-12" }
+      empty_events = { total: 0, pending: 0, approved: 0, skipped: 0, past: 0, other_years: 0 }
+      empty_routines = { total: 0, pending: 0, synced: 0, skipped: 0, other_years: 0 }
+
+      failed = presenter.newsletter_tile_data(
+        base.merge(status: "failed"),
+        { events: empty_events.merge(total: 1, pending: 1), routines: empty_routines }
+      )
+      expect(failed[:tone]).to eq("coral")
+
+      secondary_only = presenter.newsletter_tile_data(
+        base.merge(status: "ok"),
+        { events: empty_events.merge(other_years: 2), routines: empty_routines.merge(other_years: 1) }
+      )
+      expect(secondary_only[:tone]).to eq("neutral")
+
+      marigold = presenter.newsletter_tile_data(
+        base.merge(status: "ok"),
+        { events: empty_events.merge(total: 2, pending: 1), routines: empty_routines }
+      )
+      expect(marigold[:tone]).to eq("marigold")
+
+      past_only = presenter.newsletter_tile_data(
+        base.merge(status: "ok"),
+        { events: empty_events.merge(total: 1, past: 1), routines: empty_routines }
+      )
+      expect(past_only[:tone]).to eq("teal")
+
+      teal = presenter.newsletter_tile_data(
+        base.merge(status: "ok"),
+        { events: empty_events.merge(total: 1, approved: 1), routines: empty_routines }
+      )
+      expect(teal[:tone]).to eq("teal")
+    end
+
     it "keys weeks by Monday of the heading date first, then the effective date, nil for dateless rows" do
       expect(presenter.newsletter_week_key(newsletter_date: "2026-10-14")).to eq("2026-10-12")
       expect(presenter.newsletter_week_key(newsletter_date: "2026-01-28")).to eq("2026-01-26")

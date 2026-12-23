@@ -1,56 +1,147 @@
-/* Tables */
-.table-wrap {
-  overflow-x: auto;
+/* BL-030: Recent Newsletters as stacked riso cards (was a table). */
+.newsletters-section > h3 {
+  margin: 0 0 0.75rem;
 }
 
-.table {
+.nl-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.nl-card {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-riso);
+  overflow: hidden;
+  transition: box-shadow 0.15s ease;
+}
+
+.nl-card[data-has-items="true"]:hover {
+  box-shadow: var(--shadow-riso-hover);
+}
+
+.nl-card-teal {
+  border-left: 5px solid var(--primary);
+}
+
+.nl-card-marigold {
+  border-left: 5px solid var(--marigold);
+}
+
+.nl-card-coral {
+  border-left: 5px solid var(--coral);
+}
+
+/* Mirrors .notice-card.is-target-highlight (notice-card.css). */
+.nl-card.is-target-highlight {
+  outline: 2.5px solid var(--primary);
+  outline-offset: 2px;
+  background: var(--teal-soft);
+  transition: background-color 0.4s ease, outline-color 0.4s ease;
+}
+
+.nl-card[data-has-items="true"] .nl-header-grid {
+  cursor: pointer;
+}
+
+.nl-header-grid {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1.05fr) minmax(0, 1fr) auto;
+  gap: 0.65rem 0.9rem;
+  align-items: start;
+  padding: 0.85rem 1rem;
+}
+
+/* Term/week tile, mirroring .date-tile parts in notice-card.css. */
+.nl-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  width: 56px;
+  min-height: 60px;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  box-shadow: var(--shadow-riso-sm);
+  overflow: hidden;
+  flex-shrink: 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.nl-tile-top {
   width: 100%;
-  min-width: 560px;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 0.9rem;
-}
-
-.table th,
-.table td {
-  text-align: left;
-  padding: 0.6rem 0.7rem;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.table th {
-  font-size: 0.76rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text);
+  padding: 0.14rem 0.2rem;
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
   background: var(--surface-muted);
+  color: var(--ink);
   border-bottom: 1.5px solid var(--border);
+  line-height: 1.1;
 }
 
-.table th:first-child {
-  border-top-left-radius: var(--radius-sm);
+.nl-tile-teal .nl-tile-top {
+  background: var(--primary);
+  color: #ffffff;
 }
 
-.table th:last-child {
-  border-top-right-radius: var(--radius-sm);
+.nl-tile-coral .nl-tile-top {
+  background: var(--coral);
+  color: #ffffff;
 }
 
-.error-note {
-  display: block;
-  margin-top: 0.2rem;
-  color: var(--coral-ink);
-  font-size: 0.8rem;
+.nl-tile-marigold .nl-tile-top {
+  background: var(--marigold);
+  color: var(--ink);
 }
 
-.cell-sub {
-  display: inline-block;
-  margin-left: 0.35rem;
-  font-size: 0.8rem;
-  vertical-align: middle;
+.nl-tile-num {
+  margin-top: auto;
+  padding-top: 0.12rem;
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.15;
 }
 
-/* BL-028: match the card source-link pills (.skipped-source-link) */
-.cell-sub a {
+.nl-tile-sub {
+  margin-bottom: auto;
+  padding-bottom: 0.16rem;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  line-height: 1.1;
+}
+
+.nl-title-block {
+  min-width: 0;
+}
+
+.nl-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.nl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.45rem;
+  margin-top: 0.3rem;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+/* Ported from .cell-sub a (BL-028 card source-link pills). */
+.nl-meta a {
   display: inline-block;
   font-size: 0.76rem;
   font-weight: 600;
@@ -62,15 +153,22 @@
   border: 1px solid var(--border-soft);
 }
 
-.cell-sub a:hover {
+.nl-meta a:hover {
   border-color: var(--primary);
   background: var(--teal-soft);
 }
 
-.cell-sub a:focus-visible {
+.nl-meta a:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
   border-radius: 999px;
+}
+
+.error-note {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--coral-ink);
+  font-size: 0.8rem;
 }
 
 .sr-only {
@@ -83,26 +181,6 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
-}
-
-.newsletters-table {
-  table-layout: fixed;
-}
-
-.newsletters-table th:nth-child(1) {
-  width: 34%;
-}
-
-.newsletters-table th:nth-child(2) {
-  width: 32%;
-}
-
-.newsletters-table th:nth-child(3) {
-  width: 16%;
-}
-
-.newsletters-table th:nth-child(4) {
-  width: 18%;
 }
 
 .found-line {
@@ -118,70 +196,77 @@
   font-size: 0.82rem;
 }
 
-/* BL-027 expandable per-issue dropdown */
-.newsletter-row[data-has-items="true"] {
+.nl-found {
+  min-width: 0;
+  font-size: 0.9rem;
+}
+
+.nl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem;
+}
+
+.nl-expand-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--teal-ink);
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 999px;
+  padding: 0.28rem 0.65rem;
+  box-shadow: var(--shadow-riso-sm);
   cursor: pointer;
-  transition: background-color 0.12s ease;
 }
 
-.newsletter-row[data-has-items="true"]:hover td {
-  background: var(--surface-muted);
-}
-
-.newsletter-row.is-target-highlight td {
+.nl-expand-pill:hover {
+  border-color: var(--primary);
   background: var(--teal-soft);
 }
 
-.newsletter-toggle {
-  display: inline;
-  padding: 0;
-  margin: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-weight: 700;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  user-select: none;
-}
-
-.newsletter-toggle:focus-visible,
+.nl-expand-pill:focus-visible,
 .newsletter-item-link:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
   border-radius: 3px;
 }
 
-.newsletter-toggle-caret {
-  display: inline-block;
-  margin-right: 0.35rem;
+.nl-expand-chevron {
+  flex-shrink: 0;
   transition: transform 0.14s ease;
-  color: var(--primary);
 }
 
-.newsletter-toggle[aria-expanded="true"] .newsletter-toggle-caret {
-  transform: rotate(90deg);
+.nl-card.is-open .nl-expand-chevron {
+  transform: rotate(180deg);
 }
 
-.newsletter-items-row td {
-  padding: 0;
+/* BL-027 expandable per-issue tray, now inside the card border. */
+.nl-tray {
   background: var(--bg);
-  border-bottom: 1.5px solid var(--border-soft);
+  border-top: 1.5px dashed var(--border-soft);
 }
 
-.newsletter-items-panel {
-  padding: 0.75rem 1rem 0.85rem 1.35rem;
-  border-left: 3px solid var(--primary);
+.nl-sub-box {
+  margin: 0.85rem 1rem 1rem;
+  padding: 0.7rem 0.85rem 0.8rem;
+  background: var(--surface);
+  border: 1.5px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-riso-sm);
 }
 
-.newsletter-items-section + .newsletter-items-section {
+.nl-sub-section + .nl-sub-section {
   margin-top: 0.75rem;
   padding-top: 0.65rem;
   border-top: 1px dashed var(--border-soft);
 }
 
-.newsletter-items-heading {
+.nl-sub-heading {
   margin: 0 0 0.4rem;
   font-size: 0.72rem;
   font-weight: 800;
@@ -190,7 +275,7 @@
   color: var(--text-muted);
 }
 
-.newsletter-item-list {
+.nl-item-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -199,9 +284,9 @@
   gap: 0.3rem;
 }
 
-.newsletter-item-row {
-  display: flex;
-  flex-wrap: wrap;
+.nl-item {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.45rem 0.65rem;
   padding: 0.32rem 0.45rem;
@@ -210,13 +295,11 @@
   border: 1px solid var(--border-soft);
 }
 
-.newsletter-item-date {
+.nl-item-date {
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
-  min-width: 6.5rem;
-  flex-shrink: 0;
 }
 
 .newsletter-item-link {
@@ -234,17 +317,49 @@
 
 /* BL-028: rows excluded from the primary-only Found counts (Also mentioned /
    Other years) recede via muted title text; badges keep full strength. */
-.newsletter-item-row.is-not-counted .newsletter-item-link {
+.nl-item.is-not-counted .newsletter-item-link {
   color: var(--text-muted);
   font-weight: 600;
 }
 
-.newsletter-item-tags {
+.nl-item-tags {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.3rem;
-  margin-left: auto;
+}
+
+@media (max-width: 640px) {
+  .nl-header-grid {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+
+  .nl-tile {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .nl-title-block {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .nl-found {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .nl-actions {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: end;
+  }
+}
+
+@media (max-width: 540px) {
+  .nl-item {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Ingestion status */
@@ -288,6 +403,7 @@
   0% {
     left: -40%;
   }
+
   100% {
     left: 100%;
   }
@@ -299,13 +415,15 @@
     animation: none;
   }
 
-  .newsletter-toggle-caret {
-    transition: none;
-  }
-
   .ingest-progress-bar {
     left: 0;
     width: 100%;
     opacity: 0.6;
+  }
+
+  .nl-expand-chevron,
+  .nl-card,
+  .nl-card.is-target-highlight {
+    transition: none;
   }
 }

@@ -26,142 +26,129 @@
   <% end %>
 </section>
 
+<% if newsletters.empty? %>
 <section class="card">
   <h3>Recent Newsletters</h3>
-  <% if newsletters.empty? %>
-    <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" class="empty-illustration">
-    <p class="muted-text">No newsletters added yet.</p>
-  <% else %>
-    <div class="table-wrap">
-    <table class="table newsletters-table">
-      <thead>
-        <tr>
-          <th>Issue</th>
-          <th>Found</th>
-          <th>Scanned</th>
-          <th>Action</th>
-        </tr>
-      </thead>
-      <tbody>
-        <% seen_week_keys = {} %>
-        <% newsletters.each do |nl| %>
-          <% week_key = newsletter_week_key(nl) %>
-          <% duplicate_week = nl[:status] == "ok" && week_key && duplicate_weeks.include?(week_key) && seen_week_keys.key?(week_key) %>
-          <% seen_week_keys[week_key] = true if nl[:status] == "ok" && week_key %>
-          <% yield_counts = newsletter_yield[nl[:sha256]] %>
-          <% scanned_date = newsletter_scanned_date(nl) %>
-          <% scanned_tooltip = newsletter_scanned_tooltip(nl) %>
-          <% source_url = newsletter_source_url(nl[:source_url]) %>
-          <% nl_group = (defined?(newsletter_items) && newsletter_items ? newsletter_items[nl[:sha256]] : nil) || { events: [], routines: [] } %>
-          <% nl_events = Array(nl_group[:events]) %>
-          <% nl_routines = Array(nl_group[:routines]) %>
-          <% has_items = !nl_events.empty? || !nl_routines.empty? %>
-          <tr id="nl-<%= nl[:sha256] %>" class="newsletter-row"<% if has_items %> data-has-items="true"<% end %>>
-            <td>
-              <% if has_items %>
-                <span role="button" tabindex="0"
-                      class="newsletter-toggle"
-                      aria-expanded="false"
-                      aria-controls="nl-items-<%= nl[:sha256] %>"
-                      data-newsletter-toggle="nl-items-<%= nl[:sha256] %>">
-                  <span class="newsletter-toggle-caret" aria-hidden="true">&#9656;</span><span class="newsletter-toggle-label"><%= newsletter_issue_label(nl) %></span>
-                </span>
-              <% else %>
-                <strong><%= newsletter_issue_label(nl) %></strong>
-              <% end %>
-              <% if duplicate_week %>
-                <span class="badge badge-review">Duplicate week</span>
-              <% end %>
-              <% if source_url %>
-                <small class="cell-sub"><a href="<%= source_url %>" title="<%= source_url %>" target="_blank" rel="noopener noreferrer">Source</a></small>
-              <% end %>
-            </td>
-            <td>
-              <% found_lines = newsletter_found_lines(yield_counts) %>
-              <% if nl[:status] == "failed" %>
-                <span class="badge badge-action">
-                  <%= friendly_newsletter_status(nl[:status]) %>
-                </span>
-                <% if nl[:error_reason] %>
-                  <small class="error-note"><%= nl[:error_reason] %></small>
-                <% end %>
-              <% end %>
-              <% if !found_lines.empty? %>
-                <% found_lines.each do |line| %>
-                  <span class="found-line"><strong><%= line[:prefix] %></strong><% line[:segments].each do |segment| %><%= line[:shorthand] ? " — " : " · " %><span class="found-segment"><%= segment[:text] %></span><% end %><% if line[:other_years_note] %> <span class="found-other-years">(<%= line[:other_years_note] %>)</span><% end %></span>
-                <% end %>
-              <% elsif nl[:status] != "failed" %>
-                <span class="muted-text">Nothing found</span>
-              <% end %>
-            </td>
-            <td>
-              <% if scanned_date.empty? %>
-                <span class="muted-text">—</span>
-              <% else %>
-                <span title="<%= scanned_tooltip %>"><%= scanned_date %></span>
-              <% end %>
-            </td>
-            <td>
-              <% if nl[:status] == "failed" && source_url %>
-                <form method="post" action="<%= retry_action %><%= nl[:sha256] %>/retry"<% unless demo_mode %> data-busy-form data-busy-label="Retrying…"<% end %>>
-                  <%== csrf_tag("#{retry_action}#{nl[:sha256]}/retry") %>
-                  <button type="submit" class="btn btn-ghost btn-sm">Try Again</button>
-                </form>
-              <% elsif nl[:status] == "ok" && source_url %>
-                <form method="post" action="<%= rescan_action %><%= nl[:sha256] %>/rescan"<% unless demo_mode %> data-busy-form data-busy-label="Rescanning…"<% end %>>
-                  <%== csrf_tag("#{rescan_action}#{nl[:sha256]}/rescan") %>
-                  <button type="submit" class="btn btn-ghost btn-sm">Rescan</button>
-                </form>
-              <% end %>
-            </td>
-          </tr>
-          <% if has_items %>
-            <tr id="nl-items-<%= nl[:sha256] %>" class="newsletter-items-row" hidden>
-              <td colspan="4">
-                <div class="newsletter-items-panel">
-                  <% unless nl_events.empty? %>
-                    <div class="newsletter-items-section">
-                      <h4 class="newsletter-items-heading">Events (<%= nl_events.size %>)</h4>
-                      <ul class="newsletter-item-list">
-                        <% nl_events.each do |item| %>
-                          <li class="newsletter-item-row<%= " is-not-counted" if item[:secondary] || item[:other_years] %>">
-                            <span class="newsletter-item-date"><%= item[:date_label] %></span>
-                            <a class="newsletter-item-link" href="<%= item[:href] %>"><%= item[:title] %></a>
-                            <span class="newsletter-item-tags">
-                              <% if item[:secondary] %><span class="badge badge-neutral">Also mentioned</span><% end %>
-                              <% if item[:other_years] %><span class="badge badge-neutral">Other years</span><% end %>
-                              <span class="badge <%= item[:status_badge][:css] %>"><%= item[:status_badge][:label] %></span>
-                            </span>
-                          </li>
-                        <% end %>
-                      </ul>
-                    </div>
-                  <% end %>
-                  <% unless nl_routines.empty? %>
-                    <div class="newsletter-items-section">
-                      <h4 class="newsletter-items-heading">Routines (<%= nl_routines.size %>)</h4>
-                      <ul class="newsletter-item-list">
-                        <% nl_routines.each do |item| %>
-                          <li class="newsletter-item-row<%= " is-not-counted" if item[:secondary] || item[:other_years] %>">
-                            <span class="newsletter-item-date"><%= item[:date_label] %></span>
-                            <a class="newsletter-item-link" href="<%= item[:href] %>"><%= item[:title] %></a>
-                            <span class="newsletter-item-tags">
-                              <% if item[:secondary] %><span class="badge badge-neutral">Also mentioned</span><% end %>
-                              <% if item[:other_years] %><span class="badge badge-neutral">Other years</span><% end %>
-                              <span class="badge <%= item[:status_badge][:css] %>"><%= item[:status_badge][:label] %></span>
-                            </span>
-                          </li>
-                        <% end %>
-                      </ul>
-                    </div>
-                  <% end %>
-                </div>
-              </td>
-            </tr>
-          <% end %>
-        <% end %>
-      </tbody>
-    </table>
-    </div>
-  <% end %>
+  <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" class="empty-illustration">
+  <p class="muted-text">No newsletters added yet.</p>
 </section>
+<% else %>
+<section class="newsletters-section">
+  <h3>Recent Newsletters</h3>
+  <div class="nl-stack">
+    <% seen_week_keys = {} %>
+    <% newsletters.each do |nl| %>
+      <% week_key = newsletter_week_key(nl) %>
+      <% duplicate_week = nl[:status] == "ok" && week_key && duplicate_weeks.include?(week_key) && seen_week_keys.key?(week_key) %>
+      <% seen_week_keys[week_key] = true if nl[:status] == "ok" && week_key %>
+      <% yield_counts = newsletter_yield[nl[:sha256]] %>
+      <% tile = newsletter_tile_data(nl, yield_counts) %>
+      <% scanned_date = newsletter_scanned_date(nl) %>
+      <% scanned_tooltip = newsletter_scanned_tooltip(nl) %>
+      <% source_url = newsletter_source_url(nl[:source_url]) %>
+      <% nl_group = (defined?(newsletter_items) && newsletter_items ? newsletter_items[nl[:sha256]] : nil) || { events: [], routines: [] } %>
+      <% nl_events = Array(nl_group[:events]) %>
+      <% nl_routines = Array(nl_group[:routines]) %>
+      <% has_items = !nl_events.empty? || !nl_routines.empty? %>
+      <% total_count = nl_events.size + nl_routines.size %>
+      <article id="nl-<%= nl[:sha256] %>" class="nl-card nl-card-<%= tile[:tone] %>"<% if has_items %> data-has-items="true"<% end %>>
+        <div class="nl-header-grid">
+          <div class="nl-tile nl-tile-<%= tile[:tone] %>" aria-hidden="true">
+            <span class="nl-tile-top"><%= tile[:top] %></span>
+            <span class="nl-tile-num"><%= tile[:num] %></span>
+            <span class="nl-tile-sub"><%= tile[:sub] %></span>
+          </div>
+          <div class="nl-title-block">
+            <h4 class="nl-title"><%= tile[:display_title] %><% if tile[:term_week] %> <span class="sr-only">, <%= tile[:term_week] %></span><% end %></h4>
+            <% if duplicate_week %>
+              <span class="badge badge-review">Duplicate week</span>
+            <% end %>
+            <div class="nl-meta">
+              <span>Scanned <% if scanned_date.empty? %>—<% else %><span title="<%= scanned_tooltip %>"><%= scanned_date %></span><% end %></span>
+              <% if source_url %>
+                <a href="<%= source_url %>" title="<%= source_url %>" target="_blank" rel="noopener noreferrer">Source</a>
+              <% end %>
+            </div>
+          </div>
+          <div class="nl-found">
+            <% found_lines = newsletter_found_lines(yield_counts) %>
+            <% if nl[:status] == "failed" %>
+              <span class="badge badge-action">
+                <%= friendly_newsletter_status(nl[:status]) %>
+              </span>
+              <% if nl[:error_reason] %>
+                <small class="error-note"><%= nl[:error_reason] %></small>
+              <% end %>
+            <% end %>
+            <% if !found_lines.empty? %>
+              <% found_lines.each do |line| %>
+                <span class="found-line"><strong><%= line[:prefix] %></strong><% line[:segments].each do |segment| %><%= line[:shorthand] ? " — " : " · " %><span class="found-segment"><%= segment[:text] %></span><% end %><% if line[:other_years_note] %> <span class="found-other-years">(<%= line[:other_years_note] %>)</span><% end %></span>
+              <% end %>
+            <% elsif nl[:status] != "failed" %>
+              <span class="muted-text">Nothing found</span>
+            <% end %>
+          </div>
+          <div class="nl-actions">
+            <% if has_items %>
+              <button type="button" class="nl-expand-pill" aria-expanded="false" aria-controls="nl-items-<%= nl[:sha256] %>" data-newsletter-toggle="nl-items-<%= nl[:sha256] %>" data-item-count="<%= total_count %>"><span class="nl-expand-label"><%= total_count %> <%= total_count == 1 ? "item" : "items" %></span><span class="sr-only">for <%= tile[:display_title] %></span><svg class="nl-expand-chevron" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <% end %>
+            <% if nl[:status] == "failed" && source_url %>
+              <form method="post" action="<%= retry_action %><%= nl[:sha256] %>/retry"<% unless demo_mode %> data-busy-form data-busy-label="Retrying…"<% end %>>
+                <%== csrf_tag("#{retry_action}#{nl[:sha256]}/retry") %>
+                <button type="submit" class="btn btn-ghost btn-sm">Try Again</button>
+              </form>
+            <% elsif nl[:status] == "ok" && source_url %>
+              <form method="post" action="<%= rescan_action %><%= nl[:sha256] %>/rescan"<% unless demo_mode %> data-busy-form data-busy-label="Rescanning…"<% end %>>
+                <%== csrf_tag("#{rescan_action}#{nl[:sha256]}/rescan") %>
+                <button type="submit" class="btn btn-ghost btn-sm">Rescan</button>
+              </form>
+            <% end %>
+          </div>
+        </div>
+        <% if has_items %>
+          <div id="nl-items-<%= nl[:sha256] %>" class="nl-tray" hidden>
+            <div class="nl-sub-box">
+              <% unless nl_events.empty? %>
+                <div class="nl-sub-section">
+                  <h5 class="nl-sub-heading">Events (<%= nl_events.size %>)</h5>
+                  <ul class="nl-item-list">
+                    <% nl_events.each do |item| %>
+                      <li class="nl-item<%= " is-not-counted" if item[:secondary] || item[:other_years] %>">
+                        <span class="nl-item-date"><%= item[:date_label] %></span>
+                        <a class="newsletter-item-link" href="<%= item[:href] %>"><%= item[:title] %></a>
+                        <span class="nl-item-tags">
+                          <% if item[:secondary] %><span class="badge badge-neutral">Also mentioned</span><% end %>
+                          <% if item[:other_years] %><span class="badge badge-neutral">Other years</span><% end %>
+                          <span class="badge <%= item[:status_badge][:css] %>"><%= item[:status_badge][:label] %></span>
+                        </span>
+                      </li>
+                    <% end %>
+                  </ul>
+                </div>
+              <% end %>
+              <% unless nl_routines.empty? %>
+                <div class="nl-sub-section">
+                  <h5 class="nl-sub-heading">Routines (<%= nl_routines.size %>)</h5>
+                  <ul class="nl-item-list">
+                    <% nl_routines.each do |item| %>
+                      <li class="nl-item<%= " is-not-counted" if item[:secondary] || item[:other_years] %>">
+                        <span class="nl-item-date"><%= item[:date_label] %></span>
+                        <a class="newsletter-item-link" href="<%= item[:href] %>"><%= item[:title] %></a>
+                        <span class="nl-item-tags">
+                          <% if item[:secondary] %><span class="badge badge-neutral">Also mentioned</span><% end %>
+                          <% if item[:other_years] %><span class="badge badge-neutral">Other years</span><% end %>
+                          <span class="badge <%= item[:status_badge][:css] %>"><%= item[:status_badge][:label] %></span>
+                        </span>
+                      </li>
+                    <% end %>
+                  </ul>
+                </div>
+              <% end %>
+            </div>
+          </div>
+        <% end %>
+      </article>
+    <% end %>
+  </div>
+</section>
+<% end %>

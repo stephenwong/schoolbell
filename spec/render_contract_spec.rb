@@ -143,9 +143,13 @@ RSpec.describe "Server-rendered UI contracts" do
       expect(app_js).to include("function toggleNewsletterRow(btn, forceOpen)")
       expect(app_js).to include("function initNewsletters()")
       expect(app_js).to include('closest("[data-newsletter-toggle]")')
-      expect(app_js).to include('event.key === "Enter"')
-      expect(app_js).to include('event.key === " "')
-      expect(app_js).to include('.newsletter-row[data-has-items="true"]')
+      # BL-030: the pill is a native <button>, so the span Enter/Space
+      # handlers are gone and header clicks are confined to the header grid.
+      expect(app_js).not_to include('event.key === "Enter"')
+      expect(app_js).not_to include('event.key === " "')
+      expect(app_js).not_to include('.newsletter-row[data-has-items="true"]')
+      expect(app_js).to include('closest(".nl-header-grid")')
+      expect(app_js).to include('\'.nl-card[data-has-items="true"]\'')
       expect(app_js).to include("initNewsletters();")
       init_newsletters = js_slice(app_js, /function initNewsletters\(\) \{.*?\n  \}/m, "initNewsletters")
       expect(init_newsletters).to include('"#nl-"')

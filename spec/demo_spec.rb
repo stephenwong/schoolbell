@@ -402,9 +402,11 @@ RSpec.describe "SchoolBell /demo" do
       expect(last_response.body).to include("Demo mode")
       expect(last_response.body).to include("<h2>Newsletters</h2>")
       expect(last_response.body).to include("<h3>Add a Newsletter</h3>")
-      expect(last_response.body).to include("<th>Action</th>")
+      expect(last_response.body).not_to include("<th>Action</th>")
       expect(last_response.body).to include('href="/demo/newsletters"')
-      expect(last_response.body).to include("Newsletter 12th October, Term 4 Week 1")
+      # BL-030: visible heading stripped, term/week survives sr-only.
+      expect(last_response.body).to include("Newsletter 12th October")
+      expect(last_response.body).to include('<span class="sr-only">, Term 4 Week 1</span>')
       expect(last_response.body).to include(">3 events</strong>")
       expect(last_response.body).to include(">3 routines</strong>")
       expect(last_response.body).not_to include("found-link")
@@ -433,15 +435,26 @@ RSpec.describe "SchoolBell /demo" do
       body = last_response.body
       expect(body).to include(%(id="nl-demo-n-1"))
       expect(body).to include(%(data-newsletter-toggle="nl-items-demo-n-1"))
-      expect(body).to include(%(role="button" tabindex="0"))
-      expect(body).to include(%(<tr id="nl-items-demo-n-1" class="newsletter-items-row" hidden>))
+      expect(body).not_to include(%(role="button" tabindex="0"))
+      expect(body).to include(%(<button type="button" class="nl-expand-pill"))
+      expect(body).to include(%(<div id="nl-items-demo-n-1" class="nl-tray" hidden>))
       expect(body).to include("Events (3)")
       expect(body).to include("Routines (4)")
       expect(body).to include("/demo?tab=approved#notice-demo-2")
       expect(body).to include("/demo/routines?tab=synced#routine-demo-r-2")
       expect(body).to include("/demo/routines?tab=skipped#routine-demo-r-4")
       expect(body).to include("Also mentioned")
-      expect(body.scan("newsletter-item-row is-not-counted").size).to eq(3)
+      expect(body.scan("nl-item is-not-counted").size).to eq(3)
+      # BL-030: demo-n-1 pill counts grouped tray rows (7) vs primary Found (6);
+      # demo-n-6's sole routine pill uses the singular label.
+      demo_n1_card = body[/<article id="nl-demo-n-1".*?(?=<article id=|\z)/m]
+      expect(demo_n1_card).to include(%(data-item-count="7"))
+      expect(demo_n1_card).to include(%(<span class="nl-expand-label">7 items</span>))
+      expect(demo_n1_card).to include(">3 events</strong>")
+      expect(demo_n1_card).to include(">3 routines</strong>")
+      demo_n6_card = body[/<article id="nl-demo-n-6".*?(?=<article id=|\z)/m]
+      expect(demo_n6_card).to include(%(data-item-count="1"))
+      expect(demo_n6_card).to include(%(<span class="nl-expand-label">1 item</span>))
     end
 
     it "links demo events and routines to demo newsletters (except the manual routine) with valid statuses" do

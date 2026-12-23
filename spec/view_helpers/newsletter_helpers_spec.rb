@@ -22,6 +22,14 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(helper.newsletter_issue_label(Object.new)).to eq("Newsletter")
     end
 
+    it "delegates newsletter tile data to the presenter (BL-030)" do
+      row = { status: "ok", newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
+              newsletter_heading_date: "2026-10-12" }
+
+      expect(helper.newsletter_tile_data(row, nil))
+        .to eq(SchoolBell::ViewHelpers::NewsletterPresenter.newsletter_tile_data(row, nil))
+    end
+
     it "keys weeks by Monday of the heading date first, then the effective date, nil for dateless rows" do
       expect(helper.newsletter_week_key(newsletter_date: "2026-10-14")).to eq("2026-10-12")
       expect(helper.newsletter_week_key(newsletter_date: "2026-01-28")).to eq("2026-01-26")

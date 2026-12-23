@@ -10,41 +10,26 @@ RSpec.describe "SchoolBell /newsletters" do
 
   let(:sample_html) { read_schoolzine_fixture }
 
-  it "pins the newsletters table CSS rules that markup alone cannot prove" do
+  it "pins the newsletters riso card CSS rules that markup alone cannot prove (BL-030)" do
     css = File.read(File.expand_path("../../public/css/newsletters.css", __dir__))
 
-    expect(css).to include(<<~CSS.strip)
-      .table {
-        width: 100%;
-        min-width: 560px;
-        border-collapse: separate;
-        border-spacing: 0;
-    CSS
-    expect(css).to include(<<~CSS.strip)
-      .table-wrap {
-        overflow-x: auto;
-      }
-    CSS
-    expect(css).to include(<<~CSS.strip)
-      .table th:first-child {
-        border-top-left-radius: var(--radius-sm);
-      }
-    CSS
-    expect(css).to include(<<~CSS.strip)
-      .table th:last-child {
-        border-top-right-radius: var(--radius-sm);
-      }
-    CSS
-    expect(css).to include(<<~CSS.strip)
-      .newsletters-table {
-        table-layout: fixed;
-      }
-    CSS
-    expect(css).to include(".newsletters-table th:nth-child(1) {\n  width: 34%;\n}")
-    expect(css).to include(".newsletters-table th:nth-child(2) {\n  width: 32%;\n}")
-    expect(css).to include(".newsletters-table th:nth-child(3) {\n  width: 16%;\n}")
-    expect(css).to include(".newsletters-table th:nth-child(4) {\n  width: 18%;\n}")
+    expect(css).to include(".nl-card {")
+    expect(css).to include(".nl-tile-top")
+    expect(css).to include(".nl-expand-pill")
+    expect(css).to include(".nl-item.is-not-counted .newsletter-item-link")
+    expect(css).to include(".nl-card.is-target-highlight")
+    expect(css).not_to include(".newsletters-table")
+    expect(css).not_to include(".table-wrap")
+    expect(css).not_to include("min-width: 560px")
     expect(css).to include(".sr-only {")
+    # BL-030 advisory: pin the ≤640px header-grid collapse too.
+    expect(css).to include("@media (max-width: 640px)")
+    expect(css).to include("grid-template-columns: 56px minmax(0, 1fr);")
+
+    notice_css = File.read(File.expand_path("../../public/css/notice-card.css", __dir__))
+    expect(notice_css).to include(".notice-quick-actions {\n  display: flex;\n  flex-wrap: wrap;")
+    expect(notice_css).to include("width: 100%;\n  padding-top: 0.5rem;")
+    expect(notice_css).to include("border-top: 1px dashed var(--border-soft);")
   end
 
   context "when authenticated" do
@@ -271,24 +256,28 @@ RSpec.describe "SchoolBell /newsletters" do
       it "orders newsletters by heading date and labels issues by their headings" do
         expect(last_response.status).to eq(200)
         body = last_response.body
-        expect(body.index("Failed Title")).to be < body.index("Newsletter 14th October, Term 4 Week 1")
-        expect(body.index("Newsletter 14th October, Term 4 Week 1"))
-          .to be < body.index("Newsletter 12th October, Term 4 Week 1")
-        expect(body.index("Newsletter 12th October, Term 4 Week 1")).to be < body.index("Legacy Title")
+        expect(body.index("Failed Title")).to be < body.index("Newsletter 14th October")
+        expect(body.index("Newsletter 14th October"))
+          .to be < body.index("Newsletter 12th October")
+        expect(body.index("Newsletter 12th October")).to be < body.index("Legacy Title")
         expect(body).not_to include("Mon 19 Oct 2026 · Term 4 · Week 2")
         expect(body).not_to include("Newest Title")
         expect(body).not_to include("Duplicate Title")
+        # BL-030: visible headings are stripped; the term/week survives sr-only.
+        expect(body.scan('<span class="sr-only">, Term 4 Week 1</span>').size).to eq(2)
       end
 
-      it "renders the table markup and headers without Source or Result columns" do
+      it "renders the riso card markup without table headers or Source/Result columns (BL-030)" do
         body = last_response.body
         expect(body).not_to include("<th>Source</th>")
-        expect(body).to include("<th>Issue</th>")
-        expect(body).to include("<th>Found</th>")
+        expect(body).not_to include("<th>Issue</th>")
+        expect(body).not_to include("<th>Found</th>")
         expect(body).not_to include("<th>Result</th>")
-        expect(body).to include("<th>Action</th>")
-        expect(body).to include(%(class="table-wrap"))
-        expect(body).to include(%(class="table newsletters-table"))
+        expect(body).not_to include("<th>Action</th>")
+        expect(body).not_to include(%(class="table-wrap"))
+        expect(body).not_to include(%(class="table newsletters-table"))
+        expect(body).to include(%(class="nl-stack"))
+        expect(body).to include(%(id="nl-#{sha_new}" class="nl-card nl-card-marigold" data-has-items="true"))
       end
 
       it "shows the failed-only status and Found breakdown with the duplicate-week chip" do
@@ -309,10 +298,11 @@ RSpec.describe "SchoolBell /newsletters" do
       it "renders an expandable dropdown with ascending Events and Routines sub-sections for linked newsletters only" do
         body = last_response.body
 
-        expect(body).to include(%(id="nl-#{sha_new}" class="newsletter-row" data-has-items="true"))
+        expect(body).to include(%(id="nl-#{sha_new}" class="nl-card nl-card-marigold" data-has-items="true"))
         expect(body).to include(%(data-newsletter-toggle="nl-items-#{sha_new}"))
         expect(body).to include(%(aria-controls="nl-items-#{sha_new}"))
-        expect(body).to include(%(<tr id="nl-items-#{sha_new}" class="newsletter-items-row" hidden>))
+        expect(body).to include(%(<button type="button" class="nl-expand-pill"))
+        expect(body).to include(%(<div id="nl-items-#{sha_new}" class="nl-tray" hidden>))
         expect(body).to include("Events (2)")
         expect(body).to include("Routines (1)")
         expect(body.index("New Event")).to be < body.index("Added Event")
@@ -346,7 +336,14 @@ RSpec.describe "SchoolBell /newsletters" do
         expect(body).to include("/events?tab=pending&amp;all=1#notice-fp-other-year")
         expect(body).to include("/routines?tab=pending#routine-rfp-future")
         expect(body).to include("Other years")
-        expect(body).to include("newsletter-item-row is-not-counted")
+        expect(body).to include("nl-item is-not-counted")
+        # BL-030: pill counts grouped tray rows (3 incl. the other-year row)
+        # while Found stays primary-only (1 event + 1 routine = 2).
+        future_card = body[/<article id="nl-#{sha_future}".*?(?=<article id=|\z)/m]
+        expect(future_card).to include(%(data-item-count="3"))
+        expect(future_card).to include(%(<span class="nl-expand-label">3 items</span>))
+        expect(future_card).to include(">1 event</strong>")
+        expect(future_card).to include(">1 routine</strong>")
       end
 
       it "renders Source links, scanned dates, and row buttons" do

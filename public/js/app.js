@@ -9,7 +9,10 @@
     return (text || "").trim().charAt(0) !== "<";
   }
 
-  // BL-027: expandable per-newsletter dropdown rows on /newsletters.
+  // BL-027/BL-030: expandable per-newsletter riso cards on /newsletters.
+  // The pill is a native <button>; this one function routes the pill click,
+  // header-grid clicks, and the #nl-<sha> force-open so .is-open,
+  // aria-expanded, panel visibility, and the pill label always agree.
   function toggleNewsletterRow(btn, forceOpen) {
     if (!btn) return;
     var panel = document.getElementById(btn.getAttribute("data-newsletter-toggle"));
@@ -17,6 +20,13 @@
     var open = typeof forceOpen === "boolean" ? forceOpen : panel.hidden;
     panel.hidden = !open;
     btn.setAttribute("aria-expanded", open ? "true" : "false");
+    var card = btn.closest ? btn.closest(".nl-card") : null;
+    if (card) card.classList.toggle("is-open", open);
+    var label = btn.querySelector(".nl-expand-label");
+    var count = btn.getAttribute("data-item-count");
+    if (label && count) {
+      label.textContent = open ? "Hide" : count + " item" + (count === "1" ? "" : "s");
+    }
   }
 
   function initNewsletters() {
@@ -70,9 +80,12 @@
       return;
     }
 
-    var nlRow = event.target.closest('.newsletter-row[data-has-items="true"]');
-    if (nlRow && !event.target.closest("a, button, form, input, label, summary")) {
-      toggleNewsletterRow(nlRow.querySelector("[data-newsletter-toggle]"));
+    // BL-030: only header-grid clicks toggle — the tray now lives inside
+    // the card, so a bare card match would collapse it on tray clicks.
+    var nlHeader = event.target.closest(".nl-header-grid");
+    var nlCard = nlHeader && nlHeader.closest('.nl-card[data-has-items="true"]');
+    if (nlCard && !event.target.closest("a, button, form, input, label, summary")) {
+      toggleNewsletterRow(nlCard.querySelector("[data-newsletter-toggle]"));
       return;
     }
 
@@ -161,25 +174,14 @@
     }
   });
 
+  // BL-030: the newsletter pill is a native <button>, so Enter/Space fire
+  // click natively (handled above) — no bespoke key handlers remain here.
   document.addEventListener("keydown", function (event) {
-    // The newsletter toggle is a span[role=button] so its title flows inline
-    // with the Source pill; mirror native button keys (Enter/Space).
-    var nlToggle = event.target.closest && event.target.closest("[data-newsletter-toggle]");
-    if (nlToggle && event.key === "Enter") {
-      toggleNewsletterRow(nlToggle);
-      return;
-    }
-    if (nlToggle && event.key === " ") event.preventDefault();
     if (event.key !== "Escape") return;
     var openMenus = document.querySelectorAll("[data-toolbar-actions][open]");
     for (var i = 0; i < openMenus.length; i += 1) {
       openMenus[i].removeAttribute("open");
     }
-  });
-
-  document.addEventListener("keyup", function (event) {
-    var nlToggle = event.target.closest && event.target.closest("[data-newsletter-toggle]");
-    if (nlToggle && event.key === " ") toggleNewsletterRow(nlToggle);
   });
 
   document.addEventListener("DOMContentLoaded", function () {

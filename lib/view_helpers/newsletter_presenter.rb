@@ -13,6 +13,8 @@ module SchoolBell
         ["pending", "to review"], ["approved", "added"], ["skipped", "skipped"], ["past", "past"]
       ].freeze
       ROUTINE_FOUND_SEGMENTS = [["pending", "to review"], ["synced", "added"], ["skipped", "skipped"]].freeze
+      TERM_WEEK_LABEL_REGEX = /\ATerm (\d+) · Week (\d+)\z/
+      TRAILING_TERM_WEEK_REGEX = /[,\s]*Term \d+ Week \d+\s*\z/i
 
       module_function
 
@@ -29,6 +31,20 @@ module SchoolBell
 
       def newsletter_week_key(newsletter)
         TermCalendar.newsletter_week_key(newsletter)
+      end
+
+      # BL-030 riso-card tile parts: term/week band when the effective date
+      # lands in term (label parsed like NewsletterLinkingPresenter), else
+      # the dated month/day or undated ISSUE fallback with the full title.
+      # Tone keys off the primary-only yield buckets, nil-safely.
+      def newsletter_tile_data(newsletter, yield_counts)
+        label = newsletter_issue_label(newsletter)
+        date = newsletter_effective_date(newsletter)
+        match = TERM_WEEK_LABEL_REGEX.match(TermCalendar.week_group_for(date&.iso8601)[:label].to_s)
+        top, num, sub, display_title, term_week = tile_parts(label, date, match)
+
+        { top:, num:, sub:, tone: tile_tone(newsletter, yield_counts),
+          display_title:, term_week: }
       end
 
       def sort_newsletters(newsletters)
@@ -178,11 +194,36 @@ module SchoolBell
         nil
       end
 
+      def tile_parts(label, date, match)
+        return term_tile_parts(label, match) if match
+        return [date.strftime("%b").upcase, date.day.to_s, date.strftime("%a"), label, nil] if date
+
+        ["ISSUE", "—", "", label, nil]
+      end
+
+      def term_tile_parts(label, match)
+        stripped = label.sub(TRAILING_TERM_WEEK_REGEX, "").strip
+        return ["Term #{match[1]}", match[2], "Week", label, nil] if stripped.empty?
+
+        ["Term #{match[1]}", match[2], "Week", stripped, "Term #{match[1]} Week #{match[2]}"]
+      end
+
+      def tile_tone(newsletter, yield_counts)
+        return "coral" if newsletter_value(newsletter, :status).to_s == "failed"
+
+        primary_total = yield_counts&.dig(:events, :total).to_i + yield_counts&.dig(:routines, :total).to_i
+        return "neutral" if primary_total.zero?
+
+        pending_total = yield_counts&.dig(:events, :pending).to_i + yield_counts&.dig(:routines, :pending).to_i
+        pending_total.positive? ? "marigold" : "teal"
+      end
+
       class << self
         private :newsletter_value, :newsletter_effective_date, :newsletter_sort_key,
                 :newsletter_parsed_time, :newsletter_found_line, :found_kind_word,
                 :other_years_only_line, :known_found_segments, :format_other_years_note,
-                :newsletter_found_segment, :newsletter_time
+                :newsletter_found_segment, :newsletter_time, :tile_parts, :term_tile_parts,
+                :tile_tone
       end
     end # rubocop:enable Metrics/ModuleLength
   end

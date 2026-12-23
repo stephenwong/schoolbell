@@ -158,6 +158,7 @@
 
 .notice-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 0.9rem;
   padding: 0;
@@ -299,12 +300,18 @@
   font-weight: 700;
 }
 
+/* BL-030: actions own a full-width dashed bottom row at every width so
+   .notice-body keeps the full card width. */
 .notice-quick-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.45rem;
-  flex-shrink: 0;
-  align-self: center;
+  width: 100%;
+  padding-top: 0.5rem;
+  margin-top: 0.45rem;
+  border-top: 1px dashed var(--border-soft);
 }
 
 /* Richer, tighter event card details */
@@ -467,17 +474,6 @@
     background-image:
       linear-gradient(180deg, rgba(248, 245, 239, 0.94) 0%, rgba(248, 245, 239, 0.85) 100%),
       url("/images/riso-banner.jpg");
-  }
-
-  .notice-row {
-    flex-wrap: wrap;
-  }
-
-  .notice-quick-actions {
-    width: 100%;
-    justify-content: flex-end;
-    padding-top: 0.45rem;
-    border-top: 1px dashed var(--border-soft);
   }
 
   .settings-list {

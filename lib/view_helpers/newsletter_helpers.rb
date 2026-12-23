@@ -17,6 +17,10 @@ module SchoolBell
         NewsletterPresenter.newsletter_week_key(newsletter)
       end
 
+      def newsletter_tile_data(newsletter, yield_counts)
+        NewsletterPresenter.newsletter_tile_data(newsletter, yield_counts)
+      end
+
       def sort_newsletters(newsletters)
         NewsletterPresenter.sort_newsletters(newsletters)
       end
