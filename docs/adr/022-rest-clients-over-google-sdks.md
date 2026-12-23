@@ -80,6 +80,8 @@ get/set-merge/update/delete, `where(==)`/`order_by(:__name__)`/`limit`/
    identically under the gem (proven by that gate), which is the caveat
    recorded here.
 
+> **Amendment note (2026-12-23, BL-038):** Decision 1's "nil fields omitted" no longer applies to an event's `location`, which is now always sent, as `null` when blank. Google leaves a field unchanged when a PATCH omits it, so a location cleared in SchoolBell stayed in Google Calendar. The dropped gem also sent `null`, so this restores the "semantically the same Calendar payloads" of Decision 4. All other ADR-022 decisions stand.
+
 ## Rationale
 
 - **Boot and first-request latency**: after BL-021 Phases 1+2 the

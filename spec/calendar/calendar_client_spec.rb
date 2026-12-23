@@ -186,15 +186,23 @@ RSpec.describe SchoolBell::Calendar::CalendarClient do
       expect(client.insert_event(calendar_id, event_payload)["id"]).to eq("server-id")
     end
 
-    it "preserves useDefault false in reminders" do
-      payload = event_payload.merge(
-        "reminders" => { "useDefault" => false, "overrides" => [{ "reminderMethod" => "popup", "minutes" => 0 }] }
-      )
-      stub_request(:post, events_url)
-        .with { |request| JSON.parse(request.body).dig("reminders", "useDefault") == false }
-        .to_return(status: 200, body: { "id" => "e1" }.to_json)
+    it "sends a nil field as null rather than dropping it (null clears the field on PATCH)" do
+      patch = stub_request(:patch, "#{events_url}/evt-1")
+              .with { |request| JSON.parse(request.body).fetch("location", :missing).nil? }
+              .to_return(status: 200, body: { "id" => "evt-1" }.to_json)
 
-      client.insert_event(calendar_id, payload)
+      client.patch_event(calendar_id, "evt-1", event_payload.merge("location" => nil))
+      expect(patch).to have_been_requested.once
+    end
+
+    it "sends reminders unchanged, including useDefault false" do
+      reminders = { "useDefault" => false, "overrides" => [{ "method" => "popup", "minutes" => 0 }] }
+      insert = stub_request(:post, events_url)
+               .with { |request| JSON.parse(request.body)["reminders"] == reminders }
+               .to_return(status: 200, body: { "id" => "e1" }.to_json)
+
+      client.insert_event(calendar_id, event_payload.merge("reminders" => reminders))
+      expect(insert).to have_been_requested.once
     end
   end
 end

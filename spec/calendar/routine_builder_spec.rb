@@ -37,9 +37,9 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     expect(event["transparency"]).to eq("transparent")
     expect(event["colorId"]).to eq("2")
     expect(event["reminders"]["useDefault"]).to be(false)
-    expect(event["reminders"]["overrides"].map { |o| [o["reminderMethod"], o["minutes"]] }).to contain_exactly(
-      ["popup", 0],
-      ["popup", 690] # 19:30 prev day -> 07:00 = 11h30m = 690 min
+    expect(event["reminders"]["overrides"]).to contain_exactly(
+      { "method" => "popup", "minutes" => 0 },
+      { "method" => "popup", "minutes" => 690 } # 19:30 prev day -> 07:00 = 11h30m = 690 min
     )
     expect(event["description"]).to include("Term 2")
     expect(event["description"]).to include("Wear sport uniform.")

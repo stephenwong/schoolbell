@@ -262,6 +262,13 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
       expect(gcal_event["location"]).to be_nil
     end
 
+    it "always includes the location key (null clears on PATCH, omission would not)" do
+      gcal_event = builder.build(minimal_event)
+
+      expect(gcal_event).to have_key("location")
+      expect(gcal_event["location"]).to be_nil
+    end
+
     it "always includes the description key (empty string clears on PATCH, omission would not)" do
       gcal_event = builder.build(minimal_event)
 

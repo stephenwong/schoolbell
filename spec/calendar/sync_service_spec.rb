@@ -105,6 +105,7 @@ RSpec.describe SchoolBell::Calendar::SyncService do
           expect(cal_id).to eq("shared-family@group.calendar.google.com")
           expect(event_id).to eq("gcal-existing-99")
           expect(gcal_event["summary"]).to eq("Book Week Parade")
+          expect(gcal_event).to include("location" => nil) # no location, so the PATCH must clear it
           expect(kwargs).not_to have_key(:send_updates)
           updated
         end

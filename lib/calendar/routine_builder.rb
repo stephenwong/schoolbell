@@ -123,8 +123,8 @@ module SchoolBell
         {
           "useDefault" => false,
           "overrides" => [
-            { "reminderMethod" => "popup", "minutes" => 0 },
-            { "reminderMethod" => "popup", "minutes" => offset_minutes }
+            { "method" => "popup", "minutes" => 0 },
+            { "method" => "popup", "minutes" => offset_minutes }
           ]
         }
       end

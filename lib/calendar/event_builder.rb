@@ -17,8 +17,7 @@ module SchoolBell
         @calendar_timezone = calendar_timezone
       end
 
-      # Returns a plain camelCase hash (BL-021 Phase 3a); nil fields are
-      # omitted so the wire payload never carries nulls.
+      # Returns a plain camelCase hash (BL-021 Phase 3a).
       def build(data)
         start_dt, end_dt = build_event_times(data)
         children = matching_children(data)
@@ -28,11 +27,10 @@ module SchoolBell
           "start" => start_dt,
           "end" => end_dt
         }
-        location = build_location(data)
-        event["location"] = location if location
-        # Always present (even when empty): on PATCH an omitted description
-        # means "leave unchanged" in the Calendar API, while "" clears it —
+        # Always present (even when blank): on PATCH an omitted field means
+        # "leave unchanged" in the Calendar API, while null or "" clears it —
         # matching the pre-REST payloads (ADR-022).
+        event["location"] = build_location(data)
         event["description"] = build_description(data, children)
         event
       end
