@@ -203,7 +203,7 @@ RSpec.describe "What the page says after a button is pressed" do
     page.find("summary, button", text: "Add Routine", match: :first).click
     page.fill_in("title", with: "Library Day", match: :first)
     page.click_button("Save Routine")
-    expect(page.has_css?("[data-routine-weekday-error]")).to be(true)
+    expect(page.has_css?("[data-routine-weekday-error]", text: "Select at least one weekday")).to be(true)
     expect(in_view?("[data-routine-weekday-error]")).to be(true)
     expect(page.has_button?("Save Routine", disabled: false)).to be(true)
   end

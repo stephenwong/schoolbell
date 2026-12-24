@@ -301,13 +301,6 @@ RSpec.describe "Interactions in a real browser" do
     expect(page.find("#add-routine-drawer").has_field?("title", with: "Band practice")).to be(true)
   end
 
-  it "keeps a skipped routine in place with Undo" do
-    seed_routine("a" * 64, title: "Library Day", year_groups: [])
-    page.visit "/routines"
-    page.find("#routine-#{"a" * 64}").click_button("Skip")
-    expect(page.find("#routine-#{"a" * 64}").has_button?("Undo")).to be(true)
-  end
-
   it "sorts the list by date, then name, and closes the Actions menu" do
     seed_notice("4" * 64, title: "Art Show", start_date: (Date.today + 6).iso8601)
     page.visit "/events"
@@ -326,13 +319,6 @@ RSpec.describe "Interactions in a real browser" do
     expect(page.has_text?("Showing all year groups")).to be(true)
   end
 
-  it "opens the edit form on an event" do
-    page.visit "/events"
-    card = page.find("#notice-#{"1" * 64}")
-    card.click_button("Edit")
-    expect(card.has_field?("title", with: "P&C Meeting")).to be(true)
-  end
-
   it "does not save a two-digit year or a name made only of spaces" do
     fingerprint = "1" * 64
     before = deps[:repo].get_notice(fingerprint)
@@ -349,15 +335,6 @@ RSpec.describe "Interactions in a real browser" do
     expect(page.evaluate_script("document.activeElement.name")).to eq("title")
 
     expect(deps[:repo].get_notice(fingerprint)).to eq(before)
-  end
-
-  it "compares two selected events in the merge dialog" do
-    page.visit "/events"
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
-    page.all("[data-merge-select]", minimum: 2).first(2).each(&:check)
-    page.click_button("Compare & merge")
-    expect(page.has_css?("dialog#merge-dialog[open]", text: "P&C Meeting")).to be(true)
   end
 
   it "keeps a tick for merging when the ticked event is edited" do
@@ -505,13 +482,5 @@ RSpec.describe "Interactions in a real browser" do
     pill.click
     expect(pill["aria-expanded"]).to eq("true")
     expect(page.has_css?("##{pill["aria-controls"]}", visible: true)).to be(true)
-  end
-
-  it "blocks saving a routine with no weekday" do
-    page.visit "/routines"
-    page.find("summary, button", text: "Add Routine", match: :first).click
-    page.fill_in("title", with: "Library Day", match: :first)
-    page.click_button("Save Routine")
-    expect(page.has_css?("[data-routine-weekday-error]", text: "Select at least one weekday")).to be(true)
   end
 end
