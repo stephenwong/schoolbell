@@ -6,7 +6,8 @@ require "uri"
 module SchoolBell
   module Ingestion
     class CandidateImageExtractor
-      MAX_IMAGES = 6
+      # How many addresses to look through. ImagePicker sends at most six of them.
+      MAX_CANDIDATES = 20
       MIN_IMAGE_DIMENSION = 250
 
       # The rest of a tag, up to the ">" that ends it. As in a browser, a quote
@@ -45,7 +46,7 @@ module SchoolBell
 
         base_uri = images_start_from(page_uri, base_tag)
         tags = newsletter_images(stripped_html).uniq
-        tags.lazy.filter_map { |tag| candidate_image_url(tag, base_uri, page_uri) }.uniq.first(MAX_IMAGES)
+        tags.lazy.filter_map { |tag| candidate_image_url(tag, base_uri, page_uri) }.uniq.first(MAX_CANDIDATES)
       rescue Regexp::TimeoutError
         []
       end

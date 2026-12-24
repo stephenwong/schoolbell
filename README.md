@@ -45,7 +45,7 @@ flowchart LR
 ## ✨ Features
 
 - 🧭 **Getting started card** that walks new users through the three steps.
-- 🖼️ **Reads flyers too:** up to 6 images per newsletter, skipping ads and galleries.
+- 🖼️ **Reads flyers too:** up to 6 images per newsletter, skipping ads, logos and galleries, and putting flyers ahead of photos.
 - 🔁 **Duplicate handling:** repeats are merged, and possible duplicates are flagged for you to decide.
 - 📋 **Review tabs** (Upcoming, To review, Added, Skipped, Past) with editing and Undo.
 - 🔎 **Search** titles, places, notes, dates, year groups and children's names, such as "gold coin" or "term 4 week 3".

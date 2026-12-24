@@ -7,7 +7,7 @@ Use this guide to change the instructions given to Gemini, collect a new piece o
 | Step | What happens | Where |
 |---|---|---|
 | 1. Fetch | Downloads the page, from an allowed host only | `lib/ingestion/url_fetcher.rb` |
-| 2. Clean the page | Keeps the readable text and up to 6 flyer images | `lib/ingestion/html_extractor.rb` |
+| 2. Clean the page | Keeps the readable text and up to 6 images: no icons or banners, and flyers before photos | `lib/ingestion/html_extractor.rb`, `image_picker.rb` |
 | 3. Ask Gemini | Sends the text, images, instructions, today's date, the newsletter's own date and the answer format | `lib/extraction/gemini_client.rb`, `schema.rb` |
 | 4. Clean the answer | Treats it as untrusted: removes HTML, checks dates, shortens text, marks unsure items "Double-check" | `lib/extraction/sanitizer/` |
 | 5. Find duplicates | Compares with saved events; merges, flags or drops each one | `lib/dedup/duplicate_matcher.rb` |

@@ -8,6 +8,7 @@ require_relative "../store/collection_helpers"
 require_relative "../term_calendar"
 require_relative "deadline"
 require_relative "html_extractor"
+require_relative "image_picker"
 require_relative "pipeline/failure_marking"
 require_relative "pipeline/rescan_identity"
 require_relative "pipeline/scan_lock"
@@ -147,11 +148,8 @@ module SchoolBell
 
       def fetch_candidate_images(image_urls, deadline)
         image_deadline = deadline.bounded_by(IMAGE_FETCH_BUDGET_SECONDS)
-        Array(image_urls).each_with_object([]) do |img_url, images|
-          break images if image_deadline.expired?
-
-          img = fetch_single_image(img_url, image_deadline)
-          images << img if img
+        ImagePicker.pick(Array(image_urls)) do |img_url|
+          fetch_single_image(img_url, image_deadline) unless image_deadline.expired?
         end
       end
 

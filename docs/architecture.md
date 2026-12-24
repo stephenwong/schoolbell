@@ -67,7 +67,7 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
   - `pipeline/failure_marking.rb` records a newsletter that couldn't be read or saved.
   - `pipeline/sibling_reconciliation.rb` tidies up duplicate copies of the same issue after a rescan.
 - **`url_fetcher.rb`** accepts pages up to 5 MiB and same-site JPEG, PNG and WebP images up to 2 MiB. Its rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `url_fetcher/charset.rb` turns a page into UTF-8, using the character set that its byte-order mark, header or `<meta>` tag names.
-- **`html_extractor.rb`** cleans the page and hashes its text. `CandidateImageExtractor` picks up to six flyer images. `HeadingDateParser` reads the printed date (ADR-016, newsletter heading identity).
+- **`html_extractor.rb`** cleans the page and hashes its text. `CandidateImageExtractor` lists up to 20 images, and `ImagePicker` downloads them and sends at most six: no icons or banners, and flyers before photos. `HeadingDateParser` reads the printed date (ADR-016, newsletter heading identity).
 - **`quota_breaker.rb`** limits Gemini calls per day, counted in the family's timezone. If it can't count, it blocks the call.
 
 ## AI extraction: `lib/extraction/`

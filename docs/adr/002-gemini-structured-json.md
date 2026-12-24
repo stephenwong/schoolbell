@@ -27,3 +27,5 @@ Extract cleaned text and heuristically filtered same-origin flyer images (up to 
 
 - Every extraction consumes a bounded daily quota tracked atomically in Firestore (`SchoolBell::Ingestion::QuotaBreaker`).
 - A deterministic offline Demo Mode (`data/sample_extracted.json`) allows end-to-end review and testing with zero Gemini API calls.
+
+> **Amendment note (2026-12-24):** The six images are now chosen by their real size, because the page rarely gives one and logos were taking most of the places. The app downloads up to 20 candidates in page order, leaves out icons and banners, and stops once it has six flyers. Photos in the 4:3 shape that cameras and phones take only fill the places left over, so fewer photos of children are sent (`lib/ingestion/image_picker.rb`).

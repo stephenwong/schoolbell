@@ -17,22 +17,21 @@ RSpec.describe SchoolBell::Ingestion::CandidateImageExtractor do
     "<html><body>\n  #{tags.join("\n  ")}\n  <p>Upcoming events</p>\n</body></html>"
   end
 
-  it "aliases MAX_IMAGES and MIN_IMAGE_DIMENSION on the HtmlExtractor facade" do
-    expect(SchoolBell::Ingestion::HtmlExtractor::MAX_IMAGES).to eq(described_class::MAX_IMAGES)
+  it "aliases MIN_IMAGE_DIMENSION on the HtmlExtractor facade" do
     expect(SchoolBell::Ingestion::HtmlExtractor::MIN_IMAGE_DIMENSION)
       .to eq(described_class::MIN_IMAGE_DIMENSION)
   end
 
-  it "filters out small icons, external ad domains, and caps candidate images at MAX_IMAGES" do
+  it "filters out small icons, external ad domains, and caps candidate images at MAX_CANDIDATES" do
     tags = [
       img_tag("/_rimage/media/icon.png", 'width="48" height="48"'),
       img_tag("https://ads.thirdparty.test/banner.jpg", 'width="800" height="400"')
     ]
-    tags += (1..10).map { |i| img_tag("/_rimage/media/#{i}/flyer.webp", 'width="600" height="400"') }
+    tags += (1..25).map { |i| img_tag("/_rimage/media/#{i}/flyer.webp", 'width="600" height="400"') }
     html = page_with_images(*tags)
 
     image_urls = described_class.new.extract_candidate_images(html, source_url)
-    expect(image_urls.size).to eq(described_class::MAX_IMAGES)
+    expect(image_urls.size).to eq(described_class::MAX_CANDIDATES)
     expect(image_urls).not_to include(match(/icon\.png/))
     expect(image_urls).not_to include(match(/ads\.thirdparty\.test/))
   end

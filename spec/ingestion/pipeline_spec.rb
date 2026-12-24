@@ -204,8 +204,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   # Inject the clock rather than stubbing Process: the browser specs' web server
   # runs in this process, and a stubbed clock crashes it.
   it "stops fetching candidate images once the aggregate wall-clock budget is spent" do
-    ticks = [0.0, 0.0, 20.0].each
-    clock_pipeline = build_pipeline(clock: -> { ticks.next })
+    ticks = [0.0, 0.0, 20.0]
+    clock_pipeline = build_pipeline(clock: -> { ticks.one? ? ticks.first : ticks.shift })
     expect(url_fetcher).not_to receive(:fetch_image)
     expected_options = hash_including(images: [], deadline: kind_of(Numeric))
     expect(gemini_client).to receive(:extract).with(anything, expected_options).and_return(
@@ -657,6 +657,25 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(fetched).to contain_exactly("https://school.example.edu.au/flyers/apex.webp",
                                        "https://school.example.edu.au/flyers/relative.webp")
     expect(result[:newsletter][:source_url]).to eq("https://www.school.example.edu.au/enews")
+  end
+
+  it "sends the flyer further down the page instead of the logos above it" do
+    sizes = { "banner" => [2562, 325], "star" => [129, 123], "book" => [125, 123], "smile" => [124, 117],
+              "sport" => [1920, 1440], "showcase" => [456, 642] }
+    pngs = sizes.transform_values { |size| "\x89PNG\r\n\x1A\n".b + [13, "IHDR", *size].pack("Na4N2") }
+    allow(url_fetcher).to receive(:fetch_image) do |img_url, **_options|
+      { mime_type: "image/png", data: pngs.fetch(File.basename(img_url, ".png")) }
+    end
+    sent = nil
+    allow(gemini_client).to receive(:extract) do |_text, images:, **|
+      sent = images.map { |image| pngs.key(image[:data]) }
+      { "newsletter_title" => "Term 4 Week 7", "events" => [] }
+    end
+
+    tags = sizes.keys.map { |name| %(<img src="/images/#{name}.png">) }
+    pipeline.ingest("<html><body>#{tags.join}<p>Upcoming events</p></body></html>", source_url: source_url)
+
+    expect(sent).to eq(%w[sport showcase])
   end
 
   describe "after a parent merged cards" do
