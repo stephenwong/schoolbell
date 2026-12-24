@@ -9,11 +9,12 @@ module SchoolBell
     class QuotaBreaker
       LIMIT_ERROR = Store::UsageCounterStore::LimitExceededError
 
-      def initialize(usage_counter_store:, max_daily_calls:, clock: -> { Time.now.utc }, timezone: nil)
+      def initialize(usage_counter_store:, max_daily_calls:, clock: -> { Time.now.utc }, timezone: nil, logger: nil)
         @usage_counter_store = usage_counter_store
         @max_daily_calls = Integer(max_daily_calls)
         @clock = clock
         @timezone = timezone
+        @logger = logger
       end
 
       def consume!
@@ -21,6 +22,8 @@ module SchoolBell
         date_key = local_date_key(now)
         @usage_counter_store.increment_bounded!(date_key, max_calls: @max_daily_calls, now: now)
       rescue LIMIT_ERROR => e
+        @logger&.warn(event: "quota_exceeded", message: "Daily Gemini call limit reached",
+                      current_calls: e.current_calls, max_calls: e.max_calls)
         raise QuotaExceededError, "Daily Gemini quota exceeded (#{e.current_calls}/#{e.max_calls})"
       rescue StandardError => e
         raise QuotaError, "Quota check failed: #{e.class}"

@@ -116,7 +116,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       seed_sibling(sha: diff_url_sha, source: "https://school.example.edu.au/enews?nid=2",
                    heading_date: heading_date)
       seed_sibling(sha: failed_sha, source: source_url, status: "failed", heading_date: heading_date)
-      seed_sibling(sha: undated_sha, source: source_url)
+      repo.save_newsletter(undated_sha, source_url: source_url, status: "ok", newsletter_heading: "School eNews",
+                                        parsed_at: Time.iso8601("#{heading_date}T01:00:00Z"))
       repo.upsert_notice("fp-diff-url", { title: "Other Issue Event", start_date: "2026-12-10", all_day: true,
                                           year_groups: ["Year 3"], newsletter_sha256: diff_url_sha,
                                           status: "pending" })
@@ -254,6 +255,19 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
           .to eq(["Presentation Day"])
       end
 
+      # The date in 1<sup>st</sup> December could not always be read, and was saved as blank.
+      it "keeps a clicked row that was saved before its heading date could be read" do
+        week8_sha = scan(issue_html("Newsletter 1<sup>st</sup> December 2026", "Athletics carnival news"),
+                         week8_event)[:newsletter][:sha256]
+        repo.save_newsletter(week8_sha, newsletter_heading_date: nil)
+
+        scan(issue_html("Newsletter 8<sup>th</sup> December 2026", "Presentation day news"), week9_event,
+             force_retry: true, previous_sha256: week8_sha)
+
+        expect(repo.list_newsletters.map { |n| n[:newsletter_heading_date] })
+          .to contain_exactly("2026-12-01", "2026-12-08")
+      end
+
       it "updates the saved copy of that issue instead of deleting it or adding another" do
         week8_sha = scan(week8_html, week8_event)[:newsletter][:sha256]
         week9_sha = scan(week9_html, week9_event)[:newsletter][:sha256]
@@ -264,6 +278,39 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
         expect(result[:newsletter][:sha256]).to eq(week9_sha)
         expect(repo.list_newsletters.map { |n| n[:sha256] }).to contain_exactly(week8_sha, week9_sha)
         expect(repo.get_newsletter(week8_sha)[:newsletter_heading]).to include("Week 8")
+      end
+
+      it "keeps the saved copy's own link" do
+        own_link = "https://school.example.edu.au/enews?nid=42"
+        week8_sha = scan(week8_html, week8_event)[:newsletter][:sha256]
+        week9_sha = scan(week9_html, week9_event)[:newsletter][:sha256]
+        repo.save_newsletter(week9_sha, source_url: own_link)
+
+        result = scan(week9_html, week9_event, force_retry: true, previous_sha256: week8_sha)
+
+        expect(result[:newsletter]).to include(sha256: week9_sha, source_url: own_link)
+      end
+
+      it "keeps two issues whose headings print no date, even when both were scanned in one week" do
+        week8_sha = scan(issue_html("Week 8 eNews", "Athletics carnival news"), week8_event)[:newsletter][:sha256]
+        week9_html = issue_html("Week 9 eNews", "Presentation day news")
+        week9_sha = scan(week9_html, week9_event)[:newsletter][:sha256]
+
+        scan(week9_html, week9_event, force_retry: true, previous_sha256: week9_sha)
+
+        expect(repo.list_newsletters.map { |n| n[:sha256] }).to contain_exactly(week8_sha, week9_sha)
+        expect(repo.list_notices(newsletter_sha256: week8_sha).map { |n| n[:title] }).to eq(["Athletics Carnival"])
+      end
+
+      it "keeps a dated issue when an undated one scanned in the same week is rescanned" do
+        allow(Date).to receive(:today).and_return(Date.new(2026, 12, 9))
+        undated_html = issue_html("Week 8 eNews", "Athletics carnival news")
+        undated_sha = scan(undated_html, week8_event)[:newsletter][:sha256]
+        dated_sha = scan(week9_html, week9_event)[:newsletter][:sha256]
+
+        scan(undated_html, week8_event, force_retry: true, previous_sha256: undated_sha)
+
+        expect(repo.list_newsletters.map { |n| n[:sha256] }).to contain_exactly(undated_sha, dated_sha)
       end
 
       it "leaves the clicked row alone when reading the new issue fails" do
@@ -315,15 +362,36 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
         expect(repo.get_newsletter(week8_sha)[:status]).to eq("ok")
       end
 
+      def seed_first_scanned(sha, on:, **attrs)
+        repo.save_newsletter(sha, source_url: source_url, status: "ok", **attrs)
+        store["test_newsletters"][sha][:created_at] = on
+      end
+
       it "still updates the clicked row for an old issue whose heading prints no year" do
         old_sha = "a" * 64
-        repo.save_newsletter(old_sha, source_url: source_url, status: "ok",
-                                      newsletter_heading: "Newsletter 8th December, Term 4 Week 9",
-                                      newsletter_heading_date: "2025-12-08")
+        seed_first_scanned(old_sha, on: Time.utc(2025, 12, 10, 3),
+                                    newsletter_heading: "Newsletter 8th December, Term 4 Week 9",
+                                    newsletter_heading_date: "2025-12-08")
 
         result = scan(week9_html, week9_event, force_retry: true, previous_sha256: old_sha)
 
-        expect(result[:newsletter][:sha256]).to eq(old_sha)
+        expect(result[:newsletter]).to include(sha256: old_sha, newsletter_heading_date: "2025-12-08")
+        expect(gemini_client).to have_received(:extract).with(anything, hash_including(issue_date: "2025-12-08"))
+      end
+
+      # An issue scanned before its printed date used to be saved a year too early.
+      it "corrects the year of an issue that was first scanned just before its printed date" do
+        ["Newsletter 8th December, Term 4 Week 9", "Week 9: 8 December - 11 December 2026"].each do |heading|
+          seed_first_scanned("a" * 64, on: Time.utc(2026, 11, 29, 3), newsletter_heading: heading,
+                                       newsletter_heading_date: "2025-12-08")
+
+          result = scan(issue_html(heading, "Presentation day news"), week9_event,
+                        force_retry: true, previous_sha256: "a" * 64)
+
+          expect(result[:newsletter][:newsletter_heading_date]).to eq("2026-12-08")
+          expect(gemini_client).to have_received(:extract)
+            .with(anything, hash_including(issue_date: "2026-12-08")).at_least(:once)
+        end
       end
 
       it "still updates the clicked row when its issue date was never read" do
@@ -336,7 +404,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       end
     end
 
-    it "skips reconciliation when the deadline has expired by cleanup time" do
+    # Moving a large duplicate's items can take ten seconds, and the page gives up at 60.
+    it "leaves the duplicate for the next Rescan when little time is left" do
       io = StringIO.new
       real_pipeline = build_pipeline(logger: SchoolBell::Security::LogRedactor.new(io: io))
       first = first_ingest_with_event
@@ -345,7 +414,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       seed_sibling(sha: sibling_sha, source: source_url,
                    heading_date: first[:newsletter][:newsletter_heading_date])
       expired = { value: false }
-      clock = -> { expired[:value] ? 1_000.0 : 0.0 }
+      clock = -> { expired[:value] ? 45.0 : 0.0 }
       deadline = SchoolBell::Ingestion::Deadline.new(50.0, clock: clock)
       allow(repo).to receive(:save_newsletter).and_wrap_original do |original, *args, **kwargs|
         expired[:value] = true

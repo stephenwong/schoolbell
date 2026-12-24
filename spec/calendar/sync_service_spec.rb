@@ -136,6 +136,23 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         expect(result).to eq(sync_status: "detached", cal_event_id: "gcal-existing-99")
       end
 
+      it "doesn't call an event deleted when this parent can't open the calendar" do
+        error = SchoolBell::Calendar::CalendarClient::Error.new("Not Found", status_code: 404)
+        allow(calendar_client).to receive(:patch_event).and_raise(error)
+        allow(calendar_client).to receive(:list_events).with(anything, max_results: 1).and_raise(error)
+
+        expect { sync_service.sync_event(existing_event) }
+          .to raise_error(SchoolBell::Calendar::SyncError) { |raised| expect(raised.status_code).to eq(404) }
+      end
+
+      it "returns detached status when Google patches an event that was deleted there" do
+        expect(calendar_client).to receive(:patch_event)
+          .and_return({ "id" => "gcal-existing-99", "status" => "cancelled" })
+
+        result = sync_service.sync_event(existing_event)
+        expect(result).to eq(sync_status: "detached", cal_event_id: "gcal-existing-99")
+      end
+
       it "wraps other Calendar error status codes in SyncError" do
         error = SchoolBell::Calendar::CalendarClient::Error.new("Bad Request", status_code: 400)
         expect(calendar_client).to receive(:patch_event).and_raise(error)

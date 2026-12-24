@@ -101,6 +101,14 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
         expect(gcal_event["end"]["dateTime"]).to eq("2026-09-23T00:30:00")
       end
 
+      it "ends an event that finishes at midnight at the start of the next day" do
+        evening = timed_event.merge(start_time: "19:00", end_time: "00:00")
+
+        expect(builder.build(evening)["end"]["dateTime"]).to eq("2026-09-23T00:00:00")
+        expect(builder.build(evening.merge(end_date: "2026-09-22"))["end"]["dateTime"]).to eq("2026-09-23T00:00:00")
+        expect(builder.build(evening.merge(end_date: "2026-09-23"))["end"]["dateTime"]).to eq("2026-09-23T00:00:00")
+      end
+
       it "falls back to the 1-hour default when same-day end_time <= start_time, preserving multi-day end times" do
         inverted = timed_event.merge(start_time: "14:30", end_time: "14:00")
         gcal_inverted = builder.build(inverted)
@@ -142,6 +150,13 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
         expect(gcal_event["description"]).to include("Source: Page 1")
       end
 
+      it "gives the due date of an event that needs no action" do
+        event = { title: "Photo orders", start_date: "2026-09-22", deadline: "2026-09-20" }
+
+        expect(builder.build(event)["description"]).to eq("Deadline: 2026-09-20")
+        expect(builder.build(event.merge(action_required: false))["description"]).to eq("Deadline: 2026-09-20")
+      end
+
       it "formats source_quote without page_number" do
         quote_only = {
           title: "Mufti Day",
@@ -166,7 +181,7 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
     context "with invalid or missing start_date" do
       it "raises InvalidEventError when start_date is missing" do
         expect { builder.build(minimal_event.except(:start_date)) }
-          .to raise_error(SchoolBell::Calendar::InvalidEventError, /start_date/i)
+          .to raise_error(SchoolBell::Calendar::InvalidEventError, /no date/i)
       end
 
       it "raises InvalidEventError when start_date is unparseable" do
@@ -260,6 +275,14 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
       gcal_event = builder.build(minimal_event.merge(location: "https://evil.example.com/phish"))
 
       expect(gcal_event["location"]).to be_nil
+    end
+
+    it "clears the other kind of time, so an event can switch between all day and timed" do
+      all_day = builder.build(title: "Carnival", start_date: "2026-10-12", start_time: "09:00", all_day: true)
+      timed = builder.build(title: "Carnival", start_date: "2026-10-12", start_time: "09:00")
+
+      expect(all_day.values_at("start", "end")).to all(include("dateTime" => nil, "timeZone" => nil))
+      expect(timed.values_at("start", "end")).to all(include("date" => nil))
     end
 
     it "always includes the location key (null clears on PATCH, omission would not)" do

@@ -13,8 +13,8 @@ module SchoolBell
 
         # When the user clicked a different newsletter, a good copy of this one
         # stays as it is unless saving new items to it stops part-way (ADR-026).
-        def save_progress(sha256, other_issue:)
-          SaveProgress.new(keep_saved: other_issue && @repo.get_newsletter(sha256)&.fetch(:status) == "ok")
+        def save_progress(saved, other_issue:)
+          SaveProgress.new(keep_saved: other_issue && saved&.fetch(:status) == "ok")
         end
 
         # Best-effort (#47): a failure to mark failed (typically the same

@@ -91,16 +91,196 @@ RSpec.describe SchoolBell::Store::NoticeStore, "saving the same notice again" do
       expect(updated[:details_updated]).to be(false)
     end
 
-    it "clears details_updated on update_sync when status is approved unless explicitly passed" do
+    it "keeps details_updated until the calendar has the new details" do
       approve_notice("fp-enrich", cal_event_id: "gcal-1")
       notices.upsert("fp-enrich", { title: "Sports Day", location: "Top Oval" })
-      expect(notices.get("fp-enrich")[:details_updated]).to be(true)
+      notices.update_sync("fp-enrich", status: "skipped")
 
-      kept = notices.update_sync("fp-enrich", status: "approved", details_updated: true)
-      expect(kept[:details_updated]).to be(true)
+      expect(notices.update_sync("fp-enrich", status: "approved")[:details_updated]).to be(true)
 
-      cleared = notices.update_sync("fp-enrich", status: "approved", sync_status: "synced")
+      cleared = notices.update_sync("fp-enrich", status: "approved", cal_event_id: "gcal-1", sync_status: "updated")
       expect(cleared[:details_updated]).to be(false)
+    end
+
+    it "marks an event that is skipped but still in the calendar, for when a parent brings it back" do
+      approve_notice("fp-enrich", cal_event_id: "gcal-1")
+      notices.update_sync("fp-enrich", status: "skipped")
+
+      expect(notices.upsert("fp-enrich", { title: "Sports Day", location: "Top Oval" }))
+        .to include(status: "skipped", details_updated: true)
+    end
+  end
+
+  describe "keeping a parent's edits" do
+    let(:extracted) do
+      { title: "Swimming Carnival", start_date: "2026-11-12", end_date: "2026-11-13", start_time: "09:00",
+        end_time: "14:00", location: "Pool", year_groups: ["Year 3", "Year 4"], deadline: "2026-11-05",
+        action_required: "Return the note" }
+    end
+
+    before { notices.upsert("fp-edited", extracted) }
+
+    def edit(**changes)
+      notices.update_fields("fp-edited", extracted.merge(changes))
+    end
+
+    it "keeps every field a parent changed or cleared when the newsletter is scanned again" do
+      changes = { title: "Swim Carnival", end_date: nil, start_time: "08:30", end_time: nil,
+                  location: "Aquatic Centre", year_groups: ["Year 3"], deadline: nil, action_required: false }
+      edit(**changes)
+
+      expect(notices.upsert("fp-edited", extracted)).to include(changes)
+    end
+
+    it "takes a later action text when the parent only left Action needed unticked" do
+      notices.upsert("fp-plain", extracted.merge(action_required: nil))
+      notices.update_fields("fp-plain", extracted.merge(action_required: false, location: "Hall"))
+
+      expect(notices.upsert("fp-plain", extracted.merge(action_required: "Bring a coin")))
+        .to include(action_required: "Bring a coin", location: "Hall")
+    end
+
+    it "keeps an end time a parent typed when an older newsletter with another start time is scanned last" do
+      late = { start_time: "18:00", end_time: "20:00", end_date: nil }
+      notices.upsert("fp-late", extracted.merge(late, issued_on: "2026-10-05"))
+      notices.update_fields("fp-late", extracted.merge(late, end_time: "20:30"))
+      notices.upsert("fp-late", extracted.merge(late, start_time: nil, issued_on: "2026-10-19"))
+
+      older = notices.upsert("fp-late", extracted.merge(late, start_time: "17:30", issued_on: "2026-10-12"))
+      expect(older[:end_time]).to eq("20:30")
+    end
+
+    it "still takes new details for the fields the parent left alone" do
+      edit(location: "Aquatic Centre")
+
+      updated = notices.upsert("fp-edited", extracted.merge(start_time: "10:00", location: "Oval"))
+
+      expect(updated).to include(start_time: "10:00", location: "Aquatic Centre")
+    end
+
+    it "does not call an added event updated when only the parent's own changes differ" do
+      edit(start_time: "08:30")
+      approve_notice("fp-edited", cal_event_id: "gcal-1")
+
+      expect(notices.upsert("fp-edited", extracted)[:details_updated]).to be(false)
+    end
+
+    it "keeps a start time the parent typed when the newsletter then lists only the date" do
+      edit(start_time: "08:30")
+
+      saved = notices.upsert("fp-edited", extracted.merge(start_time: nil, end_time: nil, all_day: true))
+
+      expect(saved).to include(start_time: "08:30", all_day: false)
+    end
+
+    it "keeps an event all day when the parent made it so" do
+      edit(all_day: true)
+
+      expect(notices.upsert("fp-edited", extracted)[:all_day]).to be(true)
+    end
+
+    it "counts the values chosen when merging as the parent's edits" do
+      notices.upsert("fp-other", extracted.merge(title: "Swimming Carnival K-6"))
+      notices.merge_batch(["fp-other"], "fp-edited", field_overrides: { location: "Aquatic Centre" })
+
+      expect(notices.upsert("fp-edited", extracted)[:location]).to eq("Aquatic Centre")
+    end
+
+    { "has no place" => nil, "has the same place" => "Aquatic Centre" }.each do |description, place|
+      it "keeps the place a parent typed after merging it into an event that #{description}" do
+        edit(location: "Aquatic Centre")
+        notices.upsert("fp-kept", title: "Swim Gala", start_date: "2026-11-12", location: place)
+        notices.merge_into("fp-edited", "fp-kept")
+
+        expect(notices.upsert("fp-edited", extracted.merge(deadline: "2026-11-06")))
+          .to include(fingerprint: "fp-kept", location: "Aquatic Centre", deadline: "2026-11-06")
+      end
+    end
+
+    it "keeps what a parent typed on both merged events, but not a place that the kept event didn't take" do
+      edit(location: "Aquatic Centre", deadline: "2026-11-04")
+      notices.upsert("fp-kept", extracted.merge(deadline: nil))
+      notices.update_fields("fp-kept", start_time: "08:30")
+      notices.merge_into("fp-edited", "fp-kept")
+
+      expect(notices.upsert("fp-kept", extracted.merge(location: "Gym")))
+        .to include(start_time: "08:30", deadline: "2026-11-04", location: "Gym")
+    end
+  end
+
+  describe "combining what two mentions say" do
+    let(:carnival) do
+      { title: "Swimming Carnival", start_date: "2026-11-12", start_time: "14:00", end_time: "15:00", all_day: false }
+    end
+
+    def saved_twice(first, second)
+      notices.upsert("fp-twice", first)
+      approve_notice("fp-twice", cal_event_id: "gcal-1")
+      notices.upsert("fp-twice", second)
+    end
+
+    it "keeps the time when a later mention gives only the date" do
+      updated = saved_twice(carnival, carnival.merge(start_time: nil, end_time: nil, all_day: true))
+      expect(updated).to include(start_time: "14:00", end_time: "15:00", all_day: false, details_updated: false)
+    end
+
+    it "takes a new start time together with its own end time, or none" do
+      expect(saved_twice(carnival, carnival.merge(start_time: "13:00", end_time: nil)))
+        .to include(start_time: "13:00", end_time: nil, details_updated: true)
+      expect(saved_twice(carnival, carnival.merge(end_time: "15:30")))
+        .to include(start_time: "14:00", end_time: "15:30")
+    end
+
+    it "never ends before it starts, even next to a time the parent changed" do
+      notices.upsert("fp-twice", carnival)
+      notices.update_fields("fp-twice", carnival.merge(end_time: "15:15"))
+
+      expect(notices.upsert("fp-twice", carnival.merge(start_time: "16:00", end_time: "17:00")))
+        .to include(start_time: "16:00", end_time: nil)
+    end
+
+    it "leaves out an end that belongs to a start the parent has changed" do
+      notices.upsert("fp-moved", title: "Assembly", start_date: "2027-03-01", start_time: "14:00")
+      notices.update_fields("fp-moved", start_date: "2027-03-03", start_time: "13:00")
+
+      saved = notices.upsert("fp-moved", title: "Assembly", start_date: "2027-03-01", end_date: "2027-03-05",
+                                         start_time: "14:00", end_time: "15:00")
+
+      expect(saved).to include(start_date: "2027-03-03", end_date: nil, start_time: "13:00", end_time: nil)
+      notices.update_fields("fp-moved", start_time: nil)
+      expect(notices.upsert("fp-moved", title: "Assembly", start_time: "14:00", end_time: "15:00"))
+        .to include(start_time: nil, end_time: nil)
+    end
+
+    it "stays for every child when a later mention names one year" do
+      updated = saved_twice(carnival.merge(year_groups: []), carnival.merge(year_groups: ["Year 3"]))
+      expect(updated).to include(year_groups: [], details_updated: false)
+    end
+
+    it "keeps one label for a year group that is written two ways" do
+      updated = saved_twice(carnival.merge(year_groups: ["Yr 3", "Whole School"]),
+                            carnival.merge(year_groups: ["Year 3", "K-6"]))
+      expect(updated).to include(year_groups: ["Yr 3", "Whole School"], details_updated: false)
+    end
+
+    it "does not call an event updated because it moved to another section" do
+      updated = saved_twice(carnival.merge(section_name: "Dates"), carnival.merge(section_name: "From the Principal"))
+      expect(updated).to include(section_name: "From the Principal", details_updated: false)
+    end
+
+    it "stops asking for a review once the event is added" do
+      notices.upsert("fp-twice", carnival.merge(needs_review: true))
+      expect(approve_notice("fp-twice", cal_event_id: "gcal-1")[:needs_review]).to be(false)
+      expect(notices.upsert("fp-twice", carnival.merge(needs_review: true))[:needs_review]).to be(false)
+      expect(notices.upsert("fp-twice", carnival.merge(needs_review: true, location: "Pool"))).to include(
+        location: "Pool", needs_review: false
+      )
+    end
+
+    it "stops asking for a review of one that an earlier version added with the mark still on" do
+      notices.upsert("fp-twice", carnival.merge(needs_review: true, status: "approved"))
+
+      expect(notices.upsert("fp-twice", carnival.merge(needs_review: false))[:needs_review]).to be(false)
     end
   end
 
@@ -290,7 +470,7 @@ RSpec.describe SchoolBell::Store::NoticeStore, "saving the same notice again" do
       expect(notices.get("fp-legacy-m")[:newsletter_sha256s]).to eq(%w[sha-a sha-b])
     end
 
-    it "retains more than MAX_MENTIONS SHAs and truncates at the separate 20 cap, primary first" do
+    it "retains more than MAX_MENTIONS SHAs: the main one and the latest 19" do
       seven = (1..7).map { |i| "sha-#{i}" }
       record = SchoolBell::Store::Notice::Normalizer.normalize(
         "fp-cap", { newsletter_sha256: "sha-1", newsletter_sha256s: seven }
@@ -303,7 +483,7 @@ RSpec.describe SchoolBell::Store::NoticeStore, "saving the same notice again" do
       )
       expect(capped[:newsletter_sha256s].size).to eq(20)
       expect(capped[:newsletter_sha256s].first).to eq("sha-0")
-      expect(capped[:newsletter_sha256s].last).to eq("sha-19")
+      expect(capped[:newsletter_sha256s].last).to eq("sha-21")
     end
 
     it "records a second newsletter on re-upsert even when source_quote is identical" do

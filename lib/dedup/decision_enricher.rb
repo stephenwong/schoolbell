@@ -55,6 +55,8 @@ module SchoolBell
 
       def append_event_summary(summary, item)
         summary[:start_date] = FieldLookup.non_empty_str(item, :start_date)
+        time = FieldLookup.non_empty_str(item, :start_time)
+        summary[:start_time] = time if time
         action = FieldLookup.non_empty_str(item, :action_required)
         summary[:action_required] = action if action
         deadline = FieldLookup.non_empty_str(item, :deadline)

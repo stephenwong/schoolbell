@@ -14,6 +14,7 @@ require_relative "duplicate_matcher/exact_matching"
 require_relative "duplicate_matcher/consolidation"
 require_relative "duplicate_matcher/decisions_batch"
 require_relative "duplicate_matcher/decisions_answers"
+require_relative "duplicate_matcher/routine_mentions"
 require_relative "../field_lookup"
 
 module SchoolBell
@@ -23,6 +24,7 @@ module SchoolBell
       include DuplicateMatcherConsolidation
       include DuplicateMatcherDecisionsBatch
       include DuplicateMatcherDecisionsAnswers
+      include DuplicateMatcherRoutineMentions
 
       AUTO_MERGE_THRESHOLD = DedupPolicy::AUTO_MERGE_THRESHOLD
       POSSIBLE_DUP_THRESHOLD = DedupPolicy::POSSIBLE_DUP_THRESHOLD
@@ -54,10 +56,21 @@ module SchoolBell
 
         consolidated_events = consolidate_events(events)
         unmatched_events = partition_exact(consolidated_events, notice_index, :event, result[:events])
+        routines = consolidate_routines(routines, routine_index)
         unmatched_routines = partition_exact(routines, routine_index, :routine, result[:routines])
         unmatched_events = partition_deterministic_events(unmatched_events, notice_index, result[:events])
-        return result if unmatched_events.empty? && unmatched_routines.empty?
+        if unmatched_events.any? || unmatched_routines.any?
+          resolve_unmatched(unmatched_events, unmatched_routines, notice_index, routine_index, result,
+                            deadline: deadline)
+        end
+        result[:routines] = settle_routines(result[:routines], routine_index)
+        result
+      end
 
+      private
+
+      # rubocop:disable-next Metrics/ParameterLists
+      def resolve_unmatched(unmatched_events, unmatched_routines, notice_index, routine_index, result, deadline: nil)
         candidate_notices = active_candidate_index(notice_index)
         candidate_routines = active_routine_index(routine_index)
         if @enabled && @decisions_client
@@ -67,10 +80,7 @@ module SchoolBell
           @fallback.resolve(unmatched_events, unmatched_routines, candidate_notices.values,
                             candidate_routines.values, result)
         end
-        result
       end
-
-      private
 
       # rubocop:disable-next Metrics/ParameterLists
       def resolve_with_decisions(unmatched_events, unmatched_routines, notice_index, routine_index, result,

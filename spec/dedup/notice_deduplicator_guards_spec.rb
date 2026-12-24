@@ -43,6 +43,26 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(state[:skipped]).to eq(Set.new)
     end
 
+    it "leaves two events alone when one changes while they are being compared" do
+      seed_notice("a", title: "Swimming Carnival")
+      seed_notice("b", title: "Primary Swim Gala")
+      stub_decisions_pick(decisions_client) { repo.update_notice_fields(fp("b"), start_date: "2027-05-20") }
+
+      expect(build_deduper.run).to eq(expected_counts(incomplete: 1))
+      expect(repo.list_notices.map { |notice| notice[:start_date] }).to contain_exactly("2026-12-20", "2027-05-20")
+    end
+
+    it "merges several copies into one event, each with something the others don't have" do
+      seed_notice("a", title: "Swimming Carnival", location: "Aquatic Centre", deadline: "2026-12-01")
+      seed_notice("b", title: "Swimming Carnival", start_time: "09:15")
+      seed_notice("c", title: "Swimming Carnival", end_date: "2026-12-21")
+
+      expect(build_deduper(decisions_client: nil, enabled: false).run).to eq(expected_counts(merged: 2))
+      expect(repo.list_notices).to contain_exactly(
+        a_hash_including(location: "Aquatic Centre", start_time: "09:15", end_date: "2026-12-21")
+      )
+    end
+
     it "follows merged_into chains to the root and stops safely on a cycle" do
       deduper = build_deduper
 
@@ -55,7 +75,7 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       seed_notice("b", title: "Track Exhibition Gala")
       source = repo.get_notice(fp("b"))
       cand = { kind: :event, item: { fingerprint: fp("a"), title: "Athletics Carnival" } }
-      entries = [{ notice: source }, { notice: source }]
+      entries = Array.new(2) { { notice: source, shortlist: [cand] } }
       counts = expected_counts
       calls = 0
 
@@ -85,6 +105,44 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(score).to eq(SchoolBell::Dedup::DuplicateMatcherFallback::HIGH_OVERLAP)
     end
 
+    it "leaves an event alone when it was moved while the check was waiting" do
+      seed_notice("a", title: "Swimming Carnival", status: "approved")
+      seed_notice("b", title: "Primary Gala")
+      stub_decisions_pick(decisions_client) { repo.update_notice_fields(fp("b"), start_date: "2027-05-20") }
+
+      expect(build_deduper.run).to eq(expected_counts(incomplete: 1))
+      expect(repo.get_notice(fp("b"))).to include(status: "pending", start_date: "2027-05-20")
+    end
+
+    { location: "School Hall", year_groups: ["Year 5"] }.each do |field, value|
+      it "leaves an event alone when its #{field} changed while the check was waiting" do
+        seed_notice("a", title: "Swimming Carnival", location: "Library", status: "approved")
+        seed_notice("b", title: "Primary Gala")
+        stub_decisions_pick(decisions_client) { repo.update_notice_fields(fp("b"), field => value) }
+
+        expect(build_deduper.run).to eq(expected_counts(incomplete: 1))
+        expect(repo.get_notice(fp("b"))).to include(status: "pending", field => value)
+      end
+    end
+
+    it "doesn't skip an event as a routine's reminder, or flag it, when it was moved during the wait" do
+      upsert_sport_routine(title: "Library Day", days_of_week: ["SU"])
+      seed_notice("b", title: "Library borrowing")
+      stub_decisions_pick(decisions_client, prefix: "x") do
+        repo.update_notice_fields(fp("b"), title: "Library fair", start_date: "2027-05-20")
+      end
+
+      expect(build_deduper.run).to eq(expected_counts(incomplete: 1))
+      expect(repo.get_notice(fp("b"))).to include(status: "pending", start_date: "2027-05-20")
+
+      seed_notice("c", title: "Library sale", status: "approved", start_date: "2027-05-20")
+      stub_decisions_pick(decisions_client, prefix: "n", confidence: 0.6) do
+        repo.update_notice_fields(fp("b"), start_date: "2027-06-20")
+      end
+      expect(build_deduper.run).to eq(expected_counts(incomplete: 1))
+      expect(repo.get_notice(fp("b"))[:possible_duplicate_of]).to be_nil
+    end
+
     it "continues past an item failure with a nil logger" do
       seed_notice("a", title: "Athletics Carnival", status: "approved")
       seed_notice("b", title: "Track Exhibition Gala")
@@ -95,7 +153,7 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
 
       result = build_deduper(logger: nil).run
 
-      expect(result).to eq(expected_counts(merged: 1))
+      expect(result).to eq(expected_counts(merged: 1, incomplete: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(repo.get_notice(fp("c"))[:status]).to eq("merged")
     end

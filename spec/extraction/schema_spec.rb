@@ -115,9 +115,11 @@ RSpec.describe SchoolBell::Extraction::Schema do
     it "keeps sanitized event and routine keys in parity with schema properties plus needs_review" do
       sanitizer = SchoolBell::Extraction::Sanitizer.new
       result = sanitizer.sanitize(
-        "newsletter_title" => "Term 1 2026",
-        "events" => [{ "title" => "Assembly", "start_date" => "2026-05-01" }],
-        "routines" => [{ "title" => "Library", "days_of_week" => ["WE"] }]
+        {
+          "newsletter_title" => "Term 1 2026",
+          "events" => [{ "title" => "Assembly", "start_date" => "2026-05-01" }],
+          "routines" => [{ "title" => "Library", "days_of_week" => ["WE"] }]
+        }
       )
 
       event = result["events"].first

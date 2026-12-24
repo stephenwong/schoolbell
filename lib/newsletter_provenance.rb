@@ -13,14 +13,16 @@ module SchoolBell
     module_function
 
     # Ordered, deduplicated source-newsletter SHAs with the primary SHA first
-    # when present. Mention entries may carry string or symbol keys (legacy
+    # when present, then the latest ones, so a routine that repeats all year
+    # still links to this week. Mention entries may carry string or symbol keys (legacy
     # documents store nested hashes untouched by the top-level symbolize_keys),
     # so both are read.
     def shas(primary_sha, raw_shas, mentions = [], max_shas: MAX_SHAS)
       mentioned = Array(mentions).grep(Hash).map do |entry|
         entry[:newsletter_sha256] || entry["newsletter_sha256"]
       end
-      [primary_sha, *Array(raw_shas), *mentioned].map(&:to_s).reject(&:empty?).uniq.first(max_shas)
+      all = [primary_sha, *Array(raw_shas), *mentioned].map(&:to_s).reject(&:empty?).uniq
+      all.size > max_shas ? [all.first, *all.last(max_shas - 1)] : all
     end
 
     def for_record(record)

@@ -76,10 +76,16 @@ module SchoolBell
 
         def summary_start_match?(item, gcal_event)
           return false if cancelled?(item)
+          return false if stamped_for_another_record?(item, gcal_event)
           return false unless item["summary"] == gcal_event["summary"]
           return false unless start_match?(item["start"], gcal_event["start"])
 
           recurrence_match?(item["recurrence"], gcal_event["recurrence"])
+        end
+
+        def stamped_for_another_record?(item, gcal_event)
+          theirs, ours = [item, gcal_event].map { |event| event.dig("extendedProperties", "private", "fingerprint") }
+          !theirs.nil? && theirs != ours
         end
 
         # Compare wall-clock components: built dateTimes carry no offset,

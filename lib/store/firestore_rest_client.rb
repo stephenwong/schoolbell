@@ -100,7 +100,9 @@ module SchoolBell
             log_retried_success(attempts, backoff_total) if attempts > 1
             return result
           rescue Error => e
-            rollback_quietly(transaction_id) if transaction_id && !commit_attempted
+            # Firestore keeps the documents locked for up to a minute after a
+            # commit that never arrived. Only an aborted commit has let go of them.
+            rollback_quietly(transaction_id) if transaction_id && !(commit_attempted && aborted_error?(e))
             raise unless aborted_error?(e) && attempts < MAX_TRANSACTION_ATTEMPTS
 
             delay = rand * (BACKOFF_BASE_SECONDS * (2**(attempts - 1)))
@@ -136,8 +138,7 @@ module SchoolBell
       # emulator and the real API.
       def get_document_in_transaction(relative_path, transaction_id)
         body = { "documents" => [document_name(relative_path)], "transaction" => transaction_id }
-        entries = perform(:post, "#{documents_base_url}:batchGet", body, nil, retry_on_stale: true)
-        entry = Array(entries).first || {}
+        entry = perform_streamed("#{documents_base_url}:batchGet", body).first || {}
         found = entry["found"]
         return Snapshot.new(nil, basename(relative_path)) unless found
 

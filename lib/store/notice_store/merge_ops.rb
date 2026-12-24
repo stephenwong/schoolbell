@@ -3,15 +3,21 @@
 module SchoolBell
   module Store
     module NoticeStoreMergeOps
+      ALREADY_MERGED_ERROR = "One of these events was already merged into another one. " \
+                             "Refresh the page and try again."
       MERGE_CALENDAR_ERROR = "Cannot merge an event linked to Google Calendar; " \
                              "keep it as the target or remove it from Google Calendar first"
+      NO_DUPLICATE = { possible_duplicate_of: nil, possible_duplicate_title: nil }.freeze
 
-      def merge_into(source_fingerprint, target_fingerprint)
+      # `compared` holds the details that showed two events to be the same. If
+      # either event has changed since, or the target has been merged into another
+      # one, they aren't merged.
+      def merge_into(source_fingerprint, target_fingerprint, compared: [])
         source_id = source_fingerprint.to_s
         target_id = target_fingerprint.to_s
         raise ArgumentError, "Cannot merge notice into itself" if source_id == target_id
 
-        merge_batch([source_id], target_id)
+        merge_batch([source_id], target_id, compared: compared)
       end
 
       # All-or-nothing batch merge (#72): every source and the target root
@@ -21,7 +27,8 @@ module SchoolBell
       # once plus each source once. A source already merged into the same
       # target is skipped; one merged elsewhere, or with no target recorded,
       # aborts the whole batch (#16).
-      def merge_batch(source_fingerprints, target_fingerprint, field_overrides: {}) # rubocop:disable Metrics/AbcSize
+      # rubocop:disable-next Metrics/AbcSize
+      def merge_batch(source_fingerprints, target_fingerprint, field_overrides: {}, compared: [])
         target_id = target_fingerprint.to_s
         source_ids = Array(source_fingerprints).map(&:to_s).uniq.reject { |id| id.empty? || id == target_id }
         if source_ids.size > NoticeStore::MAX_MERGE_BATCH_SOURCES
@@ -40,18 +47,20 @@ module SchoolBell
             not_found_message: ->(_id) { "Target notice #{target_id} not found" }
           ) { |_id, ref| tx.get(ref) }
 
+          assert_unchanged!(compared, source_data_by_id.merge(resolved_target_id => target_data))
           applicable_ids = merge_batch_applicable_sources(tx, source_ids, source_data_by_id, resolved_target_id)
           combined, target_updates = fold_merge_sources(applicable_ids, source_data_by_id, target_data, now)
-          combined = apply_merge_batch_overrides!(target_updates, combined, overrides, now) unless overrides.empty?
+          clear_settled_duplicate!(tx, target_updates, target_data, [resolved_target_id, *source_ids])
+          combined = apply_merge_batch_overrides!(target_updates, combined, overrides) unless overrides.empty?
+          bring_back_skipped!(target_updates, target_data, source_data_by_id.values_at(*applicable_ids))
+          recalculate_notice_ttl!(target_updates, combined, now) if applicable_ids.any? || overrides.any?
 
           tx.set(target_ref, target_updates, merge: true) unless target_updates.empty?
-          applicable_ids.each do |source_id|
-            tx.set(
-              col(NoticeStore::COLLECTION).doc(source_id),
-              merged_source_updates(resolved_target_id, now), merge: true
-            )
+          applicable_ids.each do |id|
+            source_updates = merged_source_updates(resolved_target_id, source_data_by_id[id], combined, now, compared)
+            tx.set(col(NoticeStore::COLLECTION).doc(id), source_updates, merge: true)
           end
-          combined
+          combined.merge(target_updates)
         end
 
         normalize(resolved_target_id, merged)
@@ -73,9 +82,7 @@ module SchoolBell
           data = source_data_by_id[source_id]
           if data[:status] == "merged"
             existing_root = existing_merge_root(transaction, data)
-            if existing_root.nil? || existing_root != resolved_target_id
-              raise ArgumentError, already_merged_message(source_id, existing_root, resolved_target_id)
-            end
+            raise ArgumentError, ALREADY_MERGED_ERROR if existing_root != resolved_target_id
 
             true
           else
@@ -88,31 +95,52 @@ module SchoolBell
       def fold_merge_sources(source_ids, source_data_by_id, target_data, now)
         combined = target_data
         target_updates = {}
-        source_ids.each do |source_id|
-          updates = Notice::MergePolicy.build_merge_target_updates(source_data_by_id[source_id], combined, now)
-          clear_reciprocal_duplicate!(updates, combined, source_id)
+        sources = source_data_by_id.values_at(*source_ids)
+        sources.each do |source|
+          updates = Notice::MergePolicy.build_merge_target_updates(source, combined, now)
           target_updates.merge!(updates)
           combined = combined.merge(updates)
         end
-        [combined, target_updates]
+        edits = merged_edits(sources, combined)
+        [combined.merge(edits), target_updates.merge(edits)]
       end
 
-      def apply_merge_batch_overrides!(target_updates, combined, overrides, now)
+      # A detail that a parent typed on a merged event is still their edit on the
+      # kept one.
+      def merged_edits(sources, kept)
+        typed = sources.flat_map do |source|
+          EditedFields.locked(source).select { |field| comparable(source[field]) && source[field] == kept[field] }
+        end
+        typed.empty? ? {} : { edited_fields: Array(kept[:edited_fields]) | typed.map(&:to_s) }
+      end
+
+      def apply_merge_batch_overrides!(target_updates, combined, overrides)
         payload = overrides.dup
-        recalculate_ttl = payload.key?(:start_date) || payload.key?(:end_date)
-        combined = apply_edit_guards!(payload, combined)
+        target = combined
+        combined = apply_edit_guards!(payload, target)
+        note_edits!(payload, target, NoticeStore::MUTABLE_NOTICE_FIELDS)
+        picked = overrides.keys.any? { |field| comparable(payload[field]) != comparable(target[field]) }
+        payload[:details_updated] = true if picked && Notice::MergePolicy.in_calendar?(target)
         target_updates.merge!(payload)
-        recalculate_notice_ttl!(target_updates, combined, now) if recalculate_ttl
         combined
       end
 
-      def merged_source_updates(resolved_target_id, now)
+      # Otherwise merging into an event skipped earlier would hide both.
+      def bring_back_skipped!(target_updates, target_data, sources)
+        return unless target_data[:status] == "skipped" && sources.any? { |data| data[:status] != "skipped" }
+
+        target_updates[:status] = calendar_linked?(target_data) ? "approved" : "pending"
+      end
+
+      # Only a clean-up compares the events. Nobody chose between their details then,
+      # so a later scan can still correct them.
+      def merged_source_updates(resolved_target_id, source_data, kept, now, compared)
         {
           status: "merged",
           merged_into: resolved_target_id,
-          possible_duplicate_of: nil,
-          possible_duplicate_title: nil,
-          updated_at: now
+          overruled: compared.empty? ? Notice::OverruledDetails.between(source_data, kept) : [],
+          updated_at: now,
+          **NO_DUPLICATE
         }
       end
 
@@ -121,12 +149,28 @@ module SchoolBell
         next_id if data[:status] == "merged" && !next_id.empty?
       end
 
-      def clear_reciprocal_duplicate!(updates, state, source_id)
-        return updates unless state[:possible_duplicate_of].to_s == source_id
+      # The details chosen against an event in every merge between it and the kept
+      # one. Nil if one of those merges is older than the record of them.
+      def overruled_on_the_way(transaction, merged_id, kept_id)
+        overruled = []
+        until merged_id == kept_id
+          data = symbolize_keys(transaction.get(col(NoticeStore::COLLECTION).doc(merged_id)).data)
+          return nil unless data[:overruled]
 
-        updates[:possible_duplicate_of] = nil
-        updates[:possible_duplicate_title] = nil
-        updates
+          overruled |= data[:overruled]
+          merged_id = merged_next_id(data)
+        end
+        overruled
+      end
+
+      # The event named in a "Possible duplicate" badge may be one that is being
+      # merged now, or have been merged into one of them earlier.
+      def clear_settled_duplicate!(transaction, target_updates, target_data, merged_ids)
+        named = target_data[:possible_duplicate_of]
+        return if blank_value?(named)
+
+        root_id = existing_merge_root(transaction, { merged_into: named })
+        target_updates.merge!(NO_DUPLICATE) if merged_ids.include?(root_id)
       end
 
       # Root id a merged source already points at (following its
@@ -152,9 +196,12 @@ module SchoolBell
         end
       end
 
-      def already_merged_message(source_id, existing_root, requested_root)
-        "Source notice #{source_id} already merged into #{existing_root || "another event"}; " \
-          "cannot merge into #{requested_root}"
+      def assert_unchanged!(compared, current_by_id)
+        changed = compared.any? do |copy|
+          current = current_by_id[copy[:fingerprint]]
+          current.nil? || normalize(copy[:fingerprint], current).slice(*copy.keys) != copy
+        end
+        raise ArgumentError, "An event changed while duplicates were being checked" if changed
       end
 
       def assert_mergeable_source!(data)
@@ -166,7 +213,7 @@ module SchoolBell
       def walk_merge_target(target_id, visited:, not_found_message:)
         current_id = target_id
         loop do
-          raise ArgumentError, "Cannot merge notice into a cycle" if visited[current_id]
+          raise ArgumentError, ALREADY_MERGED_ERROR if visited[current_id]
 
           visited[current_id] = true
           ref = col(NoticeStore::COLLECTION).doc(current_id)

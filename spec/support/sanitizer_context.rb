@@ -38,10 +38,10 @@ RSpec.shared_context "sanitizer fixtures" do
   end
 
   def sanitize_events(events, title: "News", client: sanitizer)
-    client.sanitize("newsletter_title" => title, "events" => events)
+    client.sanitize({ "newsletter_title" => title, "events" => events })
   end
 
   def sanitize_routines(routines, title: "News", client: sanitizer)
-    client.sanitize("newsletter_title" => title, "events" => [], "routines" => routines)
+    client.sanitize({ "newsletter_title" => title, "events" => [], "routines" => routines })
   end
 end

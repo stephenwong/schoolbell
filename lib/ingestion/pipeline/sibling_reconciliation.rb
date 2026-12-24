@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require_relative "../../term_calendar"
-
 module SchoolBell
   module Ingestion
     class Pipeline
@@ -37,25 +35,27 @@ module SchoolBell
         def reconcile_duplicate_siblings(keeper, deadline)
           keeper_sha = keeper[:sha256].to_s
           keeper_url = keeper[:source_url].to_s.strip
-          keeper_week = TermCalendar.newsletter_week_key(keeper)
-          return unless keeper[:status].to_s == "ok" && !keeper_sha.empty? && !keeper_url.empty? && keeper_week
+          keeper_date = keeper[:newsletter_heading_date]
+          return unless keeper[:status].to_s == "ok" && !keeper_sha.empty? && !keeper_url.empty? && keeper_date
 
           return if skip_reconcile_for_deadline?(keeper_sha, deadline)
 
           @repo.list_newsletters.each do |sibling|
-            next unless duplicate_sibling?(sibling, keeper_sha, keeper_url, keeper_week)
+            next unless duplicate_sibling?(sibling, keeper_sha, keeper_url, keeper_date)
             break if skip_reconcile_for_deadline?(keeper_sha, deadline)
 
             reconcile_sibling(sibling, keeper_sha)
           end
         end
 
-        def duplicate_sibling?(newsletter, keeper_sha, keeper_url, keeper_week)
+        # Only printed heading dates count, as in RescanIdentity: two issues
+        # scanned in one week from one link aren't copies of each other.
+        def duplicate_sibling?(newsletter, keeper_sha, keeper_url, keeper_date)
           return false if newsletter[:sha256].to_s == keeper_sha
           return false unless newsletter[:status].to_s == "ok"
           return false unless newsletter[:source_url].to_s.strip == keeper_url
 
-          TermCalendar.newsletter_week_key(newsletter) == keeper_week
+          same_week?(newsletter[:newsletter_heading_date], keeper_date)
         end
 
         def reconcile_sibling(sibling, keeper_sha)
@@ -73,14 +73,16 @@ module SchoolBell
           )
         end
 
+        # Moving a large duplicate's items takes several seconds, and Firebase
+        # Hosting stops waiting for the page after 60.
         def skip_reconcile_for_deadline?(keeper_sha, deadline)
-          return false unless deadline&.expired?
+          return false if deadline.nil? || deadline.remaining > SAVE_RESERVE_SECONDS
 
           @logger&.info(
             event: "newsletter_duplicate_reconcile_skipped",
-            message: "Skipped duplicate newsletter reconciliation at ingestion deadline",
+            message: "Skipped duplicate newsletter reconciliation close to the ingestion deadline",
             keeper_sha256: keeper_sha,
-            reason: "deadline_expired"
+            reason: "deadline_near"
           )
           true
         end

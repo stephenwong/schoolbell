@@ -35,13 +35,15 @@ module SchoolBell
         If an event is mentioned multiple times across sections or attached flyers within this newsletter,
         consolidate it into ONE event entry by merging time ranges, locations, year groups, and keeping
         the most informative source_quote.
-        Resolve yearless dates (e.g., "10 Dec") using the newsletter's publication year and the provided
-        Current date. Cross-check any weekday named in the text (e.g., "Thursday 10 December") against the
-        calendar year. Never emit a past year for an upcoming event unless the source explicitly states that year.
+        Resolve yearless dates (e.g., "10 Dec") from the Newsletter date when one is provided, otherwise from
+        the newsletter's publication year and the Current date. Cross-check any weekday named in the text (e.g., "Thursday 10 December") against the
+        calendar year. Never emit a year before the newsletter's own for an upcoming event unless the source explicitly states that year.
         Also set `newsletter_date` only when the newsletter explicitly prints a full
         publication date (YYYY-MM-DD); never derive or infer `newsletter_date` from a
         title's term/week wording, a weekday, event dates, a yearless printed date,
         or the Current date — use null when no full printed publication date is stated.
+        List each year group separately in `year_groups` (e.g., "Year 3" and "Year 4" for Years 3-4 or Stage 2),
+        or use "K-6" for the whole school.
         Return structured JSON matching the provided schema. Include exact dates (YYYY-MM-DD),
         times (HH:MM 24-hour), year groups, locations, required parent actions, deadlines,
         confidence (0.0-1.0), a short verbatim source_quote, and the newsletter section_name (e.g., "Important Dates").
@@ -58,8 +60,8 @@ module SchoolBell
                                              connection: connection, clock: clock)
       end
 
-      def extract(newsletter_text, images: [], deadline: nil)
-        payload = build_payload(newsletter_text, images: images)
+      def extract(newsletter_text, images: [], deadline: nil, issue_date: nil)
+        payload = build_payload(newsletter_text, images: images, issue_date: issue_date)
         attempt = 0
 
         loop do
@@ -106,14 +108,15 @@ module SchoolBell
       end
 
       # 429-only, deadline-capped backoff (#112). 5xx/timeout retries are
-      # unchanged (no sleep). A hint longer than the whole remaining budget
-      # fails now instead of burning a second quota unit on a doomed retry.
+      # unchanged (no sleep). A hint that leaves too little time for another try
+      # fails now. Calling again any earlier would only be refused, and would use
+      # a second quota unit.
       def apply_rate_limit_backoff(error, deadline)
         return unless error.status == 429
 
         remaining = @transport.remaining_budget(deadline)
         hint = error.retry_after
-        raise ExtractionError, error.message if hint && remaining && hint > remaining
+        raise ExtractionError, error.message if hint && remaining && hint > remaining - MIN_RETRY_BUDGET_SECONDS
 
         delay = hint || DEFAULT_RATE_LIMIT_DELAY_SECONDS
         delay = if remaining
@@ -243,20 +246,16 @@ module SchoolBell
         raise ExtractionError, "Invalid JSON in Gemini response"
       end
 
-      def build_payload(newsletter_text, images: [])
+      def build_payload(newsletter_text, images: [], issue_date: nil)
         nonce = SecureRandom.hex(8)
-        bounded_text = "Current date: #{Date.today.iso8601}\n\n" \
+        issued = "Newsletter date: #{issue_date}\n" if issue_date
+        bounded_text = "Current date: #{Date.today.iso8601}\n#{issued}\n" \
                        "--- BEGIN NEWSLETTER DATA (#{nonce}) ---\n" \
                        "#{newsletter_text}\n" \
                        "--- END NEWSLETTER DATA (#{nonce}) ---"
         parts = [{ text: bounded_text }]
         Array(images).each do |img|
-          parts << {
-            inline_data: {
-              mime_type: img[:mime_type],
-              data: Base64.strict_encode64(img[:data])
-            }
-          }
+          parts << { inline_data: { mime_type: img[:mime_type], data: Base64.strict_encode64(img[:data]) } }
         end
 
         {

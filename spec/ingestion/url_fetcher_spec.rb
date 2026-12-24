@@ -1,13 +1,15 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "stringio"
+require "zlib"
 require_relative "../../lib/security/log_redactor"
 require_relative "../../lib/ingestion/url_fetcher"
 
 RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   # rubocop:disable-next Lint/ConstantDefinitionInBlock
   NET_HTTP_SETTERS = %i[
-    use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries=
+    use_ssl= verify_mode= min_version= open_timeout= read_timeout= ipaddr= max_retries= ignore_eof=
   ].freeze
 
   let(:public_ip) { "93.184.216.34" }
@@ -15,7 +17,6 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   let(:fetcher) { described_class.new(resolver: resolver) }
 
   before do
-    WebMock.disable_net_connect!
     stub_dns(public_ip)
   end
 
@@ -30,8 +31,9 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     new_stub.and_return(addresses)
   end
 
-  def stub_html_get(url, body:, content_type: "text/html")
-    stub_request(:get, url).to_return(status: 200, body: body, headers: { "Content-Type" => content_type })
+  def stub_html_get(url, body:, content_type: "text/html", **headers)
+    stub_request(:get, url)
+      .to_return(status: 200, body: body, headers: { "Content-Type" => content_type, **headers.transform_keys(&:to_s) })
   end
 
   def stub_image_get(url, body:, content_type:)
@@ -75,6 +77,21 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     allow(double).to receive(:start).and_yield(double)
     allow(double).to receive(:request).and_yield(response)
     double
+  end
+
+  # A real response read from raw bytes, so a short body behaves as it does on a socket.
+  def stub_raw_http(*raw_responses)
+    http = http_double
+    ignore_eof = true
+    allow(http).to receive(:ignore_eof=) { |value| ignore_eof = value }
+    allow(http).to receive(:start).and_yield(http)
+    allow(http).to receive(:request) do |_request, &block|
+      socket = Net::BufferedIO.new(StringIO.new(raw_responses.shift.b))
+      response = Net::HTTPResponse.read_new(socket)
+      response.ignore_eof = ignore_eof
+      response.reading_body(socket, true) { block.call(response) }
+    end
+    stub_http_new(http)
   end
 
   def build_streaming_response(content_type:, chunks:, headers:)
@@ -318,6 +335,22 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       expect(result).to eq(mime_type: "image/png", data: img_bytes)
     end
 
+    it "reads a JPEG labelled image/jpg, which Gemini knows only as image/jpeg" do
+      img_bytes = "\xFF\xD8\xFFfake-jpeg".b
+      stub_image_get("https://school.example.edu.au/flyer.jpg", body: img_bytes, content_type: "image/jpg")
+
+      expect(fetcher.fetch_image("https://school.example.edu.au/flyer.jpg"))
+        .to eq(mime_type: "image/jpeg", data: img_bytes)
+    end
+
+    # Gemini refuses the whole request when one image in it is a GIF.
+    it "leaves out GIFs" do
+      stub_image_get("https://school.example.edu.au/spacer.gif", body: "GIF89a#{"x" * 30}", content_type: "image/gif")
+
+      expect { fetcher.fetch_image("https://school.example.edu.au/spacer.gif") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Expected image Content-Type")
+    end
+
     it "aborts streaming when image exceeds 2 MiB" do
       chunk = "A" * (1024 * 1024)
       stub_streaming_http(
@@ -357,6 +390,60 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       expect(fetcher.fetch("https://school.example.edu.au/enews?nid=1")).to eq("<html><body>OK</body></html>")
     end
 
+    it "reads a page that the server compresses anyway" do
+      page = "<html><body>Swimming carnival</body></html>"
+      { "gzip" => Zlib.gzip(page), "deflate" => Zlib::Deflate.deflate(page) }.each do |encoding, body|
+        stub_html_get("https://school.example.edu.au/#{encoding}", body: body, "Content-Encoding": encoding)
+
+        expect(fetcher.fetch("https://school.example.edu.au/#{encoding}")).to eq(page), encoding
+      end
+    end
+
+    it "stops a small compressed page that unpacks past the size limit" do
+      stub_html_get("https://school.example.edu.au/bomb", body: Zlib.gzip("A" * (described_class::MAX_BYTES + 1)),
+                                                          "Content-Encoding": "gzip")
+
+      expect { fetcher.fetch("https://school.example.edu.au/bomb") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /limit/)
+    end
+
+    it "refuses compression it can't read, instead of scanning noise" do
+      ["br", "zstd", "gzip, br"].each do |encoding|
+        stub_html_get("https://school.example.edu.au/br", body: "<p>\x8B\x05</p>".b, "Content-Encoding": encoding)
+
+        expect { fetcher.fetch("https://school.example.edu.au/br") }
+          .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Unsupported Content-Encoding"), encoding
+      end
+    end
+
+    # Browsers ignore a Content-Encoding that isn't compression, so the page looks fine to a parent.
+    it "reads a plain page whose Content-Encoding isn't compression" do
+      page = "<html><body>Swimming carnival</body></html>"
+      ["UTF-8", "aws-chunked", "identity", ""].each do |encoding|
+        stub_html_get("https://school.example.edu.au/enews", body: page, "Content-Encoding": encoding)
+
+        expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq(page), encoding
+      end
+    end
+
+    # By default Net::HTTP returns whatever arrived before the connection closed.
+    it "refuses a page or an image that is cut off part-way" do
+      stub_raw_http("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 500\r\n\r\n<p>Half a page</p>",
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 500\r\n\r\n\x89PNG\r\n\x1a\nhalf")
+
+      expect { fetcher.fetch("https://school.example.edu.au/enews") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Failed to fetch URL: EOFError")
+      expect { fetcher.fetch_image("https://school.example.edu.au/flyer.png") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Failed to fetch URL: EOFError")
+    end
+
+    it "follows a redirect whose own body is cut off, as browsers do" do
+      stub_raw_http("HTTP/1.1 301 Moved Permanently\r\nLocation: /enews\r\nContent-Length: 178\r\n\r\n",
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 9\r\n\r\n<p>Hi</p>")
+
+      expect(fetcher.fetch("https://school.example.edu.au/old")).to eq("<p>Hi</p>")
+    end
+
     it "raises UrlFetchError when total timeout is exceeded across streaming chunks" do
       now = 0.0
       clock = -> { now }
@@ -380,15 +467,22 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     end
 
     it "raises UrlFetchError when total timeout is exceeded across redirect hops" do
-      ticks = [0.0, 1.0, 16.0].each
-      clock = -> { ticks.next }
-      timed_fetcher = timed_fetcher(clock)
-
-      stub_redirect("https://a.example/1", location: "https://a.example/2")
-      stub_html_get("https://a.example/2", body: "<html><body>OK</body></html>")
+      now = 0.0
+      timed_fetcher = timed_fetcher(-> { now })
+      take_eight_seconds = lambda do |response|
+        lambda do |_request|
+          now += 8.0
+          response
+        end
+      end
+      first = stub_request(:get, "https://a.example/1")
+              .to_return(take_eight_seconds.call(status: 302, headers: { "Location" => "https://a.example/2" }))
+      second = stub_request(:get, "https://a.example/2")
+               .to_return(take_eight_seconds.call(status: 200, body: "OK", headers: { "Content-Type" => "text/html" }))
 
       expect { timed_fetcher.fetch("https://a.example/1") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Request exceeded total timeout")
+      expect([first, second]).to all(have_been_requested.once)
     end
 
     it "recomputes remaining time after DNS and clamps timeouts to the deadline" do
@@ -452,7 +546,7 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   end
 
   describe "host allowlist, literal blocking, and image magic bytes" do
-    let(:logger) { instance_double("Logger", warn: nil) }
+    let(:logger) { instance_double(SchoolBell::Security::LogRedactor, warn: nil) }
 
     it "rejects trailing-dot hosts, localhost, .local, and raw IP literals before DNS" do
       strict = described_class.new(resolver: resolver, logger: logger)
@@ -568,6 +662,52 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
         .to eq("<html><body><p>LE BOM</p></body></html>")
     end
 
+    # Deleting the byte for a dash turned "9–13 March" into "913 March".
+    it "uses the charset named in the page when the header has none" do
+      ['<meta charset="windows-1252">', "<META CHARSET=windows-1252 />",
+       '<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">',
+       '<!-- <meta charset="utf-8"> --><meta charset="windows-1252">',
+       '<!--><meta charset="windows-1252"><!-- old -->'].each do |meta|
+        stub_html_get("https://school.example.edu.au/meta", body: "<html>#{meta}<p>Camp 9\x9613 March</p></html>".b)
+
+        expect(fetcher.fetch("https://school.example.edu.au/meta")).to include("Camp 9–13 March"), meta
+      end
+    end
+
+    it "trusts the header over the page, and a byte-order mark over both" do
+      page = '<html><meta charset="windows-1252"><p>9–13 March</p></html>'
+      stub_html_get("https://school.example.edu.au/header", body: page, content_type: "text/html; charset=utf-8")
+      stub_html_get("https://school.example.edu.au/bom", body: "\uFEFF#{page}",
+                                                         content_type: "text/html; charset=iso-8859-1")
+      stub_html_get("https://school.example.edu.au/bom16",
+                    body: "\xFF\xFE".b + page.encode(Encoding::UTF_16LE).b)
+      stub_html_get("https://school.example.edu.au/header1252",
+                    body: "<html><meta charset=\"utf-8\"><p>9\x9613 March</p></html>".b,
+                    content_type: "text/html; charset=windows-1252")
+
+      %w[header bom bom16 header1252].each do |path|
+        text = fetcher.fetch("https://school.example.edu.au/#{path}").dup.force_encoding(Encoding::UTF_8)
+        expect(text).to include("9–13 March"), path
+      end
+    end
+
+    it "leaves a page that is already UTF-8 alone when its <meta> tag is out of date" do
+      ['<meta charset="iso-8859-1">', '<!-- <meta charset="windows-1252"> --><meta charset="utf-8">'].each do |meta|
+        stub_html_get("https://school.example.edu.au/stale", body: "<html>#{meta}<p>Camp 9–13 March</p></html>")
+        text = fetcher.fetch("https://school.example.edu.au/stale").dup.force_encoding(Encoding::UTF_8)
+
+        expect(text).to include("Camp 9–13 March"), meta
+      end
+    end
+
+    # The page could not have been read this far if it were UTF-16.
+    it "ignores a page that says it is UTF-16 in plain text" do
+      page = "<html><meta charset=\"utf-16\"><p>Caf\xE9</p></html>".b
+      stub_html_get("https://school.example.edu.au/not16", body: page)
+
+      expect(fetcher.fetch("https://school.example.edu.au/not16")).to eq(page)
+    end
+
     it "leaves bodies with absent or unsupported charsets unchanged" do
       body_bytes = "<html><body><p>Caf\xE9</p></body></html>".b
       stub_html_get("https://school.example.edu.au/enews-unknown",
@@ -640,6 +780,19 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       stub_first_ip_failing_with(Errno::EPIPE)
 
       expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
+    end
+
+    it "leaves time for the second address when the first one hangs" do
+      stub_dns(public_ip, second_ip)
+      timeouts = []
+      http = http_double
+      allow(http).to receive(:open_timeout=) { |seconds| timeouts << seconds }
+      allow(http).to receive(:start).and_raise(Net::OpenTimeout)
+      stub_http_new(http)
+
+      expect { timed_fetcher(-> { 0.0 }).fetch_image("https://school.example.edu.au/flyer.png") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError)
+      expect(timeouts).to eq([4.0, 8.0])
     end
 
     it "does not retry the next IP after the response block has yielded" do

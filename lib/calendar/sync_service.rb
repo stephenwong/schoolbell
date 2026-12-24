@@ -126,20 +126,27 @@ module SchoolBell
         gcal_event["id"] = existing_id
         gcal_event["status"] = "confirmed"
         result = patch_with_detached(existing_id, gcal_event)
-        return nil if result == :detached || result["status"] == "cancelled"
+        return nil if result == :detached
 
         sync_result("updated", result, fallback_cal_event_id: existing_id)
       end
 
+      # Google gives the same answer for a deleted event and for a calendar that
+      # this parent can't open, so check the calendar before calling it deleted.
       def patch_existing_event(cal_event_id, gcal_event)
         result = patch_with_detached(cal_event_id, gcal_event)
-        return { sync_status: "detached", cal_event_id: cal_event_id } if result == :detached
+        return sync_result("updated", result, fallback_cal_event_id: cal_event_id) unless result == :detached
 
-        sync_result("updated", result, fallback_cal_event_id: cal_event_id)
+        @client.list_events(@calendar_id, max_results: 1)
+        { sync_status: "detached", cal_event_id: cal_event_id }
+      rescue CalendarClient::Error => e
+        raise_sync_error(e)
       end
 
+      # Google can also accept a change to a deleted event, which stays deleted.
       def patch_with_detached(event_id, gcal_event)
-        @client.patch_event(@calendar_id, event_id, gcal_event)
+        result = @client.patch_event(@calendar_id, event_id, gcal_event)
+        result["status"] == "cancelled" ? :detached : result
       rescue CalendarClient::Error => e
         return :detached if DETACHED_STATUS_CODES.include?(e.status_code)
 

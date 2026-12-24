@@ -49,7 +49,7 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
     end
 
     it "ignores skipped routines as routine-overlap candidates" do
-      notice_fp = seed_notice("c", title: "Weekly Sport Uniform", start_date: "2026-12-21",
+      notice_fp = seed_notice("c", title: "Sport Uniform Day", start_date: "2026-12-21",
                                    year_groups: ["Year 2"])
       upsert_sport_routine("r", status: "skipped")
 
@@ -128,6 +128,65 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(repo.get_notice(notice_fp)[:status]).to eq("skipped")
     end
 
+    it "keeps an event that cancels or changes a routine, whatever the AI says" do
+      seed_notice("c", title: "Weekly Sport Uniform Cancelled", start_date: "2026-12-21")
+      upsert_sport_routine("r")
+      stub_decisions_pick(decisions_client, prefix: "x", confidence: 0.92)
+
+      expect(build_deduper.run).to eq(expected_counts)
+      expect(build_deduper(decisions_client: nil, enabled: false).run).to eq(expected_counts)
+    end
+
+    it "tells the AI that news about a routine is new" do
+      seed_notice("a", title: "Athletics Carnival", status: "approved")
+      seed_notice("b", title: "Track Exhibition Gala")
+      stub_decisions_pick(decisions_client, prefix: "n", confidence: 0.1)
+      build_deduper.run
+
+      expect(decisions_client).to have_received(:decide) do |questions:, **|
+        expect(questions.values.first[:instructions]).to include("cancels, moves or changes a weekly routine is new")
+      end
+    end
+
+    it "tells the AI when events start" do
+      seed_notice("a", title: "Athletics Carnival", status: "approved")
+      seed_notice("b", title: "Track Exhibition Gala", start_time: "17:00")
+      stub_decisions_pick(decisions_client, prefix: "n", confidence: 0.1)
+      build_deduper.run
+
+      expect(decisions_client).to have_received(:decide) do |input:, **|
+        expect(input[:pending_events].map { |event| event[:start_time] }).to eq(["17:00"])
+        expect(input[:candidates].first).not_to have_key(:start_time)
+      end
+    end
+
+    it "flags a duplicate on another date or at another time, because merging would lose it" do
+      seed_notice("a", title: "Swimming Carnival", status: "approved", start_time: "09:00")
+      seed_notice("b", title: "Swimming Carnival", start_date: "2026-12-27", start_time: "09:00")
+      seed_notice("c", title: "Swimming Carnival for juniors", start_time: "13:00")
+      stub_decisions_pick_by_title(decisions_client, title: "Swimming Carnival")
+
+      expect(build_deduper.run).to eq(expected_counts(flagged: 2))
+    end
+
+    it "keeps two sessions apart when the event they are compared with has no time" do
+      seed_notice("a", title: "Parent Interviews", status: "approved")
+      seed_notice("b", title: "Parent Interviews", start_time: "09:00", end_time: "11:00")
+      seed_notice("c", title: "Parent Interviews", start_time: "13:00")
+
+      expect(build_deduper(decisions_client: nil, enabled: false).run).to eq(expected_counts(merged: 1, flagged: 1))
+      expect(repo.get_notice(fp("a"))).to include(start_time: "09:00", end_time: "11:00")
+    end
+
+    it "does not hide an event behind a routine that has ended" do
+      upsert_sport_routine("r", title: "Sports Day", days_of_week: %w[SU], year_groups: [], end_date: "2026-09-25")
+      seed_notice("a", title: "Sports Day Reminder")
+      stub_decisions_pick(decisions_client, prefix: "x")
+
+      expect(build_deduper(decisions_client: nil, enabled: false).run).to eq(expected_counts)
+      expect(build_deduper.run).to eq(expected_counts)
+    end
+
     it "flags borderline duplicates (0.45..0.75) without auto-skipping" do
       target_fp = seed_notice("a", title: "Athletics Day", status: "approved")
       maybe_fp = seed_notice("b", title: "School Sports Fun")
@@ -185,10 +244,10 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
 
     it "resolves transitive duplicate chains into the highest-priority kept notice" do
       seed_notice("a", title: "Book Week Parade", status: "approved")
-      seed_notice("b", title: "Book Week")
-      seed_notice("c", title: "Book Parade", location: "Library")
+      seed_notice("b", title: "Character Dress Up")
+      seed_notice("c", title: "Library Celebration", location: "Library")
 
-      allow(decisions_client).to receive(:decide) do |questions:, **|
+      expect(decisions_client).to receive(:decide).once do |questions:, **|
         answers = {}
         questions.each do |q_key, q_body|
           crit_keys = q_body[:criteria].keys.reject { |k| k == "new_item" }
@@ -508,7 +567,7 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
 
       result = build_deduper.run
 
-      expect(result).to eq(expected_counts(merged: 1))
+      expect(result).to eq(expected_counts(merged: 1, incomplete: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(repo.get_notice(fp("c"))[:status]).to eq("merged")
       expect(logger).to have_received(:warn)
@@ -525,7 +584,7 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
 
       result = build_deduper.run
 
-      expect(result).to eq(expected_counts(routine_overlaps: 1))
+      expect(result).to eq(expected_counts(routine_overlaps: 1, incomplete: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(repo.get_notice(fp("c"))[:status]).to eq("skipped")
       expect(logger).to have_received(:warn)
@@ -542,7 +601,7 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
 
       result = build_deduper.run
 
-      expect(result).to eq(expected_counts(flagged: 1))
+      expect(result).to eq(expected_counts(flagged: 1, incomplete: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(repo.get_notice(fp("b"))[:possible_duplicate_of].to_s).to eq("")
       expect(repo.get_notice(fp("c"))[:possible_duplicate_of]).to eq(fp("a"))

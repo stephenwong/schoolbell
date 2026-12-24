@@ -108,6 +108,24 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     expect(blank_event["start"]["dateTime"]).to eq("2026-05-04T07:00:00")
   end
 
+  it "keeps the earlier weeks of a routine without a start date when its calendar entry is updated" do
+    # 2026-05-03 15:00 UTC is Monday 2026-05-04 in Australia/Sydney.
+    linked = minimal_routine.merge(start_date: nil, end_date: "2026-06-22", cal_event_id: "cal-1",
+                                   sync_status: "synced", created_at: Time.utc(2026, 5, 3, 15, 0, 0))
+    last_week = sydney_clock(Time.utc(2026, 6, 23, 0, 0, 0))
+
+    expect(last_week.build(linked)["start"]["dateTime"]).to eq("2026-05-04T07:00:00")
+    expect { last_week.build(linked.merge(cal_event_id: nil)) }
+      .to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/)
+  end
+
+  it "clears an all-day date, in case a parent changed the series in Google Calendar" do
+    event = builder.build(minimal_routine)
+
+    expect(event["start"]).to include("date" => nil)
+    expect(event["end"]).to include("date" => nil)
+  end
+
   it "converts local end-of-day UNTIL in the calendar timezone to UTC (AEDT)" do
     event = builder.build(minimal_routine.merge(days_of_week: ["FR"], start_date: "2026-02-02", end_date: "2026-04-02"))
     expect(event["recurrence"]).to eq(["RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20260402T125959Z"])

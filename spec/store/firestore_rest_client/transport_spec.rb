@@ -134,11 +134,12 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
       expect(calls[0]).to eq(2)
     end
 
-    it "never retries a transaction commit on transport failure" do
+    it "never retries a transaction commit on transport failure, but lets go of the documents" do
       stub_request(:post, "#{base}:beginTransaction").to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
       stub_request(:post, "#{base}:batchGet")
         .to_return(status: 200, body: [{ "found" => { "name" => doc_name, "fields" => {} } }].to_json)
       commit_stub = stub_request(:post, "#{base}:commit").to_timeout
+      rollback_stub = stub_request(:post, "#{base}:rollback").with(body: { "transaction" => "tx-1" }.to_json)
       attempts = [0]
 
       expect do
@@ -152,6 +153,7 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
 
       expect(attempts[0]).to eq(1)
       expect(commit_stub).to have_been_requested.once
+      expect(rollback_stub).to have_been_requested.once
     end
   end
 
@@ -161,6 +163,27 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
 
       expect { collection("notices").doc("fp1").get }
         .to raise_error(described_class::Error) { |error| expect(error.status_code).to be_nil }
+    end
+
+    # Queries and transaction reads are streamed, so Google wraps their errors in an array.
+    it "reads the status of an error that comes in an array" do
+      error = [{ "error" => { "code" => 429, "status" => "RESOURCE_EXHAUSTED" } }]
+      stub_request(:post, "#{base}:runQuery").to_return(status: 429, body: error.to_json)
+
+      expect { collection("notices").get }.to raise_error(described_class::Error) { |raised|
+        expect([raised.status_code, raised.api_status]).to eq([429, "RESOURCE_EXHAUSTED"])
+      }
+    end
+
+    it "raises an error that arrives partway through a successful answer" do
+      found = { "document" => { "name" => doc_name, "fields" => {} } }
+      error = { "error" => { "code" => 503, "status" => "UNAVAILABLE" } }
+      stub_request(:post, "#{base}:runQuery").to_return(status: 200, body: [found, error].to_json)
+      stub_request(:post, "#{base}:batchGet").to_return(status: 200, body: [error].to_json)
+
+      expect { collection("notices").get }.to raise_error(described_class::UnavailableError)
+      expect { client.get_document("notices/fp1", transaction: "tx-1") }
+        .to raise_error(described_class::UnavailableError)
     end
 
     it "carries the HTTP status_code on server errors" do

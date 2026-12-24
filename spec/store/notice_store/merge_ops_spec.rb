@@ -25,7 +25,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect { notices.merge_into("fp-self", "fp-self") }
         .to raise_error(ArgumentError, /itself/)
       expect { notices.merge_batch(["fp-cycle-a"], "fp-cycle-b") }
-        .to raise_error(ArgumentError, /cycle/)
+        .to raise_error(ArgumentError, /already merged into another one/)
     end
 
     it "adopts a non-blank quote over a blank target quote" do
@@ -34,6 +34,30 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       merged = notices.merge_into("fp-quote-source", "fp-quote-target")
       expect(merged[:source_quote]).to eq("Source quote")
     end
+  end
+
+  it "keeps an undated event for long enough once a merge gives it a date" do
+    far_date = (Date.today + 400).iso8601
+    seed_notice("fp-undated", title: "Photo day", start_date: nil)
+    seed_notice("fp-dated", title: "Whole-school photo day", start_date: far_date)
+
+    merged = notices.merge_batch(["fp-dated"], "fp-undated")
+
+    expect(merged[:start_date]).to eq(far_date)
+    expect(merged[:expires_at].to_date).to be > Date.parse(far_date)
+  end
+
+  it "brings back a skipped event when one that was not skipped is merged into it" do
+    seed_notice("fp-skipped", title: "Carnival", status: "skipped")
+    seed_linked_notice("fp-linked", title: "Fair", status: "skipped")
+    %w[1 2].each { |n| seed_notice("fp-new-#{n}", title: "Carnival #{n}") }
+    seed_notice("fp-also-skipped", title: "Carnival again", status: "skipped")
+    seed_notice("fp-still-skipped", title: "Old carnival", status: "skipped")
+
+    expect(notices.merge_into("fp-new-1", "fp-skipped")[:status]).to eq("pending")
+    expect(notices.merge_batch(["fp-new-2"], "fp-linked", field_overrides: { location: "Oval" }))
+      .to include(status: "approved", details_updated: true)
+    expect(notices.merge_into("fp-also-skipped", "fp-still-skipped")[:status]).to eq("skipped")
   end
 
   describe "#merge_into" do
@@ -88,7 +112,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
       expect(merged[:fingerprint]).to eq("fp-root")
       expect(merged[:location]).to eq("Hall")
-      expect(merged[:year_groups]).to eq(["K-6", "Year 2"])
+      expect(merged[:year_groups]).to eq(["K-6"])
       expect(merged[:possible_duplicate_of]).to be_nil
       expect(merged[:possible_duplicate_title]).to be_nil
       expect(notices.get("fp-source")[:status]).to eq("merged")
@@ -147,7 +171,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
                      })
       notices.upsert("fp-source", {
                        title: "School Assembly",
-                       start_time: "09:30",
+                       start_time: "09:00",
                        end_time: "10:00",
                        year_groups: ["K-6"]
                      })
@@ -225,6 +249,35 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     end
   end
 
+  describe "a \"Possible duplicate\" badge on the kept event" do
+    before do
+      seed_notice("fp-kept", title: "Swimming Carnival", possible_duplicate_of: "fp-copy",
+                             possible_duplicate_title: "Swim Meet")
+      seed_notice("fp-copy", title: "Swim Meet")
+      seed_notice("fp-other", title: "Swim Meet for Primary")
+    end
+
+    it "goes when the event it names reaches the kept one through another copy" do
+      notices.merge_into("fp-copy", "fp-other")
+      merged = notices.merge_into("fp-other", "fp-kept")
+
+      expect(merged).to include(possible_duplicate_of: nil, possible_duplicate_title: nil)
+    end
+
+    it "stays while the event it names is still on its own" do
+      expect(notices.merge_into("fp-other", "fp-kept")[:possible_duplicate_of]).to eq("fp-copy")
+    end
+
+    it "never names the kept event itself, when a repeat of a merged event was flagged" do
+      notices.merge_into("fp-other", "fp-kept")
+      saved = notices.upsert("fp-other", title: "Swim Meet for Primary", possible_duplicate_of: "fp-kept",
+                                         possible_duplicate_title: "Swimming Carnival")
+
+      expect(saved).to include(fingerprint: "fp-kept", possible_duplicate_of: "fp-copy",
+                               possible_duplicate_title: "Swim Meet")
+    end
+  end
+
   describe "already-merged sources (#16)" do
     it "re-merging into a different target raises and leaves both targets and the source chain untouched" do
       notices.upsert("fp-a", title: "A", location: "Hall")
@@ -298,7 +351,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(merged[:location]).to eq("School Hall")
       expect(merged[:start_time]).to eq("09:30")
       expect(merged[:end_time]).to eq("10:30")
-      expect(merged[:year_groups]).to eq(["K-6", "Year 1", "Year 2"])
+      expect(merged[:year_groups]).to eq(["K-6"])
       expect(notices.get("fp-src-1")[:status]).to eq("merged")
       expect(notices.get("fp-src-2")[:status]).to eq("merged")
     end
@@ -402,7 +455,8 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-b")
 
       expect { notices.merge_batch(["fp-a"], "fp-c") }
-        .to raise_error(ArgumentError, /already merged into fp-b; cannot merge into fp-c/)
+        .to raise_error(ArgumentError, "One of these events was already merged into another one. " \
+                                       "Refresh the page and try again.")
       expect(notices.get("fp-a")[:merged_into]).to eq("fp-b")
       expect(notices.get("fp-c")[:title]).to eq("C")
     end
@@ -413,7 +467,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       notices.upsert("fp-b", title: "B", status: "merged", merged_into: "fp-a")
 
       expect { notices.merge_batch(["fp-a"], "fp-c") }
-        .to raise_error(ArgumentError, /already merged into another event/)
+        .to raise_error(ArgumentError, /already merged into another one/)
       expect(notices.get("fp-c")[:title]).to eq("C")
     end
 
@@ -422,7 +476,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-gone")
 
       expect { notices.merge_batch(["fp-a"], "fp-c") }
-        .to raise_error(ArgumentError, /already merged into another event/)
+        .to raise_error(ArgumentError, /already merged into another one/)
       expect(notices.get("fp-c")[:title]).to eq("C")
     end
 

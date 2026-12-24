@@ -54,7 +54,6 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
   end
 
   before do
-    WebMock.disable_net_connect!
     allow(quota_breaker).to receive(:consume!).and_return(1)
   end
 
@@ -80,6 +79,21 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
 
       expect(stub).to have_been_requested.once
       expect(result).to eq(extracted_payload)
+    end
+
+    it "tells Gemini when the newsletter came out, if that is known" do
+      dated = stub_success(endpoint: endpoint, body: gemini_success_body) do |req|
+        req.body.include?("Newsletter date: 2026-12-08")
+      end
+
+      client.extract(newsletter_text, issue_date: "2026-12-08")
+      expect(dated).to have_been_requested.once
+
+      undated = stub_success(endpoint: endpoint, body: gemini_success_body) do |req|
+        !JSON.parse(req.body).dig("contents", 0, "parts", 0, "text").include?("Newsletter date:")
+      end
+      client.extract(newsletter_text)
+      expect(undated).to have_been_requested.once
     end
 
     it "attaches candidate flyer images as base64 inline_data parts when provided" do
@@ -274,6 +288,16 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
       expect(sleeps).to eq([1.0])
     end
 
+    it "fails a 429 at once when the wait would leave too little time to try again" do
+      stub = stub_429_then_success(body: '{"error":{"message":"Please retry in 45s"}}', with_success_leg: false)
+
+      expect(quota_breaker).to receive(:consume!).once
+      expect { sleeper_client.extract(newsletter_text, deadline: 50.0) }
+        .to raise_error(SchoolBell::Extraction::ExtractionError)
+      expect(sleeps).to be_empty
+      expect(stub).to have_been_requested.once
+    end
+
     it "fails a 429 without a second consume when the hint exceeds the remaining budget" do
       rate_limit_body = {
         error: {
@@ -395,6 +419,12 @@ RSpec.describe SchoolBell::Extraction::GeminiClient do
       expect(prompt).to match(/canteen/i)
       expect(prompt).to match(/volunteer/i)
       expect(prompt).to match(/advertisements/i)
+      expect(prompt).to match(/each year group separately/i)
+    end
+
+    it "judges a past year by the newsletter, not by today, so an old issue keeps its dates" do
+      expect(prompt).to include("Never emit a year before the newsletter's own")
+      expect(prompt).not_to include("past year")
     end
 
     it "instructs the model to emit newsletter_date only for a full printed publication date" do

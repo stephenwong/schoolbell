@@ -9,6 +9,7 @@ require "uri"
 require_relative "../validation_constants"
 require_relative "deadline"
 require_relative "errors"
+require_relative "url_fetcher/charset"
 
 module SchoolBell
   module Ingestion
@@ -24,14 +25,18 @@ module SchoolBell
       HTML_TOTAL_TIMEOUT = 15
       IMAGE_TOTAL_TIMEOUT = 8
       ALLOWED_CONTENT_TYPES = %r{\A(?:text/html|application/xhtml\+xml)\b}i
-      ALLOWED_IMAGE_TYPES = %r{\Aimage/(?:webp|png|jpeg|gif)\b}i
+      # The types Gemini reads. It refuses a whole request that has a GIF in it.
+      ALLOWED_IMAGE_TYPES = %r{\Aimage/(?:webp|png|jpe?g)\b}i
+      # The compression Net::HTTP can unpack. A value that isn't compression at
+      # all, such as "UTF-8", is a server mistake that browsers ignore too.
+      READABLE_COMPRESSION = %w[gzip x-gzip deflate].freeze
+      COMPRESSION_REGEX = /\b(?:br|zstd|gzip|deflate|compress)\b/
       USER_AGENT = "SchoolBell/1.0 (+https://github.com/schoolbell)"
       BLOCKED_HOST_SUFFIXES = %w[.internal .local].freeze
       RAW_NUMERIC_HOST_REGEX = /\A(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}\z/i
       IMAGE_MAGIC_VALIDATORS = {
         "image/png" => ->(data) { data.start_with?("\x89PNG\r\n\x1a\n".b) },
         "image/jpeg" => ->(data) { data.start_with?("\xFF\xD8\xFF".b) },
-        "image/gif" => ->(data) { data.start_with?("GIF87a".b) || data.start_with?("GIF89a".b) },
         "image/webp" => lambda { |data|
           data.bytesize >= 12 && data.start_with?("RIFF".b) && data.byteslice(8, 4) == "WEBP".b
         }
@@ -41,28 +46,6 @@ module SchoolBell
         Errno::ECONNRESET, Errno::EPIPE, EOFError, SocketError, OpenSSL::SSL::SSLError
       ].freeze
       private_constant :CONNECT_FAILURES
-      # HTML-profile charset allowlist (WHATWG-style labelling): labels map
-      # to the source Encoding to transcode from; nil means keep bytes as-is
-      # (utf-8 is handled by the extractor's scrub fallback downstream).
-      CHARSET_ENCODINGS = {
-        "utf-8" => nil, "utf8" => nil,
-        "windows-1252" => Encoding::Windows_1252, "cp1252" => Encoding::Windows_1252,
-        "windows1252" => Encoding::Windows_1252, "iso-8859-1" => Encoding::Windows_1252,
-        "iso8859-1" => Encoding::Windows_1252, "iso88591" => Encoding::Windows_1252,
-        "latin1" => Encoding::Windows_1252, "iso-8859" => Encoding::Windows_1252,
-        "us-ascii" => Encoding::Windows_1252, "ascii" => Encoding::Windows_1252,
-        "utf-16le" => Encoding::UTF_16LE, "utf-16-le" => Encoding::UTF_16LE,
-        "utf16le" => Encoding::UTF_16LE,
-        "utf-16be" => Encoding::UTF_16BE, "utf-16-be" => Encoding::UTF_16BE,
-        "utf16be" => Encoding::UTF_16BE
-      }.freeze
-      private_constant :CHARSET_ENCODINGS
-
-      UTF16_BOMS = {
-        Encoding::UTF_16BE => "\xFE\xFF".b.freeze,
-        Encoding::UTF_16LE => "\xFF\xFE".b.freeze
-      }.freeze
-      private_constant :UTF16_BOMS
 
       FetchProfile = Data.define(:accept, :content_type_regex, :max_bytes, :expected_label,
                                  :total_timeout, :same_host_redirects, :validate_image_magic, :transcode_charset)
@@ -79,7 +62,7 @@ module SchoolBell
         transcode_charset: true
       ).freeze
       IMAGE_PROFILE = FetchProfile.new(
-        accept: "image/webp,image/png,image/jpeg,image/gif",
+        accept: "image/webp,image/png,image/jpeg",
         content_type_regex: ALLOWED_IMAGE_TYPES,
         max_bytes: MAX_IMAGE_BYTES,
         expected_label: "image",
@@ -266,13 +249,15 @@ module SchoolBell
       # failures after the response block has been entered never do. The
       # scoped Timeout bounds the connect/header phase per attempt against
       # the shared deadline; per-attempt timeouts recompute from remaining.
+      # Connecting gets only a share of what remains, so an address that never
+      # answers leaves time for the next one.
       def perform_request_with_fallback(uri, pinned_ips, redirects_remaining, profile, deadline)
         pinned_ips.each_with_index do |pinned_ip, idx|
           yielded = { response_block_entered: false }
           last_ip = idx == pinned_ips.length - 1
           begin
             remaining = check_deadline!(deadline)
-            http = build_http(uri, pinned_ip, remaining)
+            http = build_http(uri, pinned_ip, remaining, addresses_left: pinned_ips.length - idx)
             result = Timeout.timeout(remaining) do
               perform_request(http, uri, redirects_remaining, profile, deadline, yielded)
             end
@@ -308,15 +293,17 @@ module SchoolBell
         outcome
       end
 
-      def build_http(uri, pinned_ip, remaining_time)
+      def build_http(uri, pinned_ip, remaining_time, addresses_left:)
         http = Net::HTTP.new(uri.host, 443)
         http.use_ssl = true
         http.verify_mode = OpenSSL::SSL::VERIFY_PEER
         http.min_version = OpenSSL::SSL::TLS1_2_VERSION
         http.ipaddr = pinned_ip
-        http.open_timeout = [OPEN_TIMEOUT, remaining_time].min
+        http.open_timeout = [OPEN_TIMEOUT, remaining_time / addresses_left].min
         http.read_timeout = [READ_TIMEOUT, remaining_time].min
         http.max_retries = 0
+        # Otherwise a page that is cut off part-way counts as complete.
+        http.ignore_eof = false
         http
       end
 
@@ -327,6 +314,8 @@ module SchoolBell
           location = response["Location"]
           raise UrlFetchError, "Redirect missing Location header" if location.nil? || location.empty?
 
+          # Nothing in a redirect's own body is used, so it may be cut off.
+          response.ignore_eof = true
           read_bounded_body(response, [profile.max_bytes, MAX_REDIRECT_BODY_BYTES].min, deadline)
           return [:redirect, URI.join(uri.to_s, location).to_s]
         end
@@ -334,46 +323,11 @@ module SchoolBell
         raise UrlFetchError, "Unexpected HTTP status #{response.code}" unless response.is_a?(Net::HTTPSuccess)
 
         mime_type = validate_content_type!(response, profile.content_type_regex, profile.expected_label)
+        unpack_compressed_body!(response)
         data = read_bounded_body(response, profile.max_bytes, deadline)
-        data = transcode_html_body(data, response["Content-Type"]) if profile.transcode_charset
+        data = Charset.to_utf8(data, response["Content-Type"]) if profile.transcode_charset
         validate_image_magic!(mime_type, data) if profile.validate_image_magic
         [:ok, { mime_type: mime_type, data: data }]
-      end
-
-      # HTML profile only: transcode an allowlisted declared charset to
-      # UTF-8 so accented bytes survive instead of being scrub-deleted by
-      # the extractor. Absent/unsupported declarations keep bytes unchanged
-      # (the extractor's scrub fallback), so this adds no new failures.
-      def transcode_html_body(data, content_type)
-        charset = content_type.to_s[/charset\s*=\s*"?([^";\s]+)"?/i, 1]
-        return data unless charset
-
-        encoding = charset_encoding(charset, data)
-        return data if encoding.nil?
-
-        strip_utf16_bom(data, encoding).encode(Encoding::UTF_8, encoding, invalid: :replace, undef: :replace)
-      rescue EncodingError, ArgumentError
-        data
-      end
-
-      def charset_encoding(charset, data)
-        normalized = charset.strip.downcase.gsub(/\A["']|["']\z/, "").tr("_", "-")
-        return utf16_bom_encoding(data) if normalized == "utf-16"
-
-        CHARSET_ENCODINGS[normalized]
-      end
-
-      def strip_utf16_bom(data, encoding)
-        binary = data.b
-        bom = UTF16_BOMS[encoding]
-        return binary unless bom && binary.start_with?(bom)
-
-        binary.byteslice(2..) || binary
-      end
-
-      def utf16_bom_encoding(data)
-        binary = data.b
-        UTF16_BOMS.find { |_encoding, bom| binary.start_with?(bom) }&.first || Encoding::UTF_16LE
       end
 
       def validate_content_type!(response, regex, label)
@@ -381,7 +335,18 @@ module SchoolBell
         match = regex.match(content_type)
         raise UrlFetchError, "Expected #{label} Content-Type" unless match
 
-        match[0].downcase
+        match[0].downcase.sub("image/jpg", "image/jpeg")
+      end
+
+      # Some servers compress even though the request asks them not to. The size
+      # limit counts the unpacked bytes.
+      def unpack_compressed_body!(response)
+        encoding = response["Content-Encoding"].to_s.strip.downcase
+        if COMPRESSION_REGEX.match?(encoding) && !READABLE_COMPRESSION.include?(encoding)
+          raise UrlFetchError, "Unsupported Content-Encoding"
+        end
+
+        response.decode_content = true
       end
 
       def validate_image_magic!(mime_type, data)

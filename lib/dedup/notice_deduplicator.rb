@@ -36,7 +36,7 @@ module SchoolBell
       end
 
       def run(deadline: nil)
-        counts = { merged: 0, routine_overlaps: 0, flagged: 0 }
+        counts = { merged: 0, routine_overlaps: 0, flagged: 0, incomplete: 0 }
         notices = active_notices_by_priority
         routines = @repo.list_routines.reject { |r| r[:status] == "skipped" }
         return counts if notices.size < 2 && routines.empty?
@@ -53,7 +53,7 @@ module SchoolBell
         return counts if batch[:entries].empty?
 
         used_decisions = resolve_batch!(batch, counts, deadline: deadline)
-        log_deadline_exceeded(counts) if deadline_exceeded?(deadline)
+        note_expiry(counts) if deadline_exceeded?(deadline)
         log_summary(counts, used_decisions: used_decisions)
         counts
       end
@@ -63,9 +63,14 @@ module SchoolBell
       # Partial-counts return path when the sweep deadline expires between
       # phases (#13): log the expiry once and hand back counts so far.
       def finish_expired_sweep(counts)
-        log_deadline_exceeded(counts)
+        note_expiry(counts)
         log_summary(counts, used_decisions: false)
         counts
+      end
+
+      def note_expiry(counts)
+        counts[:incomplete] += 1
+        log_deadline_exceeded(counts)
       end
 
       def deadline_exceeded?(deadline)
@@ -77,7 +82,7 @@ module SchoolBell
       # deadline tail (an expired deadline appends the unprocessed tail
       # verbatim and stops, #13). The block decides per notice, receiving
       # the survivors so far before the current append, and returns the
-      # merge target fingerprint or nil to survive.
+      # event to merge into or nil to survive.
       def sweep_merge_candidates(notices, counts, deadline: nil)
         state = { merged_into: {}, skipped: Set.new, counts: counts }
 
@@ -88,9 +93,9 @@ module SchoolBell
             break
           end
 
-          target_fp = yield(notice, remaining)
-          if target_fp
-            merge_duplicate(notice, target_fp, state)
+          target = yield(notice, remaining)
+          if target
+            merge_duplicate(notice, target, state)
           else
             remaining << notice
           end
@@ -99,33 +104,22 @@ module SchoolBell
       end
 
       def merge_exact_canonical!(notices, counts, deadline: nil)
-        canonical_targets = {}
+        kept_by_key = Hash.new { |kept, key| kept[key] = [] }
         sweep_merge_candidates(notices, counts, deadline: deadline) do |notice|
           key = Deduper.canonical_key(notice)
-          target = canonical_target_for(key, canonical_targets)
+          next if key.any?(&:empty?)
 
-          if target && mergeable_source?(notice) && !Deduper.conflicting?(notice, target)
-            target[:fingerprint]
-          else
-            canonical_targets[key] ||= notice unless key[0].empty? || key[1].empty?
-            nil
-          end
+          fitting = kept_by_key[key].select { |kept| @fallback.same_session?(notice, kept) }
+          target = fitting.find { |kept| !flagged_elsewhere?(notice, kept) } if mergeable_source?(notice)
+          kept_by_key[key] << notice unless target
+          target
         end
-      end
-
-      # The stored canonical target notice for a key (first non-conflicting
-      # candidate wins the slot; a conflicting later notice neither merges
-      # nor replaces it — #9 deduper site).
-      def canonical_target_for(key, canonical_targets)
-        return nil if key[0].empty? || key[1].empty?
-
-        canonical_targets[key]
       end
 
       def merge_deterministic!(notices, counts, deadline: nil)
         sweep_merge_candidates(notices, counts, deadline: deadline) do |notice, remaining|
-          match = mergeable_source?(notice) ? @fallback.deterministic_event_match(notice, remaining)&.first : nil
-          match ? match[:fingerprint] : nil
+          target = @fallback.deterministic_event_match(notice, remaining)&.first if mergeable_source?(notice)
+          target unless target && left_for_parent?(notice, target)
         end
       end
 
@@ -136,7 +130,7 @@ module SchoolBell
       end
 
       def priority_key(notice)
-        status_rank = notice[:status] == "approved" ? 0 : 1
+        status_rank = notice[:status] == "approved" || calendar_linked?(notice) ? 0 : 1
         detail_count = DETAIL_FIELDS.count { |field| populated?(notice[field]) }
         [status_rank, -detail_count, created_at_timestamp(notice[:created_at]), notice[:fingerprint].to_s]
       end

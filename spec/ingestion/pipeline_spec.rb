@@ -54,22 +54,59 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       .to be_between((Time.now.getlocal.to_date - 1).iso8601, (Time.now.getlocal.to_date + 1).iso8601)
   end
 
-  def expected_fixture_heading_date
-    reference = Time.now.getlocal.to_date
-    year = Date.new(reference.year, 12, 8) <= reference ? reference.year : reference.year - 1
-    Date.new(year, 12, 8).iso8601
-  end
-
   it "persists the captured h1 heading and its parsed date on ok saves" do
+    allow(Date).to receive(:today).and_return(Date.new(2026, 12, 3))
     stub_gemini(title: "Term 4 Week 9")
 
     result = pipeline.ingest(sample_html, source_url: source_url)
 
     expect(result[:newsletter][:newsletter_heading]).to eq("Newsletter 8th December, Term 4 Week 9")
-    expect(result[:newsletter][:newsletter_heading_date]).to eq(expected_fixture_heading_date)
+    expect(result[:newsletter][:newsletter_heading_date]).to eq("2026-12-08")
+  end
+
+  it "reads yearless dates from the printed heading date, not the day of the scan" do
+    allow(Date).to receive(:today).and_return(Date.new(2027, 1, 12))
+    payload = {
+      "newsletter_title" => "School News",
+      "events" => [book_week_event.merge("title" => "Carols", "start_date" => "2026-12-10",
+                                         "source_quote" => "Carols on 10 December")]
+    }
+    expect(gemini_client).to receive(:extract).with(anything, hash_including(issue_date: "2026-12-08"))
+                                              .and_return(payload)
+
+    result = pipeline.ingest(sample_html, source_url: source_url)
+
+    expect(result[:notices].first[:start_date]).to eq("2026-12-10")
+  end
+
+  it "lets the next newsletter correct one whose heading names an event still to come" do
+    scans = { Date.new(2026, 11, 16) => ["School News - Presentation Day 11 December", "Theatre"],
+              Date.new(2026, 12, 9) => ["Newsletter 9th December", "Library"] }
+
+    shown = scans.map do |day, (heading, place)|
+      allow(Date).to receive(:today).and_return(day)
+      stub_gemini(title: "News", events: [book_week_event.merge("start_date" => "2026-12-11", "location" => place)])
+      html = "<html><body><h1>#{heading}</h1><p>#{place}</p></body></html>"
+      pipeline.ingest(html, source_url: source_url)[:notices].first[:location]
+    end
+
+    expect(shown).to eq(%w[Theatre Library])
+  end
+
+  it "records which newsletter each mention came from" do
+    reminder = book_week_event.merge("source_quote" => "Remember your costume for Book Week")
+    expect(gemini_client).to receive(:extract).and_return("newsletter_title" => "School News",
+                                                          "events" => [book_week_event, reminder])
+
+    result = pipeline.ingest(sample_html, source_url: source_url)
+
+    mentions = result[:notices].first[:mentions]
+    expect(mentions.size).to eq(2)
+    expect(mentions).to all(include(newsletter_sha256: result[:newsletter][:sha256]))
   end
 
   it "persists the captured heading and parsed date on failed saves" do
+    allow(Date).to receive(:today).and_return(Date.new(2026, 12, 3))
     allow(gemini_client).to receive(:extract)
       .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
 
@@ -78,7 +115,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
 
     record = failed_newsletter_record
     expect(record[:newsletter_heading]).to eq("Newsletter 8th December, Term 4 Week 9")
-    expect(record[:newsletter_heading_date]).to eq(expected_fixture_heading_date)
+    expect(record[:newsletter_heading_date]).to eq("2026-12-08")
   end
 
   it "clears heading fields when the same cleaned text re-ingests without an h1" do
@@ -121,7 +158,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
 
   it "ignores UrlFetchError when fetching candidate images" do
     allow(url_fetcher).to receive(:fetch_image).and_raise(SchoolBell::Ingestion::UrlFetchError, "404")
-    expect(gemini_client).to receive(:extract).with(anything, images: [], deadline: kind_of(Numeric)).and_return(
+    expected_options = hash_including(images: [], deadline: kind_of(Numeric))
+    expect(gemini_client).to receive(:extract).with(anything, expected_options).and_return(
       "newsletter_title" => "No Images",
       "events" => []
     )
@@ -169,7 +207,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     ticks = [0.0, 0.0, 20.0].each
     clock_pipeline = build_pipeline(clock: -> { ticks.next })
     expect(url_fetcher).not_to receive(:fetch_image)
-    expect(gemini_client).to receive(:extract).with(anything, images: [], deadline: kind_of(Numeric)).and_return(
+    expected_options = hash_including(images: [], deadline: kind_of(Numeric))
+    expect(gemini_client).to receive(:extract).with(anything, expected_options).and_return(
       "newsletter_title" => "Injected Clock",
       "events" => []
     )
@@ -316,7 +355,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       now = 60.0
       raise SchoolBell::Ingestion::UrlFetchError, "timeout"
     end
-    expect(gemini_client).to receive(:extract) do |_text, images:, deadline:|
+    expect(gemini_client).to receive(:extract) do |_text, images:, deadline:, **|
       expect(images).to eq([])
       expect(deadline).to be <= 50.0
       raise SchoolBell::Extraction::ExtractionError, "Newsletter ingestion exceeded total time budget"
@@ -407,6 +446,23 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(failed_newsletter_record[:status]).to eq("failed")
   end
 
+  it "leaves time to save the events when the duplicate check is slow" do
+    now = 0.0
+    clock = -> { now }
+    decisions = instance_double(SchoolBell::Extraction::DecisionsClient)
+    allow(decisions).to receive(:decide) do |deadline:, **|
+      now = deadline
+      raise SchoolBell::Extraction::DecisionError, "timed out"
+    end
+    matcher = SchoolBell::Dedup::DuplicateMatcher.new(decisions_client: decisions, clock: clock)
+    stub_gemini(title: "Term 4 Week 9", events: [book_week_event])
+
+    result = build_pipeline(duplicate_matcher: matcher, clock: clock).ingest(sample_html, source_url: source_url)
+
+    expect(result[:newsletter][:status]).to eq("ok")
+    expect(result[:notices].size).to eq(1)
+  end
+
   it "runs only one extraction for concurrent identical ingests and caches the second" do
     entered = Queue.new
     release = Queue.new
@@ -437,6 +493,58 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(results).to all(be_a(Hash))
     expect(calls_mutex.synchronize { extract_calls }).to eq(1)
     expect(results.map { |r| r[:cached] }).to contain_exactly(false, true)
+  end
+
+  it "shares one scan between two rescans of the same page, so the slower one can't mark it failed" do
+    seed_newsletter(status: "ok", title: "Term 4 Week 9")
+    waiting = Queue.new
+    calls = 0
+    gemini = Object.new
+    gemini.define_singleton_method(:extract) do |*_args, **_kwargs|
+      calls += 1
+      raise SchoolBell::Extraction::ExtractionError, "Gemini API request timed out" if calls > 1
+
+      waiting.pop
+      { "newsletter_title" => "Term 4 Week 9", "events" => [] }
+    end
+    pipeline = build_pipeline(gemini_client: gemini)
+    rescans = Array.new(2) do
+      Thread.new { pipeline.ingest(sample_html, source_url: source_url, force_retry: true) }
+    end
+    wait_for_both(pipeline)
+    waiting << true
+
+    expect(rescans.map { |rescan| rescan.value[:newsletter][:status] }).to eq(%w[ok ok])
+    expect(calls).to eq(1)
+    expect(pipeline.instance_variable_get(:@sha_locks)).to be_empty
+  end
+
+  it "scans again when the page changed while another rescan of the same newsletter was running" do
+    clicked = seed_newsletter(status: "ok", title: "Term 4 Week 9")
+    waiting = Queue.new
+    texts = []
+    gemini = Object.new
+    gemini.define_singleton_method(:extract) do |text, **_kwargs|
+      waiting.pop if texts.empty?
+      texts << text
+      { "newsletter_title" => "Term 4 Week 9", "events" => [] }
+    end
+    pipeline = build_pipeline(gemini_client: gemini)
+    pages = [sample_html, sample_html.sub("</body>", "<p>One more notice about the carnival.</p></body>")]
+    rescans = pages.map do |page|
+      Thread.new { pipeline.ingest(page, source_url: source_url, force_retry: true, previous_sha256: clicked) }
+    end
+    wait_for_both(pipeline)
+    waiting << true
+    rescans.each(&:value)
+
+    expect(texts.count { |text| text.include?("One more notice") }).to eq(1)
+    expect(texts.size).to eq(2)
+  end
+
+  def wait_for_both(pipeline)
+    locks = pipeline.instance_variable_get(:@sha_locks)
+    Timeout.timeout(5) { sleep 0.01 until locks.values.any? { |lock| lock[:refs] == 2 } }
   end
 
   it "mints the waiter's deadline before the SHA lock so the lock wait consumes its budget" do
@@ -549,5 +657,42 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(fetched).to contain_exactly("https://school.example.edu.au/flyers/apex.webp",
                                        "https://school.example.edu.au/flyers/relative.webp")
     expect(result[:newsletter][:source_url]).to eq("https://www.school.example.edu.au/enews")
+  end
+
+  describe "after a parent merged cards" do
+    let(:carnival) { book_week_event.merge("title" => "Sports Carnival", "deadline" => "2026-08-14") }
+    let(:kept) { carnival.merge("start_time" => "09:00", "location" => "North Oval") }
+    let(:other) { carnival.merge("start_time" => "11:00", "location" => "School oval") }
+
+    def scan(week, *events)
+      stub_gemini(title: "Term 3 Week #{week} 2026", events: events)
+      pipeline.ingest("<html><body><h1>Newsletter</h1><p>Week #{week}</p></body></html>", source_url: source_url)
+      repo.list_notices
+    end
+
+    # Merges the first event into the second, then that one into the third.
+    def merge_in_turn(*events)
+      ids = scan(4, *events).to_h { |notice| [notice.values_at(:title, :start_time), notice[:fingerprint]] }
+      ids.values_at(*events.map { |item| item.values_at("title", "start_time") }).each_cons(2) do |merged, into|
+        repo.merge_notices_batch([merged], into, field_overrides: { location: repo.get_notice(into)[:location] })
+      end
+    end
+
+    it "keeps the time and place the parent chose when the next issue repeats the other card" do
+      merge_in_turn(other, kept)
+      expect(scan(5, other)).to contain_exactly(include(start_time: "09:00", location: "North Oval"))
+    end
+
+    it "still takes a due date that a later issue corrects" do
+      merge_in_turn(other, kept)
+      expect(scan(5, other.merge("deadline" => "2026-08-07")))
+        .to contain_exactly(include(start_time: "09:00", location: "North Oval", deadline: "2026-08-07"))
+    end
+
+    it "keeps what the parent chose in the second of two merges" do
+      morning = other.merge("title" => "Athletics Morning")
+      merge_in_turn(morning, other.merge("title" => "Whole School Sports Day"), kept)
+      expect(scan(5, morning)).to contain_exactly(include(start_time: "09:00", location: "North Oval"))
+    end
   end
 end

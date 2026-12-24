@@ -5,11 +5,13 @@ require_relative "../newsletter_provenance"
 require_relative "../validation_constants"
 require_relative "collection_helpers"
 require_relative "newsletter_reassignment"
+require_relative "routine_store/merge_policy"
 
 module SchoolBell
   module Store
     class RoutineStore
       include CollectionHelpers
+      include MergePolicy
       include NewsletterReassignment
 
       COLLECTION = "routines"
@@ -21,9 +23,8 @@ module SchoolBell
       ].freeze
       UPSERTABLE_ROUTINE_FIELDS = (MUTABLE_ROUTINE_FIELDS + %i[
         status cal_event_id sync_status source newsletter_sha256 newsletter_sha256s source_quote confidence
-        needs_review
+        needs_review edited_fields issued_on
       ]).freeze
-      ENRICHABLE_FIELDS = %i[effective_label start_date end_date].freeze
 
       def get(fingerprint)
         fetch_record(COLLECTION, fingerprint) { |id, data| normalize(id, data) }
@@ -53,18 +54,28 @@ module SchoolBell
         id = SecureRandom.hex(32)
         payload = build_routine_payload(data, id: id, now: now, source: "manual", force_state: true)
         apply_routine_ttl!(payload, data[:end_date], now, calendar_linked: false)
+        note_edits!(payload, {}, MUTABLE_ROUTINE_FIELDS)
         col(COLLECTION).doc(id).set(payload)
         normalize(id, payload)
       end
 
       def update_fields(fingerprint, attrs, now: Time.now.utc)
         updates = symbolize_keys(attrs).slice(*MUTABLE_ROUTINE_FIELDS)
-        update_existing(fingerprint, updates, now: now)
+        update_existing(fingerprint, updates, now: now, by_parent: true)
       end
 
-      def update_sync(fingerprint, status: nil, cal_event_id: nil, sync_status: nil, now: Time.now.utc)
+      # `sent` is the copy that Google Calendar was given. If a newsletter changed
+      # the days or dates before Google answered, the routine needs adding again.
+      # rubocop:disable-next Metrics/ParameterLists
+      def update_sync(fingerprint, status: nil, cal_event_id: nil, sync_status: nil, sent: nil, now: Time.now.utc)
         updates = { status: status, cal_event_id: cal_event_id, sync_status: sync_status }.compact
-        update_existing(fingerprint, updates, now: now)
+        updates[:needs_review] = false if status == "synced"
+        update_existing(fingerprint, updates, now: now) do |existing_data, payload|
+          next unless sent && rescheduled?(sent, existing_data)
+
+          payload.delete(:needs_review) # the parent hasn't seen the new days or dates
+          review_again!(payload, existing_data.merge(payload))
+        end
       end
 
       def delete(fingerprint) # rubocop:disable Naming/PredicateMethod
@@ -103,6 +114,7 @@ module SchoolBell
           source_quote: data[:source_quote],
           confidence: data[:confidence],
           needs_review: data[:needs_review],
+          edited_fields: Array(data[:edited_fields]),
           expires_at: data[:expires_at],
           created_at: data[:created_at],
           updated_at: data[:updated_at]
@@ -151,7 +163,7 @@ module SchoolBell
             write_payload[:newsletter_sha256],
             [*Array(existing_data[:newsletter_sha256s]), incoming_sha, *incoming_shas]
           )
-          preserve_blank_enrichable_fields!(write_payload, existing_data)
+          merge_saved_routine!(write_payload, existing_data, now)
         else
           routine_state_defaults(source: "extracted").each do |field, value|
             write_payload[field] ||= value
@@ -166,18 +178,13 @@ module SchoolBell
         write_payload
       end
 
-      def preserve_blank_enrichable_fields!(write_payload, existing_data)
-        ENRICHABLE_FIELDS.each do |field|
-          incoming = write_payload[field]
-          write_payload[field] = existing_data[field] if blank_value?(incoming) && existing_data.key?(field)
-        end
-      end
-
-      def update_existing(fingerprint, updates, now: Time.now.utc)
+      def update_existing(fingerprint, updates, now: Time.now.utc, by_parent: false)
         doc_ref = col(COLLECTION).doc(fingerprint.to_s)
         doc_id, merged = transactional_update(
           doc_ref, updates, now: now, not_found_message: "Routine #{fingerprint} not found"
         ) do |existing_data, payload|
+          note_edits!(payload, existing_data, MUTABLE_ROUTINE_FIELDS) if by_parent
+          yield(existing_data, payload) if block_given?
           combined = existing_data.merge(payload)
           apply_routine_ttl!(payload, combined[:end_date], now, calendar_linked: calendar_linked?(combined))
         end

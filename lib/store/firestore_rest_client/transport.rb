@@ -24,7 +24,7 @@ module SchoolBell
           status = response.code.to_i
           return parse_body(response.body) if (200..299).cover?(status)
 
-          raise_http_error(status, response.body)
+          raise_api_error(status, extract_api_status(response.body))
         rescue Error
           raise
         rescue *RestHttpSession::TRANSPORT_ERRORS => e
@@ -35,8 +35,16 @@ module SchoolBell
           "schoolbell_http_firestore_#{object_id}_#{uri.scheme}://#{uri.host}:#{uri.port}"
         end
 
-        def raise_http_error(status, body)
-          api_status = extract_api_status(body)
+        # runQuery and batchGet stream an array, so an error can arrive as an
+        # entry of a successful answer.
+        def perform_streamed(url, body)
+          entries = Array(perform(:post, url, body, nil, retry_on_stale: true))
+          error = entries.filter_map { |entry| entry["error"] }.first
+          raise_api_error(error["code"], error["status"]) if error
+          entries
+        end
+
+        def raise_api_error(status, api_status)
           message = "Firestore request failed (#{status})"
           if status == 503 || api_status == "UNAVAILABLE"
             raise UnavailableError.new(message, status_code: status, api_status: api_status)
@@ -47,7 +55,9 @@ module SchoolBell
 
         def extract_api_status(body)
           parsed = JSON.parse(body.to_s)
-          parsed.dig("error", "status")
+          parsed = parsed.first if parsed.is_a?(Array)
+          error = parsed["error"] if parsed.is_a?(Hash)
+          error["status"] if error.is_a?(Hash)
         rescue JSON::ParserError
           nil
         end

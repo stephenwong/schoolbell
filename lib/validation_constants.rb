@@ -17,27 +17,19 @@ module SchoolBell
     MAX_CHILD_NAME_LENGTH = 30
     MAX_MENTIONS = 5
     ISO_DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
+    # What the date boxes accept, so that a year typed as "27" isn't saved as 0027.
+    EARLIEST_TYPED_DATE = "2000-01-01"
+    LATEST_TYPED_DATE = "2099-12-31"
     TIME_REGEX = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
     WEEKDAYS = %w[MO TU WE TH FR].freeze
     WEEKDAY_TO_WDAY = { "MO" => 1, "TU" => 2, "WE" => 3, "TH" => 4, "FR" => 5 }.freeze
     WDAY_TO_WEEKDAY = { 1 => "MO", 2 => "TU", 3 => "WE", 4 => "TH", 5 => "FR" }.freeze
     DEFAULT_REMINDER_TIME = "07:00"
+    MIDNIGHT = "00:00"
     REVIEW_THRESHOLD = 0.7
     # Extracted AI output allows longer labels than the manual admin form.
     MAX_EXTRACTED_EFFECTIVE_LABEL_LENGTH = 100
     MAX_MANUAL_EFFECTIVE_LABEL_LENGTH = 80
-    # Shared URL stripping for sanitizer text and calendar text. The bare-host
-    # alternative requires an alphabetic TLD of 2+ chars and, without a path,
-    # rejects common file extensions so "form.pdf", "2026.08", "e.g.", and
-    # "3.5km" survive while "evil.test/phish" is stripped (#87).
-    URL_PATTERN = %r{
-      (?:https?|ftp):\S+
-      |(?<!\w)//\S+
-      |(?:javascript|vbscript|data|mailto):\s*\S+
-      |\bwww\.\S+
-      |(?<![\w@.])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+
-        (?:[a-z]{2,}/\S*|(?!(?:pdf|docx?|xlsx?|pptx?|zip|jpe?g|png|gif|txt|csv)\b)[a-z]{2,})
-    }xi
 
     module_function
 
@@ -63,8 +55,11 @@ module SchoolBell
       end_date
     end
 
+    # Drops an end that is before the start. Midnight is the end of the day.
     def clamp_end_time(start_time, end_time, same_day:)
-      same_day && start_time && end_time && end_time <= start_time ? nil : end_time
+      return end_time unless same_day && start_time && end_time && end_time <= start_time
+
+      end_time if end_time == MIDNIGHT && start_time != MIDNIGHT
     end
   end
 end

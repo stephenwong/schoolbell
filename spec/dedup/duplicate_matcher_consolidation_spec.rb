@@ -56,6 +56,16 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
     end
   end
 
+  it "keeps an event for every child when one of its mentions names no years" do
+    stub_decide(decisions_client, "e0_rel" => score_answer(0.95))
+    carnival = { "title" => "Swimming Carnival", "start_date" => "2026-12-10" }
+
+    result = run_matcher(matcher, events: [carnival.merge("year_groups" => ["Year 3"]), carnival],
+                                  routines: [], existing_notices: [], existing_routines: [])
+
+    expect(result[:events].map { |entry| entry[:event]["year_groups"] }).to eq([[]])
+  end
+
   describe "intra-batch token-overlap consolidation" do
     it "collapses same-date events whose reordered titles share every token" do
       first = { "title" => "Band Concert Semester 2", "start_date" => "2026-11-10" }

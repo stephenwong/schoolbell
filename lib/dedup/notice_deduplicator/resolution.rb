@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 require_relative "../dedup_policy"
+require_relative "../deduper"
 require_relative "../../field_lookup"
+require_relative "../../store/edited_fields"
 
 module SchoolBell
   module Dedup
@@ -9,6 +11,7 @@ module SchoolBell
       module Resolution
         AUTO_MERGE_THRESHOLD = DedupPolicy::AUTO_MERGE_THRESHOLD
         POSSIBLE_DUP_THRESHOLD = DedupPolicy::POSSIBLE_DUP_THRESHOLD
+        COMPARED_FIELDS = %i[fingerprint title start_date end_date start_time location year_groups].freeze
 
         private
 
@@ -77,7 +80,9 @@ module SchoolBell
         end
 
         def apply_entries(entries, counts, thresholds:, deadline: nil)
-          state = { merged_into: {}, skipped: Set.new, counts: counts }
+          events = entries.flat_map { |entry| entry[:shortlist] }.select { |cand| cand[:kind] == :event }
+          state = { merged_into: {}, skipped: Set.new, counts: counts,
+                    events: events.to_h { |cand| [cand[:item][:fingerprint], cand[:item]] } }
           entries.each do |entry|
             break if deadline_exceeded?(deadline)
 
@@ -92,17 +97,45 @@ module SchoolBell
         def apply_match(source, cand, score, state, thresholds:)
           auto_threshold = thresholds[:auto]
           flag_threshold = thresholds[:flag]
-          return skip_routine_overlap(source, state) if cand[:kind] == :routine && score >= auto_threshold
-          return if cand[:kind] == :routine
+          if cand[:kind] == :routine
+            reminder = score >= auto_threshold && !@fallback.routine_news?(source, cand[:item])
+            return (skip_routine_overlap(source, state) if reminder)
+          end
 
           target_fp = resolve_target_fp(cand[:item][:fingerprint], state[:merged_into])
           return if target_fp == source[:fingerprint] || state[:skipped].include?(target_fp)
 
-          if score >= auto_threshold
-            merge_duplicate(source, target_fp, state)
+          kept = state[:events].fetch(target_fp)
+          if score >= auto_threshold && !loses_details?(source, kept)
+            merge_duplicate(source, kept, state)
           elsif score >= flag_threshold
-            flag_possible_duplicate(source, target_fp, cand, state)
+            flag_possible_duplicate(source, kept, state)
           end
+        end
+
+        # Merging two saved events keeps only one date, time and place. A person
+        # decides when the date or time differs, or the place for other years.
+        def loses_details?(source, kept)
+          @fallback.different_event?(source, kept) || Deduper.time_conflict?(source, kept) ||
+            left_for_parent?(source, kept)
+        end
+
+        # An earlier check may have had a reason not to merge the two, such as a girls'
+        # event when the boys' one had joined the general one. The reason isn't saved,
+        # but the "Possible duplicate" badge is. So the parent decides if a merge would
+        # lose a place, or if the names are so alike that only such a reason kept them apart.
+        def left_for_parent?(source, kept)
+          flagged_elsewhere?(source, kept) ||
+            (flagged_pair?(source, kept) && @fallback.deterministic_event_match(source, [kept]))
+        end
+
+        # Two events with the very same name are only kept apart by their places.
+        def flagged_elsewhere?(source, kept)
+          flagged_pair?(source, kept) && @fallback.places_differ?(source, kept)
+        end
+
+        def flagged_pair?(source, kept)
+          [[source, kept], [kept, source]].any? { |one, other| one[:possible_duplicate_of] == other[:fingerprint] }
         end
 
         # Pending + calendar-unlinked per the shared store predicate
@@ -128,32 +161,51 @@ module SchoolBell
         # only after the repo write succeeds. Return values of the flag /
         # skip wrappers are not consumed upstream (apply_decision ignores
         # them), so false uniformly replaces their old nil sentinels.
-        def attempt_item_write(fingerprint)
+        def attempt_item_write(fingerprint, state)
           yield
         rescue StandardError => e
+          state[:counts][:incomplete] += 1
           log_item_failure(fingerprint, e)
           false
         end
 
-        def merge_duplicate(source, target_fp, state)
+        def merge_duplicate(source, kept, state)
           return unless mergeable_source?(source)
+          return flag_possible_duplicate(source, kept, state) if loses_edit?(source, kept)
 
-          attempt_item_write(source[:fingerprint]) do
-            @repo.merge_notice_into(source[:fingerprint], target_fp)
-            state[:merged_into][source[:fingerprint]] = target_fp
+          compared = [source, kept].map { |notice| notice.slice(*COMPARED_FIELDS) }
+          attempt_item_write(source[:fingerprint], state) do
+            merged = @repo.merge_notice_into(source[:fingerprint], kept[:fingerprint], compared: compared)
+            state[:merged_into][source[:fingerprint]] = kept[:fingerprint]
             state[:skipped] << source[:fingerprint]
             state[:counts][:merged] += 1
+            remember_merge!(kept, source, merged)
             true
           end
         end
 
-        def flag_possible_duplicate(source, target_fp, cand, state)
+        # A merge keeps the other event's details, so a person decides when a parent
+        # typed something else on this one.
+        def loses_edit?(source, kept)
+          Store::EditedFields.locked(source).any? { |field| populated?(kept[field]) && kept[field] != source[field] }
+        end
+
+        # Later copies are compared with the event as it is now, and with every
+        # copy that has been merged into it.
+        def remember_merge!(kept, source, merged)
+          matched_items = [*kept[:matched_items], source]
+          kept.replace(merged.merge(matched_items: matched_items))
+        end
+
+        def flag_possible_duplicate(source, kept, state)
           # Conditional write (#15): applied only when the freshly read
           # notice is still pending and unlinked, so a stale Decisions
           # snapshot cannot annotate a concurrently approved notice.
-          attempt_item_write(source[:fingerprint]) do
+          attempt_item_write(source[:fingerprint], state) do
             applied = @repo.flag_notice_possible_duplicate_if_pending_unlinked(
-              source[:fingerprint], target_fingerprint: target_fp, target_title: cand[:item][:title]
+              source[:fingerprint],
+              target_fingerprint: kept[:fingerprint], target_title: kept[:title],
+              compared: source.slice(*COMPARED_FIELDS)
             )
             state[:counts][:flagged] += 1 if applied
             applied
@@ -163,8 +215,10 @@ module SchoolBell
         def skip_routine_overlap(source, state)
           # Conditional write (#15): never clobbers a notice approved and
           # calendar-linked after the sweep snapshot was taken.
-          attempt_item_write(source[:fingerprint]) do
-            applied = @repo.skip_notice_if_pending_unlinked(source[:fingerprint])
+          attempt_item_write(source[:fingerprint], state) do
+            applied = @repo.skip_notice_if_pending_unlinked(
+              source[:fingerprint], compared: source.slice(*COMPARED_FIELDS)
+            )
             if applied
               state[:skipped] << source[:fingerprint]
               state[:counts][:routine_overlaps] += 1

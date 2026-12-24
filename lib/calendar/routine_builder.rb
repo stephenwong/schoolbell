@@ -61,21 +61,22 @@ module SchoolBell
 
       private
 
+      # A routine without a start date starts today. Updating its calendar entry
+      # keeps an earlier start, or the weeks up to now would go from the calendar.
       def parse_start_date!(data)
         date_str = FieldLookup.non_empty_str(data, :start_date)
-        return today_in_calendar_timezone if date_str.nil?
+        if date_str
+          return WallClock.parse_iso_date!(date_str, error_message: "Routine start_date is invalid: #{date_str}")
+        end
 
-        WallClock.parse_iso_date!(date_str, error_message: "Routine start_date is invalid: #{date_str}")
+        created_at = FieldLookup.field(data, :created_at) if FieldLookup.calendar_linked?(data)
+        calendar_timezone.to_local(created_at || @clock.call).to_date
       end
 
       def calendar_timezone
         @calendar_timezone_object ||= TZInfo::Timezone.get(@calendar_timezone)
       rescue TZInfo::InvalidTimezoneIdentifier
         raise InvalidEventError, "Routine calendar timezone is invalid: #{@calendar_timezone}"
-      end
-
-      def today_in_calendar_timezone
-        calendar_timezone.to_local(@clock.call).to_date
       end
 
       def parse_days_of_week!(data)
@@ -94,17 +95,15 @@ module SchoolBell
         date
       end
 
+      # Clears any all-day date, because Google refuses an entry with both kinds.
       def build_times(first_date, hour, minute)
-        [
+        [0, DURATION_SECONDS].map do |offset|
           {
-            "dateTime" => WallClock.format(first_date, hour, minute),
-            "timeZone" => @calendar_timezone
-          },
-          {
-            "dateTime" => WallClock.format(first_date, hour, minute, offset_seconds: DURATION_SECONDS),
-            "timeZone" => @calendar_timezone
+            "dateTime" => WallClock.format(first_date, hour, minute, offset_seconds: offset),
+            "timeZone" => @calendar_timezone,
+            "date" => nil
           }
-        ]
+        end
       end
 
       def build_rrule(days, parsed_end)

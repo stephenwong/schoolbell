@@ -2,8 +2,6 @@
 
 require "spec_helper"
 require_relative "../../lib/calendar/text_cleaner"
-require_relative "../../lib/extraction/sanitizer"
-require_relative "../../lib/validation_constants"
 
 RSpec.describe SchoolBell::Calendar::TextCleaner do
   it "strips bare domains (#87)" do
@@ -27,8 +25,9 @@ RSpec.describe SchoolBell::Calendar::TextCleaner do
     expect(described_class.clean(text)).to eq(text)
   end
 
-  it "shares one URL pattern with the sanitizer and validation constants (#87)" do
-    expect(described_class::URL_PATTERN).to eq(SchoolBell::ValidationConstants::URL_PATTERN)
-    expect(SchoolBell::Extraction::Sanitizer::URL_REGEX).to eq(SchoolBell::ValidationConstants::URL_PATTERN)
+  it "keeps sentences and email addresses that look like links" do
+    expect(described_class.clean("Pay by 5pm.No late payments")).to eq("Pay by 5pm. No late payments")
+    expect(described_class.clean("Email jane.citizen@school.example.edu.au"))
+      .to eq("Email jane.citizen@school.example.edu.au")
   end
 end

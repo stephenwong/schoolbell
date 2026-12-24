@@ -26,20 +26,8 @@ module SchoolBell
         # Inputs on the #sanitize path have already passed scrub_strings at
         # the boundary; value.to_s handles non-String leaves untouched there.
         def sanitize_text_unscrubbed(value, max_len:)
-          text = strip_html_tags_unscrubbed(value.to_s.gsub(CONTROL_AND_BIDI_REGEX, ""))
-          strip_unallowlisted_urls(text).gsub(/\s+/, " ").strip.slice(0, max_len)
-        end
-
-        def strip_html_tags_unscrubbed(text)
-          cleaned = text
-          cleaned = cleaned.gsub(HTML_TAG_REGEX, "") while HTML_TAG_REGEX.match?(cleaned)
-          cleaned.gsub(/[<>]/, "")
-        end
-
-        def strip_unallowlisted_urls(text)
-          text.gsub(URL_REGEX) do |match|
-            allowlisted_url?(match) ? match : ""
-          end
+          text = TextScrub.strip_html_tags(value.to_s.gsub(CONTROL_AND_BIDI_REGEX, ""))
+          TextScrub.strip_links(text) { |url| allowlisted_url?(url) }.gsub(/\s+/, " ").strip.slice(0, max_len)
         end
 
         def allowlisted_url?(url_str)

@@ -247,6 +247,19 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
       expect(logged.first[:backoff_ms]).to be_between(0, (described_class::BACKOFF_BASE_SECONDS * 1000).round).inclusive
     end
 
+    it "retries a transaction when one of its reads is aborted" do
+      allow(Kernel).to receive(:sleep)
+      stub_request(:post, begin_url).to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
+      stub_request(:post, commit_url).to_return(status: 200, body: "{}")
+      stub_request(:post, "#{base}:rollback").to_return(status: 200, body: "{}")
+      stub_request(:post, "#{base}:batchGet").to_return(
+        { status: 409, body: [{ "error" => { "code" => 409, "status" => "ABORTED" } }].to_json },
+        { status: 200, body: [{ "found" => { "name" => doc_name, "fields" => {} } }].to_json }
+      )
+
+      expect(client.transaction { |tx| tx.get(collection("notices").doc("fp1")).exists? }).to be(true)
+    end
+
     it "neither sleeps nor logs when a transaction commits on the first attempt" do
       logger = double("logger")
       allow(logger).to receive(:info)

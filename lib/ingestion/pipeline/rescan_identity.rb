@@ -50,6 +50,26 @@ module SchoolBell
           end&.fetch(:sha256)
         end
 
+        # When the page is another issue that is already saved, its own link stays:
+        # the clicked link may serve a different issue next week.
+        def link_to_save(saved, source_url)
+          saved_url = saved&.fetch(:source_url).to_s.strip
+          saved_url.empty? ? source_url : saved_url
+        end
+
+        # The date printed in the heading. An old issue whose heading prints no
+        # year keeps the year it had when first scanned, whenever it is rescanned.
+        # The saved year alone won't do: an issue scanned a few days before its
+        # printed date used to be saved a year too early, and Rescan corrects that.
+        def printed_date(heading, saved)
+          saved_date = TermCalendar.parse_iso_date(saved&.fetch(:newsletter_heading_date))
+          first_scan = cache_parsed_at(saved&.fetch(:created_at, nil))&.getlocal&.to_date
+          as_saved = HeadingDateParser.parse(heading, reference_date: [saved_date, first_scan].compact.max)
+          return as_saved if saved_date && as_saved&.end_with?(saved_date.strftime("-%m-%d"))
+
+          HeadingDateParser.parse(heading, reference_date: Date.today)
+        end
+
         def same_week?(left, right)
           left_date, right_date = [left, right].map { |date| TermCalendar.parse_iso_date(date) }
           return false unless left_date && right_date

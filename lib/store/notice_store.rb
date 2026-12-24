@@ -3,8 +3,11 @@
 require_relative "../newsletter_provenance"
 require_relative "../validation_constants"
 require_relative "collection_helpers"
+require_relative "edited_fields"
+require_relative "notice/detail_dates"
 require_relative "notice/merge_policy"
 require_relative "notice/normalizer"
+require_relative "notice/overruled_details"
 require_relative "newsletter_reassignment"
 require_relative "notice_store/merge_ops"
 
@@ -12,6 +15,7 @@ module SchoolBell
   module Store
     class NoticeStore # rubocop:disable Metrics/ClassLength
       include CollectionHelpers
+      include EditedFields
       include NewsletterReassignment
       include NoticeStoreMergeOps
 
@@ -29,7 +33,7 @@ module SchoolBell
         status cal_event_id newsletter_sha256 newsletter_sha256s sync_status confidence source_quote section_name
         needs_review
         details_updated possible_duplicate_of possible_duplicate_title merged_into category likely_routine
-        mentions
+        mentions edited_fields detail_dates
       ]).freeze
       ENRICHABLE_FIELDS = Notice::MergePolicy::ENRICHABLE_FIELDS
 
@@ -44,26 +48,33 @@ module SchoolBell
         include_merged ? records : records.reject { |n| n[:status] == "merged" }
       end
 
+      # Saves what a newsletter says about an event. `issued_on` in the
+      # attributes is the date the newsletter prints, if any.
       def upsert(fingerprint, attrs)
-        data = symbolize_keys(attrs)
-        now = Time.now.utc
-        payload = extract_notice_payload(fingerprint.to_s, data).merge(updated_at: now)
-        doc_ref = col(COLLECTION).doc(fingerprint.to_s)
-        stored = transactional_upsert(doc_ref, payload, now) do |existing_data, base_payload, exists|
-          merge_upsert_payload(existing_data, base_payload, now, existing: exists)
-        end
-        normalize(fingerprint.to_s, stored)
+        save_mention(fingerprint.to_s, symbolize_keys(attrs))
+      end
+
+      # The same, for an event that was merged into another one. It keeps the details
+      # that were chosen when they were merged. When those aren't known, it keeps
+      # every detail that is already saved. `own` is what the same newsletter says
+      # about the kept event itself.
+      def fill_blanks(fingerprint, attrs, own: {})
+        save_mention(fingerprint.to_s, symbolize_keys(attrs), own: symbolize_keys(own))
       end
 
       def update_fields(fingerprint, params)
         updates = filter_mutable_fields(params)
-        update_existing(fingerprint, updates, recalculate_ttl: updates.key?(:start_date) || updates.key?(:end_date))
+        recalculate_ttl = updates.key?(:start_date) || updates.key?(:end_date)
+        update_active(fingerprint, updates, recalculate_ttl: recalculate_ttl, by_parent: true)
       end
 
-      def update_sync(fingerprint, status: nil, cal_event_id: nil, sync_status: nil, details_updated: :omit)
+      # `sent` is the copy that Google Calendar was given, which may be out of
+      # date by the time Google answers.
+      # rubocop:disable-next Metrics/ParameterLists
+      def update_sync(fingerprint, status: nil, cal_event_id: nil, sync_status: nil, details_updated: :omit, sent: nil)
         updates = { status: status, cal_event_id: cal_event_id, sync_status: sync_status }.compact
         apply_details_updated!(updates, status: status, details_updated: details_updated)
-        update_existing(fingerprint, updates)
+        update_active(fingerprint, updates, sent: (sent if cal_event_id))
       end
 
       # Updates sync metadata for many notices in chunked transactions, each
@@ -92,17 +103,19 @@ module SchoolBell
       # synced notice. Returns the normalized notice when the write was
       # applied, nil when the predicate rejected it or the notice no
       # longer exists — callers should count only non-nil results.
-      def skip_if_pending_unlinked(fingerprint)
-        conditional_notice_update(fingerprint, { status: "skipped" })
+      # `compared` works as it does in merge_into.
+      def skip_if_pending_unlinked(fingerprint, compared: nil)
+        conditional_notice_update(fingerprint, { status: "skipped" }, compared: compared)
       end
 
-      def flag_possible_duplicate_if_pending_unlinked(fingerprint, target_fingerprint:, target_title:)
+      def flag_possible_duplicate_if_pending_unlinked(fingerprint, target_fingerprint:, target_title:, compared: nil)
         conditional_notice_update(
           fingerprint,
           {
             possible_duplicate_of: target_fingerprint.to_s,
             possible_duplicate_title: target_title.to_s
-          }
+          },
+          compared: compared
         )
       end
 
@@ -120,15 +133,15 @@ module SchoolBell
 
           tx.delete(doc_ref)
         end
+        clear_duplicates_of([fingerprint.to_s])
         true
       end
 
       def delete_skipped(fingerprints: nil)
-        deleted = 0
-        skipped_ids_for_delete(fingerprints).uniq.each_slice(FIREWRITE_BATCH_LIMIT) do |slice_ids|
-          deleted += delete_skipped_chunk(slice_ids).to_i
-        end
-        deleted
+        slices = skipped_ids_for_delete(fingerprints).uniq.each_slice(FIREWRITE_BATCH_LIMIT)
+        deleted_ids = slices.flat_map { |slice_ids| delete_skipped_chunk(slice_ids) }
+        clear_duplicates_of(deleted_ids)
+        deleted_ids.size
       end
 
       def normalize(id, raw)
@@ -141,13 +154,38 @@ module SchoolBell
         list(include_merged: true)
       end
 
+      # The mark goes once Google Calendar has the new details.
       def apply_details_updated!(updates, status:, details_updated:)
-        if details_updated == :omit
-          updates[:details_updated] = false if status == "approved"
-        else
+        updates[:needs_review] = false if status == "approved"
+        if details_updated != :omit
           updates[:details_updated] = details_updated
+        elsif updates[:cal_event_id]
+          updates[:details_updated] = false
         end
         updates
+      end
+
+      def save_mention(fingerprint, data, own: {})
+        now = Time.now.utc
+        @client.transaction do |tx|
+          id, doc_ref, saved = read_kept_event(tx, fingerprint)
+          existing_data = saved || {}
+          payload = extract_notice_payload(id, data).merge(
+            updated_at: now, created_at: existing_data.fetch(:created_at, now)
+          )
+          merged = saved && id != fingerprint
+          overruled = overruled_on_the_way(tx, fingerprint, id) if merged
+          payload = payload.except(*NO_DUPLICATE.keys) if payload[:possible_duplicate_of] == id
+          payload = Notice::OverruledDetails.without(payload, existing_data, overruled, own) if merged
+          payload =
+            if merged && overruled.nil?
+              fill_blanks_payload(existing_data, payload, now)
+            else
+              merge_upsert_payload(existing_data, payload, now, existing: !saved.nil?)
+            end
+          tx.set(doc_ref, payload, merge: true)
+          normalize(id, existing_data.merge(payload))
+        end
       end
 
       def merge_upsert_payload(existing_data, write_payload, now, existing:)
@@ -165,8 +203,16 @@ module SchoolBell
         write_payload
       end
 
+      def fill_blanks_payload(existing_data, mention, now)
+        payload = Notice::MergePolicy.fill_blanks(mention, existing_data, now)
+        recalculate_notice_ttl!(payload, existing_data.merge(payload), now)
+        payload
+      end
+
       def merge_existing_notice_fields!(write_payload, existing_data)
         preserve_existing_fields!(write_payload, existing_data, %i[status sync_status cal_event_id])
+        current = Notice::DetailDates.without_outdated(write_payload, existing_data)
+        write_payload.replace(Notice::MergePolicy.with_edits(current, existing_data))
         if blank_value?(write_payload[:category]) && !blank_value?(existing_data[:category])
           write_payload[:category] = existing_data[:category]
         end
@@ -188,29 +234,92 @@ module SchoolBell
             doc_ref = col(COLLECTION).doc(id)
             [doc_ref, tx.get(doc_ref)]
           end
-          entries.count do |doc_ref, current|
-            next false unless current.exists?
+          entries.filter_map do |doc_ref, current|
+            next unless current.exists?
 
             data = symbolize_keys(current.data)
-            next false unless data[:status] == "skipped"
-            next false if calendar_linked?(data)
+            next unless data[:status] == "skipped"
+            next if calendar_linked?(data)
 
             tx.delete(doc_ref)
-            true
+            current.document_id
           end
         end
       end
 
-      def update_existing(fingerprint, updates, recalculate_ttl: false)
-        doc_ref = col(COLLECTION).doc(fingerprint.to_s)
-        now = Time.now.utc
-        doc_id, merged = transactional_update(
-          doc_ref, updates, now: now, not_found_message: "Notice #{fingerprint} not found"
-        ) do |existing_data, payload|
-          combined = apply_edit_guards!(payload, existing_data)
-          recalculate_notice_ttl!(payload, combined, now) if recalculate_ttl
+      # Otherwise the "Possible duplicate" badge stays until its Merge button is
+      # pressed. The delete has been saved by now, so an error here isn't shown.
+      def clear_duplicates_of(deleted_ids)
+        return if deleted_ids.empty?
+
+        list.each do |notice|
+          next unless deleted_ids.include?(notice[:possible_duplicate_of])
+
+          conditional_transactional_update(
+            col(COLLECTION).doc(notice[:fingerprint]), NO_DUPLICATE,
+            now: Time.now.utc, not_found_message: "Notice #{notice[:fingerprint]} not found"
+          ) { |saved| saved[:possible_duplicate_of] == notice[:possible_duplicate_of] }
+        rescue NotFoundError
+          next
         end
-        normalize(doc_id, merged)
+      rescue StandardError
+        nil
+      end
+
+      # For the store's own bookkeeping, which covers merged events too.
+      def update_existing(fingerprint, updates, &)
+        id, saved = transactional_update(
+          col(COLLECTION).doc(fingerprint.to_s), updates,
+          now: Time.now.utc, not_found_message: "Notice #{fingerprint} not found", &
+        )
+        normalize(id, saved)
+      end
+
+      def update_active(fingerprint, updates, recalculate_ttl: false, by_parent: false, sent: nil)
+        now = Time.now.utc
+        @client.transaction do |tx|
+          id, doc_ref, existing_data = read_event_to_update(tx, fingerprint.to_s, link: sent && updates[:cal_event_id])
+          payload = updates.merge(updated_at: now)
+          combined = apply_edit_guards!(payload, existing_data)
+          note_edits!(payload, existing_data, MUTABLE_NOTICE_FIELDS) if by_parent
+          recalculate_notice_ttl!(payload, combined, now) if recalculate_ttl
+          payload[:details_updated] = true if sent && changed_since?(sent, existing_data)
+          tx.update(doc_ref, payload)
+          normalize(id, existing_data.merge(payload))
+        end
+      end
+
+      # The event, or the one it was merged into. No data when it's new.
+      def read_kept_event(transaction, id)
+        doc_ref = col(COLLECTION).doc(id)
+        snap = transaction.get(doc_ref)
+        data = symbolize_keys(snap.data) if snap.exists?
+        kept_id = merged_next_id(data) if data
+        return [id, doc_ref, data] unless kept_id
+
+        walk_merge_target(kept_id, visited: { id => true }, not_found_message: lambda(&:to_s)) do |_id, ref|
+          transaction.get(ref)
+        end
+      rescue ArgumentError, NotFoundError
+        [id, doc_ref, data]
+      end
+
+      # A merged event takes no more changes, except a calendar link that arrives
+      # late, which belongs on the event that was kept. If that one has another
+      # link, the merged event comes back, so that neither calendar entry is lost.
+      def read_event_to_update(transaction, fingerprint, link:)
+        id, doc_ref, data = read_kept_event(transaction, fingerprint)
+        merged = data && (id != fingerprint || data[:status] == "merged")
+        raise NotFoundError, "Notice #{fingerprint} not found" if data.nil? || (merged && !link)
+        return [id, doc_ref, data] if id == fingerprint || !calendar_linked?(data) || data[:cal_event_id] == link
+
+        own_ref = col(COLLECTION).doc(fingerprint)
+        [fingerprint, own_ref, symbolize_keys(transaction.get(own_ref).data)]
+      end
+
+      def changed_since?(sent, existing_data)
+        current = normalize(sent[:fingerprint], existing_data)
+        MUTABLE_NOTICE_FIELDS.any? { |field| comparable(sent[field]) != comparable(current[field]) }
       end
 
       def recalculate_notice_ttl!(dest, state, now)
@@ -224,6 +333,7 @@ module SchoolBell
         guard_action_required_text!(payload, base)
         combined = base.merge(payload)
         clamp_inverted_date_range!(payload, combined)
+        Notice::MergePolicy.drop_end_before_start!(payload, combined)
         base.merge(payload)
       end
 
@@ -270,11 +380,16 @@ module SchoolBell
         end
       end
 
-      def conditional_notice_update(fingerprint, updates)
+      def conditional_notice_update(fingerprint, updates, compared:)
         doc_ref = col(COLLECTION).doc(fingerprint.to_s)
         result = conditional_transactional_update(
           doc_ref, updates, now: Time.now.utc, not_found_message: "Notice #{fingerprint} not found"
-        ) { |data| pending_unlinked?(data) }
+        ) do |data|
+          next false unless pending_unlinked?(data)
+
+          assert_unchanged!([compared].compact, { fingerprint.to_s => data })
+          true
+        end
         result && normalize(result[0], result[1])
       rescue NotFoundError
         nil
@@ -289,7 +404,8 @@ module SchoolBell
       end
 
       def extract_notice_payload(fingerprint, data)
-        { fingerprint: fingerprint }.merge(data.slice(*UPSERTABLE_NOTICE_FIELDS))
+        { fingerprint: fingerprint, detail_dates: Notice::DetailDates.given_by(data, data[:issued_on]) }
+          .merge(data.slice(*UPSERTABLE_NOTICE_FIELDS))
       end
     end
   end

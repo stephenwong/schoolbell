@@ -33,5 +33,7 @@ RSpec.describe SchoolBell::ValidationConstants do
     expect(described_class.clamp_end_date("", "2026-09-18")).to eq("2026-09-18")
     expect(described_class.clamp_end_time("10:00", "09:30", same_day: true)).to be_nil
     expect(described_class.clamp_end_time("10:00", "09:30", same_day: false)).to eq("09:30")
+    expect(described_class.clamp_end_time("19:00", "00:00", same_day: true)).to eq("00:00")
+    expect(described_class.clamp_end_time("00:00", "00:00", same_day: true)).to be_nil
   end
 end

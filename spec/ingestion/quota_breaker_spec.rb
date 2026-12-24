@@ -4,6 +4,7 @@ require "spec_helper"
 require_relative "../support/fake_firestore"
 require_relative "../../lib/store/usage_counter_store"
 require_relative "../../lib/ingestion/quota_breaker"
+require_relative "../../lib/security/log_redactor"
 
 RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
   let(:fixed_now) { Time.utc(2026, 12, 18, 10, 30, 0) }
@@ -49,6 +50,20 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
 
       expect(breaker.consume!).to eq(1)
       expect(store.dig("test_usage_counters", date_key, :gemini_calls)).to eq(1)
+    end
+
+    # ADR-007 lists this event as one to be alerted on.
+    it "logs quota_exceeded once the daily limit is reached, and not before" do
+      out = StringIO.new
+      breaker = described_class.new(usage_counter_store: usage_counters, max_daily_calls: 1, clock: clock,
+                                    logger: SchoolBell::Security::LogRedactor.new(io: out))
+
+      breaker.consume!
+      expect(out.string).to be_empty
+
+      expect { breaker.consume! }.to raise_error(SchoolBell::Ingestion::QuotaExceededError)
+      expect(JSON.parse(out.string)).to include("severity" => "WARNING", "event" => "quota_exceeded",
+                                                "current_calls" => 1, "max_calls" => 1)
     end
 
     it "raises QuotaExceededError when gemini_calls >= max_daily_calls without writing" do

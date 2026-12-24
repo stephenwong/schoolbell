@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "../dedup_policy"
+require_relative "../deduper"
+require_relative "../../field_lookup"
 
 module SchoolBell
   module Dedup
@@ -48,7 +50,8 @@ module SchoolBell
           earlier = cand_map[:notices].select do |c|
             c[:idx] < idx && @fallback.within_window?(date, c[:item][:start_date])
           end
-          projected = (earlier + cand_map[:routines]).map do |cand|
+          running = cand_map[:routines].select { |c| Deduper.running_on?(c[:item], notice[:start_date]) }
+          projected = (earlier + running).map do |cand|
             item = cand[:item]
             { entry: cand, title: item[:title], status: item[:status], start_date: item[:start_date] }
           end
@@ -63,8 +66,9 @@ module SchoolBell
         def choice_question(id, shortlist)
           criteria = shortlist.to_h { |cand| [cand[:id], cand[:item][:title].to_s] }
           criteria[DedupPolicy::NEW_ITEM_CHOICE_ID] = "None of the above — this is a distinct event"
-          { type: "choice", instructions: "Which existing item does pending event #{id} duplicate or refer to?",
-            criteria: criteria }
+          { type: "choice", criteria: criteria,
+            instructions: "Which existing item does pending event #{id} duplicate or refer to? " \
+                          "#{DedupPolicy::ROUTINE_NEWS_HINT}" }
         end
 
         def build_input(entries, cand_map)
@@ -76,7 +80,8 @@ module SchoolBell
 
         def summarize_notice(id, notice)
           { id: id, kind: "event", title: notice[:title].to_s, start_date: notice[:start_date].to_s,
-            year_groups: @fallback.normalize_years(notice[:year_groups]) }
+            start_time: FieldLookup.non_empty_str(notice, :start_time),
+            year_groups: @fallback.normalize_years(notice[:year_groups]) }.compact
         end
 
         def summarize_routine(id, routine)

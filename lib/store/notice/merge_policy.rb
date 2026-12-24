@@ -1,6 +1,11 @@
 # frozen_string_literal: true
 
+require_relative "../../field_lookup"
+require_relative "../../validation_constants"
+require_relative "../../year_groups"
+require_relative "../edited_fields"
 require_relative "../hash_helpers"
+require_relative "detail_dates"
 require_relative "normalizer"
 
 module SchoolBell
@@ -14,33 +19,94 @@ module SchoolBell
         module_function
 
         def merge_existing_notice_fields!(write_payload, existing_data)
+          incoming = write_payload.dup
           changed = preserve_canonical_fields!(write_payload, existing_data)
           changed = true if preserve_blank_enrichable_fields!(write_payload, existing_data)
-          changed = true if apply_merge_context!(write_payload, existing_data, write_payload)
-          return unless (existing_data[:status] == "approved" && changed) ||
-                        existing_data[:details_updated] == true
+          keep_timed!(write_payload, incoming, existing_data)
+          changed = true if apply_merge_context!(write_payload, existing_data, incoming)
+          write_payload[:detail_dates] = DetailDates.combine(write_payload, incoming, existing_data)
+          write_payload[:needs_review] = review_mark(existing_data, incoming, changed) if incoming.key?(:needs_review)
+          return unless (in_calendar?(existing_data) && changed) || existing_data[:details_updated] == true
 
           write_payload[:details_updated] = true
         end
 
+        # A mention without a time doesn't make a timed event last all day. If a
+        # parent typed the start time, `incoming` has theirs, not the newsletter's.
+        def keep_timed!(write_payload, incoming, existing_data)
+          return if blank_value?(existing_data[:start_time])
+          return unless blank_value?(incoming[:start_time]) || EditedFields.locked(existing_data).include?(:start_time)
+
+          write_payload[:all_day] = existing_data[:all_day]
+        end
+
+        # A skipped event can still be in Google Calendar.
+        def in_calendar?(data)
+          data[:status] == "approved" || FieldLookup.calendar_linked?(data)
+        end
+
+        # A detail from a mention that the AI wasn't sure about still needs a look,
+        # unless a sure one repeats it. A parent has already looked at an added event.
+        def review_mark(existing_data, incoming, changed)
+          marked = existing_data[:needs_review]
+          return false if existing_data[:status] == "approved"
+          return changed || marked if incoming[:needs_review]
+
+          saved, sure = [existing_data, incoming].map { |event| DetailDates.without_same_day_end(event) }
+          marked && DetailDates::FIELDS.any? { |field| said?(saved[field]) && !said?(sure[field]) }
+        end
+
         def preserve_canonical_fields!(write_payload, existing_data)
-          changed = false
-          %i[title start_date end_date].each do |field|
-            if !blank_value?(existing_data[field])
-              write_payload[field] = existing_data[field]
-            elsif !blank_value?(write_payload[field])
-              changed = true
-            end
-          end
+          existing_data = existing_data.merge(end_date: nil) if new_last_day?(write_payload, existing_data)
+          dates = fill_dates!(write_payload, existing_data, write_payload)
+          write_payload[:title] = existing_data[:title] unless blank_value?(existing_data[:title])
+          changed = dates.any? || (blank_value?(existing_data[:title]) && !blank_value?(write_payload[:title]))
           existing_years = Array(existing_data[:year_groups])
-          incoming_years = Array(write_payload[:year_groups])
-          merged_years = union_year_groups(existing_years, incoming_years)
+          merged_years = existing_years.empty? ? [] : YearGroups.combine(existing_years, write_payload[:year_groups])
           write_payload[:year_groups] = merged_years
-          changed = true if merged_years != existing_years
-          changed
+          changed || merged_years != existing_years
+        end
+
+        # Only a mention that lasts several days itself can shorten or extend an event.
+        def new_last_day?(mention, saved)
+          mention[:start_date] == saved[:start_date] && mention[:end_date].to_s > mention[:start_date].to_s &&
+            mention[:end_date] != saved[:end_date]
+        end
+
+        # Writes the kept event's dates, filled in from the other mention, and
+        # returns the filled ones. An end date only fits its own start. A single
+        # date may be the first of several days.
+        def fill_dates!(updates, kept, other)
+          undated = blank_value?(kept[:start_date])
+          single_date = blank_value?(kept[:end_date]) || kept[:end_date] == kept[:start_date]
+          longer = single_date && other[:end_date].to_s > other[:start_date].to_s
+          filled = []
+          filled << :start_date if undated && !blank_value?(other[:start_date])
+          filled << :end_date if longer && (undated || kept[:start_date] == other[:start_date])
+          %i[start_date end_date].each { |field| updates[field] = (filled.include?(field) ? other : kept)[field] }
+          filled
+        end
+
+        # The mention with the parent's own details in it. An end that came with
+        # another start doesn't fit the start that they set.
+        def with_edits(mention, saved)
+          fields = EditedFields.locked(saved)
+          { start_date: :end_date, start_time: :end_time }.each do |start, finish|
+            next if !fields.include?(start) || blank_value?(mention[start]) || mention[start] == saved[start]
+
+            fields |= [finish]
+          end
+          mention.merge(fields.to_h { |field| [field, saved[field]] })
+        end
+
+        # An end time only fits its own start time.
+        def without_other_end_time(other, kept)
+          starts = [other[:start_time], kept[:start_time]].reject { |time| blank_value?(time) }
+          starts.uniq.size > 1 ? other.merge(end_time: nil) : other
         end
 
         def preserve_blank_enrichable_fields!(write_payload, existing_data)
+          existing_data = without_other_end_time(existing_data, write_payload)
           changed = false
           ENRICHABLE_FIELDS.each do |field|
             incoming = write_payload[field]
@@ -50,10 +116,25 @@ module SchoolBell
             elsif blank_value?(incoming)
               write_payload[field] = existing_data[field] if existing_data.key?(field)
             elsif incoming != existing_data[field]
-              changed = true
+              changed = true unless field == :section_name
             end
           end
+          drop_end_before_start!(write_payload)
           changed
+        end
+
+        def drop_end_before_start!(updates, combined = updates)
+          same_day = blank_value?(combined[:end_date]) || combined[:end_date] == combined[:start_date]
+          times = combined.values_at(:start_time, :end_time)
+          updates[:end_time] = nil if ValidationConstants.clamp_end_time(*times, same_day: same_day).nil?
+        end
+
+        # For an event that was merged into this one before the chosen details were
+        # remembered. Any of them may have been chosen, so its mentions only add what
+        # this one doesn't say yet.
+        def fill_blanks(mention, existing_data, now)
+          mention = mention.merge(year_groups: existing_data[:year_groups]) if Array(mention[:year_groups]).empty?
+          build_merge_target_updates(mention, existing_data, now)
         end
 
         def preserve_action_required!(write_payload, existing_data, incoming)
@@ -79,40 +160,45 @@ module SchoolBell
           incoming != existing
         end
 
-        def union_year_groups(first, second)
-          (Array(first) + Array(second)).uniq
-        end
-
         def build_merge_target_updates(source_data, target_data, now)
           updates = { updated_at: now }
+          source_data = with_edits(source_data, target_data)
           changed = enrich_target_fields!(updates, source_data, target_data)
           changed = true if apply_merge_context!(updates, target_data, source_data)
-          updates[:year_groups] = union_year_groups(target_data[:year_groups], source_data[:year_groups])
+          updates[:year_groups] = YearGroups.combine_mentions(target_data[:year_groups], source_data[:year_groups])
           changed = true if updates[:year_groups] != Array(target_data[:year_groups])
-          updates[:details_updated] = true if target_data[:status] == "approved" && changed
+          updates[:detail_dates] = DetailDates.combine(target_data.merge(updates), source_data, target_data)
+          if changed && in_calendar?(target_data)
+            updates[:details_updated] = true
+          elsif changed && source_data[:needs_review]
+            updates[:needs_review] = true
+          end
           updates
         end
 
         def enrich_target_fields!(updates, source_data, target_data)
-          changed = false
+          changed = fill_dates!(updates, target_data, source_data).any?
+          source_data = without_other_end_time(source_data, target_data)
           ENRICHABLE_FIELDS.each do |field|
             source_val = source_data[field]
             if field == :action_required
-              next unless !Normalizer.action_required_present?(target_data[field]) &&
-                          Normalizer.action_required_present?(source_val)
+              next if Normalizer.text_action_required?(target_data[field]) ||
+                      !action_required_changed?(target_data, source_val)
             elsif !blank_value?(target_data[field]) || blank_value?(source_val)
               next
             end
 
             updates[field] = source_val
-            changed = true
+            changed = true unless field == :section_name
           end
+          drop_end_before_start!(updates, target_data.merge(updates))
           changed
         end
 
         def apply_merge_context!(updates, primary_data, secondary_data)
           all_day_cleared = false
-          if primary_data[:all_day] == true && !blank_value?(secondary_data[:start_time])
+          if primary_data[:all_day] == true && !blank_value?(secondary_data[:start_time]) &&
+             !Array(primary_data[:edited_fields]).include?("all_day")
             updates[:all_day] = false
             all_day_cleared = true
           end

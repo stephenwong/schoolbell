@@ -2,6 +2,7 @@
 
 require_relative "fake_firestore"
 require_relative "deduper_decisions_helper"
+require_relative "../../lib/security/log_redactor"
 
 # Shared lets/helpers for the NoticeDeduplicator specs (#128 split).
 # Uses the explicit class rather than described_class, which is not
@@ -23,7 +24,7 @@ RSpec.shared_context "notice deduplicator" do
     SchoolBell::Dedup::NoticeDeduplicator.new(**defaults, **overrides)
   end
 
-  def expected_counts(merged: 0, routine_overlaps: 0, flagged: 0)
-    { merged: merged, routine_overlaps: routine_overlaps, flagged: flagged }
+  def expected_counts(merged: 0, routine_overlaps: 0, flagged: 0, incomplete: 0)
+    { merged: merged, routine_overlaps: routine_overlaps, flagged: flagged, incomplete: incomplete }
   end
 end

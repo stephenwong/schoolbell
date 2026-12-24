@@ -61,7 +61,8 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
                            existing_routines: [])
 
       captured_questions = captured[:questions]
-      expect(result[:events].first).to eq({ event: base_event, fingerprint: active_ev_fp, action: :merge })
+      expect(result[:events].first)
+        .to eq({ event: base_event, fingerprint: active_ev_fp, action: :merge, merged_id: merged_ev_fp })
       criteria_titles = captured_questions["e0_dup"][:criteria].values
       expect(criteria_titles).to include("Active Carnival")
       expect(criteria_titles).not_to include("Swimming Carnival")
@@ -85,7 +86,8 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
                            events: [base_event], routines: [],
                            existing_notices: existing_notices, existing_routines: [])
 
-      expect(result[:events]).to eq([{ event: base_event, fingerprint: root_fp, action: :merge }])
+      expect(result[:events])
+        .to eq([{ event: base_event, fingerprint: root_fp, action: :merge, merged_id: merged_fp }])
     end
   end
 
@@ -176,6 +178,46 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
                                     existing_routines: [])
       expect(result[:events].first).to eq({ event: incoming, fingerprint: existing_fp, action: :merge })
     end
+  end
+
+  it "keeps two sessions apart when the saved event has no time yet" do
+    interviews = { "title" => "Parent Teacher Interviews", "start_date" => "2026-11-10" }
+    saved = interviews.merge("fingerprint" => "a" * 64, "year_groups" => [])
+    sessions = [%w[1 09:00], %w[5 13:00]].map do |year, time|
+      interviews.merge("start_time" => time, "year_groups" => ["Year #{year}"])
+    end
+
+    result = run_matcher(fallback_matcher, events: sessions, existing_notices: [saved])
+
+    expect(result[:events].map { |entry| entry[:action] }).to eq(%i[merge possible_duplicate])
+  end
+
+  it "keeps two sessions apart when the event without a time was merged into another one" do
+    interviews = { "title" => "Parent Teacher Interviews", "start_date" => "2026-11-10" }
+    kept = interviews.merge("title" => "Interviews", "fingerprint" => "a" * 64, "status" => "pending")
+    merged = interviews.merge("fingerprint" => "b" * 64, "status" => "merged", "merged_into" => "a" * 64)
+    sessions = [%w[1 09:00], %w[5 13:00]].map do |year, time|
+      interviews.merge("start_time" => time, "year_groups" => ["Year #{year}"])
+    end
+
+    result = run_matcher(fallback_matcher, events: sessions, existing_notices: [kept, merged])
+
+    expect(result[:events].map { |entry| entry[:action] }).to eq(%i[merge possible_duplicate])
+  end
+
+  it "matches a range of years to the same years listed one by one" do
+    carnival = { "title" => "Carnival", "start_date" => "2026-11-10" }
+    band = { "title" => "Band", "days_of_week" => ["TU"] }
+    listed = ["Year 3", "Year 4"]
+
+    result = run_matcher(fallback_matcher,
+                         events: [carnival.merge("year_groups" => listed)],
+                         routines: [band.merge("year_groups" => listed)],
+                         existing_notices: [carnival.merge("fingerprint" => "a" * 64, "year_groups" => ["Years 3-4"])],
+                         existing_routines: [band.merge("fingerprint" => "b" * 64, "year_groups" => ["Stage 2"])])
+
+    expect(result.values_at(:events, :routines).flatten.map { |entry| entry.slice(:action, :fingerprint) })
+      .to eq([{ action: :merge, fingerprint: "a" * 64 }, { action: :merge, fingerprint: "b" * 64 }])
   end
 
   describe "exact into skipped vs active canonical (#54)" do
@@ -424,18 +466,14 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(result[:events].first[:action]).to eq(:new)
     end
 
-    it "does not deterministically merge into skipped or merged notices sharing the quote" do
-      existing_notices = [
-        notice_with("status" => "skipped"),
-        notice_with("title" => "Band Concert", "fingerprint" => "b" * 64,
-                    "status" => "merged", "merged_into" => "c" * 64)
-      ]
-      incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10", "source_quote" => quote }
+    [{ "status" => "skipped" }, { "status" => "merged", "merged_into" => "c" * 64 }].each do |state|
+      it "does not deterministically merge into a #{state["status"]} notice sharing the quote" do
+        incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10", "source_quote" => quote }
 
-      stub_new_item
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-      expect(result[:events].first[:action]).to eq(:new)
+        stub_new_item
+        result = run_matcher(matcher, events: [incoming], existing_notices: [notice_with(state)])
+        expect(result[:events].first[:action]).to eq(:new)
+      end
     end
 
     it "rejects quote merges on disjoint year_groups" do
@@ -554,7 +592,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
         { "title" => "The", "days_of_week" => ["TU"], "year_groups" => ["Year 3"],
           "fingerprint" => "a" * 64, "status" => "pending" }
       ]
-      incoming = routine_fields.dup
+      incoming = routine_fields.merge("title" => "And")
 
       result = run_matcher(fallback_matcher, events: [], routines: [incoming], existing_notices: [],
                                              existing_routines: existing_routines)

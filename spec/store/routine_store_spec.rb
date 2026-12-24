@@ -55,7 +55,7 @@ RSpec.describe SchoolBell::Store::RoutineStore do
                                      sync_status: "unsynced"
                                    }, now: now + 60)
 
-      expect(reingested[:title]).to eq("Library Day Updated")
+      expect(reingested[:title]).to eq("Library Day")
       expect(reingested[:status]).to eq("added")
       expect(reingested[:cal_event_id]).to eq("gcal-1")
       expect(reingested[:sync_status]).to eq("synced")
@@ -237,13 +237,14 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       expect(updated[:newsletter_sha256s]).to eq(%w[sha-a sha-b])
     end
 
-    it "truncates newsletter_sha256s at the separate 20 cap, primary first" do
+    it "keeps the main newsletter and the latest 19" do
       many = (1..21).map { |i| "sha-#{i}" }
       record = routines.normalize("fp-cap", { newsletter_sha256: "sha-0", newsletter_sha256s: many })
 
       expect(record[:newsletter_sha256s].size).to eq(20)
       expect(record[:newsletter_sha256s].first).to eq("sha-0")
-      expect(record[:newsletter_sha256s].last).to eq("sha-19")
+      expect(record[:newsletter_sha256s][1]).to eq("sha-3")
+      expect(record[:newsletter_sha256s].last).to eq("sha-21")
     end
 
     it "rewrites newsletter_sha256s on reassign, including secondary-only matches, deduplicating" do
@@ -262,7 +263,7 @@ RSpec.describe SchoolBell::Store::RoutineStore do
 
   describe "#reassign_newsletter_sha256" do
     it "moves matching routines to another newsletter sha, recomputing TTL from the unchanged end_date" do
-      routines.upsert("fp-a", { title: "Library", days_of_week: ["TU"], end_date: "2030-01-01",
+      routines.upsert("fp-a", { title: "Library", days_of_week: ["TU"], end_date: "2099-01-01",
                                 newsletter_sha256: "sha-old" }, now: now)
       routines.upsert("fp-b", { title: "Sport", days_of_week: ["FR"], newsletter_sha256: "sha-other" }, now: now)
       expires_before = routines.get("fp-a")[:expires_at]
@@ -275,6 +276,17 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       expect(moved_routine[:title]).to eq("Library")
       expect(moved_routine[:expires_at]).to eq(expires_before)
       expect(routines.get("fp-b")[:newsletter_sha256]).to eq("sha-other")
+    end
+
+    it "keeps a newsletter link that another scan saves at the same moment" do
+      routine = { title: "Library", days_of_week: ["TU"], newsletter_sha256: "sha-old" }
+      routines.upsert("fp-a", routine, now: now)
+      allow(routines).to receive(:list).and_wrap_original do |original|
+        original.call.tap { routines.upsert("fp-a", routine.merge(newsletter_sha256: "sha-next"), now: now) }
+      end
+
+      expect(routines.reassign_newsletter_sha256(from_sha256: "sha-old", to_sha256: "sha-new")).to eq(1)
+      expect(routines.get("fp-a")[:newsletter_sha256s]).to eq(%w[sha-new sha-next])
     end
 
     it "returns 0 and changes nothing for a blank or identical sha pair" do
@@ -378,6 +390,24 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
   end
 
+  it "asks for a routine to be added again when its days changed before Google answered" do
+    sent = routines.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] })
+    link = { status: "synced", cal_event_id: "cal-1", sync_status: "synced", sent: sent }
+
+    expect(routines.update_sync("fp-1", **link)).to include(status: "synced", sync_status: "synced")
+    routines.update_fields("fp-1", { days_of_week: ["TH"] })
+    expect(routines.update_sync("fp-1", **link))
+      .to include(status: "pending", sync_status: "unsynced", cal_event_id: "cal-1")
+  end
+
+  it "keeps asking for a review of days that an unsure mention changed before Google answered" do
+    sent = routines.upsert("fp-1", { title: "Sport", days_of_week: ["FR"], needs_review: false })
+    routines.upsert("fp-1", { title: "Sport", days_of_week: ["TH"], needs_review: true })
+
+    expect(routines.update_sync("fp-1", status: "synced", cal_event_id: "cal-1", sync_status: "synced", sent: sent))
+      .to include(status: "pending", needs_review: true)
+  end
+
   describe "transactional_update without a block" do
     it "applies the updates and returns the merged record" do
       routines.upsert("fp-1", { title: "Old", days_of_week: ["MO"] }, now: now)
@@ -398,7 +428,7 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     it "does not fail when existing doc lacks status, sync_status, and cal_event_id" do
       fake_client.col("test_routines").doc("fp-min").set({ title: "Old" })
       record = routines.upsert("fp-min", { title: "Updated", days_of_week: ["TU"] }, now: now)
-      expect(record[:title]).to eq("Updated")
+      expect(record).to include(title: "Old", days_of_week: ["TU"])
       expect(record[:status]).to eq("pending")
       expect(record[:sync_status]).to eq("unsynced")
       expect(record[:cal_event_id]).to be_nil

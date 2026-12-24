@@ -2,6 +2,7 @@
 
 require "date"
 require_relative "../field_lookup"
+require_relative "../validation_constants"
 require_relative "matching_children"
 require_relative "text_cleaner"
 require_relative "wall_clock"
@@ -29,7 +30,8 @@ module SchoolBell
         }
         # Always present (even when blank): on PATCH an omitted field means
         # "leave unchanged" in the Calendar API, while null or "" clears it —
-        # matching the pre-REST payloads (ADR-022).
+        # matching the pre-REST payloads (ADR-022). For the same reason, start
+        # and end name the kind they don't use: Google refuses one with both.
         event["location"] = build_location(data)
         event["description"] = build_description(data, children)
         event
@@ -57,7 +59,7 @@ module SchoolBell
       end
 
       def validate_start_date!(start_date_str)
-        raise InvalidEventError, "Event start_date is required" if start_date_str.nil?
+        raise InvalidEventError, "This event has no date. Edit it to add one first." if start_date_str.nil?
 
         WallClock.parse_iso_date!(start_date_str, error_message: "Event start_date is invalid: #{start_date_str}")
       end
@@ -68,26 +70,23 @@ module SchoolBell
         raise InvalidEventError, "Event end_date is invalid: #{target_date.iso8601}" if exclusive_end.year > 9999
 
         [
-          { "date" => parsed_start.iso8601 },
-          { "date" => exclusive_end.iso8601 }
+          { "date" => parsed_start.iso8601, "dateTime" => nil, "timeZone" => nil },
+          { "date" => exclusive_end.iso8601, "dateTime" => nil, "timeZone" => nil }
         ]
       end
 
       def build_timed_event_times(parsed_start, parsed_end, start_time_str, end_time_str)
-        normalized_start = normalize_time(start_time_str)
-        start_iso = "#{parsed_start.iso8601}T#{normalized_start}"
-        multi_day = !parsed_end.nil? && parsed_end > parsed_start
-        normalized_end = normalize_time(end_time_str) if end_time_str
-        effective_end = (normalized_end if normalized_end && (multi_day || normalized_end > normalized_start))
-        end_iso = if effective_end
-                    "#{(parsed_end || parsed_start).iso8601}T#{effective_end}"
-                  else
-                    compute_default_end_datetime(parsed_end || parsed_start, start_time_str)
-                  end
+        start_time = normalize_time(start_time_str)
+        end_time = normalize_time(end_time_str) if end_time_str
+        last_day = parsed_end || parsed_start
+        same_day = last_day == parsed_start
+        end_time = ValidationConstants.clamp_end_time(start_time, end_time, same_day: same_day)
+        last_day += 1 if same_day && end_time == ValidationConstants::MIDNIGHT
+        end_iso = end_time ? "#{last_day.iso8601}T#{end_time}:00" : compute_default_end_datetime(last_day, start_time)
 
         [
-          { "dateTime" => start_iso, "timeZone" => @calendar_timezone },
-          { "dateTime" => end_iso, "timeZone" => @calendar_timezone }
+          { "dateTime" => "#{parsed_start.iso8601}T#{start_time}:00", "timeZone" => @calendar_timezone, "date" => nil },
+          { "dateTime" => end_iso, "timeZone" => @calendar_timezone, "date" => nil }
         ]
       end
 
@@ -106,7 +105,7 @@ module SchoolBell
 
       def normalize_time(time_str)
         hour, minute = WallClock.parse_hour_minute(time_str)
-        format("%<h>02d:%<m>02d:00", h: hour, m: minute)
+        format("%<h>02d:%<m>02d", h: hour, m: minute)
       end
 
       def build_summary(data, children)
@@ -129,10 +128,12 @@ module SchoolBell
       end
 
       def append_action_line(lines, data)
-        return unless FieldLookup.field(data, :action_required)
-
         deadline = FieldLookup.non_empty_str(data, :deadline)
-        lines << (deadline ? "Action Required: Yes (Deadline: #{deadline})" : "Action Required: Yes")
+        if FieldLookup.field(data, :action_required)
+          lines << (deadline ? "Action Required: Yes (Deadline: #{deadline})" : "Action Required: Yes")
+        elsif deadline
+          lines << "Deadline: #{deadline}"
+        end
       end
 
       def append_source_line(lines, data)

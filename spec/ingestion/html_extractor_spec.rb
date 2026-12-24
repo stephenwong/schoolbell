@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require_relative "../support/processor_time"
 require "ingestion/html_extractor"
 require_relative "../support/schoolzine_fixture"
 
@@ -182,25 +183,107 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
       expect(result[:text]).to include("“Go” — done &ndash;")
     end
 
-    it "completes quickly with thousands of unclosed script tags and keeps readable text" do
-      html = "<html><body>#{"<script>" * 20_000}<p>Readable paragraph</p></body></html>"
-      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      result = extractor.extract!(html)
-      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-      expect(result[:text]).to include("Readable paragraph")
-      expect(elapsed).to be < 1.0
+    # An emoji written as two codes decodes to bytes that aren't valid text.
+    it "reads a page whose number codes aren't valid characters" do
+      ["&#55357;&#56842;", "&#xD83D;&#xDE0A;", "&#xD800;"].each do |codes|
+        page = "<html><body><h1>Fun #{codes} day</h1><p>Mufti #{codes} on Friday</p></body></html>"
+        result = extractor.extract!(page)
+
+        expect(result.values_at(:heading, :text)).to all(be_valid_encoding)
+        expect(result[:heading]).to eq("Fun day")
+        expect(result[:text]).to include("Mufti on Friday")
+      end
     end
 
-    it "degrades to no candidate images on Regexp timeout in the image path but returns text" do
-      original_timeout = Regexp.respond_to?(:timeout) ? Regexp.timeout : nil
-      Regexp.timeout = 0.2 if Regexp.respond_to?(:timeout=)
-      html = "<html><body>#{"<header>" * 20_000}<p>Readable paragraph</p>" \
-             '<img src="/flyers/term4.webp" width="800" height="600"></body></html>'
+    it "reads the older codes for curly quotes and dashes" do
+      codes = "Parents&#146; night 8 &#150; 12 December&#129;"
+      result = extractor.extract!("<html><body><h1>#{codes}</h1><p>#{codes} &#147;free&#148;</p></body></html>")
+
+      expect(result[:heading]).to eq("Parents\u2019 night 8 \u2013 12 December")
+      expect(result[:text]).to end_with("Parents\u2019 night 8 \u2013 12 December \u201Cfree\u201D")
+    end
+
+    # The text up to the next quote mark used to vanish with the tag.
+    it "keeps the text after a stray quote mark in a tag" do
+      ['<div class="item"">', '<div title="x" ">', "<img alt='Parent's night'>", "<img alt=Parent's>",
+       '<a href="/a"" class="b">'].each do |tag|
+        html = "<html><body>#{tag}<p>Swimming Tuesday</p>#{tag}<p>Farewell Friday</p></body></html>"
+
+        expect(extractor.extract!(html)[:text]).to include("Swimming Tuesday\nFarewell Friday"), tag
+      end
+    end
+
+    it "keeps the text after a script, comment or icon, however it is written" do
+      ["<script>if (s.indexOf('<!--') > -1) { go(); }</script >", "<!-- <script> -->", "<!-->", "<!--->",
+       "<!-- old --!>", "<svg-icon></svg-icon>", '<svg class="x"/>', "<style>a::before { content: '<!--' }</style x>"]
+        .each do |markup|
+        html = "<html><body>#{markup}<p>Swimming Tuesday</p><!-- end --><svg><path/></svg><p>Farewell</p></body></html>"
+
+        expect(extractor.extract!(html)[:text]).to eq("Swimming Tuesday\nFarewell"), markup
+      end
+    end
+
+    it "leaves out scripts and styles when an earlier block is never closed" do
+      html = "<html><head><!-- <svg><style>p {}</style><script>go()</script><body><p>Swimming Tuesday</p></body></html>"
+
+      expect(extractor.extract!(html)[:text]).to include("Swimming Tuesday")
+      expect(extractor.extract!(html)[:text]).not_to match(/go\(\)|p \{\}/)
+    end
+
+    it "completes quickly with tens of thousands of icons" do
+      html = "<html><body>#{"<svg></svg>" * 40_000}<p>Readable paragraph</p></body></html>"
+
+      expect(processor_seconds { expect(extractor.extract!(html)[:text]).to eq("Readable paragraph") }).to be < 1.0
+    end
+
+    describe "a page with its own base address" do
+      def image_urls(base)
+        html = "<html><head><!-- <base href='/old/'> -->#{base}</head>" \
+               "<body><h1>News</h1><img src='assets/flyer.jpg'></body></html>"
+        page_url = "https://school.example.edu.au/news/newsletters/week-9"
+        described_class.new.extract!(html, source_url: page_url)[:image_urls]
+      end
+
+      it "finds images from that address, as a browser does" do
+        beside_the_page = "/news/newsletters/assets/flyer.jpg"
+        {
+          '<base href="https://school.example.edu.au/">' => "/assets/flyer.jpg",
+          "<BASE target=_top href='/site/'>" => "/site/assets/flyer.jpg",
+          '<base href="http://school.example.edu.au/">' => "/assets/flyer.jpg",
+          "" => beside_the_page, "<base target=_blank>" => beside_the_page,
+          "<base href='https://school.example.edu.au:port/'>" => beside_the_page,
+          "<base href='ftp://school.example.edu.au/files/'>" => beside_the_page,
+          "<base href='javascript:void(0)'>" => beside_the_page
+        }.each do |base, path|
+          expect(image_urls(base)).to eq(["https://school.example.edu.au#{path}"]), base
+        end
+      end
+
+      it "still reads only images from the newsletter's own site" do
+        expect(image_urls('<base href="https://evil.example/">')).to eq([])
+        expect(image_urls('<base href="http://evil.example/">')).to eq([])
+        expect(image_urls('<base href="http://school.example.edu.au:8080/">')).to eq([])
+      end
+    end
+
+    it "completes quickly with thousands of icon tags that never end" do
+      html = "<html><body><p>Readable paragraph</p>#{"<svg " * 20_000}</body></html>"
+
+      expect(processor_seconds { expect(extractor.extract!(html)[:text]).to eq("Readable paragraph") }).to be < 1.0
+    end
+
+    it "completes quickly with thousands of unclosed script tags and keeps readable text" do
+      html = "<html><body>#{"<script>" * 20_000}<p>Readable paragraph</p></body></html>"
+
+      expect(processor_seconds { expect(extractor.extract!(html)[:text]).to include("Readable paragraph") }).to be < 1.0
+    end
+
+    it "reads the text without the images when finding them takes too long" do
+      allow(URI).to receive(:join).and_raise(Regexp::TimeoutError)
+      html = '<html><body><p>Readable paragraph</p><img src="/flyers/term4.webp"></body></html>'
       result = extractor.extract!(html, source_url: "https://school.example.edu.au/enews?nid=1")
       expect(result[:text]).to include("Readable paragraph")
       expect(result[:image_urls]).to eq([])
-    ensure
-      Regexp.timeout = original_timeout if Regexp.respond_to?(:timeout=)
     end
   end
 end

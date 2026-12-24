@@ -40,6 +40,8 @@ module SchoolBell
             merged_into: data[:merged_into],
             category: data[:category],
             likely_routine: data[:likely_routine] == true,
+            edited_fields: Array(data[:edited_fields]),
+            detail_dates: data[:detail_dates] || {},
             expires_at: data[:expires_at],
             created_at: data[:created_at],
             updated_at: data[:updated_at]

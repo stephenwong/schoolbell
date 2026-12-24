@@ -29,6 +29,7 @@ module SchoolBell
       def_delegator :@notices, :get, :get_notice
       def_delegator :@notices, :list, :list_notices
       def_delegator :@notices, :upsert, :upsert_notice
+      def_delegator :@notices, :fill_blanks, :fill_notice_blanks
       def_delegator :@notices, :update_fields, :update_notice_fields
       def_delegator :@notices, :update_sync, :update_notice_sync
       def_delegator :@notices, :bulk_update_sync, :bulk_update_notice_sync

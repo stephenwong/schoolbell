@@ -28,6 +28,57 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
     { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "fingerprint" => "e" * 64 }.merge(overrides)
   end
 
+  describe "an event the AI matches to a saved one on other dates" do
+    def match(event, saved)
+      stub_decide(decisions_client, "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("n0", 0.92))
+      run_matcher(matcher, events: [event], existing_notices: [notice_with(saved)])[:events].first
+    end
+
+    it "is kept as a possible duplicate, so a new date is never thrown away" do
+      moved = { "title" => "Swimming Carnival", "start_date" => "2026-11-17" }
+
+      expect(match(moved, {})).to include(action: :possible_duplicate,
+                                          fingerprint: SchoolBell::Dedup::Deduper.fingerprint(moved))
+    end
+
+    it "is kept as a possible duplicate when it moved to an earlier day, or to a later start in a longer event" do
+      camp = { "end_date" => "2026-11-12" }
+      earlier = { "title" => "Swimming Carnival", "start_date" => "2026-11-09" }
+      starts_later = { "title" => "Swimming Carnival", "start_date" => "2026-11-11", "end_date" => "2026-11-12" }
+
+      expect([match(earlier, {}), match(earlier, camp), match(starts_later, camp)].map { |entry| entry[:action] })
+        .to all(eq(:possible_duplicate))
+    end
+
+    it "is kept as a possible duplicate when it says the event is cancelled, with or without the AI" do
+      news = { "title" => "Swimming Carnival Cancelled", "start_date" => "2026-11-10" }
+
+      expect(match(news, {})).to include(action: :possible_duplicate)
+      result = run_matcher(fallback_matcher, events: [news], existing_notices: [notice_with])
+      expect(result[:events].first).to include(action: :possible_duplicate)
+    end
+
+    it "is merged when it names a day within a longer event" do
+      day = { "title" => "Book Fair opens for parents", "start_date" => "2026-11-11" }
+
+      expect(match(day, "title" => "Book Fair", "end_date" => "2026-11-13"))
+        .to include(action: :merge, fingerprint: "e" * 64)
+    end
+  end
+
+  it "keeps the second of two sessions that the AI matches to one saved event" do
+    sessions = [%w[1 09:00], %w[5 13:00]].map do |year, time|
+      { "title" => "Interviews for Year #{year} parents", "start_date" => "2026-11-10", "start_time" => time }
+    end
+    pick = choice_answer("n0", 0.92)
+    stub_decide(decisions_client, "e0_rel" => score_answer(0.95), "e0_dup" => pick,
+                                  "e1_rel" => score_answer(0.95), "e1_dup" => pick)
+
+    result = run_matcher(matcher, events: sessions, existing_notices: [notice_with("title" => "Parent Interviews")])
+
+    expect(result[:events].map { |entry| entry[:action] }).to eq(%i[merge possible_duplicate])
+  end
+
   describe "relevance and match bands" do
     it "auto-drops items with relevance score < #{drop_threshold}" do
       ad_event = { "title" => "Local Plumber 10% Off", "start_date" => "2026-11-10" }

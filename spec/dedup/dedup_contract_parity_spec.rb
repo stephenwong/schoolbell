@@ -69,8 +69,8 @@ RSpec.describe "Deduplication contract parity" do
   # similarity desc, approved before pending, date proximity, then idx.
   it "ranks the identical logical candidate set identically in both engines (#217)" do
     candidates = [
-      { title: "Swimming Gala Evening", start_date: "2026-11-11", status: "approved" },
       { title: "Gala Evening Swimming", start_date: "2026-11-20", status: "approved" },
+      { title: "Swimming Gala Evening", start_date: "2026-11-11", status: "approved" },
       { title: "Evening Gala Carnival Swimming", start_date: "2026-11-15", status: "pending" },
       { title: "Carnival Gala Evening", start_date: "2026-11-11", status: "pending" },
       { title: "Swimming Carnival", start_date: "2026-11-12", status: "pending" },
@@ -135,7 +135,7 @@ RSpec.describe "Deduplication contract parity" do
     deduper = SchoolBell::Dedup::NoticeDeduplicator.new(
       repo: repo, decisions_client: deduper_client, logger: double("logger", info: nil, warn: nil)
     )
-    expect(deduper.run).to eq({ merged: 0, routine_overlaps: 0, flagged: 0 })
+    expect(deduper.run).to eq({ merged: 0, routine_overlaps: 0, flagged: 0, incomplete: 0 })
     # Only the source entry's shortlist contains every candidate title
     # (each earlier pending entry excludes itself and later notices).
     source_question = deduper_captured[:questions].values.find do |question|

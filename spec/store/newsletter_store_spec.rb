@@ -127,6 +127,19 @@ RSpec.describe SchoolBell::Store::NewsletterStore do
     expect(record[:newsletter_date]).to eq("2026-05-12")
   end
 
+  it "lists every newsletter, however many there are" do
+    store["custom_newsletters"] = (1..120).to_h { |i| [format("sha-%03d", i), { status: "ok" }] }
+
+    expect(newsletters.list.size).to eq(120)
+  end
+
+  it "reads the date from the heading of a record saved before its kind of heading could be read" do
+    newsletters.save("sha-old", { status: "ok", newsletter_heading: "Newsletter 1 st December, Term 4 Week 8",
+                                  newsletter_heading_date: nil, parsed_at: Time.utc(2026, 12, 9, 12, 0) })
+
+    expect(newsletters.get("sha-old")[:newsletter_heading_date]).to eq("2026-12-01")
+  end
+
   it "clears heading fields when explicitly saved present-nil" do
     newsletters.save("sha-clear-heading", { newsletter_title: "Week 9", status: "ok",
                                             newsletter_heading: "Newsletter 8th December, Term 4 Week 9",

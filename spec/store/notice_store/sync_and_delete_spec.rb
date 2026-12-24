@@ -215,6 +215,39 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
       expect(notices.get("fp-keep")).not_to be_nil
     end
 
+    it "clears Possible duplicate on the events that pointed to a deleted one" do
+      %w[fp-one fp-two fp-kept].each { |id| notices.upsert(id, title: id, status: "skipped") }
+      { "fp-a" => "fp-one", "fp-b" => "fp-two", "fp-c" => "fp-kept" }.each do |id, other|
+        notices.upsert(id, title: id, possible_duplicate_of: other, possible_duplicate_title: other)
+      end
+      duplicate_of = ->(id) { notices.get(id).values_at(:possible_duplicate_of, :possible_duplicate_title) }
+
+      notices.delete("fp-one")
+      expect(%w[fp-a fp-b].map(&duplicate_of)).to eq([[nil, nil], %w[fp-two fp-two]])
+      notices.delete_skipped(fingerprints: ["fp-two"])
+      expect(%w[fp-b fp-c].map(&duplicate_of)).to eq([[nil, nil], %w[fp-kept fp-kept]])
+    end
+
+    it "leaves a badge that names another event by the time it is written" do
+      notices.upsert("fp-gone", title: "Swim Meet", status: "skipped")
+      notices.upsert("fp-other", title: "Swimming Carnival", possible_duplicate_of: "fp-gone",
+                                 possible_duplicate_title: "Swim Meet")
+      allow(notices).to receive(:list).and_wrap_original do |list|
+        list.call.tap { notices.upsert("fp-other", possible_duplicate_of: "fp-new", possible_duplicate_title: "Gala") }
+      end
+      notices.delete("fp-gone")
+
+      expect(notices.get("fp-other")).to include(possible_duplicate_of: "fp-new", possible_duplicate_title: "Gala")
+    end
+
+    it "reports a delete as done when only the badges that name the event can't be updated" do
+      notices.upsert("fp-one", title: "Book Fair", status: "skipped")
+      allow(notices).to receive(:list).and_raise(StandardError, "unavailable")
+
+      expect(notices.delete("fp-one")).to be(true)
+      expect(notices.get("fp-one")).to be_nil
+    end
+
     it "deletes skipped notices in chunked transactions rather than one transaction per document" do
       5.times { |i| notices.upsert("fp-bulk-#{i}", title: "Skip #{i}", status: "skipped") }
       expect(fake_client).to receive(:transaction).once.and_call_original

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../ingestion/heading_date_parser"
 require_relative "../validation_constants"
 require_relative "collection_helpers"
 
@@ -22,7 +23,7 @@ module SchoolBell
       end
 
       def list
-        col(COLLECTION).limit(MAX_LIST_LIMIT).get.map { |snap| normalize(snap.document_id, snap.data) }
+        fetch_all_pages(COLLECTION, page_size: MAX_LIST_LIMIT).map { |snap| normalize(snap.document_id, snap.data) }
       end
 
       def save(sha256, attrs)
@@ -75,11 +76,14 @@ module SchoolBell
         text.empty? ? nil : text
       end
 
-      # Heading dates have no scanned-date fallback of their own: a malformed
-      # stored value is simply absent, and the view falls back to the
-      # effective newsletter_date instead.
+      # Heading dates have no scanned-date fallback of their own: the view falls
+      # back to the effective newsletter_date instead. A record saved before its
+      # kind of heading could be read gets its date from the heading here, so a
+      # rescan can still tell which issue it is (ADR-026).
       def normalize_heading_date(data)
-        ValidationConstants.normalize_iso_date(data[:newsletter_heading_date].to_s.strip)
+        ValidationConstants.normalize_iso_date(data[:newsletter_heading_date].to_s.strip) ||
+          Ingestion::HeadingDateParser.parse(data[:newsletter_heading],
+                                             reference_date: local_timestamp_date(data[:parsed_at]))
       end
 
       def effective_newsletter_date(data)

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../dedup_policy"
+require_relative "../deduper"
 
 module SchoolBell
   module Dedup
@@ -43,16 +44,12 @@ module SchoolBell
 
         def apply_item_choice(item, kind, entry, answers, result)
           dup_answer = answers[DedupPolicy.answer_key(entry[:id], "dup")]
-          picked_id, prob = @enricher.extract_duplicate_choice(dup_answer)
-          matched = find_shortlist_candidate(entry[:shortlist], picked_id)
+          matched, prob = picked_candidate(item, kind, entry[:shortlist], dup_answer)
           if matched && prob >= DuplicateMatcher::AUTO_MERGE_THRESHOLD
-            return record_matched_choice(item, kind, matched, prob, result)
+            among = entry[:shortlist].map { |cand| cand[:cand] }
+            return record_matched_choice(item, kind, matched, prob, result, among: among)
           end
-
-          aggregate = @enricher.extract_duplicate_aggregate_probability(dup_answer)
-          if kind == :event && matched && matched[:kind] == :event &&
-             (prob >= DuplicateMatcher::POSSIBLE_DUP_THRESHOLD ||
-              (!aggregate.nil? && aggregate >= DuplicateMatcher::AUTO_MERGE_THRESHOLD))
+          if possible_duplicate?(matched, prob, dup_answer)
             return result[:events] << @fallback.possible_duplicate_entry(item, matched)
           end
 
@@ -63,13 +60,36 @@ module SchoolBell
           result[bucket_for(kind)] << @fallback.result_entry(kind, item, compute_fingerprint(item, kind), :new)
         end
 
-        def record_matched_choice(item, kind, matched, prob, result)
+        # The saved item that the AI picked, and how sure it was. News about a
+        # routine is never the routine itself.
+        def picked_candidate(item, kind, shortlist, dup_answer)
+          picked_id, prob = @enricher.extract_duplicate_choice(dup_answer)
+          matched = find_shortlist_candidate(shortlist, picked_id)
+          matched = nil if matched && matched[:kind] != kind && @fallback.routine_news?(item, matched)
+          [matched, prob]
+        end
+
+        def possible_duplicate?(matched, prob, dup_answer)
+          return false unless matched && matched[:kind] == :event
+          return true if prob >= DuplicateMatcher::POSSIBLE_DUP_THRESHOLD
+
+          aggregate = @enricher.extract_duplicate_aggregate_probability(dup_answer)
+          !aggregate.nil? && aggregate >= DuplicateMatcher::AUTO_MERGE_THRESHOLD
+        end
+
+        # rubocop:disable-next Metrics/ParameterLists
+        def record_matched_choice(item, kind, matched, prob, result, among:)
           if kind == :event && matched[:kind] == :routine
             return result[:dropped] << @fallback.drop_entry("event", item, "routine_overlap", prob,
                                                             matched[:fingerprint])
           end
 
-          result[bucket_for(kind)] << @fallback.result_entry(kind, item, matched[:fingerprint], :merge)
+          # A card of its own keeps every year, or those families would miss the news.
+          if kind == :event && @fallback.different_event?(without_shared_years(item, matched, among), matched)
+            return result[:events] << @fallback.possible_duplicate_entry(item, matched)
+          end
+
+          result[bucket_for(kind)] << merge_entry(kind, item, matched, among: among)
         end
 
         def bucket_for(kind)

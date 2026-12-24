@@ -6,7 +6,8 @@ module SchoolBell
     # newsletter to another, changing no other field. Shared by both stores,
     # which supply `reassignable_records` and `update_existing`. It uses
     # update_existing because update_fields filters newsletter_sha256 out and
-    # upsert keeps the existing SHA by design.
+    # upsert keeps the existing SHA by design. The list only finds the records:
+    # another scan may have added a newsletter to one since it was read.
     module NewsletterReassignment
       def reassign_newsletter_sha256(from_sha256:, to_sha256:)
         from = from_sha256.to_s
@@ -14,8 +15,12 @@ module SchoolBell
         return 0 if from.empty? || to.empty? || from == to
 
         reassignable_records.count do |record|
-          updates = newsletter_reassign_updates(record, from, to)
-          update_existing(record[:fingerprint], updates) if updates
+          next unless newsletter_reassign_updates(record, from, to)
+
+          update_existing(record[:fingerprint], {}) do |existing_data, payload|
+            current = normalize(record[:fingerprint], existing_data)
+            payload.merge!(newsletter_reassign_updates(current, from, to) || {})
+          end
         end
       end
 

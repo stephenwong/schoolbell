@@ -11,12 +11,8 @@ end
 require_relative "support/test_env"
 require_relative "../lib/rest_http_session"
 
-ENV["RACK_ENV"] = "test"
-TEST_ENV.each do |key, value|
-  next if key == "RACK_ENV"
-
-  ENV[key] ||= value
-end
+# A terminal that has loaded .env.example must not change what is tested.
+TEST_ENV.each { |key, value| ENV[key] = value }
 
 require "rspec"
 require "rack/test"
@@ -31,6 +27,7 @@ RSpec.configure do |config|
 
   config.mock_with :rspec do |mocks|
     mocks.verify_partial_doubles = true
+    mocks.verify_doubled_constant_names = true
   end
 
   config.shared_context_metadata_behavior = :apply_to_host_groups

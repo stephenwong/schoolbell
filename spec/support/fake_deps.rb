@@ -46,10 +46,18 @@ module FakeDepsHelper
       html_extractor: html_extractor, gemini_client: mocks[:gemini_client],
       decisions_client: mocks[:decisions_client], duplicate_matcher: duplicate_matcher,
       notice_deduplicator: notice_deduplicator, sanitizer: sanitizer,
-      ingestion_pipeline: pipeline, sync_service_factory: ->(_token) { mocks[:sync_service] }
+      ingestion_pipeline: pipeline, sync_service_factory: ->(token) { calendar_for(token, mocks) }
     }
     SchoolBell::Container.validate_deps!(deps)
     [deps, mocks.merge(store: mem_store)]
+  end
+
+  # Refuses any token but the refreshed one, as Google would.
+  def calendar_for(token, mocks)
+    refreshed = mocks[:oauth].refresh_access_token(sub: "sub-parent-1")[:access_token]
+    raise ArgumentError, "calendar asked for with #{token.inspect}, not the refreshed token" if token != refreshed
+
+    mocks[:sync_service]
   end
 
   def build_service_mocks

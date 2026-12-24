@@ -51,6 +51,27 @@ RSpec.describe "FirestoreRestClient against the emulator" do
     expect(second[:expires_at]).to be_a(Time)
   end
 
+  it "keeps a later newsletter's details when an older one is saved afterwards" do
+    fp = "d" * 64
+    repo.upsert_notice(fp, notice_attrs(location: "Hall", issued_on: "2026-10-05"))
+    repo.upsert_notice(fp, notice_attrs(location: "Library", issued_on: "2026-10-12"))
+
+    expect(repo.upsert_notice(fp, notice_attrs(location: "Hall", issued_on: "2026-10-05"))[:location]).to eq("Library")
+    older = "0" * 64
+    repo.upsert_notice(older, notice_attrs(status: "merged", merged_into: fp))
+    expect(repo.fill_notice_blanks(older, notice_attrs(location: "Oval", deadline: "2026-10-09")))
+      .to include(location: "Library", deadline: "2026-10-09")
+  end
+
+  # The in-memory fake accepts any time, but Firestore refuses one after the year 9999.
+  it "saves an event and a routine that end on 9999-12-31" do
+    repo.upsert_notice("9" * 64, notice_attrs(end_date: "9999-12-31"))
+    repo.upsert_routine("8" * 64, { title: "Library", days_of_week: ["TU"], end_date: "9999-12-31" })
+
+    saved = [repo.get_notice("9" * 64), repo.get_routine("8" * 64)]
+    expect(saved.map { |item| item[:expires_at].year }).to eq([9999, 9999])
+  end
+
   it "clears newsletter error_reason with an explicit null (key present)" do
     sha = "f" * 64
     repo.save_newsletter(sha, status: "failed", error_reason: "boom", parsed_at: Time.utc(2026, 12, 1))
@@ -127,8 +148,9 @@ RSpec.describe "FirestoreRestClient against the emulator" do
 
   it "bumps session revocation versions" do
     expect(repo.session_min_version("sub-1")).to eq(0)
-    repo.revoke_sessions!("sub-1")
-    expect(repo.session_min_version("sub-1", fresh: true)).to eq(1)
+    first = repo.revoke_sessions!("sub-1")
+    expect(repo.session_min_version("sub-1", fresh: true)).to eq(first)
+    expect(repo.revoke_sessions!("sub-1")).to be > first
   end
 
   it "creates and reads a routine via a non-transactional set" do
@@ -155,9 +177,14 @@ RSpec.describe "FirestoreRestClient against the emulator" do
 
   it "reads every page of the stores' cursor paging" do
     stub_const("SchoolBell::Store::NoticeStore::MAX_LIST_LIMIT", 2)
+    stub_const("SchoolBell::Store::NewsletterStore::MAX_LIST_LIMIT", 2)
     fingerprints = %w[8 9 a b c].map { |digit| digit * 64 }
-    fingerprints.each { |fingerprint| repo.upsert_notice(fingerprint, notice_attrs) }
+    fingerprints.each do |fingerprint|
+      repo.upsert_notice(fingerprint, notice_attrs)
+      repo.save_newsletter(fingerprint, status: "ok")
+    end
 
     expect(repo.list_notices.map { |notice| notice[:fingerprint] }).to include(*fingerprints)
+    expect(repo.list_newsletters.map { |newsletter| newsletter[:sha256] }).to include(*fingerprints)
   end
 end

@@ -35,7 +35,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
     let(:new_rt) { base_routine.merge("title" => "PE Uniform") }
     let(:batch_existing_notices) do
       [
-        { "title" => "Swimming Carnival", "start_date" => "2026-11-12", "fingerprint" => existing_ev_fp },
+        { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "fingerprint" => existing_ev_fp },
         { "title" => "Term 1 Picnic", "start_date" => "2026-02-01", "fingerprint" => far_ev_fp }
       ]
     end
@@ -112,6 +112,19 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(captured[:input][:candidates].map { |c| c[:title] }).to eq(["Swimming Carnival"])
     end
 
+    it "offers the AI only routines that run on the event's date" do
+      routines = [%w[1 2026-09-25], %w[2 2026-12-18]].map do |id, end_date|
+        { "title" => "Swimming #{id}", "days_of_week" => ["TU"], "end_date" => end_date, "fingerprint" => id * 64 }
+      end
+      captured = capture_decide(
+        decisions_client, "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9)
+      )
+
+      run_matcher(matcher, events: [base_event], existing_routines: routines)
+
+      expect(captured[:input][:candidates].map { |c| c[:title] }).to eq(["Swimming 2"])
+    end
+
     it "ranks a relevant routine into the shortlist before truncating at #{max_choice_options + 10} notices (#33)" do
       notices = ranking_notices
       rt_fp = "d" * 64
@@ -170,6 +183,18 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
       expect(captured[:questions]["e0_dup"][:criteria].keys).to eq(%w[n1 n0 new_item])
       expect(result[:events].first[:action]).to eq(:new)
+    end
+
+    it "tells the AI that news about a routine is new" do
+      captured = capture_decide(
+        decisions_client, "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9)
+      )
+      carnival = { "title" => "Swimming Carnival", "start_date" => "2026-11-10" }
+      saved = carnival.merge("title" => "Athletics Carnival", "fingerprint" => "a" * 64, "status" => "pending")
+      run_matcher(matcher, events: [carnival], routines: [], existing_notices: [saved], existing_routines: [])
+
+      expect(captured[:questions]["e0_dup"][:instructions])
+        .to include("cancels, moves or changes a weekly routine is new")
     end
 
     it "caps choice options at MAX_CHOICE_OPTIONS" do

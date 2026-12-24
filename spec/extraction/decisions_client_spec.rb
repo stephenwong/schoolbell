@@ -28,7 +28,6 @@ RSpec.describe SchoolBell::Extraction::DecisionsClient do
   let(:success_body) { { "answers" => answers_payload }.to_json }
 
   before do
-    WebMock.disable_net_connect!
     allow(quota_breaker).to receive(:consume!).and_return(1)
   end
 

@@ -5,6 +5,15 @@ module FakeFirestore
     def exists? = !data.nil?
   end
 
+  # Field names come back as symbols at every level, as from the real client.
+  def self.as_stored(value)
+    case value
+    when Hash then value.to_h { |key, item| [key.to_sym, as_stored(item)] }
+    when Array then value.map { |item| as_stored(item) }
+    else value
+    end
+  end
+
   class Doc
     attr_reader :col_name, :doc_id
 
@@ -21,7 +30,7 @@ module FakeFirestore
 
     def set(attrs, merge: false)
       @store[@col_name] ||= {}
-      normalized = attrs.transform_keys(&:to_sym)
+      normalized = FakeFirestore.as_stored(attrs)
       existing = @store[@col_name][@doc_id]
       @store[@col_name][@doc_id] = merge && existing ? existing.merge(normalized) : normalized
     end
@@ -29,7 +38,7 @@ module FakeFirestore
     def update(attrs)
       raise "Not found" unless @store.dig(@col_name, @doc_id)
 
-      @store[@col_name][@doc_id] = @store[@col_name][@doc_id].merge(attrs.transform_keys(&:to_sym))
+      @store[@col_name][@doc_id] = @store[@col_name][@doc_id].merge(FakeFirestore.as_stored(attrs))
     end
 
     def delete

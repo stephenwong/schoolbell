@@ -32,8 +32,7 @@ module SchoolBell
         def run_query_once(collection_name, filters:, order_field:, limit_count:, start_after:)
           body = { "structuredQuery" => structured_query(collection_name, filters, order_field, limit_count,
                                                          start_after) }
-          entries = perform(:post, "#{documents_base_url}:runQuery", body, nil, retry_on_stale: true)
-          Array(entries).filter_map do |entry|
+          perform_streamed("#{documents_base_url}:runQuery", body).filter_map do |entry|
             document = entry["document"]
             next unless document
 

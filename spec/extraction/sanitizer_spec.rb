@@ -8,6 +8,9 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
   let(:allowlist_sanitizer) { described_class.new(allowed_url_hosts: ["school.edu.au"]) }
 
+  # The sample dates are in 2026, and dates far from today need a review.
+  before { allow(Date).to receive(:today).and_return(Date.new(2026, 6, 15)) }
+
   def sanitized_action_required(event, client: allowlist_sanitizer)
     sanitize_events([event], client: client)["events"].first["action_required"]
   end
@@ -61,6 +64,12 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(event["location"]).to eq("Oval")
       expect(event["source_quote"]).not_to include("javascript:")
       expect(event["source_quote"]).not_to include("https://tracker.test")
+    end
+
+    it "keeps brackets that compare numbers, and the words between them" do
+      texts = { "title" => "Fun Run: under <5 free, adults >18 $5", "source_quote" => "Under <5 free, >18 $5" }
+
+      expect(sanitize_events([valid_event.merge(texts)])["events"].first).to include(texts)
     end
 
     it "repeatedly strips nested HTML tags" do
@@ -272,6 +281,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
     end
 
     it "sanitizes a valid routine" do
+      allow(Date).to receive(:today).and_return(Date.new(2026, 11, 2))
       result = sanitize_routines([valid_routine], title: "Term 4 Week 5")
 
       expect(result["routines"].size).to eq(1)
@@ -286,6 +296,62 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(routine["section_name"]).to eq("Reminders")
       expect(routine["confidence"]).to eq(0.9)
       expect(routine["needs_review"]).to be(false)
+    end
+
+    it "uses the terms a routine names, and asks for a check when they have no dates" do
+      allow(Date).to receive(:today).and_return(Date.new(2027, 4, 6))
+      labels = { "Terms 2 and 3" => ["2027-04-29", "2027-09-24", false], "Terms 1 and 4" => [nil, nil, true] }
+      labels.each do |label, expected|
+        routine = valid_routine.merge("effective_label" => label, "start_date" => nil, "end_date" => nil)
+        saved = sanitize_routines([routine], title: "Term 1 Week 11")["routines"].first
+
+        expect(saved["effective_label"]).to eq(label)
+        expect(saved.values_at("start_date", "end_date", "needs_review")).to eq(expected), label
+      end
+    end
+
+    it "keeps last year's start for a summer sport, and doesn't read year groups as a whole year" do
+      allow(Date).to receive(:today).and_return(Date.new(2027, 2, 10))
+      labels = { "Terms 4 and 1" => %w[2026-10-12 2027-04-09], "All year" => %w[2027-02-03 2027-12-17],
+                 "All year groups" => %w[2027-02-03 2027-04-09],
+                 "All Year 3 students" => %w[2027-02-03 2027-04-09] }
+      labels.each do |label, expected|
+        routine = valid_routine.merge("effective_label" => label, "start_date" => nil, "end_date" => nil)
+        saved = sanitize_routines([routine], title: "Term 1 Week 3")["routines"].first
+
+        expect(saved.values_at("start_date", "end_date")).to eq(expected), label
+      end
+    end
+
+    it "keeps a start inside the terms the label names, and asks for a check of one after them" do
+      allow(Date).to receive(:today).and_return(Date.new(2027, 2, 10))
+      { "2026-10-13" => ["2027-04-09", false], "2027-10-13" => [nil, true] }.each do |start_date, expected|
+        sport = valid_routine.merge("effective_label" => "Terms 4 and 1", "start_date" => start_date,
+                                    "end_date" => nil, "source_quote" => "Summer sport is on Tuesdays.")
+        saved = sanitize_routines([sport], title: "Term 1 Week 3")["routines"].first
+
+        expect(saved["start_date"]).to eq(start_date)
+        expect(saved.values_at("end_date", "needs_review")).to eq(expected), start_date
+      end
+    end
+
+    it "puts a routine that starts after the newsletter's term in the term it starts in" do
+      allow(Date).to receive(:today).and_return(Date.new(2026, 9, 16))
+      {
+        ["2026-10-13", nil, nil] => ["Term 4", "2026-10-13", "2026-12-18"],
+        ["2025-10-13", nil, nil] => ["Term 4", "2026-10-13", "2026-12-18"],
+        ["2027-02-09", nil, nil] => ["Term 1", "2027-02-09", "2027-04-09"],
+        ["2026-10-13", "2026-12-08", nil] => ["Term 4", "2026-10-13", "2026-12-08"],
+        ["2026-10-13", nil, "Weekly"] => %w[Weekly 2026-10-13 2026-12-18],
+        ["2026-09-29", nil, nil] => [nil, "2026-09-29", nil],
+        ["2026-04-28", nil, nil] => ["Term 3", "2026-04-28", "2026-09-25"]
+      }.each do |(start_date, end_date, label), expected|
+        routine = valid_routine.merge("effective_label" => label, "start_date" => start_date, "end_date" => end_date,
+                                      "days_of_week" => ["TU"], "source_quote" => "Library moves to Tuesdays.")
+        saved = sanitize_routines([routine], title: "Term 3 Week 9 (2026)")["routines"].first
+
+        expect(saved.values_at("effective_label", "start_date", "end_date")).to eq(expected), start_date
+      end
     end
 
     it "filters, uppercases, strips, and dedupes days_of_week preserving order" do
@@ -306,9 +372,9 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
     it "clears inverted end_date on routines when end_date is earlier than start_date" do
       routine = valid_routine.merge("start_date" => "2026-11-10", "end_date" => "2026-11-08")
-      result = sanitize_routines([routine])
+      result = sanitize_routines([routine, routine.merge("title" => "Chess Club", "effective_label" => nil)])
 
-      expect(result["routines"].first["end_date"]).to be_nil
+      expect(result["routines"]).to all(include("end_date" => nil, "needs_review" => true))
     end
 
     it "bounds routine text lengths and sets needs_review when confidence < 0.7" do
@@ -416,6 +482,15 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(event["needs_review"]).to be(true)
     end
 
+    it "flags a routine that ends in the far future, as 9999-12-31 usually means no end date" do
+      reviews = %w[2028-12-15 9999-12-31].map do |end_date|
+        routine = valid_routine.merge("start_date" => "2026-07-21", "end_date" => end_date)
+        sanitize_routines([routine], title: "Term 3 (2026)")["routines"].first.values_at("end_date", "needs_review")
+      end
+
+      expect(reviews).to eq([["2028-12-15", false], ["9999-12-31", true]])
+    end
+
     it "strips bare domains from text fields (#87)" do
       ev = valid_event.merge(
         "location" => "Hall evil.test/phish",
@@ -450,6 +525,15 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
       expect(result["events"].first["action_required"])
         .to eq("Bring form.pdf for Year 6. Version 2026.08 e.g. guides on a 3.5km walk")
+    end
+
+    it "keeps sentences and email addresses that look like links" do
+      ev = valid_event.merge("action_required" => "Pay by 5pm.No late payments",
+                             "source_quote" => "Email jane.citizen@school.example.edu.au")
+      event = sanitize_events([ev])["events"].first
+
+      expect(event["action_required"]).to eq("Pay by 5pm. No late payments")
+      expect(event["source_quote"]).to eq("Email jane.citizen@school.example.edu.au")
     end
 
     it "preserves an allowlisted bare host while stripping non-allowlisted bare hosts (#87)" do

@@ -57,6 +57,15 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(overlap).to eq(action: :routine_overlap, matched_fingerprint: "r" * 64, score: 1.0)
     end
 
+    it "compares an event only with routines that run on its date" do
+      event = { "title" => "Sports", "start_date" => "2026-11-10" }
+      term = ->(from, to) { [routine.merge(start_date: from, end_date: to)] }
+
+      expect(fallback.decide_event(event, [], term.call("2026-10-12", "2026-12-18"))[:action]).to eq(:routine_overlap)
+      expect(fallback.decide_event(event, [], term.call("2026-07-21", "2026-09-25"))[:action]).to eq(:new)
+      expect(fallback.decide_event(event, [], term.call("2027-02-02", nil))[:action]).to eq(:new)
+    end
+
     it "returns new with a zero score when nothing matches" do
       fresh = fallback.decide_event({ "title" => "Art Show", "start_date" => "2026-11-10" }, [], [])
       expect(fresh).to eq(action: :new, matched_fingerprint: nil, score: 0.0)
@@ -225,6 +234,18 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(result[:events]).to eq([])
       expect(result[:dropped].first[:reason]).to eq("routine_overlap")
       expect(result[:dropped].first[:matched_fingerprint]).to eq(rt_fp)
+    end
+
+    it "leaves out a reminder of a routine that the same newsletter repeats for a new term" do
+      library = { "title" => "Library", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
+      saved = library.merge("fingerprint" => described_class.routine_fingerprint(library),
+                            "start_date" => "2026-07-20", "end_date" => "2026-09-25")
+      renewed = library.merge("start_date" => "2026-10-12", "end_date" => "2026-12-17")
+      reminders = %w[2026-09-22 2026-10-20 2026-12-22].map { |day| { "title" => "Library Day", "start_date" => day } }
+
+      result = run_matcher(fallback_matcher, events: reminders, routines: [renewed], existing_routines: [saved])
+
+      expect(result[:events].map { |entry| entry[:event]["start_date"] }).to eq(["2026-12-22"])
     end
 
     it "excludes skipped routines from routine-overlap candidates" do

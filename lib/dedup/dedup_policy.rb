@@ -31,13 +31,14 @@ module SchoolBell
       HIGH_OVERLAP = 0.8
       MED_OVERLAP = 0.5
       NEW_ITEM_CHOICE_ID = "new_item"
+      # Added to each "which one does this duplicate?" question.
+      ROUTINE_NEWS_HINT = "An event that cancels, moves or changes a weekly routine is new, not a duplicate of it."
 
-      # Approved candidates rank before all others; status is read through
-      # FieldLookup so string- and symbol-keyed records behave identically
-      # (#3). Production candidates carry pre-stripped statuses, so this is
-      # behavior-identical on every production path.
+      # Items in the calendar rank before all others: an event is "approved"
+      # there, and a routine is "synced". Status is read through FieldLookup so
+      # string- and symbol-keyed records behave identically (#3).
       def approved_rank(record)
-        FieldLookup.non_empty_str(record, :status) == "approved" ? 0 : 1
+        %w[approved synced].include?(FieldLookup.non_empty_str(record, :status)) ? 0 : 1
       end
 
       def approved_first_ordered(candidates)

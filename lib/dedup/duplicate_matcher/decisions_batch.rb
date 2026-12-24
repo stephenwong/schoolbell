@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../dedup_policy"
+require_relative "../deduper"
 require_relative "../../field_lookup"
 
 module SchoolBell
@@ -57,15 +58,14 @@ module SchoolBell
         # The item date is parsed once and threaded through both the
         # candidate window and the shared ranker (nil for routines, #51).
         def shortlist_for(item, kind, cand_map)
-          target_date = kind == :event ? @fallback.parse_date(FieldLookup.non_empty_str(item, :start_date)) : nil
-          cands =
-            if kind == :event
-              cand_map[:notices].select do |entry|
-                @fallback.within_window?(target_date, entry[:cand][:start_date])
-              end + cand_map[:routines]
-            else
-              cand_map[:routines]
-            end
+          start_date = kind == :event ? FieldLookup.non_empty_str(item, :start_date) : nil
+          target_date = @fallback.parse_date(start_date)
+          cands = cand_map[:routines].select { |entry| Deduper.running_on?(entry[:cand], start_date) }
+          if kind == :event
+            cands = cand_map[:notices].select do |entry|
+              @fallback.within_window?(target_date, entry[:cand][:start_date])
+            end + cands
+          end
           projected = cands.map do |entry|
             cand = entry[:cand]
             { entry: entry, title: cand[:title], status: cand[:status], start_date: cand[:start_date] }
@@ -89,8 +89,9 @@ module SchoolBell
         def choice_question(id, kind, shortlist)
           criteria = shortlist.to_h { |entry| [entry[:id], entry[:cand][:title]] }
           criteria[DedupPolicy::NEW_ITEM_CHOICE_ID] = "None of the above — this is a distinct new #{kind}"
-          { type: "choice", instructions: "Which existing item does #{kind} #{id} duplicate or refer to?",
-            criteria: criteria }
+          question = "Which existing item does #{kind} #{id} duplicate or refer to?"
+          question += " #{DedupPolicy::ROUTINE_NEWS_HINT}" if kind == :event
+          { type: "choice", instructions: question, criteria: criteria }
         end
 
         # Shared {id, kind, title, year_groups} base (#53); callers pass
@@ -113,7 +114,7 @@ module SchoolBell
 
         def summarize_candidate(id, cand)
           summary_base(id, cand[:kind].to_s, cand[:title], cand[:year_groups]).tap do |summary|
-            summary[:start_date] = cand[:start_date] if cand[:kind] == :event
+            summary.merge!(cand.slice(:start_date, :start_time).compact) if cand[:kind] == :event
             summary[:days_of_week] = cand[:days_of_week] if cand[:kind] == :routine
           end
         end

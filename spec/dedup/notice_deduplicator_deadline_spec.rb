@@ -25,9 +25,19 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
 
       result = deduper.run(deadline: base + 50)
 
-      expect(result).to eq(expected_counts)
+      expect(decisions_client).to have_received(:decide)
+      expect(result).to eq(expected_counts(incomplete: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(logger).to have_received(:warn).with(hash_including(event: "dedup_sweep_deadline_exceeded"))
+    end
+
+    it "still merges when the button allows 50 seconds, measured by its own clock" do
+      seed_notice("a", title: "Athletics Carnival", status: "approved")
+      seed_notice("b", title: "Athletics Carnival")
+
+      result = build_deduper.run(deadline: Process.clock_gettime(Process::CLOCK_MONOTONIC) + 50)
+
+      expect(result).to eq(expected_counts(merged: 1))
     end
 
     it "never starts fallback writes after the deadline has expired (#13)" do
@@ -42,7 +52,8 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
 
       result = deduper.run(deadline: base + 50)
 
-      expect(result).to eq(expected_counts)
+      expect(decisions_client).to have_received(:decide)
+      expect(result).to eq(expected_counts(incomplete: 1))
       expect(repo.get_notice(fp("c"))[:status]).to eq("pending")
     end
   end
@@ -66,14 +77,15 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
     end
 
     it "returns partial counts when the deadline expires right after the canonical phase" do
-      clock, base = counting_clock(2)
+      seed_notice("c", title: "Athletics Carnival")
+      clock, base = counting_clock(3)
       allow(logger).to receive(:warn)
       deduper = build_deduper(clock: clock)
 
       expect(decisions_client).not_to receive(:decide)
       result = deduper.run(deadline: base + 50)
 
-      expect(result).to eq(expected_counts)
+      expect(result).to eq(expected_counts(merged: 1, incomplete: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(logger).to have_received(:warn).with(hash_including(event: "dedup_sweep_deadline_exceeded"))
     end
@@ -85,20 +97,21 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(decisions_client).not_to receive(:decide)
       result = deduper.run(deadline: base + 50)
 
-      expect(result).to eq(expected_counts)
+      expect(result).to eq(expected_counts(incomplete: 1))
       expect(repo.get_notice(fp("a"))[:status]).to eq("approved")
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
     end
 
     it "returns partial counts when the deadline expires right after the deterministic phase" do
-      clock, base = counting_clock(5)
+      seed_notice("c", title: "Athletics Carnival Reminder")
+      clock, base = counting_clock(7)
       allow(logger).to receive(:warn)
       deduper = build_deduper(clock: clock)
 
       expect(decisions_client).not_to receive(:decide)
       result = deduper.run(deadline: base + 50)
 
-      expect(result).to eq(expected_counts)
+      expect(result).to eq(expected_counts(merged: 1, incomplete: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(logger).to have_received(:warn).with(hash_including(event: "dedup_sweep_deadline_exceeded"))
     end
@@ -110,7 +123,7 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(decisions_client).not_to receive(:decide)
       result = deduper.run(deadline: base + 50)
 
-      expect(result).to eq(expected_counts)
+      expect(result).to eq(expected_counts(incomplete: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
     end
 
@@ -122,7 +135,7 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(decisions_client).not_to receive(:decide)
       result = deduper.run(deadline: base + 50)
 
-      expect(result).to eq(expected_counts)
+      expect(result).to eq(expected_counts(incomplete: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(logger).to have_received(:warn).with(hash_including(event: "dedup_sweep_deadline_exceeded"))
     end

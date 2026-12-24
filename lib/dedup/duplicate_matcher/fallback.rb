@@ -4,12 +4,17 @@ require "date"
 require_relative "../deduper"
 require_relative "../dedup_policy"
 require_relative "../../field_lookup"
+require_relative "../../year_groups"
+require_relative "different_events"
+require_relative "routine_overlap"
 
 module SchoolBell
   module Dedup
     class DuplicateMatcherFallback
+      include DifferentEvents
+      include RoutineOverlap
+
       FILLER_WORDS = %w[annual school day uniform reminder].freeze
-      WEEKDAY_CODES = %w[SU MO TU WE TH FR SA].freeze
       HIGH_OVERLAP = DedupPolicy::HIGH_OVERLAP
       MED_OVERLAP = DedupPolicy::MED_OVERLAP
       CANDIDATE_WINDOW_DAYS = DedupPolicy::CANDIDATE_WINDOW_DAYS
@@ -42,7 +47,7 @@ module SchoolBell
       end
 
       def normalize_years(years)
-        FieldLookup.clean_list(years).map(&:downcase).uniq
+        FieldLookup.clean_list(years).flat_map { |label| YearGroups.years_in(label) }.map(&:downcase).uniq
       end
 
       def parse_date(date_str)
@@ -54,10 +59,11 @@ module SchoolBell
       end
 
       def normalize_title_tokens(title)
-        title.to_s.downcase.gsub(/[^a-z0-9\s]/, " ").split
-             .map { |word| word.length > 3 && word.end_with?("s") && !word.end_with?("ss") ? word[0...-1] : word }
-             .reject { |word| FILLER_WORDS.include?(word) || Deduper::STOP_WORDS.include?(word) }
-             .uniq
+        Deduper.words(title)
+               .map { |word| word.sub(/\Ayrs?\z/, "year") }
+               .map { |word| word.length > 3 && word.end_with?("s") && !word.end_with?("ss") ? word[0...-1] : word }
+               .reject { |word| FILLER_WORDS.include?(word) || Deduper::STOP_WORDS.include?(word) }
+               .uniq
       end
 
       def normalized_quotes(item)
@@ -68,17 +74,37 @@ module SchoolBell
         quotes.map { |quote| Deduper.normalize_title(quote) }.reject(&:empty?).uniq
       end
 
+      # Two mentions that quote the same sentence are one event under two names,
+      # unless the sentence names them both.
       # Public so consolidation can delegate instead of re-implementing
       # the shared-quote test (#52).
-      def shared_long_quote?(quotes_a, quotes_b)
-        (quotes_a & quotes_b).any? { |quote| quote.split.size >= MIN_QUOTE_TOKENS }
+      def shared_long_quote?(item_a, item_b, shared: normalized_quotes(item_a) & normalized_quotes(item_b))
+        quotes = shared.select { |quote| quote.split.size >= MIN_QUOTE_TOKENS }
+        return false if quotes.empty?
+
+        titles = [item_a, item_b].map { |item| normalize_title_tokens(FieldLookup.field(item, :title)) }
+        !each_has_own_word?(*titles) || quotes.any? { |quote| !names_both?(normalize_title_tokens(quote), *titles) }
+      end
+
+      # Gemini often adds a word to a name, as in "Last Day of Term 4". So one word may
+      # be missing from the sentence, if it has most of two names that share no words.
+      def names_both?(sentence, *titles)
+        missing = titles.flatten - sentence
+        missing.empty? || (missing.one? && !titles.first.intersect?(titles.last) &&
+          titles.all? { |title| (title & sentence).size * 2 > title.size })
+      end
+
+      # One title may say more than the other. "Boys Gala Day" and "Girls Gala
+      # Day" are nearly the same words, but name different events.
+      def same_title?(tokens_a, tokens_b)
+        token_similarity(tokens_a, tokens_b) >= HIGH_OVERLAP && !each_has_own_word?(tokens_a, tokens_b)
       end
 
       def deterministic_event_match(item, candidates)
         date = FieldLookup.non_empty_str(item, :start_date)
         return nil unless date
 
-        eligible = ordered_candidates(candidates).select { |cand| deterministic_guards?(item, cand, date) }
+        eligible = ordered_candidates(candidates.select { |cand| deterministic_guards?(item, cand, date) })
         quote_match = unique_quote_match(item, eligible)
         return [quote_match, 1.0] if quote_match
 
@@ -131,10 +157,10 @@ module SchoolBell
 
         tokens = normalize_title_tokens(FieldLookup.field(event, :title))
         start_date = FieldLookup.non_empty_str(event, :start_date)
-        best_notice, notice_score = best_token_match(tokens, notices.select { |n| n[:start_date] == start_date })
+        best_notice, notice_score = best_token_candidate(tokens, notices.select { |n| n[:start_date] == start_date })
 
-        rt_match, rt_score = best_routine_overlap(event, tokens, routines)
-        if rt_match && rt_score >= HIGH_OVERLAP
+        rt_match, rt_score = routine_reminded_by(event, routines)
+        if rt_match
           return { action: :routine_overlap, matched_fingerprint: rt_match[:fingerprint], score: rt_score,
                    candidate_notice: best_notice }
         end
@@ -163,28 +189,14 @@ module SchoolBell
       end
 
       def match_routine(routine, routines, result)
-        tokens = normalize_title_tokens(FieldLookup.field(routine, :title))
-        matched, score = best_routine_overlap(routine, tokens, routines)
+        matched, = best_routine_overlap(routine, routines)
         entry =
-          if matched && score >= HIGH_OVERLAP
+          if matched
             result_entry(:routine, routine, matched[:fingerprint], :merge)
           else
             result_entry(:routine, routine, Deduper.routine_fingerprint(routine), :new)
           end
         result[:routines] << entry
-      end
-
-      def best_routine_overlap(item, item_tokens, routines)
-        item_days = extract_item_days(item)
-        item_years = normalize_years(FieldLookup.field(item, :year_groups))
-        candidates = routines.select do |rt|
-          days_overlap?(item_days, rt[:days_of_week]) && years_overlap?(item_years, rt[:year_groups])
-        end
-        best_token_match(item_tokens, candidates)
-      end
-
-      def best_token_match(tokens, candidates)
-        best_token_candidate(tokens, candidates)
       end
 
       def ordered_candidates(candidates)
@@ -194,25 +206,33 @@ module SchoolBell
       def deterministic_guards?(item, cand, date)
         return false unless FieldLookup.non_empty_str(cand, :start_date) == date
 
-        !Deduper.conflicting?(item, cand)
+        !Deduper.conflicting?(item, cand) && !different_event?(item, cand)
       end
 
       def unique_quote_match(item, eligible)
-        item_quotes = normalized_quotes(item)
-        return nil if item_quotes.empty?
+        quotes = normalized_quotes(item)
+        return nil if quotes.empty?
 
-        matches = eligible.select { |cand| shared_long_quote?(item_quotes, normalized_quotes(cand)) }
+        matches = eligible.select { |cand| shared_long_quote?(item, cand, shared: quotes & saved_quotes(cand)) }
         matches.size == 1 ? matches.first : nil
       end
 
-      # Single strict-> argmax loop for both token matches (#48); wrappers
-      # keep the [nil, 0.0] empty result, the deterministic early-nil and
-      # per-candidate minimum, and the HIGH_OVERLAP gate placements.
+      # A saved event is compared with every new one, so its words are only
+      # worked out once and kept on it for the rest of the scan.
+      def saved_quotes(saved)
+        saved[:quotes] ||= normalized_quotes(saved)
+      end
+
+      def saved_title_tokens(saved)
+        saved[:title_tokens] ||= normalize_title_tokens(FieldLookup.field(saved, :title))
+      end
+
+      # The closest title and its score, or [nil, 0.0] (#48).
       def best_token_candidate(tokens, candidates, min_tokens: 0)
         best_cand = nil
         best_score = 0.0
         candidates.each do |cand|
-          cand_tokens = normalize_title_tokens(FieldLookup.field(cand, :title))
+          cand_tokens = saved_title_tokens(cand)
           next if cand_tokens.size < min_tokens
 
           score = token_similarity(tokens, cand_tokens)
@@ -228,24 +248,9 @@ module SchoolBell
         tokens = normalize_title_tokens(FieldLookup.field(item, :title))
         return nil if tokens.size < MIN_TOKEN_COUNT
 
-        best_cand, best_score = best_token_candidate(tokens, eligible, min_tokens: MIN_TOKEN_COUNT)
-        best_cand && best_score >= HIGH_OVERLAP ? [best_cand, best_score] : nil
-      end
-
-      def extract_item_days(item)
-        days = normalize_days(FieldLookup.field(item, :days_of_week))
-        return days if days.any?
-
-        date = parse_date(FieldLookup.non_empty_str(item, :start_date))
-        date ? [WEEKDAY_CODES[date.wday]] : []
-      end
-
-      def days_overlap?(days_a, days_b)
-        days_a.any? && days_b.any? && days_a.intersect?(days_b)
-      end
-
-      def years_overlap?(years_a, years_b)
-        years_a.empty? || years_b.empty? || years_a.intersect?(years_b)
+        same_titled = eligible.select { |cand| same_title?(tokens, saved_title_tokens(cand)) }
+        best_cand, best_score = best_token_candidate(tokens, same_titled, min_tokens: MIN_TOKEN_COUNT)
+        best_cand ? [best_cand, best_score] : nil
       end
     end
   end

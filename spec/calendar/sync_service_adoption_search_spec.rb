@@ -142,6 +142,15 @@ RSpec.describe SchoolBell::Calendar::SyncService do
                            html_link: "https://calendar.google.com/event?eid=gcal-pre-existing")
     end
 
+    it "leaves another record's calendar entry alone, even with the same title and start" do
+      stub_fingerprint_list([])
+      stub_window_list([stamped_event(id: "gcal-other", fingerprint: "b" * 64, kind: "event")])
+      expect(calendar_client).not_to receive(:patch_event)
+      expect(calendar_client).to receive(:insert_event).and_return({ "id" => deterministic_id })
+
+      expect(sync_service.sync_event(event_data)).to include(sync_status: "synced", cal_event_id: deterministic_id)
+    end
+
     it "does not adopt a stamped event of the other kind" do
       other_kind = stamped_event(id: "gcal-other-kind", fingerprint: fingerprint, kind: "routine")
       stub_fingerprint_list([other_kind])

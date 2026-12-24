@@ -15,15 +15,16 @@ module SchoolBell
       MIN_IMAGE_DIMENSION = CandidateImageExtractor::MIN_IMAGE_DIMENSION
 
       HTML_MARKER_REGEX = /<(?:!doctype\s+html|html|head|body|main|article|section|div|p)\b/i
-      NOISE_OPEN_REGEX = /<(script|style|noscript|svg|iframe|head)\b[^>]*>/im
+      # An <svg/> that closes itself has nothing in it to leave out.
+      NOISE_OPEN_REGEX = %r{<(!--|(?:script|style|noscript|svg|iframe|head)(?=[\s/>]))(?!(?<=svg)[^<>]*/>)}i
       NOISE_CLOSE_REGEXES = %w[script style noscript svg iframe head].to_h do |tag|
-        [tag, %r{</#{tag}\s*>}i]
-      end.freeze
-      COMMENT_REGEX = /<!--.*?-->/m
+        [tag, %r{</#{tag}(?=[\s/>])[^>]*>}i]
+      end.merge("!--" => /(?<=<!--)-?>|--!?>/).freeze
       BLOCK_TAGS = %w[p div li tr h1 h2 h3 h4 h5 h6 section article header footer table thead tbody].freeze
       BLOCK_BOUNDARY_REGEX = %r{(?:<br\s*/?>|</(?:#{BLOCK_TAGS.join("|")})>)}i
       CELL_SEPARATOR_REGEX = %r{</(?:td|th)>}i
-      TAG_REGEX = %r{<(?=[a-zA-Z/!?])(?:[^>"']|"[^"]*"|'[^']*')*>}
+      REST_OF_TAG = CandidateImageExtractor::REST_OF_TAG
+      TAG_REGEX = %r{<(?=[a-zA-Z/!?])#{REST_OF_TAG}}
       NAMED_ENTITIES = {
         "nbsp" => "\u00A0", "ensp" => "\u2002", "emsp" => "\u2003", "thinsp" => "\u2009",
         "ndash" => "\u2013", "mdash" => "\u2014", "lsquo" => "\u2018", "rsquo" => "\u2019",
@@ -36,7 +37,8 @@ module SchoolBell
         "iexcl" => "\u00A1", "iquest" => "\u00BF", "eacute" => "\u00E9", "egrave" => "\u00E8"
       }.freeze
       NAMED_ENTITY_REGEX = /&([A-Za-z][A-Za-z0-9]+);/
-      H1_REGEX = %r{<h1\b(?:[^>"']|"[^"]*"|'[^']*')*>(.*?)</h1\s*>}im
+      BASE_REGEX = /<(?i:base)(?=\s)#{REST_OF_TAG}/
+      H1_REGEX = %r{<h1\b#{REST_OF_TAG}(.*?)</h1\s*>}im
 
       def initialize(candidate_image_extractor: CandidateImageExtractor.new)
         @candidate_image_extractor = candidate_image_extractor
@@ -55,7 +57,8 @@ module SchoolBell
           char_count: text.length,
           text: text,
           heading: extract_heading(stripped),
-          image_urls: @candidate_image_extractor.extract_candidate_images(stripped, source_url)
+          image_urls: @candidate_image_extractor.extract_candidate_images(stripped, source_url,
+                                                                          base_tag: base_tag(data, stripped))
         }
       rescue Regexp::TimeoutError
         raise HtmlExtractionError, "HTML extraction timed out"
@@ -76,36 +79,38 @@ module SchoolBell
         raise HtmlExtractionError, "Content does not appear to be valid HTML" unless HTML_MARKER_REGEX.match?(html)
       end
 
+      # One pass that leaves out comments and noise blocks. Whichever opens
+      # first wins, so a "<!--" inside a script doesn't start a comment. An
+      # opening with no close is ordinary text, and is looked for only once,
+      # which keeps a page full of them quick.
       def strip_comments_and_noise(html)
-        strip_noise_blocks(html.gsub(COMMENT_REGEX, " "))
+        result = String.new(encoding: html.encoding)
+        never_closed = Set.new
+        pos = 0
+        while (opening_start = html.byteindex(NOISE_OPEN_REGEX, pos))
+          kind = Regexp.last_match(1).downcase
+          opening_end = Regexp.last_match.byteoffset(0).last
+          result << html.byteslice(pos...opening_start)
+          pos = opening_end
+          if !never_closed.include?(kind) && html.byteindex(NOISE_CLOSE_REGEXES.fetch(kind), opening_end)
+            pos = Regexp.last_match.byteoffset(0).last
+            result << (kind == "!--" ? " " : "\n")
+          else
+            never_closed << kind
+            result << html.byteslice(opening_start...opening_end)
+          end
+        end
+        result << html.byteslice(pos..)
       end
 
-      # Single-pass linear scan: leftmost noise opening, then its first
-      # matching close; text outside noise blocks is emitted once. An
-      # opening with no close keeps the remainder verbatim (matching the
-      # old single-unclosed-tag semantics and well-formed blocks, incl.
-      # scripts containing a<b) without rescanning to EOF per opener.
-      def strip_noise_blocks(html)
-        result = String.new(encoding: html.encoding)
-        pos = 0
-        while pos < html.length
-          match = NOISE_OPEN_REGEX.match(html, pos)
-          unless match
-            result << html[pos..]
-            break
-          end
+      # The tag that says where the page's addresses start from. It is in the
+      # head, which isn't part of the text.
+      def base_tag(html, stripped)
+        head_start = html.byteindex(/<head(?=[\s>])/i)
+        return stripped[BASE_REGEX] unless head_start
 
-          result << html[pos...match.begin(0)]
-          close_match = NOISE_CLOSE_REGEXES.fetch(match[1].downcase).match(html, match.end(0))
-          unless close_match
-            result << html[match.begin(0)..]
-            break
-          end
-
-          result << "\n"
-          pos = close_match.end(0)
-        end
-        result
+        head_end = html.byteindex(%r{</head(?=[\s>])}i, head_start) || html.bytesize
+        strip_comments_and_noise(html.byteslice(head_start...head_end))[BASE_REGEX]
       end
 
       # Curated named entities are decoded BEFORE CGI in a single pass;
@@ -116,7 +121,11 @@ module SchoolBell
         curated = text.gsub(NAMED_ENTITY_REGEX) do |entity|
           NAMED_ENTITIES.fetch(Regexp.last_match(1).downcase, entity)
         end
-        CGI.unescapeHTML(curated)
+        # A number code can stand for something that isn't valid text, or use the
+        # Windows numbering for a quote or dash, as older editors do.
+        CGI.unescapeHTML(curated).scrub("").gsub(/[\u0080-\u009F]/) do |char|
+          char.ord.chr.encode(Encoding::UTF_8, Encoding::Windows_1252, undef: :replace, replace: "")
+        end
       end
 
       def extract_clean_text(stripped_html)

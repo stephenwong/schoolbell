@@ -273,6 +273,16 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(notices.get("fp-other")[:newsletter_sha256]).to eq("sha-other")
     end
 
+    it "keeps a newsletter link that another scan saves at the same moment" do
+      seed_immutable_notice("fp-a")
+      allow(notices).to receive(:list).and_wrap_original do |original, **options|
+        original.call(**options).tap { seed_immutable_notice("fp-a", newsletter_sha256: "sha-next") }
+      end
+
+      expect(notices.reassign_newsletter_sha256(from_sha256: "sha-orig", to_sha256: "sha-new")).to eq(1)
+      expect(notices.get("fp-a")[:newsletter_sha256s]).to eq(%w[sha-new sha-next])
+    end
+
     it "returns 0 and changes nothing for a blank or identical sha pair" do
       seed_immutable_notice("fp-a")
 

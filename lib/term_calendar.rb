@@ -1,27 +1,34 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "term_calendar/labels"
+require_relative "term_calendar/named_terms"
 
 module SchoolBell
   module TermCalendar
-    # NSW Eastern division term dates for government schools. The 2025–2027
-    # rows are retained from the original table; 2028–2030 are from the official
-    # NSW future/past calendars page (checked 2026-12-22). Refresh this table
-    # when the department publishes new years; unmapped years fall back to
-    # "Week of …" labels.
-    def self.build_terms(pairs)
-      pairs.each_with_index.map do |(start_iso, finish_iso), idx|
-        { term: idx + 1, start: Date.iso8601(start_iso), finish: Date.iso8601(finish_iso) }.freeze
+    extend NamedTerms
+
+    # NSW Eastern division term dates for government schools, from the
+    # department's calendar pages (checked 2026-12-24). Refresh this table when
+    # it publishes new years; unmapped years fall back to "Week of …" labels.
+    #
+    # Each term is its first day, its last day and, where the page lists them,
+    # the first day children attend. The first day includes staff-only days,
+    # because schools count Week 1 from it. Routines start with the children.
+    def self.build_terms(rows)
+      rows.each_with_index.map do |row, idx|
+        start, finish, children_start = row.map { |iso| Date.iso8601(iso) }
+        { term: idx + 1, start: start, finish: finish, children_start: children_start || start }.freeze
       end.freeze
     end
 
     NSW_TERMS = {
-      2025 => build_terms([%w[2025-02-03 2025-04-11], %w[2025-04-28 2025-07-04],
+      2025 => build_terms([%w[2025-01-31 2025-04-11 2025-02-06], %w[2025-04-28 2025-07-04],
                            %w[2025-07-21 2025-09-26], %w[2025-10-13 2025-12-19]]),
-      2026 => build_terms([%w[2026-02-02 2026-04-02], %w[2026-04-20 2026-07-03],
+      2026 => build_terms([%w[2026-01-27 2026-04-02 2026-02-02], %w[2026-04-20 2026-07-03],
                            %w[2026-07-20 2026-09-25], %w[2026-10-12 2026-12-18]]),
-      2027 => build_terms([%w[2027-02-01 2027-04-09], %w[2027-04-26 2027-07-02],
-                           %w[2027-07-19 2027-09-24], %w[2027-10-11 2027-12-17]]),
+      2027 => build_terms([%w[2027-01-28 2027-04-09 2027-02-03], %w[2027-04-27 2027-07-02 2027-04-29],
+                           %w[2027-07-19 2027-09-24 2027-07-20], %w[2027-10-11 2027-12-17]]),
       2028 => build_terms([%w[2028-01-31 2028-04-07], %w[2028-04-24 2028-07-07],
                            %w[2028-07-24 2028-09-29], %w[2028-10-16 2028-12-21]]),
       2029 => build_terms([%w[2029-01-29 2029-04-13], %w[2029-04-30 2029-07-06],
@@ -30,32 +37,54 @@ module SchoolBell
                            %w[2030-07-22 2030-09-27], %w[2030-10-14 2030-12-19]])
     }.freeze
 
+    TITLE_LEAD_DAYS = 90
     TBD_GROUP = { key: "tbd", label: "Date TBC", date_range: "" }.freeze
-    TERM_REGEX = /\bTerm\s*([1-4])\b/i
-    YEAR_REGEX = /\b(20\d{2})\b/
 
-    def self.resolve_term_dates(effective_label: nil, newsletter_title: nil, fallback_year: Date.today.year)
-      term_num = extract_term_number(effective_label) || extract_term_number(newsletter_title)
-      return nil unless term_num
-
-      year = extract_year(effective_label) || extract_year(newsletter_title) || fallback_year
-      match = find_term(year, term_num) || {}
-      {
-        effective_label: "Term #{term_num}",
-        start_date: match[:start]&.iso8601,
-        end_date: match[:finish]&.iso8601
-      }
+    # When a newsletter came out, as nearly as it says: its printed date, else the
+    # term or year in its title, else today. Its title can name a term still to
+    # come, but the newsletter itself is already out.
+    def self.issue_date(printed: nil, title: nil, today: Date.today)
+      parse_iso_date(printed) || [title_date(title, today), today].compact.min
     end
 
-    def self.extract_term_number(text)
-      match = TERM_REGEX.match(text.to_s)
-      match ? match[1].to_i : nil
+    # Puts newsletters in order: by the printed date, else by the term and week in
+    # the heading. Nil when it has neither, or when that week is still to come:
+    # "Term 1 Week 8" in November is an old issue. The year of a term can be a
+    # guess, so don't use this to tell which issue a page is.
+    def self.order_date(printed:, heading:, today: Date.today)
+      date = parse_iso_date(printed)
+      week = Labels.week(heading)
+      return date if date || week.nil? || Labels.term(heading).nil?
+
+      start = title_date(heading, today)
+      week_start = monday_of(start) + ((week - 1) * 7) if start
+      week_start if week_start && week_start <= today + 7
     end
 
-    def self.extract_year(text)
-      match = YEAR_REGEX.match(text.to_s)
-      match ? match[1].to_i : nil
+    # The first day of the term in a title that prints its year too ("Term 1 2027").
+    def self.titled_term_start(title)
+      find_term(Labels.term_year(title), Labels.term(title))&.fetch(:start)
     end
+
+    # A newsletter can name a term a few months early, but not a later year: that
+    # is next year's intake or a postcode, unless it is printed with the term
+    # ("Term 1 2027"). This year without a term says nothing more than today does.
+    # A past year alone is read from February, so that the term that ended just
+    # before the newsletter isn't the year before's.
+    def self.title_date(title, today)
+      named = titled_term_start(title)
+      return named if named
+
+      year = Labels.year(title)
+      years = [year, *((today.year - 1)..(today.year + 1))].compact.uniq
+      starts = years.filter_map { |yr| find_term(yr, Labels.term(title))&.fetch(:start) }
+      starts = starts.select { |start| start <= today + TITLE_LEAD_DAYS }
+      printed = starts.find { |start| start.year == year }
+      return printed if printed
+
+      year && year < today.year ? Date.new(year, 2, 1) : starts.max
+    end
+    private_class_method :title_date
 
     def self.week_group_for(iso_date)
       date = parse_iso_date(iso_date)
@@ -104,29 +133,40 @@ module SchoolBell
     # label wins over dates; otherwise the term is derived from the routine
     # dates. Returns {key:, label:, date_range:, current:, sort_key:} where
     # sort_key orders dated terms chronologically, then undated terms, then
-    # custom labels, then no-term routines.
+    # custom labels, then no-term routines. Only a term in the table has dates
+    # of its own: routines under any other heading can each have different ones.
     def self.term_group_for(routine, today: Date.today)
       label_text = clean_utf8_text(routine_value(routine, :effective_label))
       start_date = parse_iso_date(routine_value(routine, :start_date))
       end_date = parse_iso_date(routine_value(routine, :end_date))
 
-      identity = term_identity(label_text, start_date, end_date)
-      return fallback_group_hash(label_text, start_date, end_date, today) unless identity[:term]
+      identity = term_identity(label_text, start_date, end_date, today)
+      return fallback_group_hash(label_text) unless identity[:term]
 
-      match = identity[:year] ? find_term(identity[:year], identity[:term]) : nil
-      range_current = term_range_and_current(match, start_date, end_date, today)
-      term_group_hash(identity[:term], identity[:year], match, range_current[:range], range_current[:current])
+      term_group_hash(identity[:term], identity[:year], today)
     end
 
-    def self.term_identity(label_text, start_date, end_date)
-      term_num = extract_term_number(label_text)
-      year = extract_year(label_text)
-      return { term: term_num, year: year } if term_num && year
-      return { term: term_num, year: labeled_term_year(term_num, start_date, end_date) } if term_num
+    def self.term_identity(label_text, start_date, end_date, today)
+      numbers = Labels.terms(label_text)
+      if numbers.one?
+        year = Labels.year(label_text) || labeled_term_year(numbers.first, start_date, end_date)
+        return { term: numbers.first, year: year }
+      end
 
-      derived = derive_term(start_date) || derive_term(end_date)
-      derived ? { term: derived[:term], year: derived[:year] } : { term: nil, year: start_date&.year }
+      latest_started_term(start_date, end_date, today) || derive_term(start_date) || derive_term(end_date) ||
+        { term: nil, year: nil }
     end
+
+    # A routine that runs over several terms belongs to the latest one to have
+    # started, or to its first before then.
+    def self.latest_started_term(start_date, end_date, today)
+      return nil unless start_date && end_date
+
+      running = NSW_TERMS.values.flatten.select { |term| term[:start] <= end_date && term[:finish] >= start_date }
+      match = running.rfind { |term| term[:start] <= today } || running.first
+      match && { term: match[:term], year: match[:start].year }
+    end
+    private_class_method :latest_started_term
 
     # Prefer the year of a routine date that falls inside the labeled term
     # (matters when dates span a year boundary); fall back to any date's year.
@@ -140,12 +180,6 @@ module SchoolBell
 
       match = find_term(date.year, term_num)
       date.year if match && date.between?(match[:start], match[:finish])
-    end
-
-    def self.term_range_and_current(match, start_date, end_date, today)
-      range = match ? format_date_range(match[:start], match[:finish]) : routine_range(start_date, end_date)
-      current = match ? today.between?(match[:start], match[:finish]) : dates_cover?(start_date, end_date, today)
-      { range: range, current: current }
     end
 
     def self.format_date_range(start_date, finish_date)
@@ -185,6 +219,12 @@ module SchoolBell
       match && { term: match[:term], year: date.year }
     end
 
+    # The last day of the term that a day is in.
+    def self.term_end(iso_date)
+      term = derive_term(parse_iso_date(iso_date))
+      term && find_term(term[:year], term[:term])[:finish].iso8601
+    end
+
     def self.value_for(record, key)
       return nil unless record.respond_to?(:[])
 
@@ -195,21 +235,13 @@ module SchoolBell
       alias routine_value value_for
     end
 
-    def self.dates_cover?(start_date, end_date, today)
-      finish = end_date || start_date
-      !start_date.nil? && start_date <= today && today <= finish
-    end
-
-    def self.routine_range(start_date, end_date)
-      start_date && end_date ? format_date_range(start_date, end_date) : ""
-    end
-
-    def self.term_group_hash(term_num, year, match, range, current)
+    def self.term_group_hash(term_num, year, today)
+      match = find_term(year, term_num)
       {
         key: year ? "term-#{year}-#{term_num}" : "term-#{term_num}",
         label: year ? "Term #{term_num} · #{year}" : "Term #{term_num}",
-        date_range: range,
-        current: current,
+        date_range: match ? format_date_range(match[:start], match[:finish]) : "",
+        current: !match.nil? && today.between?(match[:start], match[:finish]),
         sort_key: term_sort_key(year, term_num, match)
       }
     end
@@ -220,16 +252,13 @@ module SchoolBell
       [0, match ? match[:start].iso8601 : "#{year}-01-01", term_num]
     end
 
-    def self.fallback_group_hash(label_text, start_date, end_date, today)
-      if label_text.empty?
-        { key: "no-term", label: "No term set", date_range: routine_range(start_date, end_date),
-          current: dates_cover?(start_date, end_date, today), sort_key: [3, "", 0] }
-      else
-        { key: "label-#{label_text.downcase}", label: label_text,
-          date_range: routine_range(start_date, end_date),
-          current: dates_cover?(start_date, end_date, today),
-          sort_key: [2, label_text.downcase, 0] }
-      end
+    def self.fallback_group_hash(label_text)
+      group = if label_text.empty?
+                { key: "no-term", label: "No term set", sort_key: [3, "", 0] }
+              else
+                { key: "label-#{label_text.downcase}", label: label_text, sort_key: [2, label_text.downcase, 0] }
+              end
+      group.merge(date_range: "", current: false)
     end
   end
 end
