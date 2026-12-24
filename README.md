@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Ruby](https://img.shields.io/badge/Ruby-4-CC342D?logo=ruby&logoColor=white)
 ![Google Cloud Run](https://img.shields.io/badge/Google%20Cloud%20Run-Deploy-4285F4?logo=googlecloud&logoColor=white)
-![Gemini API](https://img.shields.io/badge/Gemini%20API-Structured%20JSON-8E75B2?logo=googlegemini&logoColor=white)
+![OpenRouter](https://img.shields.io/badge/OpenRouter-Structured%20JSON-8E75B2)
 
 Turn Australian school web eNewsletters (like Schoolzine) into reviewed Google Calendar events—without the weekly copy-paste chore! 🏫✨📅
 
@@ -57,7 +57,7 @@ flowchart LR
 
 ## 🔏 Privacy & Cost
 
-- **Sent to Gemini:** the newsletter's text and flyer images, plus the titles, dates, start times, weekdays and year groups of saved events and routines, to spot duplicates. The children's names you save in Settings are not sent, but a name that appears in a newsletter, or that you type into a title, can be.
+- **Sent to AI models through OpenRouter:** the newsletter's text and flyer images, plus the titles, dates, start times, weekdays and year groups of saved events and routines, to spot duplicates. The children's names you save in Settings are not sent, but a name that appears in a newsletter, or that you type into a title, can be. OpenRouter passes the text to a company that runs the model. Only companies that don't train on it are used, but they can keep some of it for abuse checks.
 - **Sent to Google Calendar:** only the events and routines you add. Each entry includes the names and school years of the children it applies to. Entries for the whole school, or with no year group, include every child.
 - **Kept in your own Firestore database:** events and routines for about 180 days after they end, and newsletter records for about a year after they were last processed. Some things have no expiry date:
   - **Children's names and school years** stay until you remove them in Settings.
@@ -65,7 +65,7 @@ flowchart LR
   - **Your Google access (stored encrypted) and email address** stay until you press **Disconnect Google Calendar**.
   - **A Google account ID** stays for each person who has finished or closed the Getting started card. It isn't their email address, and the app has no button to remove it.
 - **Who can sign in:** only the Google accounts you list.
-- **Cost control:** a daily cap on Gemini calls (50 in production), and Cloud Run shuts down when nobody is using it.
+- **Cost control:** a daily cap on AI calls (50 in production), and Cloud Run shuts down when nobody is using it.
 
 See [SECURITY.md](SECURITY.md) for the security controls.
 
@@ -86,13 +86,13 @@ flowchart TB
     end
 
     Ingest -->|"HTTPS (SSRF-safe)"| School["📰 School eNewsletter"]
-    Ingest -->|"Text + Flyer Images"| Gemini["🤖 Gemini API"]
+    Ingest -->|"Text + Flyer Images"| AI["🤖 OpenRouter<br/>(Muse Ember, Gemini Decision)"]
     App -->|"Notices, Routines & Settings"| Firestore[("🔥 Firestore")]
     Sync -->|"Idempotent Sync"| GCal["📅 Google Calendar"]
 ```
 
 - 🖥️ **One Ruby app, no build step:** pages are rendered on the server and updated in place with HTMX.
-- 🔒 **AI output is never trusted:** everything Gemini returns is cleaned and checked before it is saved.
+- 🔒 **AI output is never trusted:** everything a model returns is cleaned and checked before it is saved.
 - 📐 **Design decisions** are recorded in [`docs/adr/`](docs/adr/README.md).
 
 ---
@@ -103,7 +103,7 @@ flowchart TB
 |---|---|---|
 | 🌐 **Web App** | Ruby 4 (latest), Roda, Puma, Erubi | Fast cold starts on Cloud Run, minimal memory |
 | ⚡ **Frontend** | Vendored HTMX + plain CSS & JS | Zero Node/webpack build step |
-| 🧠 **Extraction** | Pure-Ruby HTML extractor + Gemini API | No headless browser or OCR binaries |
+| 🧠 **Extraction** | Pure-Ruby HTML extractor + AI models through OpenRouter | No headless browser or OCR binaries |
 | 🔥 **Database** | Google Cloud Firestore | Prefix-isolated (`local_`, `prod_`) |
 | ☁️ **Hosting** | Firebase Hosting + Google Cloud Run | Scales to zero (`min-instances=0`) |
 | 🏗️ **Infrastructure** | Terraform (applied by GitHub Actions) | One source of truth for all GCP and deploy config |

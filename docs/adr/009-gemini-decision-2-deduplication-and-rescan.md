@@ -46,3 +46,5 @@ Introduce a post-extraction `gemini-decision-2` Decisions API stage (`POST /v1be
 - **Positive**: Fewer duplicate event cards across weekly issues, suppression of redundant event reminders for recurring routines, cleaner review queues via calibrated relevance gating, and one-click rescanning of previously ingested newsletters.
 - **Trade-offs**: Adds a second Gemini API call class (`POST /v1beta/decisions`) that shares `MAX_DAILY_GEMINI_CALLS`, so high-volume ingestion may reach the daily cap sooner if many ambiguous pairs appear.
 - **New configuration & routes**: Adds `GEMINI_DECISION_MODEL`, `POST /notices/:fp/merge` for manually merging flagged duplicate pairs, and `POST /newsletters/:sha256/rescan` for forced re-ingestion.
+
+> **Amendment note (2026-12-24, ADR-030):** The same model is now reached through OpenRouter (`POST /api/v1/decisions`), not from Google directly. `GEMINI_DECISION_MODEL` is now `DECISION_MODEL`. ADR-030 (AI models through OpenRouter) has the reasons. The other decisions stand.

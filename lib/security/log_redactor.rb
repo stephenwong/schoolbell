@@ -10,6 +10,7 @@ module SchoolBell
       EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/
       BEARER_PATTERN = %r{(Bearer\s+)[A-Za-z0-9\-._~+/=]+}i
       GOOGLE_API_KEY_PATTERN = /AIza[0-9A-Za-z\-_]{20,}/
+      OPENROUTER_API_KEY_PATTERN = /sk-or-[0-9A-Za-z\-_]{20,}/
       GOOGLE_ACCESS_TOKEN_PATTERN = /ya29\.[0-9A-Za-z\-_.]+/
       # Shared base for both secret-name lists; the query pattern adds
       # "code" (query-only) and the KV pattern adds "client_secret"
@@ -156,6 +157,7 @@ module SchoolBell
           .gsub(EMAIL_PATTERN, "[REDACTED_EMAIL]")
           .gsub(BEARER_PATTERN, '\1[REDACTED_TOKEN]')
           .gsub(GOOGLE_API_KEY_PATTERN, "[REDACTED_API_KEY]")
+          .gsub(OPENROUTER_API_KEY_PATTERN, "[REDACTED_API_KEY]")
           .gsub(GOOGLE_ACCESS_TOKEN_PATTERN, "[REDACTED_TOKEN]")
           .gsub(QUERY_SECRET_PATTERN, '\1[REDACTED]')
           .gsub(CREDENTIAL_KV_PATTERN) { "#{Regexp.last_match(1)}=[REDACTED]" }

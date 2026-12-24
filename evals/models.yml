@@ -7,21 +7,20 @@
 #                   blank (effort: ) for the model's own default
 #   temperature:    leave it blank (temperature: ) for a model that refuses it. Without
 #                   this line it is 0.1, and without the effort line that is high
-#   prompt: live    use the live app's prompt, instead of the new one in prompt.rb
+#   prompt: gemini  use the prompt the app had for Gemini, instead of the one in prompt.rb
 #   estimate_usd:   the likely cost of one call, used to ask first and to stop at the limit
 #   live: true      the one the live app uses. Others are compared with it.
 
 readers:
-  # The live app calls Google directly, with the same model, prompt and settings. Its
-  # answer format is less strict and it can wait longer.
+  # What the app used until December 2026.
   gemini-flash-lite:
-    live: true
     model: google/gemini-3.5-flash-lite
     effort:
     temperature: 0.1
-    prompt: live
+    prompt: gemini
     estimate_usd: 0.012
   muse-ember-high:
+    live: true
     model: meta/muse-ember-1.1
     effort: high
     estimate_usd: 0.004

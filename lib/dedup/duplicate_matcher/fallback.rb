@@ -86,7 +86,7 @@ module SchoolBell
         !each_has_own_word?(*titles) || quotes.any? { |quote| !names_both?(normalize_title_tokens(quote), *titles) }
       end
 
-      # Gemini often adds a word to a name, as in "Last Day of Term 4". So one word may
+      # The model often adds a word to a name, as in "Last Day of Term 4". So one word may
       # be missing from the sentence, if it has most of two names that share no words.
       def names_both?(sentence, *titles)
         missing = titles.flatten - sentence

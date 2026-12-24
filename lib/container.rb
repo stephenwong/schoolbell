@@ -21,7 +21,7 @@ require_relative "store/firestore_repo"
 module SchoolBell
   module Container
     DEP_KEYS = %i[
-      config logger repo token_cipher oauth url_fetcher html_extractor gemini_client
+      config logger repo token_cipher oauth url_fetcher html_extractor extraction_client
       decisions_client duplicate_matcher notice_deduplicator sanitizer ingestion_pipeline
       sync_service_factory
     ].freeze
@@ -53,7 +53,7 @@ module SchoolBell
       validate_deps!(LazyDeps.new(builders(cfg, quota_breaker)))
     end
 
-    # Shared QuotaBreaker for the Gemini/Decisions stack, built on first use
+    # Shared QuotaBreaker for the two AI clients, built on first use
     # of either client (memoized in the returned lambda's closure).
     def self.build_quota_breaker(cfg)
       holder = {}
@@ -61,7 +61,7 @@ module SchoolBell
         holder[:quota_breaker] ||= begin
           require_relative "ingestion/quota_breaker"
           Ingestion::QuotaBreaker.new(
-            usage_counter_store: deps[:repo].usage_counters, max_daily_calls: cfg.max_daily_gemini_calls,
+            usage_counter_store: deps[:repo].usage_counters, max_daily_calls: cfg.max_daily_ai_calls,
             timezone: cfg.calendar_timezone, logger: deps[:logger]
           )
         end
@@ -92,7 +92,7 @@ module SchoolBell
 
     def self.ai_builders(cfg, quota_breaker)
       {
-        gemini_client: ->(deps) { build_gemini_client(cfg, deps, quota_breaker) },
+        extraction_client: ->(deps) { build_extraction_client(cfg, deps, quota_breaker) },
         decisions_client: ->(deps) { build_decisions_client(cfg, deps, quota_breaker) },
         duplicate_matcher: ->(deps) { build_duplicate_matcher(deps) },
         notice_deduplicator: ->(deps) { build_notice_deduplicator(deps) },
@@ -110,17 +110,19 @@ module SchoolBell
       )
     end
 
-    def self.build_gemini_client(cfg, deps, quota_breaker)
-      require_relative "extraction/gemini_client"
-      Extraction::GeminiClient.new(
-        api_key: cfg.gemini_api_key, model: cfg.gemini_model, quota_breaker: quota_breaker.call(deps)
+    def self.build_extraction_client(cfg, deps, quota_breaker)
+      require_relative "extraction/open_router_client"
+      Extraction::OpenRouterClient.new(
+        api_key: cfg.openrouter_api_key, model: cfg.extraction_model, quota_breaker: quota_breaker.call(deps),
+        logger: deps[:logger]
       )
     end
 
     def self.build_decisions_client(cfg, deps, quota_breaker)
-      require_relative "extraction/decisions_client"
-      Extraction::DecisionsClient.new(
-        api_key: cfg.gemini_api_key, model: cfg.gemini_decision_model, quota_breaker: quota_breaker.call(deps)
+      require_relative "extraction/open_router_decisions_client"
+      Extraction::OpenRouterDecisionsClient.new(
+        api_key: cfg.openrouter_api_key, model: cfg.decision_model, quota_breaker: quota_breaker.call(deps),
+        logger: deps[:logger]
       )
     end
 
@@ -155,8 +157,8 @@ module SchoolBell
       require_relative "ingestion/pipeline"
       Ingestion::Pipeline.new(
         html_extractor: deps[:html_extractor], url_fetcher: deps[:url_fetcher],
-        gemini_client: deps[:gemini_client], sanitizer: deps[:sanitizer], repo: deps[:repo],
-        model_name: cfg.gemini_model, duplicate_matcher: deps[:duplicate_matcher], logger: deps[:logger]
+        extraction_client: deps[:extraction_client], sanitizer: deps[:sanitizer], repo: deps[:repo],
+        model_name: cfg.extraction_model, duplicate_matcher: deps[:duplicate_matcher], logger: deps[:logger]
       )
     end
 

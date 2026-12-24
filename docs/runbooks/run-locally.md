@@ -6,7 +6,7 @@ Pick the smallest setup that does the job:
 |---|---|---|
 | See the public demo pages | Steps 1 and 2 | Ruby 4, and a Firestore emulator |
 | Use the signed-in pages with made-up data | [Click around with made-up data](ui-testing.md#click-around-with-made-up-data) | Ruby 4 and headless Chrome |
-| Sign in with Google and scan a real newsletter | Steps 1 to 3 | Ruby 4, a Firestore emulator, a Google sign-in client and a Gemini API key |
+| Sign in with Google and scan a real newsletter | Steps 1 to 3 | Ruby 4, a Firestore emulator, a Google sign-in client and an OpenRouter key |
 | Test the Firestore code | Steps 1 and 4 | Ruby 4, and a Firestore emulator |
 
 ## Step 1: Start the Firestore emulator
@@ -43,7 +43,7 @@ You can't sign in yet, because `.env.example` holds a dummy Google client.
 
 ## Step 3: Sign in and scan for real
 
-> **This uses real accounts.** *Add to Calendar* writes to a real Google Calendar, and every scan uses your Gemini key. Make a separate test calendar first.
+> **This uses real accounts.** *Add to Calendar* writes to a real Google Calendar, and every scan uses your OpenRouter credit. Make a separate test calendar first.
 
 1. **Create a Google sign-in client.** In the [Google Cloud console](https://console.cloud.google.com/auth/clients), make an OAuth client of type *Web application* in **a separate project from the production one**. When someone disconnects or is refused, Google removes their access for every client in the same project, which would disconnect them from the live site too. Give the client exactly this redirect address: `http://localhost:8080/auth/callback`. Turn on the Google Calendar API in that separate project. If its sign-in screen is in *Testing*, add your own address to its test users.
 2. **Copy the settings file.** Git ignores `.env`, so your real values stay on your machine. The `-n` stops this from overwriting a `.env` you already have.
@@ -59,7 +59,7 @@ You can't sign in yet, because `.env.example` holds a dummy Google client.
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | From the client you just made |
    | `ALLOWED_EMAILS` | The Google address you will sign in with |
    | `DEFAULT_CALENDAR_ID` | Your test calendar's ID, from its settings in Google Calendar. `primary` means your main calendar |
-   | `GEMINI_API_KEY` | Your own key |
+   | `OPENROUTER_API_KEY` | Your own key, with a spending limit |
    | `ALLOWED_NEWSLETTER_HOSTS` | The newsletter's hostname, such as `school.example.edu.au` |
 
 4. **Start the app with your settings:**

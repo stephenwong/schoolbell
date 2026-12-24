@@ -68,23 +68,23 @@ variable "oauth_redirect_uri" {
   }
 }
 
-variable "gemini_model" {
+variable "extraction_model" {
   type        = string
-  description = "Gemini model used for newsletter extraction."
+  description = "OpenRouter model that reads newsletters."
 
   validation {
-    condition     = can(regex("^[a-zA-Z0-9._-]+$", var.gemini_model))
-    error_message = "gemini_model may contain only letters, digits, dots, underscores, and hyphens (mirrors Config)."
+    condition     = can(regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._:-]+$", var.extraction_model))
+    error_message = "extraction_model must be an OpenRouter name such as company/model (mirrors Config)."
   }
 }
 
-variable "gemini_decision_model" {
+variable "decision_model" {
   type        = string
-  description = "Gemini model used by the Decisions stage (mirrors the GEMINI_MODEL knob)."
+  description = "OpenRouter model that spots duplicates."
 
   validation {
-    condition     = can(regex("^[a-zA-Z0-9._-]+$", var.gemini_decision_model))
-    error_message = "gemini_decision_model may contain only letters, digits, dots, underscores, and hyphens (mirrors Config)."
+    condition     = can(regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._:-]+$", var.decision_model))
+    error_message = "decision_model must be an OpenRouter name such as company/model (mirrors Config)."
   }
 }
 
@@ -98,13 +98,13 @@ variable "calendar_timezone" {
   }
 }
 
-variable "max_daily_gemini_calls" {
+variable "max_daily_ai_calls" {
   type        = number
-  description = "Daily Gemini call cap enforced by QuotaBreaker."
+  description = "Daily AI call cap enforced by QuotaBreaker."
 
   validation {
-    condition     = var.max_daily_gemini_calls == floor(var.max_daily_gemini_calls) && var.max_daily_gemini_calls > 0 && var.max_daily_gemini_calls <= 50
-    error_message = "max_daily_gemini_calls must be a whole number between 1 and 50 in production (mirrors Config)."
+    condition     = var.max_daily_ai_calls == floor(var.max_daily_ai_calls) && var.max_daily_ai_calls > 0 && var.max_daily_ai_calls <= 50
+    error_message = "max_daily_ai_calls must be a whole number between 1 and 50 in production (mirrors Config)."
   }
 }
 

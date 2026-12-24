@@ -42,7 +42,8 @@ set -a && source .env.example && set +a && ALLOWED_EMAILS='parent1@example.com,p
 | `ALLOWED_EMAILS` | Google addresses separated by commas. No quotes: a stray quote passes the check but locks that person out | A removed person is signed out at the next restart. See [below](#remove-someone-completely) |
 | `ALLOWED_NEWSLETTER_HOSTS` | Full hostnames separated by commas. No `https://`, paths or wildcards. List `www.` separately if the link uses it | Nothing else |
 | `DEFAULT_CALENDAR_ID` | A calendar's ID. If two or more people sign in, it must be one calendar they share. `primary` means the main calendar of whoever presses the button, so it only works for one person | Events already added stay in the old calendar. Everyone who signs in needs permission to change the new one |
-| `GEMINI_API_KEY` | From Google AI Studio or the Google Cloud console | Nothing else |
+| `GEMINI_API_KEY` | Not used since the move to OpenRouter. It must keep a value until it is removed in January 2027 | Nothing |
+| `OPENROUTER_API_KEY` | From OpenRouter, with a monthly spending limit. Keep it separate from any key used for testing | Nothing else |
 | `GOOGLE_CLIENT_SECRET` | From the Google sign-in client | Nothing else |
 | `GOOGLE_CLIENT_ID` | From the Google sign-in client, which must list the `oauth_redirect_uri` in `terraform/prod.tfvars` | Change the client secret too. After the restart, everyone must open `/auth/login?reconsent=1` on the live site to reconnect their calendar; the **Reconnect** button may not appear |
 | `SESSION_SECRET` | At least 64 characters | Everyone is signed out |
@@ -59,7 +60,7 @@ printf '%s' 'parent1@example.com,parent2@example.com' | gcloud secrets versions 
 For a key or password, use this instead. It asks for the value without showing it or keeping it in your shell history:
 
 ```bash
-read -rs VALUE && printf '%s' "$VALUE" | gcloud secrets versions add GEMINI_API_KEY --project="$PROJECT_ID" --data-file=-; unset VALUE
+read -rs VALUE && printf '%s' "$VALUE" | gcloud secrets versions add OPENROUTER_API_KEY --project="$PROJECT_ID" --data-file=-; unset VALUE
 ```
 
 To create a new random value and save it in one go:
@@ -87,7 +88,9 @@ Verify: open the live site and try the thing you changed. If it won't load, [und
 
 ### 5. Cancel the old key
 
-For `GEMINI_API_KEY` and `GOOGLE_CLIENT_SECRET`, the old value **keeps working at Google until you cancel it**. Once the new one works on the live site, go to where you created the old one. Delete the old API key, or disable and then delete the old client secret. After that, you can't undo the change by going back to the old version.
+For `OPENROUTER_API_KEY` and `GOOGLE_CLIENT_SECRET`, the old value **keeps working at OpenRouter or Google until you cancel it**. Once the new one works on the live site, go to where you created the old one. Delete the old API key, or disable and then delete the old client secret. After that, you can't undo the change by going back to the old version.
+
+The app no longer uses `GEMINI_API_KEY`, but the old key still works at Google until you delete it there. If it leaks before it is removed in January 2027, delete it at Google straight away.
 
 **If the key leaked**, don't wait for the app to shut down by itself: restart it now, check it, then cancel the old key straight away.
 
@@ -120,11 +123,11 @@ Edit `terraform/prod.tfvars`, run `bundle exec rspec spec/infra spec/config_spec
 
 | Setting | Notes |
 |---|---|
-| `max_daily_gemini_calls` | The most Gemini calls in a day. A scan usually uses 2. Production is already at the maximum of 50. Going higher is a cost decision: it needs an ADR, plus changes to `lib/config.rb`, `terraform/variables.tf` and their specs |
-| `gemini_model` | Reads the newsletters. Change it in `.env.example`, `lib/config.rb` and `spec/support/test_env.rb` too |
-| `gemini_decision_model` | Finds duplicates. Change it in `.env.example`, `lib/config.rb` and the specs that name it too |
+| `max_daily_ai_calls` | The most AI calls in a day. A scan usually uses 2. Production is already at the maximum of 50. Going higher is a cost decision: it needs an ADR, plus changes to `lib/config.rb`, `terraform/variables.tf` and their specs |
+| `extraction_model` | Reads the newsletters. Use the name on OpenRouter, such as `company/model`. Change it in `.env.example`, `lib/config.rb` and `spec/support/test_env.rb` too, and move `live: true` in `evals/models.yml` |
+| `decision_model` | Finds duplicates. Change it in `.env.example`, `lib/config.rb`, `evals/models.yml` and the specs that name it too |
 
-A new model can read newsletters differently, so [try it on a real one](ai-extraction.md#try-it-on-a-real-newsletter) first. Changing model needs an ADR.
+A new model must [pass the model tests](compare-models.md) first. Then [try it on a real newsletter](ai-extraction.md#try-it-on-a-real-newsletter). Changing model needs an ADR.
 
 ## Regular upkeep
 
@@ -134,7 +137,8 @@ Everything else updates itself on each build ([ADR-021](../adr/021-latest-versio
 |---|---|---|
 | [School term dates](#add-school-term-dates) | Before 2031 | Events say "Week of 3 Feb" instead of "Term 1 · Week 1" |
 | [Google's proxy addresses](#refresh-googles-proxy-addresses) | Every few months, or when every page says `Forbidden` | The whole site can be blocked |
-| Gemini models | When Google announces a retirement date | Scans fail |
+| AI models | When OpenRouter announces that one is going | Scans fail |
+| OpenRouter credit and the key's spending limit | When OpenRouter says it is running low | Scans fail, and duplicates are found with simpler matching |
 | htmx (`public/htmx.min.js`) | When a release fixes something you need. Replace the file, then run `bundle exec rspec spec/browser` | You miss fixes |
 | Demo events (`data/sample_extracted.json`), newsletters (`DEMO_NEWSLETTERS`) and routines (`SAMPLE_YEAR_START`), the last two in `lib/routes/demo/sample_data.rb` | Before 26 September 2030. Change all three together | Demo events move to the Past tab, the routines show a finished term, and the demo specs start to fail, which stops every deploy |
 

@@ -7,7 +7,7 @@ This directory records the significant architectural, security, and operational 
 | ADR | Title | Status | Date |
 | :--- | :--- | :--- | :--- |
 | [001-roda-over-sinatra.md](001-roda-over-sinatra.md) | Roda over Sinatra and Rails | Accepted | 2026-12-18 |
-| [002-gemini-structured-json.md](002-gemini-structured-json.md) | Gemini Structured JSON Extraction over OCR + Regex | Accepted | 2026-12-18 |
+| [002-gemini-structured-json.md](002-gemini-structured-json.md) | Gemini Structured JSON Extraction over OCR + Regex | Superseded by ADR-030 | 2026-12-18 |
 | [003-cost-caps-and-wif.md](003-cost-caps-and-wif.md) | Daily Cost Caps (Quota Breaker) and Keyless WIF CI/CD | Superseded by ADR-011 | 2026-12-18 |
 | [004-modular-composition-and-zero-build-assets.md](004-modular-composition-and-zero-build-assets.md) | Modular Composition Root and Zero-Build Assets | Accepted | 2026-12-19 |
 | [005-firebase-hosting-cloud-run-fronting.md](005-firebase-hosting-cloud-run-fronting.md) | Firebase Hosting Fronting Cloud Run | Superseded by ADR-013 | 2026-12-19 |
@@ -35,6 +35,7 @@ This directory records the significant architectural, security, and operational 
 | [027-separate-duplicate-detection-module.md](027-separate-duplicate-detection-module.md) | Separate Duplicate Detection Module | Accepted | 2026-12-23 |
 | [028-yearless-dates-from-the-newsletter-date.md](028-yearless-dates-from-the-newsletter-date.md) | Yearless Dates from the Newsletter's Own Date | Accepted | 2026-12-24 |
 | [029-combining-mentions-without-losing-details.md](029-combining-mentions-without-losing-details.md) | Combining Mentions Without Losing a Date, Time or Edit | Accepted | 2026-12-24 |
+| [030-ai-models-through-openrouter.md](030-ai-models-through-openrouter.md) | AI Models Through OpenRouter, Chosen by Tests | Accepted | 2026-12-24 |
 
 Start new records from [000-template.md](000-template.md).
 

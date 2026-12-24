@@ -9,7 +9,7 @@ RSpec.describe SchoolBell::Config do
   let(:valid_env) do
     TEST_ENV.merge(
       "RACK_ENV" => "development",
-      "GEMINI_API_KEY" => "key-123",
+      "OPENROUTER_API_KEY" => "key-123",
       "ALLOWED_EMAILS" => " Parent1@Household.Test , parent2@household.test ",
       "TOKEN_ENCRYPTION_KEY" => Base64.strict_encode64("a" * 32),
       "SESSION_SECRET" => "s" * 64,
@@ -42,13 +42,13 @@ RSpec.describe SchoolBell::Config do
 
     expect(config.allowed_emails).to eq(["parent1@household.test", "parent2@household.test"])
     expect(config.token_encryption_key.bytesize).to eq(32)
-    expect(config.max_daily_gemini_calls).to eq(20)
+    expect(config.max_daily_ai_calls).to eq(20)
     expect(config.firestore_prefix).to eq("custom_")
     expect(config.trusted_proxy_hops).to eq(1)
     expect(config.allowed_newsletter_hosts).to eq([])
     expect(config.allowed_hosts).to eq([])
     expect(config.scanner_ban_enabled).to be(true)
-    expect(config.gemini_decision_model).to eq("gemini-decision-2")
+    expect(config.decision_model).to eq("google/gemini-decision-2")
     expect(config.production?).to be(false)
   end
 
@@ -57,16 +57,16 @@ RSpec.describe SchoolBell::Config do
   end
 
   it "preserves validation order so earlier env errors raise before invalid decision model" do
-    env = valid_env.merge("GEMINI_API_KEY" => "  ", "GEMINI_DECISION_MODEL" => "bad/../model")
+    env = valid_env.merge("OPENROUTER_API_KEY" => "  ", "DECISION_MODEL" => "bad/../model")
 
-    expect_config_error(env, /GEMINI_API_KEY/)
+    expect_config_error(env, /OPENROUTER_API_KEY/)
   end
 
-  it "parses and validates GEMINI_DECISION_MODEL" do
-    cfg = build_config(valid_env.merge("GEMINI_DECISION_MODEL" => "gemini-decision-1"))
-    expect(cfg.gemini_decision_model).to eq("gemini-decision-1")
+  it "parses and validates DECISION_MODEL" do
+    cfg = build_config(valid_env.merge("DECISION_MODEL" => "google/gemini-decision-1"))
+    expect(cfg.decision_model).to eq("google/gemini-decision-1")
 
-    expect_config_error(valid_env.merge("GEMINI_DECISION_MODEL" => "bad/../model"), /GEMINI_DECISION_MODEL/)
+    expect_config_error(valid_env.merge("DECISION_MODEL" => "bad/../model"), /DECISION_MODEL/)
   end
 
   it "parses ALLOWED_NEWSLETTER_HOSTS and requires it in production" do
@@ -158,9 +158,9 @@ RSpec.describe SchoolBell::Config do
   end
 
   it "fails boot when required env vars are missing or empty" do
-    %w[GEMINI_API_KEY ALLOWED_EMAILS TOKEN_ENCRYPTION_KEY SESSION_SECRET
+    %w[OPENROUTER_API_KEY ALLOWED_EMAILS TOKEN_ENCRYPTION_KEY SESSION_SECRET
        GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OAUTH_REDIRECT_URI
-       FIRESTORE_PROJECT_ID DEFAULT_CALENDAR_ID MAX_DAILY_GEMINI_CALLS].each do |key|
+       FIRESTORE_PROJECT_ID DEFAULT_CALENDAR_ID MAX_DAILY_AI_CALLS].each do |key|
       bad = valid_env.merge(key => "   ")
       expect_config_error(bad, /#{key}/)
     end
@@ -183,19 +183,19 @@ RSpec.describe SchoolBell::Config do
     expect_config_error(valid_env.merge("ALLOWED_EMAILS" => "not-an-email"), /invalid email/)
   end
 
-  it "allows MAX_DAILY_GEMINI_CALLS at the production bound of 50" do
-    prod = prod_env("MAX_DAILY_GEMINI_CALLS" => "50")
+  it "allows MAX_DAILY_AI_CALLS at the production bound of 50" do
+    prod = prod_env("MAX_DAILY_AI_CALLS" => "50")
     expect(build_config(prod).production?).to be(true)
   end
 
-  it "rejects MAX_DAILY_GEMINI_CALLS above the production bound" do
-    prod = prod_env("MAX_DAILY_GEMINI_CALLS" => "50")
+  it "rejects MAX_DAILY_AI_CALLS above the production bound" do
+    prod = prod_env("MAX_DAILY_AI_CALLS" => "50")
 
-    expect_config_error(prod.merge("MAX_DAILY_GEMINI_CALLS" => "51"), /cannot exceed 50/)
+    expect_config_error(prod.merge("MAX_DAILY_AI_CALLS" => "51"), /cannot exceed 50/)
   end
 
   it "rejects a non-https OAUTH_REDIRECT_URI in production" do
-    prod = prod_env("MAX_DAILY_GEMINI_CALLS" => "50")
+    prod = prod_env("MAX_DAILY_AI_CALLS" => "50")
 
     expect_config_error(prod.merge("OAUTH_REDIRECT_URI" => "http://schoolbell.example.com/auth/callback"),
                         %r{https://})
@@ -207,18 +207,21 @@ RSpec.describe SchoolBell::Config do
     expect_config_error(valid_env.merge("OAUTH_REDIRECT_URI" => "ht tp://bad"), /malformed/)
   end
 
-  it "rejects invalid MAX_DAILY_GEMINI_CALLS" do
-    expect_config_error(valid_env.merge("MAX_DAILY_GEMINI_CALLS" => "abc"), /positive integer/)
+  it "rejects invalid MAX_DAILY_AI_CALLS" do
+    expect_config_error(valid_env.merge("MAX_DAILY_AI_CALLS" => "abc"), /positive integer/)
 
-    expect_config_error(valid_env.merge("MAX_DAILY_GEMINI_CALLS" => "0"), /> 0/)
+    expect_config_error(valid_env.merge("MAX_DAILY_AI_CALLS" => "0"), /> 0/)
   end
 
   it "rejects invalid RACK_ENV" do
     expect_config_error(valid_env.merge("RACK_ENV" => "preview"), /RACK_ENV/)
   end
 
-  it "rejects invalid GEMINI_MODEL" do
-    expect_config_error(valid_env.merge("GEMINI_MODEL" => "gemini/../bad"), /GEMINI_MODEL/)
+  it "rejects invalid EXTRACTION_MODEL" do
+    # OpenRouter needs the company as well as the model.
+    ["gemini/../bad", "muse-ember-1.1", "/muse", "meta/"].each do |name|
+      expect_config_error(valid_env.merge("EXTRACTION_MODEL" => name), /EXTRACTION_MODEL/)
+    end
   end
 
   it "rejects invalid FIRESTORE_PREFIX" do

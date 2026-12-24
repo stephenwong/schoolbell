@@ -13,6 +13,15 @@ RSpec.describe SchoolBell::Evals::Command do
   let(:env) { { "OPENROUTER_API_KEY" => "or-key" } }
   let(:open_router) { "https://openrouter.ai/api/v1/chat/completions" }
 
+  # Compares Muse Ember with the old model, whichever one is live.
+  before do
+    setups = YAML.safe_load_file(SchoolBell::Evals::Setup::FILE)
+    setups["readers"].each { |name, entry| entry["live"] = name == "gemini-flash-lite" }
+    file = File.join(folder, "models.yml")
+    File.write(file, YAML.dump(setups))
+    stub_const("SchoolBell::Evals::Setup::FILE", file)
+  end
+
   after { FileUtils.remove_entry(folder) }
 
   def run(*arguments, answer: "y\n")
@@ -125,7 +134,7 @@ RSpec.describe SchoolBell::Evals::Command do
     expect(report).to include("Finishes every newsletter in time | No: 1 of 6")
   end
 
-  it "tests the live model with the live app's own prompt and settings" do
+  it "tests the old model with its own prompt and settings" do
     add_newsletter("open")
     live_says(right_answer)
     run("gemini-flash-lite", "--runs", "1")

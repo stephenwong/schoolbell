@@ -14,7 +14,7 @@ RSpec.shared_context "with an ingestion pipeline" do
   let(:repo) { SchoolBell::Store::FirestoreRepo.new(client: FakeFirestore::Client.new(store), prefix: "test_") }
   let(:html_extractor) { SchoolBell::Ingestion::HtmlExtractor.new }
   let(:url_fetcher) { instance_double(SchoolBell::Ingestion::UrlFetcher) }
-  let(:gemini_client) { instance_double(SchoolBell::Extraction::GeminiClient) }
+  let(:extraction_client) { instance_double(SchoolBell::Extraction::OpenRouterClient) }
   let(:sanitizer) { SchoolBell::Extraction::Sanitizer.new }
   let(:sample_html) { read_schoolzine_fixture }
   let(:sample_sha256) { html_extractor.extract!(sample_html, source_url: source_url)[:sha256] }
@@ -38,16 +38,16 @@ RSpec.shared_context "with an ingestion pipeline" do
 
   def build_pipeline(**overrides)
     defaults = {
-      html_extractor: html_extractor, url_fetcher: url_fetcher, gemini_client: gemini_client,
+      html_extractor: html_extractor, url_fetcher: url_fetcher, extraction_client: extraction_client,
       sanitizer: sanitizer, repo: repo, model_name: "gemini-2.5-flash", duplicate_matcher: duplicate_matcher
     }
     SchoolBell::Ingestion::Pipeline.new(**defaults, **overrides)
   end
 
-  def stub_gemini(title:, newsletter_date: :unset, events: [])
+  def stub_extraction(title:, newsletter_date: :unset, events: [])
     payload = { "newsletter_title" => title, "events" => events }
     payload["newsletter_date"] = newsletter_date unless newsletter_date == :unset
-    allow(gemini_client).to receive(:extract).and_return(payload)
+    allow(extraction_client).to receive(:extract).and_return(payload)
   end
 
   def seed_newsletter(status:, title:, parsed_at: :unset, sha256: sample_sha256)
@@ -62,8 +62,8 @@ RSpec.shared_context "with an ingestion pipeline" do
 
   def stub_mark_failed_failure(logger:)
     failing_pipeline = build_pipeline(logger: logger)
-    allow(gemini_client).to receive(:extract)
-      .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+    allow(extraction_client).to receive(:extract)
+      .and_raise(SchoolBell::Extraction::ExtractionError, "OpenRouter timeout")
     allow(repo).to receive(:save_newsletter).and_raise(RuntimeError, "save boom")
     failing_pipeline
   end

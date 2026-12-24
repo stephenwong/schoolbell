@@ -1,6 +1,6 @@
 # Runbook: Changing what the AI reads from newsletters
 
-Use this guide to change the instructions given to Gemini, collect a new piece of information, or adjust how duplicates are found.
+Use this guide to change the instructions given to the AI model, collect a new piece of information, or adjust how duplicates are found.
 
 ## How a scan works
 
@@ -8,12 +8,12 @@ Use this guide to change the instructions given to Gemini, collect a new piece o
 |---|---|---|
 | 1. Fetch | Downloads the page, from an allowed host only | `lib/ingestion/url_fetcher.rb` |
 | 2. Clean the page | Keeps the readable text and up to 6 images: no icons or banners, and flyers before photos | `lib/ingestion/html_extractor.rb`, `image_picker.rb` |
-| 3. Ask Gemini | Sends the text, images, instructions, today's date, the newsletter's own date and the answer format | `lib/extraction/gemini_client.rb`, `schema.rb` |
+| 3. Ask the model | Sends the text, images, instructions, today's date, the newsletter's own date and the answer format | `lib/extraction/open_router_client.rb`, `prompt.rb`, `schema.rb` |
 | 4. Clean the answer | Treats it as untrusted: removes HTML, checks dates, shortens text, marks unsure items "Double-check" | `lib/extraction/sanitizer/` |
 | 5. Find duplicates | Compares with saved events; merges, flags or drops each one | `lib/dedup/duplicate_matcher.rb` |
 | 6. Save | Writes to Firestore, keeping details people have already confirmed | `lib/store/notice_store.rb`, `notice/` |
 
-`lib/ingestion/pipeline.rb` runs steps 2 to 6. A scan has 50 seconds in total and normally uses two Gemini calls: one for step 3 and one for step 5. Step 5 stops waiting for Gemini 10 seconds before the end, to leave time to save.
+`lib/ingestion/pipeline.rb` runs steps 2 to 6. A scan has 50 seconds in total and normally uses two AI calls: one for step 3 and one for step 5. Both stop waiting 10 seconds before the end, to leave time to save.
 
 ## Before you start
 
@@ -23,7 +23,7 @@ Use this guide to change the instructions given to Gemini, collect a new piece o
 
 ## Change the instructions
 
-Edit `EXTRACTION_PROMPT` in `lib/extraction/gemini_client.rb`. Change one thing at a time, then [try it on a real newsletter](#try-it-on-a-real-newsletter). The specs use made-up answers, so **they can't tell you whether a prompt works better**.
+Edit `lib/extraction/prompt.rb`. Change one thing at a time, then [run the model tests](compare-models.md) and [try it on a real newsletter](#try-it-on-a-real-newsletter). The specs use made-up answers, so **they can't tell you whether a prompt works better**.
 
 ## Add a new field
 
@@ -33,8 +33,8 @@ Work down the table, writing a failing spec for each row first. `location` is a 
 
 | # | File | Change | If you miss it |
 |---|---|---|---|
-| 1 | `lib/extraction/schema.rb` | Add it to `EVENT_PROPERTIES` | Gemini never returns it |
-| 2 | `lib/extraction/gemini_client.rb` | Mention it in `EXTRACTION_PROMPT` | Gemini has to guess what you want |
+| 1 | `lib/extraction/schema.rb` | Add it to `EVENT_PROPERTIES` | The model never returns it |
+| 2 | `lib/extraction/prompt.rb` | Mention it | The model has to guess what you want |
 | 3 | `lib/extraction/sanitizer/items.rb` | Clean it and limit its length in `build_sanitized_event` | Removed from the answer |
 | 4 | `lib/store/notice_store.rb` | Add it to `MUTABLE_NOTICE_FIELDS` if people can edit it, or `UPSERTABLE_NOTICE_FIELDS` if not | Never saved |
 | 5 | `lib/store/notice/normalizer.rb` | Return it from `normalize` | Saved, but never read back |
@@ -58,7 +58,7 @@ Each new event goes through these checks, stopping at the first match:
 1. Exactly the same title, date, time, place and years.
 2. The same title, ignoring small words, accents and punctuation, on the same date. The titles of events that a parent merged away count too.
 3. Nearly the same title, or the same quote, on the same date. A quote that names both events doesn't count.
-4. Gemini compares the rest with events from around the same dates, and with routines running on that date. If that fails, simpler title matching is used and `decisions_fallback` is logged.
+4. The scoring model compares the rest with events from around the same dates, and with routines running on that date. If that fails, simpler title matching is used and `decisions_fallback` is logged.
 
 The limits for step 4 are in `lib/dedup/dedup_policy.rb`. Each is a score from 0 to 1:
 
@@ -69,9 +69,9 @@ The limits for step 4 are in `lib/dedup/dedup_policy.rb`. Each is a score from 0
 | `DROP_RELEVANCE_THRESHOLD` | 0.35 | Below: dropped, and logged as `ingestion_item_dropped` |
 | `REVIEW_RELEVANCE_THRESHOLD` | 0.70 | Below: marked "Double-check" |
 
-**Prefer a duplicate to a wrong merge.** People can merge two cards in the app, but they can't split one. That is why a postponed event is shown as a "Possible duplicate" of the old one, however sure Gemini is.
+**Prefer a duplicate to a wrong merge.** People can merge two cards in the app, but they can't split one. That is why a postponed event is shown as a "Possible duplicate" of the old one, however sure the model is.
 
-**Never drop news about a routine.** An event that Gemini takes for a weekly routine is left out, and nobody can bring it back. "Band Practice Cancelled" is kept even if Gemini calls it a repeat, because of the words listed in `lib/dedup/duplicate_matcher/routine_overlap.rb`.
+**Never drop news about a routine.** An event that the model takes for a weekly routine is left out, and nobody can bring it back. "Band Practice Cancelled" is kept even if the model calls it a repeat, because of the words listed in `lib/dedup/duplicate_matcher/routine_overlap.rb`.
 
 A label such as "Years 3-6" or "Stage 2" counts as each of its years when events are compared or filtered (`YearGroups.years_in`). The label itself is saved as it was written.
 
@@ -80,7 +80,7 @@ A label such as "Years 3-6" or "Stage 2" counts as each of its years when events
 1. Follow [Running SchoolBell on your own machine](run-locally.md), steps 1 to 3.
 2. Scan a newsletter and note what's wrong or missing.
 3. Make your change and restart the app.
-4. Press **Rescan** on the same newsletter and compare. Rescan always asks Gemini again; pasting the same link may reuse the saved answer. Details already saved can stay as they were, so for a clean comparison restart the emulator and scan again.
+4. Press **Rescan** on the same newsletter and compare. Rescan always asks the model again; pasting the same link may reuse the saved answer. Details already saved can stay as they were, so for a clean comparison restart the emulator and scan again.
 5. Repeat with two or three newsletters from different schools or terms.
 
 Never commit a real newsletter. Test files must be made up, or have every name, address and link replaced.

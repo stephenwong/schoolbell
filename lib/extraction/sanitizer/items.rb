@@ -89,7 +89,7 @@ module SchoolBell
           [fitted.iso8601, fitted != date || date.year < issued_on.year]
         end
 
-        # Gemini can put a past year on the deadline alone. One that had passed when
+        # The model can put a past year on the deadline alone. One that had passed when
         # the newsletter came out, long before the event, belongs to the last year
         # that still puts it before the event ends.
         def latest_year_up_to(date, last_day)
@@ -137,12 +137,12 @@ module SchoolBell
           label = optional_text(raw["effective_label"], max_len: MAX_EFFECTIVE_LABEL_LENGTH)
           start_date = valid_date_unscrubbed(raw["start_date"])
           end_date = valid_date_unscrubbed(raw["end_date"])
-          # An end date Gemini gave but that can't be right is left out, not replaced.
+          # An end date the model gave but that can't be right is left out, not replaced.
           end_given = !end_date.nil?
           # A "Term 1 2027" newsletter that comes out in December is about 2027's terms.
           titled_start = TermCalendar.titled_term_start(newsletter_title)
           term_on = [issued_on, titled_start].compact.max - DAYS_A_TERM_STAYS_CURRENT
-          # Only the dates Gemini gave can have the wrong year. A term's never do:
+          # Only the dates the model gave can have the wrong year. A term's never do:
           # "Terms 4 and 1" in a Term 1 newsletter started last year.
           unless in_named_terms?(start_date, label, term_on, source_quote)
             start_date, end_date, _, year_needs_review = correct_year_drift_and_dates(

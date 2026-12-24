@@ -2,22 +2,22 @@
 
 SchoolBell uses AI for two jobs: reading a newsletter, and spotting duplicates. The **evals** test how good a model is at each one, using newsletters whose right answers are known. Run them before changing a model, its settings or the prompt.
 
-* **They cost money, so they only run by hand.** They refuse to start in CI. A full reading test costs about 10c for Muse Ember, plus about 35c the first time for the live model. It stops at $2.
+* **They cost money, so they only run by hand.** They refuse to start in CI. A full reading test of a new model also reads everything with the live model the first time, which costs about 10c for Muse Ember. It stops at $2.
 * **They can't touch the live app.** They use none of its database, saved events or daily limit.
 
 ## Run a test
 
-1. **Add your OpenRouter key** to `.env.local`, which git ignores, as `OPENROUTER_API_KEY`. It is the only key needed. The live model is tested through OpenRouter too, with the live app's own prompt and settings. It differs only in the answer format's strict form, the 30-second limit on each try, and the host that OpenRouter picks.
+1. **Add your OpenRouter key** to `.env.local`, which git ignores, as `OPENROUTER_API_KEY`. It is the only key needed.
 2. **Test how a model reads newsletters.** It shows the likely cost and asks before it sends anything.
 
    ```bash
-   bundle exec ruby evals/run.rb muse-ember-high
+   bundle exec ruby evals/run.rb muse-ember-medium
    ```
 
 3. **Run the full test** once you are happy with that. Only this one can pass a model.
 
    ```bash
-   bundle exec ruby evals/run.rb muse-ember-high --all
+   bundle exec ruby evals/run.rb muse-ember-medium --all
    ```
 
 4. **Test how a model spots duplicates.** This costs less than 1c.
@@ -47,6 +47,8 @@ For duplicates, a model must never merge two different events or drop a real one
 ## Add a model
 
 Copy an entry in `evals/models.yml`, then change its name, model id and settings. The notes at the top of that file explain each one. Nothing else needs changing.
+
+If you make it the live model, move `live: true` to its entry. A spec checks that the live entry matches the app's own model and settings.
 
 ## If a date is marked wrong
 

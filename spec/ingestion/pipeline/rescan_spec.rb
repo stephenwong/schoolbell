@@ -17,14 +17,14 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     end
 
     def first_ingest_with_event(ingesting_pipeline = pipeline)
-      allow(gemini_client).to receive(:extract).and_return(
+      allow(extraction_client).to receive(:extract).and_return(
         "newsletter_title" => "Term 4 Week 9", "events" => [book_week_event], "routines" => []
       )
       ingesting_pipeline.ingest(sample_html, source_url: source_url)
     end
 
     def stub_same_event_extraction
-      allow(gemini_client).to receive(:extract).and_return(
+      allow(extraction_client).to receive(:extract).and_return(
         "newsletter_title" => "Term 4 Week 9", "events" => [book_week_event], "routines" => []
       )
     end
@@ -41,7 +41,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       keeper_sha = first[:newsletter][:sha256]
       new_event = book_week_event.merge("title" => "Year 3 Assembly", "start_date" => "2026-08-24",
                                         "source_quote" => "Year 3 Assembly 9am")
-      allow(gemini_client).to receive(:extract).and_return(
+      allow(extraction_client).to receive(:extract).and_return(
         "newsletter_title" => "Term 4 Week 9 Revised", "events" => [book_week_event, new_event], "routines" => []
       )
 
@@ -59,8 +59,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     it "marks the clicked newsletter failed under its own sha when a changed-page rescan extraction fails" do
       first = first_ingest_with_event
       keeper_sha = first[:newsletter][:sha256]
-      allow(gemini_client).to receive(:extract)
-        .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+      allow(extraction_client).to receive(:extract)
+        .and_raise(SchoolBell::Extraction::ExtractionError, "OpenRouter timeout")
 
       expect do
         pipeline.ingest(modified_html, source_url: source_url, force_retry: true, previous_sha256: keeper_sha)
@@ -237,7 +237,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       end
 
       def scan(html, event, **)
-        allow(gemini_client).to receive(:extract).and_return(
+        allow(extraction_client).to receive(:extract).and_return(
           "newsletter_title" => "News", "events" => [event], "routines" => []
         )
         pipeline.ingest(html, source_url: source_url, **)
@@ -315,7 +315,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
 
       it "leaves the clicked row alone when reading the new issue fails" do
         week8_sha = scan(week8_html, week8_event)[:newsletter][:sha256]
-        allow(gemini_client).to receive(:extract).and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+        allow(extraction_client).to receive(:extract).and_raise(SchoolBell::Extraction::ExtractionError,
+                                                                "OpenRouter timeout")
 
         expect { pipeline.ingest(week9_html, source_url: source_url, force_retry: true, previous_sha256: week8_sha) }
           .to raise_error(SchoolBell::Extraction::ExtractionError)
@@ -326,7 +327,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       it "leaves the saved copy of the new issue alone too when reading it fails" do
         week8_sha = scan(week8_html, week8_event)[:newsletter][:sha256]
         week9_sha = scan(week9_html, week9_event)[:newsletter][:sha256]
-        allow(gemini_client).to receive(:extract).and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+        allow(extraction_client).to receive(:extract).and_raise(SchoolBell::Extraction::ExtractionError,
+                                                                "OpenRouter timeout")
 
         expect { pipeline.ingest(week9_html, source_url: source_url, force_retry: true, previous_sha256: week8_sha) }
           .to raise_error(SchoolBell::Extraction::ExtractionError)
@@ -376,7 +378,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
         result = scan(week9_html, week9_event, force_retry: true, previous_sha256: old_sha)
 
         expect(result[:newsletter]).to include(sha256: old_sha, newsletter_heading_date: "2025-12-08")
-        expect(gemini_client).to have_received(:extract).with(anything, hash_including(issue_date: "2025-12-08"))
+        expect(extraction_client).to have_received(:extract).with(anything, hash_including(issue_date: "2025-12-08"))
       end
 
       # An issue scanned before its printed date used to be saved a year too early.
@@ -389,7 +391,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
                         force_retry: true, previous_sha256: "a" * 64)
 
           expect(result[:newsletter][:newsletter_heading_date]).to eq("2026-12-08")
-          expect(gemini_client).to have_received(:extract)
+          expect(extraction_client).to have_received(:extract)
             .with(anything, hash_including(issue_date: "2026-12-08")).at_least(:once)
         end
       end

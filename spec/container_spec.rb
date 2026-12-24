@@ -23,22 +23,26 @@ RSpec.describe SchoolBell::Container do
   end
 
   describe ".build_default_deps" do
-    it "wires default production dependencies including GeminiClient and SyncService factory" do
+    it "wires default production dependencies including the OpenRouter clients and SyncService factory" do
       allow(SchoolBell::Store::FirestoreRepo).to receive(:build_default_client)
         .with(deps[:config].firestore_project_id, logger: anything)
         .and_return(FakeFirestore::Client.new({}))
       built_deps = SchoolBell::Container.build_default_deps(deps[:config])
 
-      expect(built_deps[:gemini_client]).to be_a(SchoolBell::Extraction::GeminiClient)
+      expect(built_deps[:extraction_client]).to be_a(SchoolBell::Extraction::OpenRouterClient)
+      expect(built_deps[:decisions_client]).to be_a(SchoolBell::Extraction::OpenRouterDecisionsClient)
+      %i[extraction_client decisions_client].each do |client|
+        expect(built_deps[client].instance_variable_get(:@logger)).to equal(built_deps[:logger])
+      end
       # The nil-override (config.ru) path in rack_app uses default_deps[:repo].rate_limits;
       # this asserts that half of the wiring here and the override half in the
       # "Rate limiter store wiring" spec above.
       expect(built_deps[:repo].rate_limits).to be_a(SchoolBell::Store::RateLimitStore)
       expect(built_deps[:repo].rate_limits.increment("k", 1, expires_in: 60)).to eq(1)
       expect(built_deps[:url_fetcher].instance_variable_get(:@logger)).to eq(built_deps[:logger])
-      expect(built_deps[:gemini_client].instance_variable_get(:@quota_breaker))
+      expect(built_deps[:extraction_client].instance_variable_get(:@quota_breaker))
         .to equal(built_deps[:decisions_client].instance_variable_get(:@quota_breaker))
-      expect(built_deps[:gemini_client].instance_variable_get(:@quota_breaker).instance_variable_get(:@logger))
+      expect(built_deps[:extraction_client].instance_variable_get(:@quota_breaker).instance_variable_get(:@logger))
         .to equal(built_deps[:logger])
       cal_sync = built_deps[:sync_service_factory].call("ya29.tok")
       expect(cal_sync).to be_a(SchoolBell::Calendar::SyncService)

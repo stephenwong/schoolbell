@@ -1,19 +1,19 @@
 locals {
   plain_env = {
-    RACK_ENV              = "production"
-    FIRESTORE_PROJECT_ID  = var.project_id
-    FIRESTORE_PREFIX      = var.firestore_prefix
-    GEMINI_MODEL          = var.gemini_model
-    GEMINI_DECISION_MODEL = var.gemini_decision_model
+    RACK_ENV             = "production"
+    FIRESTORE_PROJECT_ID = var.project_id
+    FIRESTORE_PREFIX     = var.firestore_prefix
+    EXTRACTION_MODEL     = var.extraction_model
+    DECISION_MODEL       = var.decision_model
     # Firebase Hosting site_id is var.project_id, so the public hostname
     # always moves together with the project (see terraform_spec.rb).
-    ALLOWED_HOSTS          = "${var.project_id}.web.app"
-    CALENDAR_TIMEZONE      = var.calendar_timezone
-    MAX_DAILY_GEMINI_CALLS = tostring(var.max_daily_gemini_calls)
-    OAUTH_REDIRECT_URI     = var.oauth_redirect_uri
-    TRUSTED_PROXY_HOPS     = tostring(var.trusted_proxy_hops)
-    TRUSTED_PROXY_CIDRS    = local.trusted_proxy_cidrs
-    SCANNER_BAN_ENABLED    = var.scanner_ban_enabled ? "true" : "false"
+    ALLOWED_HOSTS       = "${var.project_id}.web.app"
+    CALENDAR_TIMEZONE   = var.calendar_timezone
+    MAX_DAILY_AI_CALLS  = tostring(var.max_daily_ai_calls)
+    OAUTH_REDIRECT_URI  = var.oauth_redirect_uri
+    TRUSTED_PROXY_HOPS  = tostring(var.trusted_proxy_hops)
+    TRUSTED_PROXY_CIDRS = local.trusted_proxy_cidrs
+    SCANNER_BAN_ENABLED = var.scanner_ban_enabled ? "true" : "false"
   }
 
   image = "${var.region}-docker.pkg.dev/${var.project_id}/${var.artifact_registry_repo}/app:${var.image_tag}"

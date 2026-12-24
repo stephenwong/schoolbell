@@ -6,7 +6,7 @@ What each part of SchoolBell does and where it lives. For the reasons behind it,
 
 1. **Fetch:** `Ingestion::UrlFetcher` downloads the page safely.
 2. **Read:** `Ingestion::HtmlExtractor` pulls out the text, the heading and any flyer images.
-3. **Extract:** `Extraction::GeminiClient` asks Gemini for events and weekly routines.
+3. **Extract:** `Extraction::OpenRouterClient` asks an AI model for events and weekly routines.
 4. **Clean:** `Extraction::Sanitizer` treats the answer as untrusted and checks every field.
 5. **Compare:** `Dedup::DuplicateMatcher` merges, flags or drops anything already saved.
 6. **Save:** `Store::FirestoreRepo` writes to Firestore.
@@ -68,14 +68,15 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
   - `pipeline/sibling_reconciliation.rb` tidies up duplicate copies of the same issue after a rescan.
 - **`url_fetcher.rb`** accepts pages up to 5 MiB and same-site JPEG, PNG and WebP images up to 2 MiB. Its rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `url_fetcher/charset.rb` turns a page into UTF-8, using the character set that its byte-order mark, header or `<meta>` tag names.
 - **`html_extractor.rb`** cleans the page and hashes its text. `CandidateImageExtractor` lists up to 20 images, and `ImagePicker` downloads them and sends at most six: no icons or banners, and flyers before photos. `HeadingDateParser` reads the printed date (ADR-016, newsletter heading identity).
-- **`quota_breaker.rb`** limits Gemini calls per day, counted in the family's timezone. If it can't count, it blocks the call.
+- **`quota_breaker.rb`** limits AI calls per day, counted in the family's timezone. If it can't count, it blocks the call.
 
 ## AI extraction: `lib/extraction/`
 
-- **`gemini_client.rb`** makes one call with the text and images, and gets JSON back in the shape set by `Schema`.
+- **`open_router_client.rb`** sends the text and images to a model through OpenRouter, and gets JSON back in the shape set by `Schema`. It tries once more if a host fails quickly. `prompt.rb` holds the instructions.
 - **`sanitizer.rb`** and its folder strip HTML and unknown links, check dates, limit lengths and mark low-confidence items for review.
-- **`decisions_client.rb`** asks Gemini whether two items are the same.
-- **`open_router_client.rb`** and **`open_router_decisions_client.rb`** do the same two jobs through OpenRouter, which offers many companies' models. The live app doesn't use them yet; only the evals do. `prompt.rb` holds the prompt they use.
+- **`open_router_decisions_client.rb`** asks a scoring model whether two items are the same.
+- **`open_router_transport.rb`** sends the requests for both, and refuses hosts that train on them (ADR-030, AI models through OpenRouter).
+- **`gemini_client.rb`** and **`decisions_client.rb`** called Google directly. The app no longer uses them. They stay until January 2027, so that going back is one revert.
 
 ## Testing AI models: `evals/`
 

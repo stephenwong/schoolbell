@@ -2,7 +2,7 @@
 
 require "time"
 require_relative "../errors/quota_errors"
-require_relative "../extraction/gemini_client"
+require_relative "../extraction/open_router_client"
 require_relative "../extraction/sanitizer"
 require_relative "../store/collection_helpers"
 require_relative "../term_calendar"
@@ -27,17 +27,17 @@ module SchoolBell
 
       MAX_ERROR_REASON_LENGTH = 200
       IMAGE_FETCH_BUDGET_SECONDS = 15
-      # The duplicate check stops this long before the deadline, to leave time to save.
+      # Reading and the duplicate check stop this long before the deadline, to leave time to save.
       SAVE_RESERVE_SECONDS = 10
       CACHE_MAX_AGE_SECONDS = Store::CollectionHelpers::DATE_ANCHORED_TTL_DAYS *
                               Store::CollectionHelpers::SECONDS_PER_DAY
 
       # rubocop:disable-next Metrics/ParameterLists
-      def initialize(html_extractor:, url_fetcher:, gemini_client:, sanitizer:, repo:, model_name:,
+      def initialize(html_extractor:, url_fetcher:, extraction_client:, sanitizer:, repo:, model_name:,
                      duplicate_matcher:, logger: nil, clock: Deadline::DEFAULT_CLOCK)
         @html_extractor = html_extractor
         @url_fetcher = url_fetcher
-        @gemini_client = gemini_client
+        @extraction_client = extraction_client
         @sanitizer = sanitizer
         @repo = repo
         @model_name = model_name
@@ -136,7 +136,8 @@ module SchoolBell
         effective_sha256 = previous_sha256 || meta[:sha256]
         images = fetch_candidate_images(meta[:image_urls], deadline)
         issue_date = meta[:issue_date]
-        raw = @gemini_client.extract(meta[:text], images: images, deadline: deadline.to_f, issue_date: issue_date)
+        raw = @extraction_client.extract(meta[:text], images: images, issue_date: issue_date,
+                                                      deadline: deadline.to_f - SAVE_RESERVE_SECONDS)
         sanitized = @sanitizer.sanitize(raw, issue_date: issue_date)
         persist_extracted(meta, sanitized, source_url, deadline, newsletter_sha256: effective_sha256,
                                                                  previous_sha256: previous_sha256,
@@ -231,7 +232,7 @@ module SchoolBell
         event.merge("mentions" => mentions, **source)
       end
 
-      # The date Gemini found only counts when the heading can't put the issue in order.
+      # The date the model found only counts when the heading can't put the issue in order.
       # A date still to come, like an event in the heading, counts as today, so that the
       # next issue can correct this one.
       def order_day(meta, newsletter_date)

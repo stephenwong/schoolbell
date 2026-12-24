@@ -35,10 +35,10 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
       "RACK_ENV" => "production",
       "FIRESTORE_PROJECT_ID" => tfvar_string("project_id"),
       "FIRESTORE_PREFIX" => tfvar_string("firestore_prefix"),
-      "GEMINI_MODEL" => tfvar_string("gemini_model"),
-      "GEMINI_DECISION_MODEL" => tfvar_string("gemini_decision_model"),
+      "EXTRACTION_MODEL" => tfvar_string("extraction_model"),
+      "DECISION_MODEL" => tfvar_string("decision_model"),
       "CALENDAR_TIMEZONE" => tfvar_string("calendar_timezone"),
-      "MAX_DAILY_GEMINI_CALLS" => tfvar_string("max_daily_gemini_calls"),
+      "MAX_DAILY_AI_CALLS" => tfvar_string("max_daily_ai_calls"),
       "OAUTH_REDIRECT_URI" => tfvar_string("oauth_redirect_uri"),
       "TRUSTED_PROXY_HOPS" => tfvar_string("trusted_proxy_hops"),
       "TRUSTED_PROXY_CIDRS" => prod_tfvars.fetch("trusted_proxy_cidrs", cidrs_from_file),
@@ -62,15 +62,15 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     cloud_run = read_repo_file("terraform/cloud_run.tf")
 
     %w[
-      RACK_ENV FIRESTORE_PROJECT_ID FIRESTORE_PREFIX GEMINI_MODEL GEMINI_DECISION_MODEL ALLOWED_HOSTS
-      CALENDAR_TIMEZONE MAX_DAILY_GEMINI_CALLS OAUTH_REDIRECT_URI TRUSTED_PROXY_HOPS TRUSTED_PROXY_CIDRS
+      RACK_ENV FIRESTORE_PROJECT_ID FIRESTORE_PREFIX EXTRACTION_MODEL DECISION_MODEL ALLOWED_HOSTS
+      CALENDAR_TIMEZONE MAX_DAILY_AI_CALLS OAUTH_REDIRECT_URI TRUSTED_PROXY_HOPS TRUSTED_PROXY_CIDRS
       SCANNER_BAN_ENABLED
     ].each do |env_key|
       expect(cloud_run).to include(env_key)
     end
 
     expect(cloud_run).to match(/RACK_ENV\s+=\s+"production"/)
-    expect(cloud_run).to match(/GEMINI_DECISION_MODEL\s+=\s+var\.gemini_decision_model/)
+    expect(cloud_run).to match(/DECISION_MODEL\s+=\s+var\.decision_model/)
     expect(cloud_run).to match(/ALLOWED_HOSTS\s+=\s+"\$\{var\.project_id\}\.web\.app"/)
     expect(cloud_run).to include("local.secret_names")
     expect(cloud_run).to include("google_secret_manager_secret_iam_member.runtime_accessor")
@@ -108,7 +108,7 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     secret_names = secret_block.scan(/"([^"]+)"/).flatten
     expected_secret_names = %w[
       ALLOWED_EMAILS ALLOWED_NEWSLETTER_HOSTS DEFAULT_CALENDAR_ID GEMINI_API_KEY GOOGLE_CLIENT_ID
-      GOOGLE_CLIENT_SECRET SESSION_SECRET TOKEN_ENCRYPTION_KEY
+      GOOGLE_CLIENT_SECRET OPENROUTER_API_KEY SESSION_SECRET TOKEN_ENCRYPTION_KEY
     ]
     expect(secret_names.sort).to eq(expected_secret_names.sort)
 
@@ -142,13 +142,6 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
                   '"iamcredentials.googleapis.com"', '"sts.googleapis.com"')
     # Kept outside Terraform, which would otherwise manage its own state bucket.
     expect(setup).to match(/buckets add-iam-policy-binding.*schoolbell-terraform@.*storage\.admin/m)
-  end
-
-  it "creates a coming secret without giving it to the app, which can't start while it is empty" do
-    expect(read_repo_file("terraform/locals.tf")).to match(/^  coming_secrets = toset\(\["OPENROUTER_API_KEY"\]\)/)
-    all = "for_each = setunion(local.secret_names, local.coming_secrets)"
-    expect(read_repo_file("terraform/secrets.tf").scan(all).size).to eq(2)
-    expect(read_repo_file("terraform/cloud_run.tf")).not_to match(/coming_secrets|OPENROUTER/)
   end
 
   it "lists every secret that needs a first value in the one-time setup" do
@@ -202,12 +195,12 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     variables = read_repo_file("terraform/variables.tf")
 
     expect(variables.scan("validation {").size).to be >= 10
-    expect(variables).to include("var.max_daily_gemini_calls <= 50")
-    expect(variables).to include("var.max_daily_gemini_calls > 0")
+    expect(variables).to include("var.max_daily_ai_calls <= 50")
+    expect(variables).to include("var.max_daily_ai_calls > 0")
     expect(variables).to include("var.trusted_proxy_hops >= 1 && var.trusted_proxy_hops <= 5")
     expect(variables).to include('can(regex("^https://')
     expect(variables).to include("var.oauth_redirect_uri))")
-    expect(variables.scan('can(regex("^[a-zA-Z0-9._-]+$", var.').size).to eq(2)
+    expect(variables.scan('can(regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._:-]+$", var.').size).to eq(2)
     expect(variables).to include('can(regex("^[a-zA-Z0-9_-]*$", var.firestore_prefix))')
     expect(variables).to include("can(cidrhost(trimspace(cidr), 0))")
     expect(variables).to include("var.trusted_proxy_cidrs == null ? true :")
@@ -219,16 +212,16 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     config = SchoolBell::Config.new(production_env)
 
     expect(config.production?).to be(true)
-    expect(config.max_daily_gemini_calls).to eq(tfvar_string("max_daily_gemini_calls").to_i)
+    expect(config.max_daily_ai_calls).to eq(tfvar_string("max_daily_ai_calls").to_i)
     expect(config.trusted_proxy_hops).to eq(tfvar_string("trusted_proxy_hops").to_i)
     expect(config.calendar_timezone).to eq(tfvar_string("calendar_timezone"))
-    expect(config.gemini_decision_model).to eq(tfvar_string("gemini_decision_model"))
+    expect(config.decision_model).to eq(tfvar_string("decision_model"))
     expect(config.allowed_hosts).to eq(["#{tfvar_string("project_id")}.web.app"])
   end
 
   # The harness must catch the mutated bounds Terraform validate ignores.
-  it "rejects production MAX_DAILY_GEMINI_CALLS above the Config bound" do
-    expect { SchoolBell::Config.new(production_env.merge("MAX_DAILY_GEMINI_CALLS" => "51")) }
+  it "rejects production MAX_DAILY_AI_CALLS above the Config bound" do
+    expect { SchoolBell::Config.new(production_env.merge("MAX_DAILY_AI_CALLS" => "51")) }
       .to raise_error(SchoolBell::ConfigError, /cannot exceed 50/)
   end
 
@@ -313,13 +306,13 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     expect(read_repo_file("terraform/apis.tf")).to include('"generativelanguage.googleapis.com"')
   end
 
-  it "sets the decision model explicitly in prod.tfvars through a Terraform variable like GEMINI_MODEL" do
+  it "sets the decision model explicitly in prod.tfvars through a Terraform variable like EXTRACTION_MODEL" do
     variables_tf = read_repo_file("terraform/variables.tf")
-    decision_block = variables_tf[/variable "gemini_decision_model" \{(.*?)\n\}/m, 1]
+    decision_block = variables_tf[/variable "decision_model" \{(.*?)\n\}/m, 1]
 
     expect(decision_block).not_to include("default")
-    expect(tfvar_string("gemini_decision_model")).to eq("gemini-decision-2")
+    expect(tfvar_string("decision_model")).to eq("google/gemini-decision-2")
     expect(read_repo_file("terraform/cloud_run.tf"))
-      .to match(/GEMINI_DECISION_MODEL\s+=\s+var\.gemini_decision_model/)
+      .to match(/DECISION_MODEL\s+=\s+var\.decision_model/)
   end
 end

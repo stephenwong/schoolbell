@@ -67,10 +67,12 @@ The page says why a scan failed. The same reason is in the `newsletter_ingest_fa
 | `Unsupported Content-Encoding` | The school's website packs the page in a way the app can't open. Try again. If it still fails, add its events straight to Google Calendar |
 | `Failed to fetch URL: EOFError` | The page was cut off part-way. Try again in a few minutes |
 | `HTML newsletter contains no readable text` | The page builds its text with JavaScript or shows it as pictures. It can't be scanned |
-| `Daily Gemini quota exceeded` | Wait until midnight Sydney time. The limit is [already at its maximum](production-settings.md#change-a-terraform-setting) |
-| `Gemini API client error (HTTP 400)` or `403` | Check the Gemini key, and replace it if needed |
-| `Gemini API client error (HTTP 404)` | Google has probably retired the model. [Switch model](production-settings.md#change-a-terraform-setting) |
-| `Gemini API transient error …` or anything saying `timed out`, `timeout` or `time budget` | Try again in a few minutes |
+| `Daily AI quota exceeded` | Wait until midnight Sydney time. The limit is [already at its maximum](production-settings.md#change-a-terraform-setting) |
+| `OpenRouter client error (HTTP 401)` or `403` | Check the OpenRouter key, and [replace it](production-settings.md#change-a-secret) if needed |
+| `OpenRouter client error (HTTP 402)` | The OpenRouter credit or the key's spending limit has run out. Top it up or raise the limit on OpenRouter |
+| `OpenRouter client error (HTTP 400)` or `404` | OpenRouter has probably dropped the model, or no host of it meets the app's privacy rule. [Switch model](production-settings.md#change-a-terraform-setting) |
+| `OpenRouter answer was cut off` or `blocked` | Press **Rescan**. If it keeps happening, [test another model](compare-models.md) |
+| Any other `OpenRouter …` error, or anything saying `timed out`, `timeout` or `time budget` | Try again in a few minutes |
 | `Something went wrong while scanning …` | A bug or a database problem. Look for `newsletter_ingest_unexpected_error` |
 
 ## Google Calendar
@@ -93,7 +95,7 @@ The page says why a scan failed. The same reason is in the `newsletter_ingest_fa
 | A wrong date, time or place | Press **Edit**. If it keeps happening, see [Changing what the AI reads](ai-extraction.md) |
 | The same newsletter listed twice | Press **Rescan** on the one to keep. It absorbs the other if both have the same link and print a date in the same week. Copies whose heading prints no date stay listed, because they may be different issues |
 | "Some events could not be checked" after cleaning up duplicates | Run it again. If it keeps happening, look for `dedup_sweep_item_failed` (an event couldn't be saved, or had just changed) or `dedup_sweep_deadline_exceeded` (out of time) |
-| More duplicates than usual | Look for `decisions_fallback`. Gemini's duplicate check failed, so simpler matching was used. Run **Clean up duplicates** later |
+| More duplicates than usual | Look for `decisions_fallback`. The AI duplicate check failed, so simpler matching was used. Run **Clean up duplicates** later |
 
 ## A deploy failed
 

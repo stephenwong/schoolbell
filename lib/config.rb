@@ -12,26 +12,27 @@ module SchoolBell
   class Config
     EMAIL_REGEX = /\A[^@\s]+@[^@\s]+\.[^@\s]+\z/
     ALLOWED_RACK_ENVS = %w[development test production].freeze
-    GEMINI_MODEL_REGEX = /\A[a-zA-Z0-9._-]+\z/
+    # The names on OpenRouter: the company, then the model.
+    MODEL_REGEX = %r{\A[a-zA-Z0-9._-]+/[a-zA-Z0-9._:-]+\z}
     FIRESTORE_PREFIX_REGEX = /\A[a-zA-Z0-9_-]*\z/
     HOST_REGEX = Security::HostPattern::HOST_REGEX
-    PROD_MAX_GEMINI_CALLS = 50
+    PROD_MAX_AI_CALLS = 50
     MIN_SESSION_SECRET_BYTES = 64
     AES_256_KEY_BYTES = 32
 
-    attr_reader :rack_env, :gemini_model, :gemini_decision_model,
-                :gemini_api_key, :allowed_emails,
+    attr_reader :rack_env, :extraction_model, :decision_model,
+                :openrouter_api_key, :allowed_emails,
                 :token_encryption_key, :session_secret, :google_client_id,
                 :google_client_secret, :oauth_redirect_uri, :firestore_project_id,
                 :firestore_prefix, :calendar_timezone, :default_calendar_id,
-                :max_daily_gemini_calls, :trusted_proxy_hops, :trusted_proxy_cidrs,
+                :max_daily_ai_calls, :trusted_proxy_hops, :trusted_proxy_cidrs,
                 :allowed_newsletter_hosts, :allowed_hosts, :scanner_ban_enabled
 
     def initialize(env = ENV)
       @rack_env = validate_rack_env(env.fetch("RACK_ENV", "development"))
-      @gemini_model = validate_pattern(env.fetch("GEMINI_MODEL", "gemini-3.5-flash-lite"), GEMINI_MODEL_REGEX,
-                                       "GEMINI_MODEL")
-      @gemini_api_key = fetch_non_empty(env, "GEMINI_API_KEY")
+      @extraction_model = validate_pattern(env.fetch("EXTRACTION_MODEL", "meta/muse-ember-1.1"), MODEL_REGEX,
+                                           "EXTRACTION_MODEL")
+      @openrouter_api_key = fetch_non_empty(env, "OPENROUTER_API_KEY")
       @allowed_emails = parse_allowed_emails(fetch_non_empty(env, "ALLOWED_EMAILS"))
       @token_encryption_key = decode_encryption_key(fetch_non_empty(env, "TOKEN_ENCRYPTION_KEY"))
       @session_secret = validate_session_secret(fetch_non_empty(env, "SESSION_SECRET"))
@@ -43,9 +44,9 @@ module SchoolBell
                                            "FIRESTORE_PREFIX")
       @calendar_timezone = validate_timezone!(env.fetch("CALENDAR_TIMEZONE", "Australia/Sydney"))
       @default_calendar_id = fetch_non_empty(env, "DEFAULT_CALENDAR_ID")
-      @max_daily_gemini_calls = validate_max_daily_calls(fetch_non_empty(env, "MAX_DAILY_GEMINI_CALLS"))
+      @max_daily_ai_calls = validate_max_daily_calls(fetch_non_empty(env, "MAX_DAILY_AI_CALLS"))
       init_security_settings(env, oauth_redirect_host)
-      @gemini_decision_model = validate_gemini_decision_model(env)
+      @decision_model = validate_decision_model(env)
     end
 
     def production?
@@ -68,9 +69,9 @@ module SchoolBell
       raw
     end
 
-    def validate_gemini_decision_model(env)
-      validate_pattern(env.fetch("GEMINI_DECISION_MODEL", "gemini-decision-2"),
-                       GEMINI_MODEL_REGEX, "GEMINI_DECISION_MODEL")
+    def validate_decision_model(env)
+      validate_pattern(env.fetch("DECISION_MODEL", "google/gemini-decision-2"),
+                       MODEL_REGEX, "DECISION_MODEL")
     end
 
     def fetch_non_empty(env, key)
@@ -140,10 +141,10 @@ module SchoolBell
     end
 
     def validate_max_daily_calls(raw)
-      val = parse_unsigned_int(raw, "MAX_DAILY_GEMINI_CALLS must be a positive integer")
-      raise ConfigError, "MAX_DAILY_GEMINI_CALLS must be > 0" if val <= 0
-      if production? && val > PROD_MAX_GEMINI_CALLS
-        raise ConfigError, "MAX_DAILY_GEMINI_CALLS cannot exceed #{PROD_MAX_GEMINI_CALLS} in production"
+      val = parse_unsigned_int(raw, "MAX_DAILY_AI_CALLS must be a positive integer")
+      raise ConfigError, "MAX_DAILY_AI_CALLS must be > 0" if val <= 0
+      if production? && val > PROD_MAX_AI_CALLS
+        raise ConfigError, "MAX_DAILY_AI_CALLS cannot exceed #{PROD_MAX_AI_CALLS} in production"
       end
 
       val

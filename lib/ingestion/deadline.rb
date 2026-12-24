@@ -5,7 +5,7 @@ module SchoolBell
     # Internal monotonic deadline value type shared by Pipeline/UrlFetcher
     # arithmetic. External boundaries still pass Float seconds (or nil);
     # conversion happens at entry points and values are unwrapped with
-    # `to_f` before crossing to Gemini/Matcher/fetch_image.
+    # `to_f` before crossing to the AI client/Matcher/fetch_image.
     class Deadline
       DEFAULT_CLOCK = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
 

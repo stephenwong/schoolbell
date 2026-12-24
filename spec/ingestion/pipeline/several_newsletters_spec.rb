@@ -16,7 +16,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline, "scanning several newsletters ab
   end
 
   def scan(heading, *events, newsletter_date: nil, routines: [])
-    allow(gemini_client).to receive(:extract).and_return(
+    allow(extraction_client).to receive(:extract).and_return(
       "newsletter_title" => "News", "newsletter_date" => newsletter_date, "events" => events, "routines" => routines
     )
     pipeline.ingest("<html><body><h1>Newsletter #{heading}</h1><p>News for #{heading}</p></body></html>",

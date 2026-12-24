@@ -65,7 +65,7 @@ module ColdAppHelper
       config: cfg, logger: SchoolBell::Security::LogRedactor.new(io: StringIO.new),
       repo: @cold_repo,
       token_cipher: SchoolBell::Auth::TokenCipher.new(key: cfg.token_encryption_key, key_version: 1),
-      oauth: oauth, url_fetcher: url_fetcher, html_extractor: noop, gemini_client: noop,
+      oauth: oauth, url_fetcher: url_fetcher, html_extractor: noop, extraction_client: noop,
       decisions_client: noop, duplicate_matcher: noop, notice_deduplicator: noop, sanitizer: noop,
       ingestion_pipeline: ingestion_pipeline, sync_service_factory: sync_service_factory
     }

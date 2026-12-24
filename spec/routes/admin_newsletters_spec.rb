@@ -43,7 +43,7 @@ RSpec.describe "SchoolBell /newsletters" do
     it "fetches an HTML eNewsletter, caches by cleaned-text SHA-256 on repeat fetch, and populates /events" do
       url = "https://school.example.edu.au/enews?nid=1"
       expect_url_fetch(url, data: sample_html, times: 2)
-      expect(mocks[:gemini_client]).to receive(:extract).once.and_return(
+      expect(mocks[:extraction_client]).to receive(:extract).once.and_return(
         "newsletter_title" => "Term 4 Week 9",
         "events" => [
           {
@@ -84,7 +84,7 @@ RSpec.describe "SchoolBell /newsletters" do
         { mime_type: "image/webp", data: "img".b }
       end
       expect_url_fetch(original_url, data: sample_html, final_url: final_url)
-      expect(mocks[:gemini_client]).to receive(:extract).and_return(
+      expect(mocks[:extraction_client]).to receive(:extract).and_return(
         "newsletter_title" => "Term 4 Week 9", "events" => []
       )
 
@@ -134,8 +134,8 @@ RSpec.describe "SchoolBell /newsletters" do
     it "persists failed extraction and allows manual Retry Extraction on /newsletters" do
       url = "https://school.example.edu.au/enews?nid=2"
       expect_url_fetch(url, data: sample_html, times: 2)
-      expect(mocks[:gemini_client]).to receive(:extract)
-        .and_raise(SchoolBell::Extraction::ExtractionError, "Gemini timeout")
+      expect(mocks[:extraction_client]).to receive(:extract)
+        .and_raise(SchoolBell::Extraction::ExtractionError, "OpenRouter timeout")
 
       post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/enews?nid=2" }, csrf: csrf)
       expect(last_response.status).to eq(422)
@@ -145,7 +145,7 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.body).to include("Try Again")
 
       sha256 = SchoolBell::Ingestion::HtmlExtractor.new.extract!(sample_html)[:sha256]
-      expect(mocks[:gemini_client]).to receive(:extract).and_return(
+      expect(mocks[:extraction_client]).to receive(:extract).and_return(
         "newsletter_title" => "Recovered",
         "events" => []
       )
@@ -189,7 +189,7 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.body).to include("Rescan")
 
       expect_url_fetch(url, data: sample_html)
-      expect(mocks[:gemini_client]).to receive(:extract).and_return(
+      expect(mocks[:extraction_client]).to receive(:extract).and_return(
         "newsletter_title" => "Rescanned Title",
         "events" => []
       )

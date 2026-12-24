@@ -10,7 +10,7 @@ require_relative "../../lib/dedup/duplicate_matcher"
 require_relative "../../lib/dedup/notice_deduplicator"
 require_relative "../../lib/calendar/sync_service"
 require_relative "../../lib/extraction/decisions_client"
-require_relative "../../lib/extraction/gemini_client"
+require_relative "../../lib/extraction/open_router_client"
 require_relative "../../lib/extraction/sanitizer"
 require_relative "../../lib/ingestion/html_extractor"
 require_relative "../../lib/ingestion/pipeline"
@@ -32,8 +32,8 @@ module FakeDepsHelper
     sanitizer = SchoolBell::Extraction::Sanitizer.new
     pipeline = SchoolBell::Ingestion::Pipeline.new(
       html_extractor: html_extractor, url_fetcher: mocks[:url_fetcher],
-      gemini_client: mocks[:gemini_client], sanitizer: sanitizer,
-      repo: repo, model_name: cfg.gemini_model,
+      extraction_client: mocks[:extraction_client], sanitizer: sanitizer,
+      repo: repo, model_name: cfg.extraction_model,
       duplicate_matcher: duplicate_matcher, logger: logger
     )
 
@@ -43,7 +43,7 @@ module FakeDepsHelper
     deps = {
       config: cfg, logger: logger, repo: repo, token_cipher: cipher,
       oauth: mocks[:oauth], url_fetcher: mocks[:url_fetcher],
-      html_extractor: html_extractor, gemini_client: mocks[:gemini_client],
+      html_extractor: html_extractor, extraction_client: mocks[:extraction_client],
       decisions_client: mocks[:decisions_client], duplicate_matcher: duplicate_matcher,
       notice_deduplicator: notice_deduplicator, sanitizer: sanitizer,
       ingestion_pipeline: pipeline, sync_service_factory: ->(token) { calendar_for(token, mocks) }
@@ -64,7 +64,7 @@ module FakeDepsHelper
     {
       oauth: instance_double(SchoolBell::Auth::GoogleOAuth),
       url_fetcher: instance_double(SchoolBell::Ingestion::UrlFetcher),
-      gemini_client: instance_double(SchoolBell::Extraction::GeminiClient),
+      extraction_client: instance_double(SchoolBell::Extraction::OpenRouterClient),
       decisions_client: instance_double(SchoolBell::Extraction::DecisionsClient),
       sync_service: instance_double(SchoolBell::Calendar::SyncService)
     }

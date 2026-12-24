@@ -48,3 +48,5 @@ A whole-repository code review found gaps across SSRF/network bounds, ingestion 
 > **Amendment note (2026-12-24):** In decision 5, "missing routine `start_date` defaults to today" now covers only a routine that is not in Google Calendar yet. Updating one that is there starts it on the day it was created. Starting it today removed its earlier weeks from the calendar, and Google was never asked in its last week, because the next occurrence was after the end date.
 >
 > **Amendment note (2026-12-24, ADR-029):** Decision 5's "preserves canonical `end_date`" no longer covers a longer event's last day. A later newsletter that lists the same first day can change it, unless a parent typed it. ADR-029 (combining mentions) has the rules.
+>
+> **Amendment note (2026-12-24, ADR-030):** The daily limit on AI calls is now set by `MAX_DAILY_AI_CALLS`, not `MAX_DAILY_GEMINI_CALLS`, because the calls go through OpenRouter (ADR-030). It is still 50 at most in production, and the count is still saved as `gemini_calls`, so nothing restarts.
