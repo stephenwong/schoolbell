@@ -149,18 +149,21 @@ RSpec.describe "Getting started card in a real browser" do
     }]
   }
   states.each do |name, (path, seed)|
-    BrowserHarness::VIEWPORTS.each_key do |size|
-      it "shows #{name} cleanly at #{size} width", :aggregate_failures do
-        seed.call(self)
-        sign_in
+    it "shows #{name} cleanly at every width", :aggregate_failures do
+      seed.call(self)
+      sign_in
+      viewport(:phone)
+      page.visit path
+      BrowserHarness::VIEWPORTS.each_key do |size|
         viewport(size)
-        page.visit path
-        expect(page.has_css?("#getting-started", text: name[/step\d/].sub("step", "Step "))).to be(true)
+        step = name[/step\d/].sub("step", "Step ")
+        expect(page.has_css?("#getting-started", text: step)).to be(true), "no #{step} card at #{size} width"
         screenshot("guide-#{name}-#{size}")
-        expect(layout_problems).to eq([])
-        expect(failed_requests).to eq([])
-        expect(axe_violations).to eq([]) if size == :phone
+        expect(layout_problems).to eq([]), "layout at #{size} width: #{layout_problems}"
       end
+      expect(failed_requests).to eq([])
+      viewport(:phone)
+      expect(axe_violations).to eq([])
     end
   end
 end

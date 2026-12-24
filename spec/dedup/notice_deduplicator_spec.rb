@@ -609,8 +609,9 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
         .with(hash_including(event: "dedup_sweep_item_failed", fingerprint: fp("b"), error_class: "RuntimeError"))
     end
 
-    it "ranks the shortlist jointly so routines and relevant tail notices survive the 249 cap (#33 deduper site)" do
-      260.times do |i|
+    it "ranks the shortlist jointly so routines and relevant tail notices survive the shortlist cap (#33)" do
+      stub_const("SchoolBell::Dedup::DedupPolicy::SHORTLIST_LIMIT", 9)
+      20.times do |i|
         repo.upsert_notice(format("%064x", i + 1), title: "Filler Event Number #{i}",
                                                    start_date: "2026-12-20", status: "approved")
       end
@@ -632,7 +633,7 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(result).to eq(expected_counts)
       expect(repo.get_notice(source_fp)[:status]).to eq("pending")
       criteria = captured.values.first[:criteria]
-      expect(criteria.size).to eq(250)
+      expect(criteria.size).to eq(10)
       expect(criteria.key("Sport Uniform")).to start_with("x")
       expect(criteria.key("Sport Uniform Extra")).to start_with("n")
     end

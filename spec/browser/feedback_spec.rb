@@ -38,14 +38,10 @@ RSpec.describe "What the page says after a button is pressed" do
 
     it "puts the message above the list when another tab has hidden the card meanwhile" do
       page.visit "/events"
-      allow(deps[:repo]).to receive(:get_notice) do
-        BrowserHarness::APP_LOCK.unlock
-        sleep 1
-        BrowserHarness::APP_LOCK.lock
-        nil
-      end
+      allow(deps[:repo]).to receive(:get_notice) { wait_without_the_lock { nil } }
       page.find(low_card).click_button("Skip")
       page.find("[data-status-filter=approved]").click
+      held_replies << true
       expect(page.has_css?("#notice-list > [data-htmx-error]", text: "Notice not found")).to be(true)
       expect(in_view?("[data-htmx-error]")).to be(true)
     end
@@ -110,16 +106,13 @@ RSpec.describe "What the page says after a button is pressed" do
 
   it "lets the parent correct a link after stopping the scan" do
     allow(mocks[:url_fetcher]).to receive(:fetch_with_final_url) do
-      BrowserHarness::APP_LOCK.unlock
-      sleep 1
-      BrowserHarness::APP_LOCK.lock
-      raise SchoolBell::Ingestion::UrlFetchError, "too slow"
+      wait_without_the_lock { raise SchoolBell::Ingestion::UrlFetchError, "too slow" }
     end
     page.visit "/newsletters"
     page.fill_in("url", with: "https://school.example.edu.au/wrong")
     page.execute_script(<<~JS)
       document.querySelector("[data-busy-scan]").requestSubmit();
-      setTimeout(() => window.stop(), 300);
+      setTimeout(() => window.stop(), 100);
     JS
     expect(page.has_button?("Find Events", disabled: false)).to be(true)
     expect(page.has_css?("[data-ingest-status]", visible: :hidden)).to be(true)
@@ -129,7 +122,7 @@ RSpec.describe "What the page says after a button is pressed" do
     seed_routine("a" * 64, title: "Band", year_groups: [])
     allow(deps[:repo]).to receive(:create_routine).and_wrap_original do |original, *args|
       BrowserHarness::APP_LOCK.unlock
-      sleep 1.5
+      sleep 1
       BrowserHarness::APP_LOCK.lock
       original.call(*args)
     end
@@ -141,8 +134,8 @@ RSpec.describe "What the page says after a button is pressed" do
       const save = document.querySelector("#add-routine-drawer button[type=submit]");
       const box = document.querySelector("[data-search-box]");
       save.click();
-      setTimeout(() => { box.value = "band"; box.dispatchEvent(new Event("change")); }, 300);
-      setTimeout(() => { sessionStorage.duringSave = [save.disabled, location.search].join(" "); save.click(); }, 700);
+      setTimeout(() => { box.value = "band"; box.dispatchEvent(new Event("change")); }, 100);
+      setTimeout(() => { sessionStorage.duringSave = [save.disabled, location.search].join(" "); save.click(); }, 250);
     JS
     expect(page.has_css?("#routine-list, [data-routine-list]", text: "Library Day")).to be(true)
     expect(page.evaluate_script("sessionStorage.duringSave")).to eq("true ?q=band&tab=active")

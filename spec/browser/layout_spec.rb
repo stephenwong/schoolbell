@@ -58,19 +58,23 @@ RSpec.describe "Layout with unusual text and screen sizes" do
                           source_quote: "Email #{long_address} to help")
     seed_notice("2" * 64, title: "Canteen", start_date: (Date.today + 6).iso8601,
                           location: "https://#{"meet" * 15}.example/")
+    resize(320)
+    page.visit "/events"
+    page.find(event).click_button("Edit")
     [320, 375].each do |width|
       resize(width)
-      page.visit "/events"
-      page.find(event).click_button("Edit")
-      expect(layout_problems).to eq([])
-      expect(spill(".notice-card, .edit-drawer-content")).to eq([])
+      expect(layout_problems).to eq([]), "edit form at #{width}px: #{layout_problems}"
+      expect(spill(".notice-card, .edit-drawer-content")).to eq([]), "edit form at #{width}px"
+    end
 
-      page.find(event).click_button("Edit")
-      page.find("summary", text: "Actions").click
-      page.click_button("Select to merge")
-      page.all("[data-merge-select]", minimum: 2).each(&:check)
-      page.click_button("Compare & merge")
-      expect(spill(".merge-dialog-body")).to eq([])
+    page.find(event).click_button("Edit")
+    page.find("summary", text: "Actions").click
+    page.click_button("Select to merge")
+    page.all("[data-merge-select]", minimum: 2).each(&:check)
+    page.click_button("Compare & merge")
+    [320, 375].each do |width|
+      resize(width)
+      expect(spill(".merge-dialog-body")).to eq([]), "merge dialog at #{width}px"
     end
   end
 

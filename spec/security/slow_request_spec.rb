@@ -2,11 +2,11 @@
 
 require "spec_helper"
 require "json"
-require "open3"
 require "stringio"
 require_relative "../../lib/security/slow_request"
 require_relative "../../lib/security/headers"
 require_relative "../../lib/security/log_redactor"
+require_relative "../support/cold_boot_run"
 require_relative "../support/fake_deps"
 require_relative "../support/rack_middleware_helpers"
 
@@ -175,22 +175,7 @@ RSpec.describe "app_boot timing line" do
   end
 
   it "emits one app_boot line on a real config.ru boot in a subprocess" do
-    repo_root = File.expand_path("../..", __dir__)
-    # A real config.ru boot builds the default Firestore client, which
-    # raises without credentials on credential-less CI runners. The
-    # emulator host makes client construction credential-free; no RPC
-    # happens at boot, so nothing needs to listen on that port.
-    child_env = TEST_ENV.merge(
-      "BUNDLE_GEMFILE" => File.join(repo_root, "Gemfile"),
-      "FIRESTORE_EMULATOR_HOST" => "127.0.0.1:8085",
-      "GOOGLE_APPLICATION_CREDENTIALS" => nil
-    )
-    stdout, stderr, status = Open3.capture3(
-      child_env,
-      "bundle", "exec", "ruby", "-e",
-      'require "rack"; Rack::Builder.parse_file("config.ru")',
-      chdir: repo_root
-    )
+    stdout, stderr, status = ColdBootRun.result
 
     expect(status.success?).to be(true), "subprocess boot failed: #{stderr[0, 500]}"
     boot_events = stdout.lines.filter_map do |line|

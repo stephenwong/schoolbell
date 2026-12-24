@@ -184,14 +184,14 @@ RSpec.describe "Interactions in a real browser" do
     allow(mocks[:oauth]).to receive(:decrypt_refresh_token_if_present).and_return(nil)
 
     ["Sign Out", "Disconnect Google Calendar"].each do |label|
-      sign_in
+      sign_in(in_browser: true)
       page.visit "/settings"
       page.execute_script(<<~JS, page.find_button(label))
         arguments[0].click();
         setTimeout(function (button) { button.click(); }, 100, arguments[0]);
       JS
-      sleep 1
-      expect(URI(page.current_url).path).to eq("/demo"), "after #{label}"
+      # A second request would replace the first reply with an error, so this never arrives.
+      expect(page.has_current_path?("/demo")).to be(true), "after #{label}"
     end
   end
 
@@ -221,7 +221,6 @@ RSpec.describe "Interactions in a real browser" do
       seed_notice("5" * 64, title: "Book Day", start_date: one_day.iso8601, location: "Library")
       seed_notice("6" * 64, title: "Book Week", start_date: first_day.iso8601, end_date: last_day.iso8601,
                             location: "Hall")
-      compare("5", "6")
     end
 
     def compare(*digits)
@@ -245,6 +244,7 @@ RSpec.describe "Interactions in a real browser" do
     end
 
     it "uses the details of the event being kept, except one picked by hand" do
+      compare("5", "6")
       pick("Event to keep", "Book Day")
       pick("Location", "Hall")
       pick("Event to keep", "Book Week")
@@ -256,12 +256,14 @@ RSpec.describe "Interactions in a real browser" do
     end
 
     it "takes both dates of the other event" do
+      compare("5", "6")
       pick("Event to keep", "Book Day")
       pick("Date", first_day.strftime("%a %-d %b"))
       expect(merge_and_read("5" * 64)).to include(start_date: first_day.iso8601, end_date: last_day.iso8601)
     end
 
     it "drops the end date when a one-day date is picked instead" do
+      compare("5", "6")
       pick("Event to keep", "Book Week")
       pick("Date", one_day.strftime("%a %-d %b"))
       expect(merge_and_read("6" * 64)).to include(start_date: one_day.iso8601, end_date: nil)

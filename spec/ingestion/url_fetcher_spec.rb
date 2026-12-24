@@ -723,11 +723,12 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
         sleep 2.0
         [Resolv::IPv4.create(public_ip)]
       end
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.3
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.1
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       expect { fetcher.fetch("https://school.example.edu.au/enews", deadline: deadline) }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError)
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1.0
+      expect(resolver).to have_received(:getaddresses)
     end
 
     it "times out a request that never yields a response within the deadline" do
@@ -735,11 +736,12 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       stub_http_new(http)
       allow(http).to receive(:start).and_yield(http)
       allow(http).to receive(:request) { sleep 2.0 }
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.3
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.1
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       expect { fetcher.fetch("https://school.example.edu.au/enews", deadline: deadline) }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError)
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1.0
+      expect(http).to have_received(:request)
     end
   end
 

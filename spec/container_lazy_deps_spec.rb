@@ -2,10 +2,10 @@
 
 require "spec_helper"
 require "json"
-require "open3"
 require_relative "../lib/container"
 require_relative "../lib/security/lazy_store"
 require_relative "../lib/security/memory_store"
+require_relative "support/cold_boot_run"
 
 RSpec.describe SchoolBell::LazyDeps do
   let(:build_counts) { Hash.new(0) }
@@ -129,56 +129,25 @@ RSpec.describe SchoolBell::Security::LazyStore do
 end
 
 RSpec.describe "lazy boot (subprocess)" do
-  repo_root = File.expand_path("..", __dir__)
-
-  def subprocess_env(repo_root)
-    TEST_ENV.merge(
-      "BUNDLE_GEMFILE" => File.join(repo_root, "Gemfile"),
-      "FIRESTORE_EMULATOR_HOST" => "127.0.0.1:8085",
-      "GOOGLE_APPLICATION_CREDENTIALS" => nil
-    )
-  end
-
   it "loads no heavy SDK features at boot and /healthz builds none of them" do
-    script = <<~RUBY
-      require_relative "app"
-      require "rack/mock"
-      rack_app = SchoolBell::App.rack_app
-      response = Rack::MockRequest.new(rack_app).get("/healthz")
-      heavy = $LOADED_FEATURES.select do |feature|
-        feature.include?("google/cloud/firestore") || feature.include?("google/apis/calendar_v3") ||
-          feature.include?("/faraday-") || feature =~ %r{/jwt-[0-9]}
-      end
-      puts "HEALTH_STATUS=\#{response.status}"
-      puts "HEAVY_COUNT=\#{heavy.size}"
-      puts heavy.first(5)
-    RUBY
-    stdout, stderr, status = Open3.capture3(
-      subprocess_env(repo_root), "bundle", "exec", "ruby", "-e", script, chdir: repo_root
-    )
+    stdout, stderr, status = ColdBootRun.result
 
     expect(status.success?).to be(true), "boot audit subprocess failed: #{stderr[0, 500]}"
     expect(stdout).to include("HEALTH_STATUS=200", "HEAVY_COUNT=0")
   end
 
   it "cold newsletter fetch resolves ingestion constants without loading the pipeline" do
-    stdout, stderr, status = Open3.capture3(
-      subprocess_env(repo_root), "bundle", "exec", "ruby", "spec/support/subprocess/cold_newsletter_fetch.rb",
-      chdir: repo_root
-    )
+    stdout, stderr, = ColdBootRun.result
 
-    expect(status.success?).to be(true), "cold fetch subprocess failed:\n#{stderr[0, 800]}\n#{stdout[0, 800]}"
-    expect(stdout).to include("FETCH_STATUS=422", "FETCH_ERROR_PREFIX=true", "PIPELINE_FILE_LOADED=false")
+    expect(stdout).to include("COLD_NEWSLETTER_FETCH_EXIT=0", "FETCH_STATUS=422", "FETCH_ERROR_PREFIX=true",
+                              "PIPELINE_FILE_LOADED=false"), "cold fetch failed:\n#{stderr[0, 800]}\n#{stdout[0, 800]}"
   end
 
   it "cold calendar sync with revoked token returns the reconsent redirect without loading the sync factory" do
-    stdout, stderr, status = Open3.capture3(
-      subprocess_env(repo_root), "bundle", "exec", "ruby", "spec/support/subprocess/cold_sync_reconsent.rb",
-      chdir: repo_root
-    )
+    stdout, stderr, = ColdBootRun.result
 
-    expect(status.success?).to be(true), "cold sync subprocess failed:\n#{stderr[0, 800]}\n#{stdout[0, 800]}"
-    expect(stdout).to include("SYNC_STATUS=302", "SYNC_LOCATION=/auth/login?reconsent=1",
-                              "FACTORY_CALLED=false", "SYNC_FILE_LOADED=false")
+    expect(stdout).to include("COLD_SYNC_RECONSENT_EXIT=0", "SYNC_STATUS=302",
+                              "SYNC_LOCATION=/auth/login?reconsent=1", "FACTORY_CALLED=false",
+                              "SYNC_FILE_LOADED=false"), "cold sync failed:\n#{stderr[0, 800]}\n#{stdout[0, 800]}"
   end
 end

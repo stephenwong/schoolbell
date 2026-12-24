@@ -14,12 +14,12 @@ RSpec.describe "Search in a real browser" do
     page.find("[data-search-box]").click.set(text)
   end
 
-  # Pauses after each key, so the search also runs on half-typed text.
+  # Waits for the search after each key, so it also runs on half-typed text.
   def type_slowly(text)
     box = page.find("[data-search-box]").click
     text.each_char do |key|
       box.send_keys(key)
-      sleep 0.25
+      wait_for_query(box.value.strip.squeeze(" "))
     end
   end
 
@@ -59,8 +59,14 @@ RSpec.describe "Search in a real browser" do
   # The address and links are updated just after the list, so wait for the last step.
   def wait_for_address(**params)
     expected = params.transform_keys(&:to_s)
+    wait_until_address { |query| query == expected }
+  end
+
+  def wait_for_query(text) = wait_until_address { |query| query["q"].to_s == text }
+
+  def wait_until_address
     page.document.synchronize(5, errors: [Capybara::ExpectationNotMet]) do
-      raise Capybara::ExpectationNotMet, "address is #{address}" unless address[1] == expected
+      raise Capybara::ExpectationNotMet, "address is #{address}" unless yield(address[1])
     end
   end
 
@@ -514,17 +520,19 @@ RSpec.describe "Search in a real browser" do
     sizes = BrowserHarness::VIEWPORTS.merge(small: [320, 700])
     # The photo day has no date, so it never becomes a past event.
     { "/demo" => "photo", "/demo/routines" => "day" }.each do |path, found|
-      sizes.each do |name, size|
-        it "fits #{path} at #{name} width, with matches and without", :aggregate_failures do
-          page.current_window.resize_to(*size)
-          { "match" => found, "none" => "no such thing anywhere at all" }.each do |state, query|
-            page.visit "#{path}?#{URI.encode_www_form(q: query)}"
-            expect(page.has_css?("[data-search-status]", visible: :all, text: /match/)).to be(true)
-            expect(page.has_css?("[data-search-message]", count: state == "none" ? 1 : 0)).to be(true)
+      it "fits #{path} at every width, with matches and without", :aggregate_failures do
+        { "match" => found, "none" => "no such thing anywhere at all" }.each do |state, query|
+          page.visit "#{path}?#{URI.encode_www_form(q: query)}"
+          expect(page.has_css?("[data-search-status]", visible: :all, text: /match/)).to be(true)
+          sizes.each do |name, size|
+            page.current_window.resize_to(*size)
+            where = "#{state} at #{name} width"
+            expect(page.has_css?("[data-search-message]", count: state == "none" ? 1 : 0)).to be(true), where
             screenshot("search-#{path.delete_prefix("/").tr("/", "-")}-#{state}-#{name}")
-            expect(layout_problems).to eq([])
-            expect(axe_violations).to eq([]) if size.first <= 375
+            expect(layout_problems).to eq([]), "#{where}: #{layout_problems}"
           end
+          viewport(:phone)
+          expect(axe_violations).to eq([])
         end
       end
     end

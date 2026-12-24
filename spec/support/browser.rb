@@ -83,6 +83,9 @@ RSpec.shared_context "with a real browser" do
   let(:mocks) { built[1] }
   let(:page) { BrowserHarness.session }
 
+  # Server replies that a test is holding back. Closing the queue frees any still waiting.
+  let(:held_replies) { Queue.new }
+
   before do
     skip "no headless Chrome installed (see README, Testing)" unless BrowserHarness.available?
 
@@ -91,15 +94,38 @@ RSpec.shared_context "with a real browser" do
   end
 
   after { page.reset! if BrowserHarness.available? }
+  # Declared last, so it runs first: the reset needs the held replies to finish.
+  after { held_replies.close }
 
-  def sign_in
+  # The harness runs one request at a time. A slow reply lets go of that lock while it
+  # waits, as the real server would, until the test does `held_replies << true`.
+  def wait_without_the_lock
+    BrowserHarness::APP_LOCK.unlock
+    held_replies.pop
+    BrowserHarness::APP_LOCK.lock
+    yield
+  end
+
+  # Signs in by calling the app directly and handing Chrome the session cookie, which
+  # saves drawing an Events page. `in_browser` goes through Chrome, as a parent would.
+  def sign_in(in_browser: false)
     stub_oauth_callback(mocks[:oauth], sub: "sub-parent-1", email: "parent1@household.test",
                                        refresh_token_present: true, access_token: "ya29.test")
     allow(mocks[:oauth]).to receive(:authorization_url).and_return(
       url: "/auth/callback?code=auth-code&state=s1", state: "s1", nonce: "n1", code_verifier: "cv1"
     )
-    page.visit "/auth/login"
+    return page.visit("/auth/login") if in_browser
+
+    client = Rack::MockRequest.new(Capybara.app)
+    login = client.get("/auth/login")
+    callback = client.get(login["location"], "HTTP_COOKIE" => session_cookie(login))
+    expect(callback.status).to eq(302)
+    name, value = session_cookie(callback).split("=", 2)
+    page.driver.browser.cookies.set(name: name, value: value, domain: Capybara.server_host,
+                                    httpOnly: true, sameSite: "Lax")
   end
+
+  def session_cookie(response) = Array(response["set-cookie"]).join("\n")[/__session=[^;]*/]
 
   def viewport(name) = page.current_window.resize_to(*BrowserHarness::VIEWPORTS.fetch(name))
 

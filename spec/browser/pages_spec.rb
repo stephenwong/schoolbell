@@ -28,22 +28,26 @@ RSpec.describe "Pages in a real browser" do
   newsletters = %w[.nl-tile .nl-title]
   { "/events" => cards, "/routines" => cards, "/newsletters" => newsletters, "/settings" => %w[.children-form],
     "/demo" => cards, "/demo/routines" => cards, "/demo/newsletters" => newsletters }.each do |path, content|
-    BrowserHarness::VIEWPORTS.each_key do |size|
-      it "renders #{path} cleanly at #{size} width", :aggregate_failures do
-        name = "#{path.delete_prefix("/").tr("/", "-")}-#{size}"
-        viewport(size)
-        page.visit path
-        screenshot(name)
-        expect(page.status_code).to eq(200)
-        expect(content.reject { |css| page.has_css?(css) }).to eq([])
-        expect(layout_problems).to eq([])
-
-        open_everything
-        screenshot("#{name}-open")
-        expect(layout_problems).to eq([])
-        expect(failed_requests).to eq([])
-        expect(axe_violations).to eq([]) if size == :phone
+    it "renders #{path} cleanly at every width", :aggregate_failures do
+      name = path.delete_prefix("/").tr("/", "-")
+      viewport(:phone)
+      page.visit path
+      expect(page.status_code).to eq(200)
+      check_every_width = lambda do |suffix|
+        BrowserHarness::VIEWPORTS.each_key do |size|
+          viewport(size)
+          screenshot("#{name}-#{size}#{suffix}")
+          expect(content.reject { |css| page.has_css?(css) }).to eq([]), "content missing at #{size} width#{suffix}"
+          expect(layout_problems).to eq([]), "layout at #{size} width#{suffix}: #{layout_problems}"
+        end
       end
+      check_every_width.call("")
+
+      open_everything
+      check_every_width.call("-open")
+      expect(failed_requests).to eq([])
+      viewport(:phone)
+      expect(axe_violations).to eq([])
     end
   end
 end
