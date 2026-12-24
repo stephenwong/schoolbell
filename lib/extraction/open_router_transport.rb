@@ -22,12 +22,14 @@ module SchoolBell
       end
 
       # `seconds` limits the whole request. The connection's own limits are for each
-      # step of it, and a slow answer can take many steps.
+      # step of it, and a slow answer can take many steps. They are longer, because two
+      # that end together can both go off, and the second stops whatever runs next.
       def post_json(path, payload, seconds:)
+        step_limit = seconds + 1
         Timeout.timeout(seconds) do
           @connection.post(path) do |request|
-            request.options.open_timeout = [OPEN_TIMEOUT, seconds].min
-            request.options.timeout = seconds
+            request.options.open_timeout = seconds > OPEN_TIMEOUT + 1 ? OPEN_TIMEOUT : step_limit
+            request.options.timeout = step_limit
             request.headers["Content-Type"] = "application/json"
             request.headers["Authorization"] = "Bearer #{@api_key}"
             request.body = JSON.generate(payload)
