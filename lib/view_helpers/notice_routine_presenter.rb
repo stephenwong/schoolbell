@@ -55,10 +55,6 @@ module SchoolBell
         !record[:confidence].nil? && record[:confidence].to_f < ValidationConstants::REVIEW_THRESHOLD
       end
 
-      def notice_past?(notice, today: Date.today)
-        ItemCounts.notice_past?(notice, today: today)
-      end
-
       def notice_tab_counts(notices, today: Date.today, default_year_groups: [], show_all: false)
         ItemCounts.notice_tab_counts(
           notices, today: today, default_year_groups: default_year_groups, show_all: show_all

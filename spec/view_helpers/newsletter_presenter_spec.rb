@@ -215,39 +215,6 @@ RSpec.describe SchoolBell::ViewHelpers::NewsletterPresenter do
       expect(presenter.duplicate_newsletter_weeks(different_mondays)).to eq([])
     end
 
-    it "groups yield by newsletter_sha256 into nested event/routine status buckets" do
-      notices = [
-        { newsletter_sha256: "sha1", status: "pending" },
-        { newsletter_sha256: "sha1", status: "pending" },
-        { newsletter_sha256: "sha1", status: "approved" },
-        { newsletter_sha256: "sha1", status: "skipped" },
-        { newsletter_sha256: "sha1", status: "merged" },
-        { newsletter_sha256: "other", status: "pending" },
-        { newsletter_sha256: "other", status: "merged" }
-      ]
-      routines = [
-        { newsletter_sha256: "sha1", status: "pending" },
-        { newsletter_sha256: "sha1", status: "synced" },
-        { newsletter_sha256: "sha1", status: "skipped" },
-        { newsletter_sha256: "sha1", status: nil },
-        { newsletter_sha256: "other", status: "approved" },
-        { newsletter_sha256: nil, status: "pending" }
-      ]
-
-      yield_by_sha = presenter.group_newsletter_yield(notices, routines)
-      expect(yield_by_sha["sha1"]).to eq(
-        events: { total: 4, pending: 2, approved: 1, skipped: 1, past: 0, other_years: 0 },
-        routines: { total: 4, pending: 2, synced: 1, skipped: 1, other_years: 0 }
-      )
-      # Cross-newsletter merge credit: the merged record linked to "other" is
-      # excluded; only current links count. An "approved" routine status is
-      # unknown for routines, so it counts toward the total only.
-      expect(yield_by_sha["other"]).to eq(
-        events: { total: 1, pending: 1, approved: 0, skipped: 0, past: 0, other_years: 0 },
-        routines: { total: 1, pending: 0, synced: 0, skipped: 0, other_years: 0 }
-      )
-    end
-
     it "builds Option A plain-text found lines for mixed counts including past and other years" do
       mixed = {
         events: { total: 5, pending: 2, approved: 1, skipped: 1, past: 1, other_years: 2 },
@@ -309,35 +276,6 @@ RSpec.describe SchoolBell::ViewHelpers::NewsletterPresenter do
                 routines: { total: 0, pending: 0, synced: 0, skipped: 0, other_years: 0 } }
       expect(presenter.newsletter_found_lines(empty)).to eq([])
       expect(presenter.newsletter_found_lines(nil)).to eq([])
-    end
-
-    it "omits zero-total lines, renders unknown-status-only lines segmentless, and yields no lines when empty" do
-      events_only = { events: { total: 1, pending: 0, approved: 1, skipped: 0, past: 0, other_years: 0 },
-                      routines: { total: 0, pending: 0, synced: 0, skipped: 0, other_years: 0 } }
-      events_only_lines = presenter.newsletter_found_lines(events_only)
-      expect(events_only_lines.map { |l| l[:prefix] }).to eq(["1 event"])
-
-      unknown_only = { events: { total: 0, pending: 0, approved: 0, skipped: 0, past: 0, other_years: 0 },
-                       routines: { total: 1, pending: 0, synced: 0, skipped: 0, other_years: 0 } }
-      unknown_lines = presenter.newsletter_found_lines(unknown_only)
-      expect(unknown_lines.map { |l| [l[:prefix], l[:segments]] }).to eq([["1 routine", []]])
-
-      empty = { events: { total: 0, pending: 0, approved: 0, skipped: 0, past: 0, other_years: 0 },
-                routines: { total: 0, pending: 0, synced: 0, skipped: 0, other_years: 0 } }
-      expect(presenter.newsletter_found_lines(empty)).to eq([])
-      expect(presenter.newsletter_found_lines(nil)).to eq([])
-    end
-
-    it "counts event statuses outside the known buckets toward total only" do
-      yield_by_sha = presenter.group_newsletter_yield(
-        [{ newsletter_sha256: "sha1", status: "synced" }],
-        []
-      )
-
-      expect(yield_by_sha["sha1"]).to eq(
-        events: { total: 1, pending: 0, approved: 0, skipped: 0, past: 0, other_years: 0 },
-        routines: { total: 0, pending: 0, synced: 0, skipped: 0, other_years: 0 }
-      )
     end
 
     it "formats a Date timestamp through its to_time as local midnight" do

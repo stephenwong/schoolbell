@@ -17,6 +17,22 @@ RSpec.describe SchoolBell::ItemCounts do
       expect(described_class.notice_past?({ start_date: "2026-10-15" }, today: today)).to be(false)
       expect(described_class.notice_past?({ start_date: "" }, today: today)).to be(false)
     end
+
+    it "never calls an event past when its dates are missing or can't be read" do
+      rows = {
+        "no dates" => {},
+        "blank dates" => { start_date: "", end_date: "  " },
+        "unreadable start" => { start_date: "not-a-date" },
+        "unreadable end" => { start_date: "2026-10-01", end_date: "2026-13-40" }
+      }
+
+      expect(rows.transform_values { |notice| described_class.notice_past?(notice, today: today) })
+        .to eq(rows.transform_values { false })
+    end
+
+    it "reads string keys" do
+      expect(described_class.notice_past?({ "start_date" => "2026-10-14" }, today: today)).to be(true)
+    end
   end
 
   describe ".partition_by_year_groups" do
@@ -68,6 +84,13 @@ RSpec.describe SchoolBell::ItemCounts do
       expect(described_class.notice_tab_counts([linked, detached], today: today)).to include(skipped: 2, clearable: 1)
     end
 
+    it "counts an undated event or an unknown status as upcoming, under no status" do
+      odd = [{ status: "pending", start_date: nil }, { "status" => "synced", "start_date" => "2026-10-20" }]
+
+      expect(described_class.notice_tab_counts(odd, today: today))
+        .to include(upcoming: 2, active_count: 2, pending: 1, approved: 0, skipped: 0, past: 0)
+    end
+
     it "includes all year groups when show_all is true" do
       counts = described_class.notice_tab_counts(notices, today: today, default_year_groups: ["Year 3"], show_all: true)
       expect(counts).to eq(
@@ -90,6 +113,11 @@ RSpec.describe SchoolBell::ItemCounts do
     it "counts active (non-skipped), pending, synced, and skipped routines scoped to default_year_groups" do
       counts = described_class.routine_tab_counts(routines, default_year_groups: ["Year 3"])
       expect(counts).to eq(active: 2, pending: 1, synced: 1, skipped: 1)
+    end
+
+    it "counts a routine with no status as pending" do
+      expect(described_class.routine_tab_counts([{ "title" => "Band" }]))
+        .to eq(active: 1, pending: 1, synced: 0, skipped: 0)
     end
   end
 
@@ -124,6 +152,19 @@ RSpec.describe SchoolBell::ItemCounts do
       expect(grouped["sha-1"][:routines]).to eq(
         total: 2, pending: 1, synced: 0, skipped: 1, other_years: 1
       )
+    end
+
+    it "keeps newsletters apart and counts an unknown status in the total only" do
+      grouped = described_class.newsletter_yield(
+        [{ "newsletter_sha256" => "sha-1", "status" => "synced" },
+         { "newsletter_sha256" => "sha-2", "status" => "pending" }],
+        [{ "newsletter_sha256" => "sha-1", "status" => nil },
+         { "newsletter_sha256" => "sha-2", "status" => "approved" }]
+      )
+
+      expect(grouped.transform_values { |entry| entry.values.map { |counts| counts.slice(:total, :pending) } })
+        .to eq("sha-1" => [{ total: 1, pending: 0 }, { total: 1, pending: 1 }],
+               "sha-2" => [{ total: 1, pending: 1 }, { total: 1, pending: 0 }])
     end
   end
 end

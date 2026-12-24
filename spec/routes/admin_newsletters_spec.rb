@@ -282,19 +282,6 @@ RSpec.describe "SchoolBell /newsletters" do
         expect(body.scan('<span class="sr-only">, Term 4 Week 1</span>').size).to eq(2)
       end
 
-      it "renders the riso card markup without table headers or Source/Result columns (BL-030)" do
-        body = last_response.body
-        expect(body).not_to include("<th>Source</th>")
-        expect(body).not_to include("<th>Issue</th>")
-        expect(body).not_to include("<th>Found</th>")
-        expect(body).not_to include("<th>Result</th>")
-        expect(body).not_to include("<th>Action</th>")
-        expect(body).not_to include(%(class="table-wrap"))
-        expect(body).not_to include(%(class="table newsletters-table"))
-        expect(body).to include(%(class="nl-stack"))
-        expect(body).to include(%(id="nl-#{sha_new}" class="nl-card nl-card-marigold" data-has-items="true"))
-      end
-
       it "shows the failed-only status and Found breakdown with the duplicate-week chip" do
         body = last_response.body
         expect(body).not_to include(">Ready<")
@@ -313,6 +300,7 @@ RSpec.describe "SchoolBell /newsletters" do
       it "renders an expandable dropdown with ascending Events and Routines sub-sections for linked newsletters only" do
         body = last_response.body
 
+        expect(body).to include(%(class="nl-stack"))
         expect(body).to include(%(id="nl-#{sha_new}" class="nl-card nl-card-marigold" data-has-items="true"))
         expect(body).to include(%(data-newsletter-toggle="nl-items-#{sha_new}"))
         expect(body).to include(%(aria-controls="nl-items-#{sha_new}"))

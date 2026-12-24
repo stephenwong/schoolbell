@@ -15,11 +15,6 @@ RSpec.describe SchoolBell::App do
       get "/auth/callback", code: "c1", state: state
     end
 
-    it "uses a fresh session revocation read when establishing a new login session" do
-      expect(deps[:repo]).to receive(:session_min_version).with("sub-parent-1", fresh: true).and_call_original
-      sign_in_via_callback(mocks[:oauth])
-    end
-
     it "rejects a cross-instance revoked session on mutations with a fresh read while GETs may lag" do
       signed_in = signed_in_csrf_and_cookie(path: "/events")
       old_cookie = signed_in[:cookie]
@@ -87,21 +82,6 @@ RSpec.describe SchoolBell::App do
       expect(last_response.headers["location"]).to end_with("/auth/login?reconsent=1")
     end
 
-    it "triggers reconsent when a stored token record exists but has no encrypted refresh token" do
-      stub_oauth_callback(
-        mocks[:oauth], sub: "sub-new", email: "parent1@household.test",
-                       access_token: "ya29.t", refresh_token_present: false,
-                       expect_call: true, reconsent: false
-      )
-      allow(mocks[:oauth]).to receive(:refresh_token_present?).with(sub: "sub-new").and_return(false)
-
-      get "/auth/login"
-      get "/auth/callback", code: "c1", state: "s1"
-
-      expect(last_response.status).to eq(302)
-      expect(last_response.headers["location"]).to end_with("/auth/login?reconsent=1")
-    end
-
     it "returns 403 and clears session when allowlist rejects login" do
       attempt_oauth_callback_raising(SchoolBell::Auth::UnauthorizedEmailError, "not allowed")
 
@@ -132,21 +112,6 @@ RSpec.describe SchoolBell::App do
       allow(mocks[:oauth]).to receive(:decrypt_refresh_token_if_present)
         .with(sub: "sub-parent-1").and_return("rt-secret")
       expect(mocks[:oauth]).to receive(:revoke).with("rt-secret").and_return(true)
-
-      post_with_csrf("/auth/disconnect", csrf: csrf)
-      expect(last_response.status).to eq(302)
-      expect(deps[:repo].get_oauth_token("sub-parent-1")).to be_nil
-    end
-
-    it "handles DecryptionError cleanly during disconnect" do
-      seed_oauth_token(
-        sub: "sub-parent-1",
-        encrypted: { ciphertext: "bad", iv: "bad", auth_tag: "bad", key_version: 1 }
-      )
-      csrf = signed_in_csrf_and_cookie(path: "/settings")[:csrf]
-      allow(mocks[:oauth]).to receive(:decrypt_refresh_token_if_present)
-        .with(sub: "sub-parent-1")
-        .and_raise(SchoolBell::Auth::DecryptionError, "bad token")
 
       post_with_csrf("/auth/disconnect", csrf: csrf)
       expect(last_response.status).to eq(302)

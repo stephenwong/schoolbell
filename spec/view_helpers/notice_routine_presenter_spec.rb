@@ -93,28 +93,6 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
     end
   end
 
-  describe "#notice_past?" do
-    let(:today) { Date.new(2026, 9, 15) }
-
-    it "returns false when both end_date and start_date are blank" do
-      expect(presenter.notice_past?({ start_date: nil, end_date: nil }, today: today)).to be(false)
-      expect(presenter.notice_past?({ start_date: "", end_date: "  " }, today: today)).to be(false)
-    end
-
-    it "compares end_date (falling back to start_date) against today" do
-      expect(presenter.notice_past?({ start_date: "2026-09-14" }, today: today)).to be(true)
-      expect(presenter.notice_past?({ start_date: "2026-09-15" }, today: today)).to be(false)
-      expect(presenter.notice_past?({ start_date: "2026-09-16" }, today: today)).to be(false)
-      expect(presenter.notice_past?({ start_date: "2026-09-10", end_date: "2026-09-15" }, today: today)).to be(false)
-      expect(presenter.notice_past?({ start_date: "2026-09-10", end_date: "2026-09-14" }, today: today)).to be(true)
-    end
-
-    it "returns false for unparseable effective dates instead of treating them as past" do
-      expect(presenter.notice_past?({ start_date: "not-a-date" }, today: today)).to be(false)
-      expect(presenter.notice_past?({ start_date: "2026-09-10", end_date: "2026-13-40" }, today: today)).to be(false)
-    end
-  end
-
   describe "#sort_routines_by_term" do
     it "sorts chronologically by term group, then title, placing undated/custom/no-term last" do
       routines = [
@@ -192,75 +170,8 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
     end
   end
 
-  describe "#notice_tab_counts" do
-    let(:today) { Date.new(2026, 9, 15) }
-
-    it "buckets upcoming notices by status and counts all past notices together" do
-      notices = [
-        { status: "pending", start_date: "2026-09-20" },
-        { status: "approved", start_date: "2026-09-15" },
-        { status: "skipped", start_date: "2026-09-22" },
-        { status: "pending", start_date: nil },
-        { status: "pending", start_date: "2026-09-10" },
-        { status: "skipped", start_date: "2026-09-01" },
-        { status: "approved", start_date: "2026-09-05", end_date: "2026-09-16" }
-      ]
-
-      expect(presenter.notice_tab_counts(notices, today: today)).to eq(
-        upcoming: 4,
-        pending: 2,
-        approved: 2,
-        skipped: 1,
-        past: 2,
-        action_count: 0,
-        review_count: 0,
-        active_count: 4,
-        clearable: 1
-      )
-    end
-
-    it "excludes merged notices and counts unknown upcoming statuses toward upcoming only" do
-      notices = [
-        { status: "merged", start_date: "2026-09-20" },
-        { status: "synced", start_date: "2026-09-21" }
-      ]
-
-      expect(presenter.notice_tab_counts(notices, today: today)).to eq(
-        upcoming: 1,
-        pending: 0,
-        approved: 0,
-        skipped: 0,
-        past: 0,
-        action_count: 0,
-        review_count: 0,
-        active_count: 1,
-        clearable: 0
-      )
-    end
-  end
-
   describe "string-keyed records (#19)" do
     let(:today) { Date.new(2026, 9, 15) }
-
-    it "reads notice_past? dates from string keys" do
-      expect(presenter.notice_past?({ "start_date" => "2026-09-14" }, today: today)).to be(true)
-      expect(presenter.notice_past?({ "start_date" => "2026-09-16" }, today: today)).to be(false)
-      expect(presenter.notice_past?({ "start_date" => "2026-09-10", "end_date" => "2026-09-15" },
-                                    today: today)).to be(false)
-    end
-
-    it "buckets notice_tab_counts statuses and dates from string keys" do
-      notices = [
-        { "status" => "pending", "start_date" => "2026-09-20" },
-        { "status" => "skipped", "start_date" => "2026-09-22" },
-        { "status" => "pending", "start_date" => "2026-09-10" }
-      ]
-
-      expect(presenter.notice_tab_counts(notices, today: today)).to eq(
-        upcoming: 1, pending: 1, approved: 0, skipped: 1, past: 1,
-        action_count: 0, review_count: 0, active_count: 1, clearable: 1
-      )
-    end
 
     it "breaks sort_routines_by_term title ties from string keys" do
       routines = [

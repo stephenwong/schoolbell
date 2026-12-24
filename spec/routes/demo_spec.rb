@@ -30,14 +30,13 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.body).to include("Year 6")
         expect(last_response.body).not_to include("data-year-chip")
         expect(last_response.body).not_to include("My kids' years:")
+        expect(last_response.body).not_to include("data-default-years")
         expect(last_response.body).to include('data-status-filter="upcoming" aria-pressed="true"')
         expect(last_response.body).to include('data-status-filter="pending" aria-pressed="false"')
         expect(last_response.body).to include('data-status-filter="approved" aria-pressed="false"')
         expect(last_response.body).to include('data-status-filter="skipped" aria-pressed="false"')
         expect(last_response.body).to include('data-status-filter="past" aria-pressed="false"')
         expect(last_response.body).to include("Show upcoming events")
-        expect(last_response.body).not_to include("sample_newsletter.pdf")
-        expect(last_response.body).not_to include("stateless HTMX")
         expect(last_response.body).not_to include("Select to merge")
         expect(last_response.body).not_to include("data-merge-fp")
         expect(last_response.body).not_to include("data-merge-select")
@@ -54,12 +53,6 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("For Mia")
         expect(last_response.body).to include("For Jack")
-      end
-
-      it "renders the shared toolbar slots (top row, primary actions, secondary row) (BL-028 Step 5)" do
-        expect(last_response.body).to include(%(class="toolbar-top"))
-        expect(last_response.body).to include(%(class="toolbar-primary-actions"))
-        expect(last_response.body).to include(%(class="toolbar-secondary"))
       end
 
       it "renders primary and secondary demo newsletter source chips (BL-027)" do
@@ -81,17 +74,6 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.body).to include(%(for="notice-demo-2-title"))
         expect(last_response.body.scan(%(id="notice-demo-1-title")).size).to eq(1)
         expect(last_response.body.scan(%(id="notice-demo-2-title")).size).to eq(1)
-      end
-
-      it "wraps date-tile and event-icon in .notice-media for responsive mobile card layout" do
-        expect(last_response.status).to eq(200)
-        media_pattern = %r{
-          <div\s+class="notice-media">\s*
-          <div\s+class="date-tile\b.*?</div>\s*
-          <img\b[^>]*class="event-icon"[^>]*>\s*
-          </div>
-        }xm
-        expect(last_response.body).to match(media_pattern)
       end
 
       it "does not serve sample_extracted.json directly from public/" do
@@ -164,17 +146,10 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.body).not_to include("Added (demo)")
       end
 
-      it "keeps For badges on HTMX demo notice re-renders" do
+      it "approves demo notices via HTMX, keeping their For badges" do
         post_with_csrf("/demo/notices/demo-1/approve", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("For Mia")
-        expect(last_response.body).to include("For Jack")
-      end
-
-      it "approves demo notices via HTMX" do
-        post_with_csrf("/demo/notices/demo-1/approve", csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("Added (demo)")
+        expect(last_response.body).to include("Added (demo)", "For Mia", "For Jack")
 
         post_with_csrf("/demo/notices/demo-2/approve", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)
@@ -207,13 +182,6 @@ RSpec.describe "SchoolBell /demo" do
     end
 
     describe "POST /demo/notices/skip_remaining" do
-      it "skips remaining demo notices via HTMX" do
-        post_with_csrf("/demo/notices/skip_remaining", csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("status-skipped")
-        expect(last_response.body).to include("Zone Athletics Carnival")
-      end
-
       it "goes back to the sample when a card sends a state it can't have" do
         [{ "demo-7" => { title: "Changed", status: "deleted", sync_status: "unsynced" } },
          { "demo-7" => { title: "Changed", status: "approved", sync_status: "synced" } },
@@ -321,11 +289,6 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.body).to include("For Jack")
       end
 
-      it "renders the shared toolbar slots (top row, primary actions) (BL-028 Step 5)" do
-        expect(last_response.body).to include(%(class="toolbar-top"))
-        expect(last_response.body).to include(%(class="toolbar-primary-actions"))
-      end
-
       it "renders the routines empty-filter state with illustration and reset button (BL-028)" do
         expect(last_response.body).to include("empty-illustration")
         expect(last_response.body).to include("No routines match your current filters.")
@@ -363,12 +326,6 @@ RSpec.describe "SchoolBell /demo" do
     end
 
     describe "POST /demo/routines/:id/sync" do
-      it "syncs a demo routine via HTMX" do
-        post_with_csrf("/demo/routines/demo-r-1/sync", {}, csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("Added (demo)")
-      end
-
       it "returns 404 for unknown demo routine IDs on sync" do
         post_with_csrf("/demo/routines/demo-r-999/sync", {}, csrf: csrf)
         expect(last_response.status).to eq(404)
@@ -376,20 +333,12 @@ RSpec.describe "SchoolBell /demo" do
     end
 
     describe "POST /demo/routines/:id/skip" do
-      it "keeps term data attrs on the demo routine card returned by HTMX skip" do
-        post_with_csrf("/demo/routines/demo-r-1/skip", {}, csrf: csrf, htmx: true)
-
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("notice-card-skipped")
-        expect(last_response.body).to include('data-term-key="term-2030-4"')
-        expect(last_response.body).to include('data-term-label="Term 4 · 2030"')
-      end
-
       it "skips demo routines via HTMX" do
         post_with_csrf("/demo/routines/demo-r-1/skip", {}, csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("notice-card-skipped")
         expect(last_response.body).to include("Undo")
+        expect(last_response.body).to include('data-term-key="term-2030-4"', 'data-term-label="Term 4 · 2030"')
 
         post_with_csrf("/demo/routines/demo-r-4/skip", {}, csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)

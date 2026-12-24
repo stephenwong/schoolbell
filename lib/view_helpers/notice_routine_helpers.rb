@@ -28,10 +28,6 @@ module SchoolBell
         NoticeRoutinePresenter.routine_card_data_attrs(routine, today: today)
       end
 
-      def notice_past?(notice, today: Date.today)
-        NoticeRoutinePresenter.notice_past?(notice, today: today)
-      end
-
       def notice_tab_counts(notices, today: Date.today, default_year_groups: [], show_all: false)
         NoticeRoutinePresenter.notice_tab_counts(
           notices, today: today, default_year_groups: default_year_groups, show_all: show_all

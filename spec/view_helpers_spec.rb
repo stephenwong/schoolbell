@@ -146,17 +146,6 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(helper.matching_children_for(record, children)).to eq([TEST_CHILDREN[0]])
     end
 
-    it "counts string-keyed notices and routines in newsletter yield" do
-      yield_by_sha = helper.group_newsletter_yield(
-        [{ "newsletter_sha256" => "sha1", "status" => "pending" }],
-        [{ "newsletter_sha256" => "sha1", "status" => "pending" }]
-      )
-      expect(yield_by_sha["sha1"]).to eq(
-        events: { total: 1, pending: 1, approved: 0, skipped: 0, past: 0, other_years: 0 },
-        routines: { total: 1, pending: 1, synced: 0, skipped: 0, other_years: 0 }
-      )
-    end
-
     it "preserves explicit false/nil values when normalizing keys" do
       expect(helper.notice_action_required?({ "action_required" => false })).to be(false)
       expect(helper.notice_action_required?({ "action_required" => nil })).to be(false)

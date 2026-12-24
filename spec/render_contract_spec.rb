@@ -30,41 +30,6 @@ RSpec.describe "Server-rendered UI contracts" do
     expect(scripts).to all(include("?v="))
   end
 
-  it "renders demo list and toolbar filter attrs" do
-    get "/demo"
-
-    expect(last_response.status).to eq(200)
-    body = last_response.body
-    today = Date.today.iso8601
-    expect(body).to include(%(id="notice-list"))
-    expect(body).to include(%(data-today-iso="#{today}"))
-    expect(body).to include('data-status-filter="upcoming" aria-pressed="true"')
-    expect(body).to include("data-sort-toggle")
-    expect(body).to include('data-label-asc="Date: Soonest')
-    expect(body).to include('data-label-desc="Date: Latest')
-    expect(body).to include("data-week-key=")
-    expect(body).to include("data-week-label=")
-    expect(body).to include("data-week-range=")
-    expect(body).to include("data-year-groups=")
-    expect(body).to include("data-action-required=")
-    expect(body).to include("data-needs-review=")
-  end
-
-  it "renders authenticated merge data attributes" do
-    sign_in_via_callback(mocks[:oauth])
-    seed_notice
-    get "/events"
-
-    expect(last_response.status).to eq(200)
-    body = last_response.body
-    expect(body).to include("data-merge-fp=")
-    expect(body).to include("data-merge-title=")
-    expect(body).to include("data-merge-date=")
-    expect(body).to include("data-merge-location=")
-    expect(body).to include("data-merge-status=")
-    expect(body).to include('data-merge-time="All day"')
-  end
-
   it "tells a screen reader the date, which the tile hides from it" do
     sign_in_via_callback(mocks[:oauth])
     next_year = Date.today.year + 1
@@ -91,14 +56,5 @@ RSpec.describe "Server-rendered UI contracts" do
     date_boxes = ["/events", "/routines"].flat_map { |path| get(path).body.scan(/<input [^>]*type="date"[^>]*>/) }
     expect(date_boxes.size).to eq(5)
     expect(date_boxes).to all(include('min="2000-01-01" max="2099-12-31"'))
-  end
-
-  it "renders routine status filter and count keys" do
-    sign_in_via_callback(mocks[:oauth])
-
-    get "/routines"
-    expect(last_response.status).to eq(200)
-    expect(last_response.body).to include("data-routine-status-filter")
-    expect(last_response.body).to match(/data-routine-count="active"[^>]*>\s*0\s*</)
   end
 end

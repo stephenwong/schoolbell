@@ -229,14 +229,6 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       expect(last_response.body).not_to include("year-filter-row")
     end
 
-    it "renders no kids years bar on /demo" do
-      get "/demo"
-      expect(last_response.status).to eq(200)
-      expect(last_response.body).not_to include("data-default-years")
-      expect(last_response.body).not_to include("year-filter-row")
-      expect(last_response.body).not_to include("data-year-chip")
-    end
-
     it "redirects legacy /admin/* paths to /events" do
       get "/admin/queue"
       expect(last_response.status).to eq(302)
