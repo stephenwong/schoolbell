@@ -63,6 +63,32 @@ RSpec.describe "Getting started card in a real browser" do
     expect(page.has_no_css?("#getting-started")).to be(true)
   end
 
+  it "doesn't go back a step when a slower reply was written before the first save" do
+    seed_scan
+    stub_refresh_access_token(mocks[:oauth])
+    allow(mocks[:sync_service]).to receive(:sync_event).and_return(sync_status: "synced", cal_event_id: "cal-1")
+    sign_in
+    page.visit "/events"
+    before_the_save = deps[:repo].family_settings
+    page.find("#notice-#{event_fp}").click_button("Add to Calendar")
+    expect(page.has_css?("#getting-started", text: "You're set up.")).to be(true)
+
+    allow(deps[:repo]).to receive(:family_settings).and_return(before_the_save)
+    page.find("#notice-#{"2" * 64}").click_button("Skip")
+    expect(page.has_css?("#notice-#{"2" * 64}", text: "Skipped")).to be(true)
+    expect(page.find("#getting-started").text).to include("You're set up.")
+  end
+
+  it "moves on when Skip remaining leaves nothing to check" do
+    seed_scan
+    sign_in
+    page.visit "/events"
+    expect(page.has_css?("#getting-started", text: "Step 2 of 3")).to be(true)
+    page.find("summary", text: "Actions").click
+    page.click_button("Skip remaining")
+    expect(page.has_css?("#getting-started", text: "Step 3 of 3")).to be(true)
+  end
+
   it "brings the usual content back when closed" do
     sign_in
     page.visit "/newsletters"

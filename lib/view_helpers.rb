@@ -13,8 +13,8 @@ module SchoolBell
     include NoticeRoutineHelpers
 
     STATUS_LABELS = { "pending" => "To review", "approved" => "Added", "skipped" => "Skipped" }.freeze
-    SYNC_STATUS_LABELS = { "synced" => "In Calendar", "demo_synced" => "Added (demo)",
-                           "detached" => "Removed from Calendar" }.freeze
+    SYNC_STATUS_LABELS = { "synced" => "In Calendar", "updated" => "In Calendar",
+                           "demo_synced" => "Added (demo)", "detached" => "Removed from Calendar" }.freeze
     NEWSLETTER_STATUS_LABELS = { "failed" => "Couldn't read" }.freeze
     def asset_path(path)
       Security::StaticAssets.versioned_path(path)
@@ -42,7 +42,7 @@ module SchoolBell
       e = format_clock_time(record[:end_time])
       return "#{s} – #{e}" if s && e
 
-      s || e || "Time TBC"
+      s || (e && "Until #{e}") || "Time TBC"
     end
 
     def format_clock_time(hhmm)

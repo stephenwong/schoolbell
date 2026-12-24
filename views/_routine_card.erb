@@ -1,5 +1,5 @@
 <% card_id = routine[:fingerprint] %>
-<% base_path = defined?(demo_mode) && demo_mode ? "/demo/routines/#{card_id}" : "/routines/#{card_id}" %>
+<% base_path = demo_mode ? "/demo/routines/#{card_id}" : "/routines/#{card_id}" %>
 <% day_labels = { "MO" => "Mon", "TU" => "Tue", "WE" => "Wed", "TH" => "Thu", "FR" => "Fri" } %>
 <% day_names = Array(routine[:days_of_week]).map { |d| day_labels[d.to_s.upcase] || d } %>
 <% days_display = day_names.join(", ") %>
@@ -12,7 +12,7 @@
 <% search_text = routine_search_text(routine, children: (defined?(children) ? children : []), newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {})) %>
 
 <% if is_skipped %>
-  <article id="routine-<%= card_id %>" class="notice-card notice-card-skipped status-skipped" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-year-groups="<%= term_attrs["data-year-groups"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>" data-search-text="<%= search_text %>">
+  <article id="routine-<%= card_id %>" class="notice-card notice-card-skipped status-skipped" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-year-groups="<%= term_attrs["data-year-groups"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>" data-search-text="<%= search_text %>" hx-disabled-elt="#routine-<%= card_id %> button"<%== %( hx-include="#routine-#{card_id} [data-demo-state]") if demo_mode %>>
     <div class="skipped-row">
       <div class="skipped-info">
         <span class="badge badge-neutral">Skipped</span>
@@ -20,10 +20,11 @@
         <% unless days_display.empty? %>
           <span class="skipped-date"><%= days_display %></span>
         <% end %>
-        <% primary_nl = record_newsletter_links(routine, defined?(newsletters_by_sha) ? newsletters_by_sha : {}, demo_mode: (defined?(demo_mode) && demo_mode)).find { |link| link[:primary] } %>
+        <% primary_nl = record_newsletter_links(routine, defined?(newsletters_by_sha) ? newsletters_by_sha : {}, demo_mode: demo_mode).find { |link| link[:primary] } %>
         <% if primary_nl %>
           <a class="skipped-source-link" href="<%= primary_nl[:href] %>" title="Main source: <%= primary_nl[:full_label] %>"><%= primary_nl[:short_label] %></a>
         <% end %>
+        <%== render("_skipped_note", locals: { record: routine }) %>
       </div>
       <button type="button" class="btn btn-ghost btn-sm"
               hx-post="<%= base_path %>/restore"
@@ -32,9 +33,11 @@
         Undo
       </button>
     </div>
+    <%== render("_card_sync_error", locals: { record: routine }) %>
+    <%== render("_demo_state", locals: { record: routine }) if demo_mode %>
   </article>
 <% else %>
-  <article id="routine-<%= card_id %>" class="notice-card status-<%= routine[:status] || "pending" %><%= " needs-review" if term_attrs["data-needs-review"] == "true" %>" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-year-groups="<%= term_attrs["data-year-groups"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>" data-search-text="<%= search_text %>">
+  <article id="routine-<%= card_id %>" class="notice-card status-<%= routine[:status] || "pending" %><%= " needs-review" if term_attrs["data-needs-review"] == "true" %>" data-routine-status="<%= term_attrs["data-routine-status"] %>" data-year-groups="<%= term_attrs["data-year-groups"] %>" data-term-key="<%= term_attrs["data-term-key"] %>" data-term-label="<%= term_attrs["data-term-label"] %>" data-term-range="<%= term_attrs["data-term-range"] %>" data-term-current="<%= term_attrs["data-term-current"] %>" data-term-sort-key="<%= term_attrs["data-term-sort-key"] %>" data-search-text="<%= search_text %>" hx-disabled-elt="#routine-<%= card_id %> button, #routine-<%= card_id %> .form-grid input"<%== %( hx-include="#routine-#{card_id} [data-demo-state]") if demo_mode %>>
     <div class="notice-row">
       <div class="notice-media">
         <div class="date-tile date-tile-<%= date_tile_tone(routine) %>" aria-hidden="true">
@@ -56,7 +59,7 @@
               <span class="badge badge-added">In Calendar</span>
             <% end %>
             <% if term_attrs["data-needs-review"] == "true" %>
-              <span class="badge badge-review">To review</span>
+              <span class="badge badge-review">Double-check</span>
             <% end %>
           </div>
         </div>
@@ -67,8 +70,10 @@
             <span class="meta-item">
               <%= format_short_date(routine[:start_date]) %><%= " – #{format_short_date(routine[:end_date])}" if routine[:end_date] && !routine[:end_date].to_s.empty? %>
             </span>
+          <% elsif routine[:end_date] && !routine[:end_date].to_s.empty? %>
+            <span class="meta-item">Until <%= format_short_date(routine[:end_date]) %></span>
           <% end %>
-          <% expires_linked = routine[:cal_event_id].to_s.strip != "" && routine[:sync_status] != "detached" %>
+          <% expires_linked = calendar_linked?(routine) %>
           <% expires_raw = routine[:expires_at] %>
           <% expires_iso = expires_raw.respond_to?(:to_date) ? expires_raw.to_date.iso8601 : expires_raw.to_s.strip[0, 10] %>
           <% unless expires_linked || expires_iso.to_s.empty? %>
@@ -82,7 +87,7 @@
 
         <%== render("_card_tags", locals: { record: routine, children: (defined?(children) ? children : []) }) %>
 
-        <%== render("_card_newsletter_links", locals: { links: record_newsletter_links(routine, defined?(newsletters_by_sha) ? newsletters_by_sha : {}, demo_mode: (defined?(demo_mode) && demo_mode)) }) %>
+        <%== render("_card_newsletter_links", locals: { links: record_newsletter_links(routine, defined?(newsletters_by_sha) ? newsletters_by_sha : {}, demo_mode: demo_mode) }) %>
       </div>
 
       <div class="notice-quick-actions">
@@ -141,14 +146,14 @@
 
         <div class="form-actions edit-drawer-actions">
           <button type="submit" form="routine-form-<%= card_id %>" class="btn btn-primary btn-sm">Save changes</button>
-          <% linked_to_calendar = routine[:cal_event_id].to_s.strip != "" && routine[:sync_status] != "detached" %>
-          <% unless linked_to_calendar %>
+          <% unless calendar_linked?(routine) || routine[:sync_status] == "demo_synced" %>
             <form class="delete-inline-form"
                   method="post"
                   action="<%= base_path %>/delete"
                   hx-post="<%= base_path %>/delete"
                   hx-target="#routine-<%= card_id %>"
-                  hx-swap="outerHTML">
+                  hx-swap="outerHTML"
+                  hx-confirm="Permanently delete this routine?">
               <input type="hidden" name="_csrf" value="<%= csrf_token %>">
               <button type="submit" class="btn btn-ghost-danger btn-sm">Delete</button>
             </form>
@@ -156,5 +161,6 @@
         </div>
       </div>
     </div>
+    <%== render("_demo_state", locals: { record: routine }) if demo_mode %>
   </article>
 <% end %>

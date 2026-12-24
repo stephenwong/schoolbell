@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
+require "date"
 require "json"
+require_relative "../../item_counts"
 require_relative "../../term_calendar"
 require_relative "../../validation_constants"
 
@@ -13,33 +15,35 @@ module SchoolBell
       { name: "Jack", year_group: "Year 5" }.freeze
     ].freeze
 
-    # Fictional demo newsletters (zero PII) showcasing mixed/skipped-routine/events-only/failed rows.
+    # Fictional newsletters (zero PII): mixed, skipped-routine, events-only and
+    # failed rows. Printed before the sample events, so change the dates together.
     DEMO_NEWSLETTERS = [
-      { sha256: "demo-n-1", status: "ok", newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
-        newsletter_heading_date: "2026-10-12", source_url: "https://school.example.edu.au/enews?nid=101",
-        parsed_at: Time.utc(2026, 10, 12, 1), created_at: Time.utc(2026, 10, 5, 1) },
-      { sha256: "demo-n-2", status: "ok", newsletter_heading: "Newsletter 19th October, Term 4 Week 2",
-        newsletter_heading_date: "2026-10-19", source_url: "https://school.example.edu.au/enews?nid=102",
-        parsed_at: Time.utc(2026, 10, 19, 1), created_at: Time.utc(2026, 10, 19, 1) },
-      { sha256: "demo-n-3", status: "ok", newsletter_heading: "Newsletter 26th October, Term 4 Week 3",
-        newsletter_heading_date: "2026-10-26", source_url: "https://school.example.edu.au/enews?nid=103",
-        parsed_at: Time.utc(2026, 10, 26, 1), created_at: Time.utc(2026, 10, 26, 1) },
-      { sha256: "demo-n-4", status: "failed", newsletter_heading: "Newsletter 2nd November, Term 4 Week 4",
-        newsletter_heading_date: "2026-11-02", source_url: "https://school.example.edu.au/enews?nid=104",
+      { sha256: "demo-n-1", status: "ok", newsletter_heading: "Newsletter 9th September, Term 3 Week 8",
+        newsletter_heading_date: "2030-09-09", source_url: "https://school.example.edu.au/enews?nid=101",
+        parsed_at: Time.utc(2030, 9, 10, 1), created_at: Time.utc(2030, 9, 9, 1) },
+      { sha256: "demo-n-2", status: "ok", newsletter_heading: "Newsletter 16th September, Term 3 Week 9",
+        newsletter_heading_date: "2030-09-16", source_url: "https://school.example.edu.au/enews?nid=102",
+        parsed_at: Time.utc(2030, 9, 16, 1), created_at: Time.utc(2030, 9, 16, 1) },
+      { sha256: "demo-n-3", status: "ok", newsletter_heading: "Newsletter 23rd September, Term 3 Week 10",
+        newsletter_heading_date: "2030-09-23", source_url: "https://school.example.edu.au/enews?nid=103",
+        parsed_at: Time.utc(2030, 9, 23, 1), created_at: Time.utc(2030, 9, 23, 1) },
+      { sha256: "demo-n-4", status: "failed", newsletter_heading: "Newsletter 21st October, Term 4 Week 2",
+        newsletter_heading_date: "2030-10-21", source_url: "https://school.example.edu.au/enews?nid=104",
         error_reason: "Timed out",
-        parsed_at: Time.utc(2026, 11, 2, 1), created_at: Time.utc(2026, 11, 2, 1) },
+        parsed_at: Time.utc(2030, 10, 21, 1), created_at: Time.utc(2030, 10, 21, 1) },
       # Duplicate-week orphan (same heading/week as demo-n-1) with nothing linked to it,
       # so the table's Duplicate week badge + "Nothing found" row have a live example.
-      { sha256: "demo-n-5", status: "ok", newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
-        newsletter_heading_date: "2026-10-12", source_url: "https://school.example.edu.au/enews?nid=105",
-        parsed_at: Time.utc(2026, 10, 12, 0, 30), created_at: Time.utc(2026, 10, 12, 0, 30) },
+      { sha256: "demo-n-5", status: "ok", newsletter_heading: "Newsletter 9th September, Term 3 Week 8",
+        newsletter_heading_date: "2030-09-09", source_url: "https://school.example.edu.au/enews?nid=105",
+        parsed_at: Time.utc(2030, 9, 9, 0, 30), created_at: Time.utc(2030, 9, 9, 0, 30) },
       # Routines-only issue: its sole linked item is the Choir rehearsal routine.
-      { sha256: "demo-n-6", status: "ok", newsletter_heading: "Newsletter 28th September, Term 3 Week 10",
-        newsletter_heading_date: "2026-09-28", source_url: "https://school.example.edu.au/enews?nid=106",
-        parsed_at: Time.utc(2026, 9, 28, 1), created_at: Time.utc(2026, 9, 28, 1) }
+      { sha256: "demo-n-6", status: "ok", newsletter_heading: "Newsletter 2nd September, Term 3 Week 7",
+        newsletter_heading_date: "2030-09-02", source_url: "https://school.example.edu.au/enews?nid=106",
+        parsed_at: Time.utc(2030, 9, 2, 1), created_at: Time.utc(2030, 9, 2, 1) }
     ].freeze
 
     SAMPLE_JSON_PATH = File.expand_path("../../../data/sample_extracted.json", __dir__)
+    SAMPLE_YEAR_START = Date.new(2030, 1, 1)
 
     def self.sample_json
       @sample_json ||= JSON.parse(File.read(SAMPLE_JSON_PATH)).freeze
@@ -53,7 +57,7 @@ module SchoolBell
     end
 
     def self.build_demo_event(entry, idx)
-      status = demo_status(entry["status"], %w[pending approved skipped])
+      status = demo_status(entry["status"], ItemCounts::EVENT_STATUSES)
       {
         id: "demo-#{idx + 1}", title: entry["title"], start_date: entry["start_date"], end_date: entry["end_date"],
         start_time: entry["start_time"], end_time: entry["end_time"], all_day: entry["all_day"] == true,
@@ -86,7 +90,7 @@ module SchoolBell
     def self.build_demo_routine(entry, idx, newsletter_title)
       term_info = TermCalendar.resolve_term_dates(
         effective_label: entry["effective_label"], newsletter_title: newsletter_title,
-        fallback_year: 2030
+        on: SAMPLE_YEAR_START
       ) || {}
       {
         id: "demo-r-#{idx + 1}", fingerprint: "demo-r-#{idx + 1}", title: entry["title"],
@@ -99,7 +103,7 @@ module SchoolBell
         section_name: entry["section_name"],
         source_quote: entry["source_quote"], newsletter_sha256: entry["newsletter_sha256"],
         newsletter_sha256s: Array(entry["newsletter_sha256s"]).freeze,
-        status: demo_status(entry["status"], %w[pending synced skipped]),
+        status: demo_status(entry["status"], ItemCounts::ROUTINE_STATUSES),
         sync_status: entry["status"] == "synced" ? "demo_synced" : "unsynced"
       }.freeze
     end

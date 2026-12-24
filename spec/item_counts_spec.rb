@@ -58,15 +58,21 @@ RSpec.describe SchoolBell::ItemCounts do
       counts = described_class.notice_tab_counts(notices, today: today, default_year_groups: ["Year 3"])
       expect(counts).to eq(
         upcoming: 2, pending: 1, approved: 1, skipped: 1, past: 1,
-        action_count: 1, review_count: 1, active_count: 2
+        action_count: 1, review_count: 1, active_count: 2, clearable: 1
       )
+    end
+
+    it "leaves skipped events that are still in Google Calendar out of what Clear skipped deletes" do
+      linked = { status: "skipped", start_date: "2026-10-22", cal_event_id: "cal-1", sync_status: "synced" }
+      detached = linked.merge(sync_status: "detached")
+      expect(described_class.notice_tab_counts([linked, detached], today: today)).to include(skipped: 2, clearable: 1)
     end
 
     it "includes all year groups when show_all is true" do
       counts = described_class.notice_tab_counts(notices, today: today, default_year_groups: ["Year 3"], show_all: true)
       expect(counts).to eq(
         upcoming: 3, pending: 2, approved: 1, skipped: 1, past: 1,
-        action_count: 2, review_count: 1, active_count: 3
+        action_count: 2, review_count: 1, active_count: 3, clearable: 1
       )
     end
   end

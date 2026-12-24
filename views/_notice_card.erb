@@ -12,10 +12,14 @@
            class="notice-card status-<%= notice[:status] %><%= " needs-review" if notice[:needs_review] %>"
            <% notice_card_data_attrs(notice).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>
            data-search-text="<%= search_text %>"
-           <% unless demo_mode %>
+           hx-disabled-elt="#notice-<%= card_id %> button, #notice-<%= card_id %> .form-grid input, [hx-target='#notice-list']"
+           <% if demo_mode %>
+           hx-include="#notice-<%= card_id %> [data-demo-state]"
+           <% else %>
            data-merge-fp="<%= card_id %>"
            data-merge-title="<%= notice[:title] %>"
            data-merge-date="<%= notice[:start_date] %>"
+           data-merge-time="<%= format_time_range(notice) %>"
            data-merge-location="<%= notice[:location] %>"
            data-merge-status="<%= notice[:status] %>"
            data-merge-source-quote="<%= notice[:source_quote] %>"
@@ -51,7 +55,7 @@
               <span class="badge badge-action">Action needed</span>
             <% end %>
             <% if notice[:needs_review] %>
-              <span class="badge badge-review">To review</span>
+              <span class="badge badge-review">Double-check</span>
             <% end %>
             <% if notice[:likely_routine] %>
               <span class="badge badge-review">Looks like a routine</span>
@@ -63,6 +67,8 @@
         </div>
 
         <div class="notice-meta">
+          <%# The tile has the date, but screen readers skip it. %>
+          <span class="sr-only"><%= notice[:start_date].to_s.empty? ? "Date not set" : format_short_date(notice[:start_date]) %></span>
           <span class="meta-item meta-time"><%= format_time_range(notice) %></span>
           <% if notice[:end_date] && notice[:end_date] != notice[:start_date] %>
             <span class="meta-item">Until <%= format_short_date(notice[:end_date]) %></span>
@@ -160,39 +166,43 @@
         <button type="button" class="btn btn-primary btn-sm"
                 hx-post="<%= base_path %>/recreate"
                 hx-target="#notice-<%= card_id %>"
-                hx-swap="outerHTML"
-                hx-disabled-elt="this">
+                hx-swap="outerHTML">
           Add back to Calendar
         </button>
       </div>
     <% end %>
 
-    <% linked_to_calendar = notice[:cal_event_id].to_s.strip != "" && notice[:sync_status] != "detached" %>
-    <% if notice[:likely_routine] && !linked_to_calendar %>
+    <% linked_to_calendar = calendar_linked?(notice) %>
+    <%# A routine needs a weekday to repeat on. %>
+    <% if notice[:likely_routine] && !linked_to_calendar && !["", "Sat", "Sun"].include?(date_parts[:weekday]) %>
       <div class="alert alert-warn notice-alert">
         <span>This looks like a recurring weekly routine.</span>
         <button type="button" class="btn btn-secondary btn-sm"
                 hx-post="<%= base_path %>/convert_to_routine"
                 hx-target="#notice-list"
-                hx-swap="outerHTML">
+                hx-swap="outerHTML"
+                hx-disabled-elt="#notice-list button, #notice-list .form-grid input, [hx-target='#notice-list']">
           Convert to Routine
         </button>
       </div>
     <% end %>
 
-    <% if notice[:possible_duplicate_of] && !notice[:possible_duplicate_of].to_s.empty? %>
+    <% if !notice[:possible_duplicate_of].to_s.empty? && notice[:status] != "approved" && !linked_to_calendar %>
       <div class="alert alert-warn notice-alert">
         <span>Possible duplicate of <%= notice[:possible_duplicate_title] || "an existing event" %></span>
         <button type="button" class="btn btn-secondary btn-sm"
                 hx-post="<%= base_path %>/merge"
+                hx-vals='{"target_fingerprint": "<%= notice[:possible_duplicate_of] %>"}'
                 hx-target="#notice-list"
                 hx-swap="outerHTML"
-                hx-disabled-elt="this">
+                hx-confirm="Merge into the other event? It keeps its own date, time and place. This one only fills in what is missing, such as a start time."
+                hx-disabled-elt="#notice-list button, #notice-list .form-grid input, [hx-target='#notice-list']">
           Merge into existing
         </button>
       </div>
     <% end %>
 
     <%== render("_notice_edit_drawer", locals: { notice: notice, card_id: card_id, base_path: base_path }) %>
+    <%== render("_demo_state", locals: { record: notice }) if demo_mode %>
   </article>
 <% end %>

@@ -3,15 +3,15 @@
     <form hx-post="<%= base_path %>/edit" hx-target="#notice-<%= card_id %>" hx-swap="outerHTML" class="form-grid">
       <div class="form-field form-field-wide">
         <label for="notice-<%= card_id %>-title">Event name</label>
-        <input id="notice-<%= card_id %>-title" type="text" name="title" value="<%= notice[:title] %>" required>
+        <input id="notice-<%= card_id %>-title" type="text" name="title" value="<%= notice[:title] %>" required pattern=".*\S.*" title="Enter a name">
       </div>
       <div class="form-field">
         <label for="notice-<%= card_id %>-start_date">Date</label>
-        <input id="notice-<%= card_id %>-start_date" type="date" name="start_date" value="<%= notice[:start_date] %>" required>
+        <input id="notice-<%= card_id %>-start_date" type="date" min="<%= SchoolBell::ValidationConstants::EARLIEST_TYPED_DATE %>" max="<%= SchoolBell::ValidationConstants::LATEST_TYPED_DATE %>" name="start_date" value="<%= notice[:start_date] %>" required>
       </div>
       <div class="form-field">
         <label for="notice-<%= card_id %>-end_date">End date (optional)</label>
-        <input id="notice-<%= card_id %>-end_date" type="date" name="end_date" value="<%= notice[:end_date] %>">
+        <input id="notice-<%= card_id %>-end_date" type="date" min="<%= SchoolBell::ValidationConstants::EARLIEST_TYPED_DATE %>" max="<%= SchoolBell::ValidationConstants::LATEST_TYPED_DATE %>" name="end_date" value="<%= notice[:end_date] %>">
       </div>
       <div class="form-field">
         <label for="notice-<%= card_id %>-start_time">Start time</label>
@@ -31,7 +31,7 @@
       </div>
       <div class="form-field">
         <label for="notice-<%= card_id %>-deadline">Due date</label>
-        <input id="notice-<%= card_id %>-deadline" type="date" name="deadline" value="<%= notice[:deadline] %>">
+        <input id="notice-<%= card_id %>-deadline" type="date" min="<%= SchoolBell::ValidationConstants::EARLIEST_TYPED_DATE %>" max="<%= SchoolBell::ValidationConstants::LATEST_TYPED_DATE %>" name="deadline" value="<%= notice[:deadline] %>">
       </div>
       <div class="form-field checkbox-group">
         <label class="checkbox-label"><input type="checkbox" name="all_day" value="1" <%= "checked" if notice[:all_day] %>> All day</label>
@@ -42,7 +42,7 @@
       </div>
     </form>
 
-    <% if notice[:source_quote] %>
+    <% unless notice[:source_quote].to_s.strip.empty? %>
       <p class="source-quote">
         <% if notice[:section_name] && !notice[:section_name].empty? %>
           <strong>From newsletter · <%= notice[:section_name] %>:</strong> "<%= notice[:source_quote] %>"

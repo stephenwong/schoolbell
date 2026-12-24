@@ -33,6 +33,26 @@ RSpec.describe SchoolBell::DemoSampleData do
     expect(events.count { |ev| ev["start_date"].nil? }).to eq(1)
   end
 
+  it "dates every newsletter before the upcoming events and deadlines it announced" do
+    printed = described_class::DEMO_NEWSLETTERS.to_h { |nl| [nl[:sha256], nl[:newsletter_heading_date]] }
+    upcoming = described_class.demo_events_template.select { |ev| ev[:start_date].to_s > "2026-12-21" }
+
+    expect(upcoming.size).to be >= 3
+    upcoming.each do |event|
+      issue = printed.fetch(event[:newsletter_sha256])
+      expect(issue).to be_between("#{event[:start_date][0, 4]}-01-01", event[:deadline] || event[:start_date])
+    end
+  end
+
+  it "prints the date, term and week that the newsletter really had" do
+    described_class::DEMO_NEWSLETTERS.each do |newsletter|
+      date = Date.iso8601(newsletter[:newsletter_heading_date])
+      term, week = SchoolBell::TermCalendar.term_week_for(date).values_at(:term, :week)
+      expect(newsletter[:newsletter_heading])
+        .to match(/\ANewsletter #{date.day}(st|nd|rd|th) #{date.strftime("%B")}, Term #{term} Week #{week}\z/)
+    end
+  end
+
   it "links demo events and routines to demo newsletters (except the manual routine) with valid statuses" do
     events = described_class.demo_events_template
     routines = described_class.demo_routines_template

@@ -32,8 +32,14 @@ module SchoolBell
         routines: loaded.fetch(:routines) { repo.list_routines },
         default_year_groups: family_settings.default_year_groups
       )
-      state.merge(page: page, suggest_children: saved_children.empty?,
+      state.merge(page: page, show_all: showing_all_years?, suggest_children: saved_children.empty?,
                   newsletter_label: latest && newsletter_issue_label(latest))
+    end
+
+    # A card refreshed beside an event has no all=1 of its own, so htmx's note of
+    # the address in the browser is used.
+    def showing_all_years?
+      request.params["all"] == "1" || request.env["HTTP_HX_CURRENT_URL"].to_s.match?(/[?&]all=1(?:[&#]|\z)/)
     end
 
     # Notes whether a calendar action worked and hands its record straight back.
@@ -62,7 +68,8 @@ module SchoolBell
     def close_guide(req)
       deps[:repo].finish_guide(current_sub)
       page = req.params["return_to"]
-      req.redirect(GUIDE_PAGES.include?(page) ? page : "/events")
+      page = "/events" unless GUIDE_PAGES.include?(page)
+      req.redirect(req.params["all"] == "1" ? "#{page}?all=1" : page)
     end
   end
 end

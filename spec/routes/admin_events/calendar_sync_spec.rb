@@ -170,25 +170,50 @@ RSpec.describe "SchoolBell event calendar sync" do
                                                           ))
     end
 
-    [
-      { description: "returns 404 when the notice vanishes before an approved sync is persisted",
-        action: "approve", seed_overrides: {}, cal_event_id: "gcal-1" },
-      { description: "returns 404 when the notice vanishes before a recreated sync is persisted",
-        action: "recreate",
-        seed_overrides: { status: "approved", sync_status: "detached", cal_event_id: "gcal-1" },
-        cal_event_id: "gcal-2" }
-    ].each do |row|
-      it row[:description] do
-        seed_notice(**row[:seed_overrides])
+    describe "when the event changes while Google is answering" do
+      def add_to_calendar(answer = { sync_status: "synced", cal_event_id: "gcal-1" })
+        seed_notice(title: "Sports Carnival")
         stub_refresh_access_token(mocks[:oauth])
-        allow(mocks[:sync_service]).to receive(:sync_event)
-          .and_return(sync_status: "synced", cal_event_id: row[:cal_event_id])
-        allow(deps[:repo]).to receive(:update_notice_sync)
-          .and_raise(SchoolBell::Store::NotFoundError, "Notice #{fp1} not found")
+        allow(mocks[:sync_service]).to receive(:sync_event) do
+          yield
+          answer
+        end
+        post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
+      end
 
-        post_with_csrf("/notices/#{fp1}/#{row[:action]}", csrf: csrf, htmx: true)
+      def delete_event
+        deps[:repo].update_notice_sync(fp1, status: "skipped")
+        deps[:repo].delete_notice(fp1)
+      end
+
+      it "offers to update the calendar" do
+        add_to_calendar { deps[:repo].update_notice_fields(fp1, location: "Oval") }
+        expect(last_response.body).to include("Updated in newsletter", "Oval")
+      end
+
+      it "brings a deleted event back, because Google Calendar has it" do
+        add_to_calendar { delete_event }
+        expect(last_response.status).to eq(200)
+        expect(deps[:repo].get_notice(fp1))
+          .to include(title: "Sports Carnival", status: "approved", sync_status: "synced", cal_event_id: "gcal-1")
+      end
+
+      it "keeps a parent's own changes on a deleted event it brings back" do
+        seed_notice(title: "Sports Carnival", location: "Hall", needs_review: true)
+        deps[:repo].update_notice_fields(fp1, location: "Library")
+        add_to_calendar { delete_event }
+        expect(last_response.body).to include("In Calendar")
+        expect(last_response.body).not_to include("Double-check")
+
+        seed_notice(title: "Sports Carnival", location: "Oval")
+        expect(deps[:repo].get_notice(fp1)[:location]).to eq("Library")
+      end
+
+      it "leaves an event deleted when Google Calendar doesn't have it either" do
+        add_to_calendar({ sync_status: "detached", cal_event_id: "gcal-1" }) { delete_event }
         expect(last_response.status).to eq(404)
         expect(last_response.body).to include("Notice not found")
+        expect(deps[:repo].get_notice(fp1)).to be_nil
       end
     end
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "field_lookup"
 require_relative "term_calendar"
 require_relative "year_groups"
 
@@ -53,7 +54,7 @@ module SchoolBell
     def notice_tab_counts(notices, today: Date.today, default_year_groups: [], show_all: false)
       counts = {
         upcoming: 0, pending: 0, approved: 0, skipped: 0, past: 0,
-        action_count: 0, review_count: 0, active_count: 0
+        action_count: 0, review_count: 0, active_count: 0, clearable: 0
       }
       scoped = filter_by_year_groups(notices, default_year_groups: default_year_groups, show_all: show_all)
       scoped.each { |notice| tally_notice_tab!(counts, YearGroups.symbolize_keys(notice), today: today) }
@@ -100,6 +101,8 @@ module SchoolBell
       status = record[:status].to_s
       tally_upcoming_meta!(counts, record) unless status == "skipped"
       counts[status.to_sym] += 1 if EVENT_STATUSES.include?(status)
+      # Clear skipped keeps the ones that are still in Google Calendar.
+      counts[:clearable] += 1 if status == "skipped" && !FieldLookup.calendar_linked?(record)
     end
 
     def tally_upcoming_meta!(counts, record)

@@ -1,0 +1,4 @@
+<%# Skipping only hides an item here. The app never deletes from Google Calendar. %>
+<% if calendar_linked?(record) %>
+  <span class="skipped-note">Still in Google Calendar. Delete it there too.</span>
+<% end %>

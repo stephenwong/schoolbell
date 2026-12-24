@@ -19,7 +19,7 @@
 HTML
 %>
 <% close_html = <<~HTML
-  <form method="post" action="/settings/guide/close">
+  <form method="post" action="/settings/guide/close#{"?all=1" if guide[:show_all]}">
     #{csrf_tag("/settings/guide/close")}
     <input type="hidden" name="return_to" value="#{guide[:page]}">
     <button type="submit" class="btn btn-ghost btn-sm">Close<span class="sr-only"> getting started</span></button>

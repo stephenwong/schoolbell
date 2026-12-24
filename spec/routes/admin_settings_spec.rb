@@ -156,6 +156,40 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       expect(deps[:repo].family_settings.children).to eq(previous)
     end
 
+    describe "a child without a school year" do
+      let(:mia) { { name: "Mia", year_group: "Year 2" } }
+
+      before { deps[:repo].save_children([mia]) }
+
+      def save_children(*rows)
+        children = rows.map { |name, year| { "name" => name, "year_group" => year } }
+        post_with_csrf("/settings/children", { "children" => children }, csrf: csrf)
+        last_response
+      end
+
+      it "is asked about, not dropped, and nothing else is saved yet" do
+        response = save_children(["Mia", "Year 3"], ["Jack", ""])
+
+        expect(response.status).to eq(422)
+        expect(response.body).to include("Choose a school year for Jack. To remove a child, clear the name.")
+        expect(response.body).to include('value="Mia"', 'value="Jack"', '<option value="Year 3" selected>')
+        expect(deps[:repo].family_settings.children).to eq([mia])
+      end
+
+      it "stays saved when their year is cleared, because only clearing the name removes them" do
+        expect(save_children(["Mia", ""]).status).to eq(422)
+        expect(deps[:repo].family_settings.children).to eq([mia])
+
+        expect(save_children(["", "Year 2"]).status).to eq(302)
+        expect(deps[:repo].family_settings.children).to eq([])
+      end
+
+      it "opens Settings when the address of the refused save is opened again" do
+        get "/settings/children"
+        expect(last_response.headers["location"]).to end_with("/settings")
+      end
+    end
+
     it "saves seven submitted rows when they contain a duplicate child so only six distinct children remain" do
       children = (1..6).map { |i| { "name" => "Kid#{i}", "year_group" => "Year 1" } }
       children << { "name" => "Kid1", "year_group" => "Year 1" }

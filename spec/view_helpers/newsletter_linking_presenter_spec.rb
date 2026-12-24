@@ -111,12 +111,13 @@ RSpec.describe SchoolBell::ViewHelpers::NewsletterLinkingPresenter do
     it "sorts routines ascending by start_date with undated last and formats weekday summaries" do
       items = [
         routine(fp: "r-undated", title: "Zumba"),
-        routine(fp: "r-later", title: "Alpha", start_date: "2026-10-21", days: ["MO"]),
+        routine(fp: "r-later", title: "Yoga", start_date: "2026-10-21", days: ["MO"]),
+        routine(fp: "r-first", title: "Zither", start_date: "2026-10-14"),
         routine(fp: "r-weekly", title: "Library", days: %w[TU FR])
       ]
       routines = group([], items)["sha-a"][:routines]
 
-      expect(routines.map { |r| r[:fingerprint] }).to eq(%w[r-later r-weekly r-undated])
+      expect(routines.map { |r| r[:fingerprint] }).to eq(%w[r-first r-later r-weekly r-undated])
       expect(routines.find { |r| r[:fingerprint] == "r-weekly" }[:date_label]).to eq("Every Tue, Fri")
       expect(routines.find { |r| r[:fingerprint] == "r-later" }[:date_label]).to eq("Mon · from 21 Oct")
     end

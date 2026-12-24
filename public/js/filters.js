@@ -41,10 +41,22 @@
     return ((el || {}).textContent || "").trim().toLowerCase();
   }
 
+  // Moving a card interrupts anyone typing in it and loses a keyboard user's
+  // place. So nothing moves when the order is right already, and otherwise the
+  // other cards move around the one in use.
+  function placeInOrder(list, cards, compare, end) {
+    var sorted = cards.slice().sort(compare);
+    if (sorted.every(function (card, index) { return card === cards[index]; })) return sorted;
+    var inUse = sorted.findIndex(function (card) { return card.contains(document.activeElement); });
+    sorted.forEach(function (card, index) {
+      if (index !== inUse) list.insertBefore(card, index < inUse ? sorted[inUse] : end);
+    });
+    return sorted;
+  }
+
   function sortCards(list) {
     var cards = Array.prototype.slice.call(list.querySelectorAll(".notice-card"));
-    if (cards.length < 2) return;
-    cards.sort(function (a, b) {
+    placeInOrder(list, cards, function (a, b) {
       var da = a.getAttribute("data-start-date") || "";
       var db = b.getAttribute("data-start-date") || "";
       if (!da && !db) return 0;
@@ -59,15 +71,7 @@
       var titleA = cardTitle(a);
       var titleB = cardTitle(b);
       return titleA < titleB ? -1 : titleA > titleB ? 1 : 0;
-    });
-    var emptyState = list.querySelector("[data-empty-filter]");
-    for (var i = 0; i < cards.length; i += 1) {
-      if (emptyState) {
-        list.insertBefore(cards[i], emptyState);
-      } else {
-        list.appendChild(cards[i]);
-      }
-    }
+    }, list.querySelector("[data-empty-filter]"));
   }
 
   function serverSelectedYears(row) {
@@ -119,6 +123,18 @@
     hidePastSkipped = false;
   }
 
+  // The events that Skip remaining ("pending") and Clear skipped ("skipped") are
+  // about. The server keeps a skipped event that is still in Google Calendar, so
+  // its card has no Delete button.
+  function bulkCards(status) {
+    var cards = document.querySelectorAll('#notice-list .notice-card[data-status="' + status + '"]');
+    return Array.prototype.filter.call(cards, function (card) {
+      if (status === "skipped" && !card.querySelector('[hx-post$="/delete"]')) return false;
+      return cardMatchesYears(card, selectedYears) &&
+        !isPastEvent(card.getAttribute("data-start-date"), card.getAttribute("data-end-date"));
+    });
+  }
+
   function updateToolbarSummary(summary) {
     var countKeys = STATUS_FILTERS;
     for (var i = 0; i < countKeys.length; i += 1) {
@@ -135,7 +151,7 @@
 
     var reviewEl = document.querySelector("[data-meta-review]");
     if (reviewEl) {
-      reviewEl.textContent = summary.reviewCount + " to review";
+      reviewEl.textContent = summary.reviewCount + " to double-check";
       reviewEl.hidden = summary.reviewCount === 0;
     }
 
@@ -150,11 +166,11 @@
 
     var clearSkippedBtn = document.querySelector("[data-clear-skipped]");
     if (clearSkippedBtn) {
-      clearSkippedBtn.hidden = searching || summary.skippedCount === 0;
-      var skippedWord = summary.skippedCount === 1 ? "event" : "events";
+      var clearable = bulkCards("skipped").length;
+      clearSkippedBtn.hidden = searching || clearable === 0;
       clearSkippedBtn.setAttribute(
         "hx-confirm",
-        "Permanently delete all " + summary.skippedCount + " skipped " + skippedWord + "?"
+        "Permanently delete all " + clearable + " skipped " + (clearable === 1 ? "event" : "events") + "?"
       );
     }
 
@@ -175,7 +191,6 @@
     var hidePastSkippedBtn = document.querySelector("[data-hide-past-skipped]");
     if (hidePastSkippedBtn) {
       hidePastSkippedBtn.hidden = statusFilter !== "past";
-      hidePastSkippedBtn.setAttribute("aria-pressed", hidePastSkipped ? "true" : "false");
       hidePastSkippedBtn.textContent = hidePastSkipped ? "Show skipped" : "Hide skipped";
     }
   }
@@ -276,7 +291,11 @@
     });
 
     var emptyState = list.querySelector("[data-empty-filter]");
-    if (emptyState) emptyState.hidden = visibleCount > 0 || (cards.length === 0 && !search.isActive());
+    if (emptyState) {
+      emptyState.hidden = visibleCount > 0 || (cards.length === 0 && !search.isActive());
+      // Pressing it here would change nothing.
+      emptyState.querySelector("[data-clear-all-filters]").hidden = statusFilter === "upcoming" && years.length === 0;
+    }
     syncWeekDividers(list);
     syncTodayMarker(list, today);
     refreshSearch(list, emptyState, visibleCount, counts, otherYearCounts);
@@ -512,12 +531,14 @@
   global.SchoolBellFilters = {
     applyFilters: applyFilters,
     buildDivider: buildDivider,
+    bulkCards: bulkCards,
     cardMatchesYears: cardMatchesYears,
     cardTitle: cardTitle,
     createAlert: createAlert,
     getSelectedYears: getSelectedYears,
     initFilters: initFilters,
     isPastEvent: isPastEvent,
+    placeInOrder: placeInOrder,
     readTabParam: readTabParam,
     reloadShowingAllYears: reloadShowingAllYears,
     removeElements: removeElements,

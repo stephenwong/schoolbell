@@ -1,0 +1,12 @@
+<%# What the visitor has done to this card so far; see lib/routes/demo/page_state.rb. %>
+<div data-demo-state hidden>
+  <% record.slice(*SchoolBell::DemoPageState::CARRIED_FIELDS).each do |field, value| %>
+    <% if value.is_a?(Array) %>
+      <% value.each do |entry| %>
+        <input type="hidden" name="demo[<%= record[:id] %>][<%= field %>][]" value="<%= entry %>">
+      <% end %>
+    <% else %>
+      <input type="hidden" name="demo[<%= record[:id] %>][<%= field %>]" value="<%= value == true ? 1 : value %>">
+    <% end %>
+  <% end %>
+</div>

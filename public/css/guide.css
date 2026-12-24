@@ -24,8 +24,14 @@
   overflow: hidden;
 }
 
+/* Large text in a narrow window would push a button past the edge. */
+.guide .btn {
+  white-space: normal;
+}
+
 .guide-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-12);
@@ -69,11 +75,12 @@
   padding: var(--space-4) 0; /* one line is as tall as the 30px number beside it */
   font-size: var(--text-lg);
   font-weight: 800;
-  line-height: 22px;
+  line-height: 1.375;
   color: var(--text-muted);
 }
 
 .guide-step p {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: var(--text-md);
   color: var(--text-muted);

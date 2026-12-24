@@ -8,7 +8,7 @@ RSpec.describe "Getting started card" do
 
   let(:event_fp) { "1" * 64 }
   let(:routine_fp) { "a" * 64 }
-  let(:soon) { (Date.today + 7).iso8601 }
+  let(:soon) { SchoolBell::TermCalendar.monday_of(Date.today + 7).iso8601 } # A weekday, as routines need one
   let(:body) { last_response.body }
   let(:card) { body[%r{<section id="getting-started".*?</section>}m] }
   let(:current_step) { card.to_s[%r{<li class="guide-step is-now".*?</li>}m].to_s }
@@ -255,6 +255,76 @@ RSpec.describe "Getting started card" do
         end
         expect(deps[:logger].instance_variable_get(:@io).string).to include("guide_update_failed")
       end
+
+      it "still shows the event as added when its newsletter can't be read" do
+        stub_calendar(:sync_event)
+        seed_notice("d" * 64, title: "Zoo Trip", start_date: soon, newsletter_sha256: "e" * 64)
+        csrf
+        allow(deps[:repo]).to receive(:list_newsletters).and_raise(StandardError, "firestore down")
+
+        htmx_post("/notices/#{"d" * 64}/approve")
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include("In Calendar")
+        expect(deps[:logger].instance_variable_get(:@io).string).to include("card_newsletters_failed")
+      end
+
+      describe "a change that sends the whole list back" do
+        let(:id) { ->(digit) { digit.to_s * 64 } }
+
+        def changes
+          { "/notices/merge_batch" => { "target_fingerprint" => id[2], "source_fingerprints" => [id[3]] },
+            "/notices/#{id[4]}/merge" => { "target_fingerprint" => id[2] },
+            "/notices/#{id[5]}/convert_to_routine" => {},
+            "/notices/skip_remaining" => { "shown" => id[1] }, "/notices/clear_skipped" => {} }
+        end
+
+        def saved = [deps[:repo].list_notices.map { |notice| notice.slice(:title, :status) }, deps[:repo].list_routines]
+
+        before do
+          (2..5).each { |digit| seed_event(id[digit], title: "Event #{digit}") }
+          csrf
+        end
+
+        it "still shows the list when the newsletters can't be read" do
+          allow(deps[:repo]).to receive(:list_newsletters).and_raise(StandardError, "firestore down")
+
+          changes.each do |path, params|
+            expect { htmx_post(path, params) }.to(change { saved })
+            expect([last_response.status, last_response.body]).to match([200, include("notice-list")]), path
+          end
+        end
+
+        it "saves nothing when the family's settings can't be read" do
+          allow(deps[:repo]).to receive(:family_settings).and_raise(StandardError, "firestore down")
+
+          changes.each do |path, params|
+            expect { htmx_post(path, params) }.not_to(change { saved })
+            expect(last_response.status).to eq(500), path
+          end
+        end
+      end
+
+      it "saves nothing when the family's settings can't be read, instead of hiding a save that worked" do
+        seed_routine("c" * 64, title: "Library Day")
+        csrf
+        allow(deps[:repo]).to receive(:family_settings).and_raise(StandardError, "firestore down")
+
+        ["/notices/#{event_fp}", "/routines/#{"c" * 64}"].each do |path|
+          htmx_post("#{path}/skip")
+          expect(last_response.status).to eq(500)
+        end
+        expect(deps[:repo].get_notice(event_fp)[:status]).to eq("pending")
+        expect(deps[:repo].get_routine("c" * 64)[:status]).to eq("pending")
+      end
+
+      it "adds no routine when the family's settings can't be read, so trying again doesn't add it twice" do
+        csrf
+        allow(deps[:repo]).to receive(:family_settings).and_raise(StandardError, "firestore down")
+
+        expect { post_with_csrf("/routines", { "title" => "Band", "days_of_week" => ["MO"] }, csrf: csrf) }
+          .not_to(change { deps[:repo].list_routines.size })
+        expect(last_response.status).to eq(500)
+      end
     end
 
     describe "once finished" do
@@ -289,6 +359,18 @@ RSpec.describe "Getting started card" do
         end
         expect(deps[:repo].family_settings.guide_finished?("sub-parent-1")).to be(true)
         expect(deps[:repo].family_settings.guide_finished?("sub-parent-2")).to be(false)
+      end
+
+      it "keeps showing every year group, on a refreshed card too" do
+        seed_event
+        visit "/events?all=1"
+        expect(card).to include('action="/settings/guide/close?all=1"')
+        post "/notices/#{event_fp}/skip", {}, "HTTP_X_CSRF_TOKEN" => csrf, "HTTP_HX_REQUEST" => "true",
+                                              "HTTP_HX_CURRENT_URL" => "http://example.org/events?all=1&tab=past"
+        expect(last_response.body).to include('action="/settings/guide/close?all=1"')
+
+        post_with_csrf("/settings/guide/close?all=1", { "return_to" => "/routines" }, csrf: csrf)
+        expect(last_response.headers["location"]).to eq("/routines?all=1")
       end
 
       it "never redirects anywhere else" do

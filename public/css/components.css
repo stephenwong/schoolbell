@@ -33,6 +33,7 @@
   justify-content: space-between;
   gap: var(--space-10);
   border: 1.5px solid var(--border);
+  scroll-margin: var(--space-24); /* some room around a message that the page scrolls to */
 }
 
 .notice-alert {
@@ -240,8 +241,17 @@ textarea:focus-visible {
   display: contents;
 }
 
+.btn:disabled,
+.toolbar-menu-item:disabled {
+  cursor: default;
+  opacity: 0.5;
+  transform: none;
+  box-shadow: none;
+}
+
 /* Busy button spinner */
-.btn.is-busy {
+.btn.is-busy,
+.toolbar-menu-item.is-busy {
   cursor: wait;
   opacity: 0.9;
 }

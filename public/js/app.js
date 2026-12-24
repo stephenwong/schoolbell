@@ -65,7 +65,8 @@
       if (!openMenus[m].contains(event.target)) openMenus[m].removeAttribute("open");
     }
 
-    var actionItem = event.target.closest("[data-toolbar-action-item]");
+    // A slow form stays in view, because its button says that it is working.
+    var actionItem = event.target.closest("[data-toolbar-action-item]:not([data-busy-form])");
     if (actionItem) {
       var parentMenu = actionItem.closest("[data-toolbar-actions]");
       if (parentMenu) parentMenu.removeAttribute("open");
@@ -187,6 +188,18 @@
       if (card) card.classList.toggle("is-merge-selected", checkbox.checked);
       merge.updateBar();
     }
+
+    // An event can't start at 7 pm and last all day. Taking the time out again
+    // puts back the tick that typing it removed.
+    var startTime = event.target.closest("[data-edit-drawer] [name=start_time]");
+    var allDay = startTime && startTime.form.elements.all_day;
+    if (allDay && startTime.value && allDay.checked) {
+      allDay.checked = false;
+      allDay.setAttribute("data-unticked-by-time", "");
+    } else if (allDay && !startTime.value && allDay.hasAttribute("data-unticked-by-time")) {
+      allDay.checked = true;
+      allDay.removeAttribute("data-unticked-by-time");
+    }
   });
 
   // BL-030: the newsletter pill is a native <button>, so Enter/Space fire
@@ -232,17 +245,41 @@
     return element.classList.contains("notice-card") && status === "skipped";
   }
 
+  // A card ticked for merging stays ticked when a saved edit replaces it.
+  var tickedCard = null;
+
+  document.addEventListener("htmx:beforeSwap", function (event) {
+    var box = event.detail.target.querySelector(":scope.notice-card [data-merge-select]:checked");
+    tickedCard = box && box.closest(".notice-card").id;
+  });
+
+  function keepTick(card) {
+    var box = tickedCard && card && card.id === tickedCard && card.querySelector("[data-merge-select]");
+    if (box) box.checked = true;
+  }
+
+  // htmx puts the server's classes on a new card only once the swap settles.
+  document.addEventListener("htmx:afterSettle", function (event) {
+    var box = event.detail.elt.querySelector(":scope.notice-card [data-merge-select]");
+    if (box) box.closest(".notice-card").classList.toggle("is-merge-selected", box.checked);
+  });
+
+  // An event merged away while it was being added comes back as the one that was
+  // kept, which can already have a card on the page.
+  function dropOlderCopies(card) {
+    if (!card || !card.id || !card.classList.contains("notice-card")) return;
+    document.querySelectorAll('[id="' + card.id + '"]').forEach(function (copy) {
+      if (copy !== card) copy.remove();
+    });
+  }
+
   function runPostSwapCleanup(event) {
     var target = event && event.detail && (event.detail.elt || event.target);
-    var swapped = target && target.classList && isSkippedCard(target) ? target : null;
-    if (!swapped && target && target.querySelectorAll) {
-      var cards = target.querySelectorAll(".notice-card");
-      if (cards.length === 1 && isSkippedCard(cards[0])) {
-        swapped = cards[0];
-      }
-    }
-    if (swapped) {
-      swapped.setAttribute("data-session-skipped", "true");
+    keepTick(target);
+    dropOlderCopies(target);
+    // Only a card just skipped by its own button stays in place with Undo.
+    if (target && target.classList && isSkippedCard(target)) {
+      target.setAttribute("data-session-skipped", "true");
     }
     applyPageFilters();
     // layout.erb loads merge-dialog.js before app.js, so SchoolBellMerge is always available here.
@@ -253,6 +290,33 @@
       merge.setMode(false);
     }
   }
+
+  // The merge dialog can replace the list while a card is still saving. That
+  // card's reply then belongs to its new copy, or to the event it was merged into.
+  // An open form is left alone, because the reply would replace what is typed there.
+  document.addEventListener("htmx:beforeRequest", function (event) {
+    var detail = event.detail;
+    detail.xhr.addEventListener("readystatechange", function () {
+      if (detail.target.isConnected) return;
+      var sent = /<article id="([^"]+)"/.exec(detail.xhr.responseText);
+      var card = document.getElementById(detail.target.id) || (sent && document.getElementById(sent[1]));
+      if (card && !card.querySelector("[data-edit-drawer]:not([hidden])")) detail.target = card;
+    });
+  });
+
+  // A slower reply can carry an older copy of Getting started than the page has.
+  document.addEventListener("htmx:oobBeforeSwap", function (event) {
+    if (event.detail.target.querySelector(".guide-finish")) event.detail.shouldSwap = false;
+  });
+
+  // htmx switches a card's buttons and boxes off while it saves, which takes the
+  // focus away. When the save is refused they are still there, so give it back.
+  document.addEventListener("htmx:beforeRequest", function (event) {
+    var focused = document.activeElement;
+    event.detail.xhr.addEventListener("loadend", function () {
+      if (document.activeElement === document.body) focused.focus({ preventScroll: true });
+    });
+  });
 
   document.addEventListener("htmx:afterSwap", function (event) {
     var xhr = event && event.detail && event.detail.xhr;
@@ -267,24 +331,43 @@
     var xhr = event && event.detail && event.detail.xhr;
     if (!xhr || xhr.status < 200 || xhr.status >= 300) return;
     if (xhr.responseText.trim() !== "") return;
+    // With the last card gone, the server has more to say than an empty list does.
+    // Not while a new routine is being typed, because a reload would lose it.
+    if (!document.querySelector(".notice-card, #add-routine-drawer:not([hidden])")) {
+      window.location.reload();
+      return;
+    }
     clearHtmxErrors();
     applyPageFilters();
     merge.updateBar();
   });
 
-  function showHtmxError(message) {
+  // On the card whose button was pressed, because the top of the page can be a
+  // long way off the screen. Another tab or a search may have hidden that card
+  // since, and then the top of the list is where the parent will see it.
+  function showHtmxError(message, target, signedOut) {
     clearHtmxErrors();
     var banner = filters.createAlert(message, "data-htmx-error", "true");
+    if (signedOut) banner.append(" ", signInLink());
     var dialog = document.getElementById("merge-dialog");
     var dialogBody = dialog && dialog.open ? dialog.querySelector("[data-merge-dialog-body]") : null;
-    if (dialogBody) {
-      dialogBody.insertBefore(banner, dialogBody.firstChild);
-      return;
+    var card = dialogBody ? null : target && target.isConnected && target.closest(".notice-card");
+    if (card && !card.hidden) {
+      banner.classList.add("notice-alert");
+      card.appendChild(banner);
+    } else {
+      var container = dialogBody || document.getElementById("notice-list") || document.querySelector("main");
+      container.insertBefore(banner, container.firstChild);
     }
-    var list = document.getElementById("notice-list");
-    var container = list || document.querySelector("main");
-    if (!container) return;
-    container.insertBefore(banner, container.firstChild);
+    banner.scrollIntoView({ block: "nearest" });
+  }
+
+  function signInLink() {
+    var link = document.createElement("a");
+    link.className = "btn btn-secondary btn-sm";
+    link.href = "/auth/login";
+    link.textContent = "Sign in again";
+    return link;
   }
 
   document.addEventListener("htmx:responseError", function (event) {
@@ -299,10 +382,10 @@
     } else {
       message = "Action failed. Please try again.";
     }
-    showHtmxError(message);
+    showHtmxError(message, event.detail.target, status === 401);
   });
 
-  document.addEventListener("htmx:sendError", function () {
-    showHtmxError("Network error. Please check your connection and try again.");
+  document.addEventListener("htmx:sendError", function (event) {
+    showHtmxError("Network error. Please check your connection and try again.", event.detail.target);
   });
 })();

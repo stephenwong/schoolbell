@@ -15,12 +15,12 @@
   </dl>
 
   <div class="form-actions">
-    <form method="post" action="/auth/logout">
+    <form method="post" action="/auth/logout" data-busy-form>
       <%== csrf_tag("/auth/logout") %>
       <button type="submit" class="btn btn-secondary">Sign Out</button>
     </form>
 
-    <form method="post" action="/auth/disconnect">
+    <form method="post" action="/auth/disconnect" data-busy-form>
       <%== csrf_tag("/auth/disconnect") %>
       <button type="submit" class="btn btn-ghost-danger">Disconnect Google Calendar</button>
     </form>
@@ -33,9 +33,15 @@
   <p class="card-subtitle">We use each child's school year to pick out their events and routines, and add their name to your calendar events.</p>
   <form class="children-form" method="post" action="/settings/children">
     <%== csrf_tag("/settings/children") %>
+    <%# The saved list, so that the server can tell what this parent changed. %>
+    <input type="hidden" name="shown[]" value="">
+    <% saved_children.each do |child| %>
+      <input type="hidden" name="shown[][name]" value="<%= child[:name] %>">
+      <input type="hidden" name="shown[][year_group]" value="<%= child[:year_group] %>">
+    <% end %>
     <div class="children-rows">
-      <% saved_children = Array(@children) %>
-      <% child_rows = saved_children.size < SchoolBell::ValidationConstants::MAX_CHILDREN ? saved_children + [{}] : saved_children %>
+      <% child_rows = Array(@children) %>
+      <% child_rows += [{}] if child_rows.size < SchoolBell::ValidationConstants::MAX_CHILDREN %>
       <% child_rows.each_with_index do |child, index| %>
         <% label_class = index.zero? ? "" : ' class="sr-only"' %>
         <div class="child-row">

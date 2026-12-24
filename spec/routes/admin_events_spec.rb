@@ -161,7 +161,8 @@ RSpec.describe "SchoolBell /events and /notices" do
         get "/events"
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include('hx-sync="this:drop"')
-        expect(last_response.body).to include(%(hx-disabled-elt="find button[type='submit']"))
+        held_back = "find button[type='submit'], #notice-list button, #notice-list .form-grid input,"
+        expect(last_response.body).to include(%(hx-disabled-elt="#{held_back}))
       end
 
       it "serves versioned brand and empty-state artwork (#135)" do
@@ -182,7 +183,7 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(last_response.body).to include('data-status-filter="approved" aria-pressed="false"')
         expect(last_response.body).to include('data-status-filter="skipped" aria-pressed="false"')
         expect(last_response.body).to include('data-status-filter="past" aria-pressed="false"')
-        expect(last_response.body).to include('data-hide-past-skipped aria-pressed="false" hidden')
+        expect(last_response.body).to include("data-hide-past-skipped hidden")
         expect(last_response.body).to include("Show upcoming events")
       end
 
@@ -206,13 +207,23 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(last_response.body).to include("hx-post=\"/notices/#{fp1}/merge\"")
         expect(last_response.body).to include('hx-target="#notice-list"')
         expect(last_response.body).to include('hx-swap="outerHTML"')
-        expect(last_response.body).to include('hx-disabled-elt="this"')
+        held_back = "#notice-list button, #notice-list .form-grid input, [hx-target='#notice-list']"
+        expect(last_response.body).to include(%(hx-disabled-elt="#{held_back}"))
       end
 
       it "shows a no-duplicates message when dedup sweep finds nothing" do
         get "/events?dedup_merged=0&dedup_routines=0&dedup_flagged=0"
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("No duplicate events found.")
+      end
+
+      it "says so when some events could not be checked" do
+        get "/events?dedup_merged=0&dedup_routines=0&dedup_flagged=0&dedup_incomplete=1"
+        expect(last_response.body).to include("Some events could not be checked. Please try again.")
+        expect(last_response.body).not_to include("No duplicate events found.")
+
+        get "/events?dedup_merged=2&dedup_routines=0&dedup_flagged=0&dedup_incomplete=1"
+        expect(last_response.body).to include("Merged 2 duplicate events. Some events could not be checked.")
       end
 
       it "shows merged and routine-overlap counts when dedup sweep finds duplicates" do
@@ -261,31 +272,49 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(last_response.status).to eq(302)
       end
 
-      it "strips HTML tags and clears invalid dates/times on notice edit" do
+      it "refuses a date it can't read, or in another century, instead of dropping it" do
+        seed_notice(fp1, start_date: "2027-03-10", end_date: "2027-03-12", deadline: "2027-02-25")
+        form = { "title" => "Camp", "start_date" => "2027-03-10", "end_date" => "2027-03-12" }
+
+        { "start_date" => "0027-03-11", "end_date" => "2027-99-99", "deadline" => "2127-02-25" }.each do |field, typed|
+          post_with_csrf("/notices/#{fp1}/edit", form.merge(field => typed), csrf: csrf, htmx: true)
+          expect([last_response.status, last_response.body]).to eq([422, "Enter dates between 2000 and 2099"])
+        end
+        expect(deps[:repo].get_notice(fp1)).to include(start_date: "2027-03-10", end_date: "2027-03-12",
+                                                       deadline: "2027-02-25")
+      end
+
+      it "strips HTML tags and clears invalid times on notice edit" do
         seed_notice
 
         post_with_csrf(
           "/notices/#{fp1}/edit",
           {
             "title" => "<b>P&C</b> AGM\u0000",
-            "start_date" => "not-a-date",
-            "end_date" => "2026-99-99",
+            "start_date" => "2026-06-10",
             "start_time" => "25:99",
             "end_time" => "",
             "location" => "<script>x</script>Hall",
-            "year_groups" => "Year 1, <b>Year 2</b>",
-            "deadline" => "bad-date"
+            "year_groups" => "Year 1, <b>Year 2</b>"
           },
           csrf: csrf, htmx: true
         )
         expect(last_response.status).to eq(200)
         updated = deps[:repo].get_notice(fp1)
         expect(updated[:title]).to eq("P&C AGM")
-        expect(updated[:start_date]).to eq("")
-        expect(updated[:end_date]).to be_nil
         expect(updated[:start_time]).to be_nil
-        expect(updated[:deadline]).to be_nil
         expect(updated[:year_groups]).to eq(["Year 1", "Year 2"])
+      end
+
+      it "keeps the old name when the new one is blank once cleaned" do
+        seed_notice(fp1, title: "P&C Meeting")
+
+        ["   ", "<b></b>"].each do |blank|
+          post_with_csrf("/notices/#{fp1}/edit", { "title" => blank }, csrf: csrf, htmx: true)
+          expect(last_response.status).to eq(422)
+          expect(last_response.body).to eq("Enter a name")
+        end
+        expect(deps[:repo].get_notice(fp1)[:title]).to eq("P&C Meeting")
       end
 
       it "returns 404 when the notice vanishes before an edit-save lands" do
@@ -311,6 +340,16 @@ RSpec.describe "SchoolBell /events and /notices" do
         post_with_csrf("/notices/#{fp1}/restore", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)
         expect(deps[:repo].get_notice(fp1)[:status]).to eq("pending")
+      end
+
+      it "puts an event that is still in the calendar back under Added" do
+        seed_notice(fp1, status: "approved", sync_status: "synced", cal_event_id: "gcal-1", details_updated: true)
+
+        post_with_csrf("/notices/#{fp1}/skip", csrf: csrf)
+        post_with_csrf("/notices/#{fp1}/restore", csrf: csrf, htmx: true)
+
+        expect(deps[:repo].get_notice(fp1)[:status]).to eq("approved")
+        expect(last_response.body).to include("Update Calendar", "Updated in newsletter")
       end
 
       it "preserves the compact source link on HTMX skip and the chip on HTMX restore (BL-027)" do
@@ -352,6 +391,17 @@ RSpec.describe "SchoolBell /events and /notices" do
           expect(last_response.body).to include("Notice not found")
         end
       end
+    end
+
+    it "offers to merge a possible duplicate only while the event is not in the calendar" do
+      flagged = { possible_duplicate_of: fp_non_htmx, possible_duplicate_title: "Fair" }
+      seed_notice(fp1, title: "Fete", **flagged)
+      get "/events"
+      expect(last_response.body).to include("Merge into existing")
+
+      seed_notice(fp1, title: "Fete", status: "approved", sync_status: "synced", cal_event_id: "gcal-1", **flagged)
+      get "/events"
+      expect(last_response.body).not_to include("Merge into existing")
     end
 
     describe "POST /notices/skip_remaining" do
@@ -476,11 +526,45 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(routine[:newsletter_sha256s]).to eq([sha_a, sha_b])
       end
 
+      it "brings back a routine that was skipped before, instead of hiding both" do
+        seed_notice(fp1, title: "Library Day", start_date: "2026-11-17", year_groups: ["Year 3"], likely_routine: true)
+        routine = { title: "Library Day", year_groups: ["Year 3"], days_of_week: ["TU"] }
+        routine_id = SchoolBell::Dedup::Deduper.routine_fingerprint(routine)
+        deps[:repo].upsert_routine(routine_id, routine)
+        deps[:repo].update_routine_sync(routine_id, status: "skipped")
+
+        post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: true)
+
+        expect(deps[:repo].get_routine(routine_id)[:status]).to eq("pending")
+      end
+
+      it "brings a skipped routine back as added while Google Calendar still has it" do
+        seed_notice(fp1, title: "Library Day", start_date: "2026-11-17", year_groups: ["Year 3"], likely_routine: true)
+        routine = { title: "Library Day", year_groups: ["Year 3"], days_of_week: ["TU"],
+                    start_date: "2026-10-13", end_date: "2026-12-18" }
+        routine_id = SchoolBell::Dedup::Deduper.routine_fingerprint(routine)
+        deps[:repo].upsert_routine(routine_id, routine)
+        deps[:repo].update_routine_sync(routine_id, status: "skipped", sync_status: "synced", cal_event_id: "gcal-1")
+
+        post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: true)
+
+        expect(deps[:repo].get_routine(routine_id)).to include(status: "synced", cal_event_id: "gcal-1")
+      end
+
       it "redirects to /routines on non-HTMX convert_to_routine" do
         seed_notice(fp1, title: "Library Day", start_date: "2026-11-11", status: "pending", likely_routine: true)
         post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: false)
         expect(last_response.status).to eq(302)
         expect(last_response.location).to end_with("/routines")
+      end
+
+      it "doesn't offer it for a weekend or undated event, which can't be a weekday routine" do
+        seed_notice(fp1, title: "Undated", start_date: nil, status: "pending", likely_routine: true)
+        seed_notice(fp2, title: "Weekend Fair", start_date: "2026-11-14", status: "pending", likely_routine: true)
+
+        get "/events"
+        expect(last_response.body).to include("Looks like a routine")
+        expect(last_response.body).not_to include("Convert to Routine")
       end
 
       it "returns 422 on weekend/invalid start_date convert_to_routine" do

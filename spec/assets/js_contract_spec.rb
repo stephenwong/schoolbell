@@ -87,7 +87,7 @@ RSpec.describe "Script contracts" do
   end
 
   it "places HTMX errors inside the open merge dialog after clearing document-wide (#74)" do
-    show_error = js_slice(app_js, /function showHtmxError\(message\) \{.*?\n  \}/m, "showHtmxError")
+    show_error = js_slice(app_js, /function showHtmxError\(message, target, signedOut\) \{.*?\n  \}/m, "showHtmxError")
     expect(show_error).to include('filters.createAlert(message, "data-htmx-error", "true")')
     expect_ordered(show_error, "clearHtmxErrors()", "merge-dialog")
     expect(show_error).to include("dialog.open")
@@ -114,7 +114,8 @@ RSpec.describe "Script contracts" do
   end
 
   it "uses trimmed plain responseText as the responseError banner message (#70)" do
-    handler = js_slice(app_js, /htmx:responseError.*?showHtmxError\(message\);/m, "htmx:responseError handler")
+    handler = js_slice(app_js, /htmx:responseError.*?showHtmxError\(message, event\.detail\.target, status === 401\);/m,
+                       "htmx:responseError handler")
     expect(handler).to include("responseText")
     expect(handler).to include("plainText && isPlainTextResponse(plainText)")
     expect(app_js).to include("function isPlainTextResponse(text)")
@@ -250,20 +251,16 @@ RSpec.describe "Script contracts" do
 
   it "shows time, years, status, and source quote differentiators in merge options" do
     collected = js_slice(merge_js, /function collectItems\(cards\) \{.*?\n  \}/m, "collectItems")
-    expect(collected).to include('card.getAttribute("data-start-time")')
+    expect(collected).to include('card.getAttribute("data-merge-time")')
     expect(collected).to include('card.getAttribute("data-end-date")')
     expect(collected).to include('card.getAttribute("data-year-groups")')
     expect(collected).to include('card.getAttribute("data-merge-source-quote")')
-    expect(collected).to include('card.getAttribute("data-all-day")')
     expect(merge_js).to include("function formatDateLabel")
     expect(merge_js).to include("function formatDateRangeLabel")
-    expect(merge_js).to include("function formatTimeLabel")
     expect(merge_js).to include("function statusLabelFor")
     expect(merge_js).to include("function yearsLabelFor")
     expect(merge_js).to include("function quoteLabelFor")
     expect(merge_js).to include("function mergeDetailLines")
-    expect(merge_js).to include('item.allDay === "true"')
-    expect(merge_js).to include('"Time TBC"')
     target_section = js_slice(
       merge_js, /function buildTargetSection\(items, approvedCount, defaultTargetIdx, hidden\) \{.*?\n  \}/m,
       "buildTargetSection"

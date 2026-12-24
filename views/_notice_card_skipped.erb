@@ -1,17 +1,22 @@
+<% demo_mode = base_path.start_with?("/demo/") %>
 <article id="notice-<%= card_id %>"
          class="notice-card notice-card-skipped status-skipped"
          <% notice_card_data_attrs(notice).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>
          data-search-text="<%= search_text %>"
-         <% unless base_path.start_with?("/demo/") %>
+         hx-disabled-elt="#notice-<%= card_id %> button, [hx-target='#notice-list']"
+         <% if demo_mode %>
+         hx-include="#notice-<%= card_id %> [data-demo-state]"
+         <% else %>
          data-merge-fp="<%= card_id %>"
          data-merge-title="<%= notice[:title] %>"
          data-merge-date="<%= notice[:start_date] %>"
+         data-merge-time="<%= format_time_range(notice) %>"
          data-merge-location="<%= notice[:location] %>"
          data-merge-status="<%= notice[:status] %>"
          data-merge-source-quote="<%= notice[:source_quote] %>"
          <% end %>>
   <div class="skipped-row">
-    <% unless base_path.start_with?("/demo/") %>
+    <% unless demo_mode %>
       <label class="merge-select-control" hidden>
         <input type="checkbox" class="merge-select-checkbox" data-merge-select value="<%= card_id %>" aria-label="Select <%= notice[:title] %> to merge">
       </label>
@@ -20,10 +25,11 @@
       <span class="badge badge-neutral">Skipped</span>
       <span class="skipped-title"><%= notice[:title] %></span>
       <span class="skipped-date"><%= format_short_date(notice[:start_date]) %></span>
-      <% primary_nl = record_newsletter_links(notice, defined?(newsletters_by_sha) ? newsletters_by_sha : {}, demo_mode: base_path.start_with?("/demo/")).find { |link| link[:primary] } %>
+      <% primary_nl = record_newsletter_links(notice, defined?(newsletters_by_sha) ? newsletters_by_sha : {}, demo_mode: demo_mode).find { |link| link[:primary] } %>
       <% if primary_nl %>
         <a class="skipped-source-link" href="<%= primary_nl[:href] %>" title="Main source: <%= primary_nl[:full_label] %>"><%= primary_nl[:short_label] %></a>
       <% end %>
+      <%== render("_skipped_note", locals: { record: notice }) %>
     </div>
     <div class="skipped-actions">
       <button type="button" class="btn btn-ghost btn-sm"
@@ -32,8 +38,7 @@
               hx-swap="outerHTML">
         Undo
       </button>
-      <% linked_to_calendar = notice[:cal_event_id].to_s.strip != "" && notice[:sync_status] != "detached" %>
-      <% unless base_path.start_with?("/demo/") || linked_to_calendar %>
+      <% unless demo_mode || calendar_linked?(notice) %>
         <button type="button" class="btn btn-ghost btn-sm btn-delete-subtle"
                 hx-post="<%= base_path %>/delete"
                 hx-target="#notice-<%= card_id %>"
@@ -45,4 +50,6 @@
       <% end %>
     </div>
   </div>
+  <%== render("_card_sync_error", locals: { record: notice }) %>
+  <%== render("_demo_state", locals: { record: notice }) if demo_mode %>
 </article>

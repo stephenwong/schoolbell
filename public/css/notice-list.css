@@ -4,8 +4,14 @@
   gap: var(--space-12);
 }
 
+/* While a reply that will replace the page is on its way. */
+.notice-list[inert] {
+  opacity: 0.6;
+}
+
 .week-divider {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-8);
   margin-top: var(--space-8);
@@ -30,13 +36,11 @@
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .week-divider-range {
   font-weight: 500;
-  opacity: 0.85;
-  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 

@@ -49,6 +49,7 @@ module SchoolBell
       req.halt 404, "Notice not found" unless notice
       req.halt 404, "Notice not found" if notice[:status] == "merged"
 
+      load_family_settings!
       dispatch_notice_action(req, fingerprint, notice)
     rescue Store::NotFoundError
       req.halt 404, "Notice not found"
@@ -56,7 +57,11 @@ module SchoolBell
 
     def dispatch_notice_action(req, fingerprint, notice) # rubocop:disable Metrics/AbcSize
       req.post("edit") do
-        respond_notice(req, deps[:repo].update_notice_fields(fingerprint, sanitize_notice_params(req.params)))
+        attrs = sanitize_notice_params(req.params)
+        ensure_title!(req, attrs)
+        ensure_dates!(req)
+        attrs = only_changed(attrs, req.params["changed"])
+        respond_notice(req, deps[:repo].update_notice_fields(fingerprint, attrs))
       end
       req.post("approve") { respond_notice(req, track_calendar_save(sync_notice_to_calendar(notice))) }
       req.post("recreate") do
@@ -65,7 +70,10 @@ module SchoolBell
         respond_notice(req, track_calendar_save(sync_notice_to_calendar(notice)))
       end
       req.post("skip") { respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: "skipped")) }
-      req.post("restore") { respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: "pending")) }
+      req.post("restore") do
+        status = calendar_linked?(notice) ? "approved" : "pending"
+        respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: status))
+      end
       req.post("merge") { handle_notice_merge(req, notice) }
       req.post("delete") { handle_notice_delete(req, notice) }
       req.post("convert_to_routine") { handle_convert_to_routine(req, notice) }
@@ -80,13 +88,34 @@ module SchoolBell
 
       routine = {
         title: notice[:title], year_groups: Array(notice[:year_groups]), days_of_week: [day_code],
-        start_date: notice[:start_date], source: "extracted", source_quote: notice[:source_quote],
-        confidence: notice[:confidence], newsletter_sha256: notice[:newsletter_sha256],
+        start_date: notice[:start_date], end_date: routine_end_date(notice), source: "extracted",
+        source_quote: notice[:source_quote], confidence: notice[:confidence],
+        newsletter_sha256: notice[:newsletter_sha256],
         newsletter_sha256s: Array(notice[:newsletter_sha256s]), needs_review: false
       }
-      deps[:repo].upsert_routine(Dedup::Deduper.routine_fingerprint(routine), routine)
+      saved = deps[:repo].upsert_routine(Dedup::Deduper.routine_fingerprint(routine), routine)
+      ensure_routine_includes!(req, saved, day_code, notice[:start_date])
+      if saved[:status] == "skipped"
+        deps[:repo].update_routine_sync(saved[:fingerprint], status: restored_routine_status(saved))
+      end
       skip_converted_notice(req, notice)
       render_notice_list_or_redirect(req, redirect_to: "/routines")
+    end
+
+    # A routine saved earlier keeps its own dates, and any days a parent typed. If
+    # they leave this event out, skipping it would lose its day.
+    def ensure_routine_includes!(req, routine, day_code, date)
+      return if routine[:days_of_week].include?(day_code) && Dedup::Deduper.running_on?(routine, date)
+
+      req.halt 422, "The saved routine doesn't include this date. Change its days or dates on the Routines page first"
+    end
+
+    # The event's last day if it runs for weeks, otherwise when its term ends.
+    def routine_end_date(notice)
+      start_date, end_date = notice.values_at(:start_date, :end_date).map { |date| TermCalendar.parse_iso_date(date) }
+      return end_date.iso8601 if end_date && end_date >= start_date + 7
+
+      TermCalendar.term_end(notice[:start_date])
     end
 
     # Second convert write (#67): the routine is already saved, so a vanished
@@ -123,14 +152,17 @@ module SchoolBell
 
     def handle_clear_skipped(req)
       show_all = req.params["all"] == "1"
-      scoped_skipped = scoped_non_past_notices(deps[:repo].list_notices, status: "skipped", show_all: show_all)
+      notices = deps[:repo].list_notices
+      scoped_skipped = scoped_non_past_notices(notices, status: "skipped", show_all: show_all)
       count = deps[:repo].delete_skipped_notices(fingerprints: scoped_skipped.map { |n| n[:fingerprint] })
       msg = if count.positive?
               "Cleared #{count} skipped #{pluralize(count, "event")}."
             else
               "No skipped events to clear."
             end
-      kept = scoped_skipped.count { |n| calendar_linked?(n) }
+      # The page names only the events it asked to delete, not the ones it leaves.
+      in_scope = scoped_non_past_notices(notices, status: "skipped", show_all: show_all, shown: nil)
+      kept = in_scope.count { |n| calendar_linked?(n) }
       msg = "#{msg} Calendar-linked skipped events were kept." if kept.positive?
       render_notice_list_or_redirect(req, redirect_to: events_redirect_path(show_all: show_all), merge_message: msg)
     end
@@ -146,16 +178,21 @@ module SchoolBell
                 end
       updated_by_fp = updated.to_h { |notice| [notice[:fingerprint], notice] }
       notices = notices.map { |notice| updated_by_fp[notice[:fingerprint]] || notice }
-      return render_notice_list_htmx(notices: notices) if htmx_request?
-
-      req.redirect events_redirect_path(show_all: show_all)
+      render_notice_list_or_redirect(req, redirect_to: events_redirect_path(show_all: show_all), notices: notices)
     end
 
-    def scoped_non_past_notices(notices, status:, show_all:)
+    def scoped_non_past_notices(notices, status:, show_all:, shown: events_on_page)
       default_years = family_settings.default_year_groups
       ItemCounts.filter_by_year_groups(notices, default_year_groups: default_years, show_all: show_all).select do |n|
-        n[:status] == status && !ItemCounts.notice_past?(n)
+        n[:status] == status && !ItemCounts.notice_past?(n) && (shown.nil? || shown.include?(n[:fingerprint]))
       end
+    end
+
+    # The other parent, or a scan, may have added or skipped events that this
+    # parent hasn't seen (public/js/own-changes.js).
+    def events_on_page
+      shown = request.params["shown"]
+      safe_utf8(shown).split(",").to_set if shown.is_a?(String)
     end
 
     def events_redirect_path(show_all:)
@@ -164,7 +201,11 @@ module SchoolBell
 
     def sync_notice_to_calendar(notice)
       sync_record_to_calendar(notice, sync_method: :sync_event, success_status: "approved") do |fingerprint, updates|
-        deps[:repo].update_notice_sync(fingerprint, **updates)
+        deps[:repo].update_notice_sync(fingerprint, **updates, sent: notice)
+      rescue Store::NotFoundError
+        raise unless updates[:cal_event_id]
+
+        deps[:repo].upsert_notice(fingerprint, notice.merge(updates, needs_review: false, details_updated: false))
       end
     end
   end

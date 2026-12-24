@@ -43,12 +43,16 @@ RSpec.describe SchoolBell::ViewHelpers do
       expect(helper.format_time_range(all_day: false, start_time: "12:00")).to eq("12:00 PM")
     end
 
+    it "says so when only the end is known" do
+      expect(helper.format_time_range(all_day: false, end_time: "14:30")).to eq("Until 2:30 PM")
+    end
+
     it "returns Time TBC when no usable times are present" do
       expect(helper.format_time_range(all_day: false)).to eq("Time TBC")
     end
 
     it "skips malformed clock components instead of fabricating a time (#95)" do
-      expect(helper.format_time_range(all_day: false, start_time: "abc:def", end_time: "15:00")).to eq("3:00 PM")
+      expect(helper.format_time_range(all_day: false, start_time: "abc:def", end_time: "15:00")).to eq("Until 3:00 PM")
       expect(helper.format_time_range(all_day: false, start_time: "abc:def")).to eq("Time TBC")
     end
   end
@@ -80,6 +84,7 @@ RSpec.describe SchoolBell::ViewHelpers do
   describe "#friendly_sync_status" do
     it "maps known statuses and returns nil for unknown ones" do
       expect(helper.friendly_sync_status("synced")).to eq("In Calendar")
+      expect(helper.friendly_sync_status("updated")).to eq("In Calendar")
       expect(helper.friendly_sync_status("unsynced")).to be_nil
     end
   end
@@ -109,7 +114,7 @@ RSpec.describe SchoolBell::ViewHelpers do
 
   describe "#week_group_for" do
     it "delegates to the NSW term calendar" do
-      expect(helper.week_group_for("2026-01-28")[:label]).to eq("School Holidays")
+      expect(helper.week_group_for("2026-01-21")[:label]).to eq("School Holidays")
       expect(helper.week_group_for("2026-10-19")[:label]).to eq("Term 4 · Week 2")
     end
   end

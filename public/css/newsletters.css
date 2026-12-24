@@ -123,6 +123,7 @@
 }
 
 .nl-title {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: var(--text-lg);
   font-weight: 800;
@@ -221,6 +222,9 @@
 .newsletter-item-link:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+.newsletter-item-link:focus-visible {
   border-radius: var(--radius-xs);
 }
 
@@ -276,7 +280,7 @@
 
 .nl-item {
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr) auto;
+  grid-template-columns: 112px minmax(10rem, 1fr) auto;
   align-items: center;
   gap: var(--space-8) var(--space-10);
   padding: var(--space-6) var(--space-8);
@@ -297,8 +301,7 @@
   font-weight: 600;
   color: var(--text);
   text-decoration: none;
-  flex: 1;
-  min-width: 10rem;
+  overflow-wrap: anywhere;
 }
 
 .newsletter-item-link:hover {
@@ -347,7 +350,7 @@
   }
 }
 
-@media (max-width: 540px) {
+@media (max-width: 33.75em) { /* 540px, or more when the browser's own text size is larger */
   .nl-item {
     grid-template-columns: 1fr;
   }

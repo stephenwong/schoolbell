@@ -26,6 +26,13 @@ module SchoolBell
       FieldLookup.calendar_linked?(record)
     end
 
+    # Back to To review when its calendar entry is missing or has old dates.
+    def restored_routine_status(routine)
+      calendar_linked?(routine) && routine[:sync_status] != "unsynced" ? "synced" : "pending"
+    end
+
+    # The block saves the result. If the record was deleted while Google was
+    # answering, it saves the record again, because Google Calendar now has it.
     def sync_record_to_calendar(record, sync_method:, success_status:, &persist_block)
       with_calendar_sync(record) do |sync_service|
         payload = record[:sync_status] == "detached" ? record.merge(cal_event_id: nil) : record

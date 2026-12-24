@@ -110,11 +110,11 @@
         date: card.getAttribute("data-merge-date") || "",
         location: card.getAttribute("data-merge-location") || "",
         status: card.getAttribute("data-merge-status") || "",
-        startTime: card.getAttribute("data-start-time") || "",
+        time: card.getAttribute("data-merge-time") || "",
         endDate: card.getAttribute("data-end-date") || "",
+        endEdited: card.getAttribute("data-end-date-edited") === "true",
         years: card.getAttribute("data-year-groups") || "",
-        quote: card.getAttribute("data-merge-source-quote") || "",
-        allDay: card.getAttribute("data-all-day") || ""
+        quote: card.getAttribute("data-merge-source-quote") || ""
       };
     });
 
@@ -145,21 +145,6 @@
     return start;
   }
 
-  function formatTimeLabel(item) {
-    // Mirrors the card truth (format_time_range): the all_day flag decides,
-    // never the presence of a leftover start time (the two are stored
-    // independently, so timed-with-blank-time and all-day-with-time both occur).
-    if (item.allDay === "true") return "All day";
-    var match = /^(\d{1,2}):([0-5]\d)$/.exec((item.startTime || "").trim());
-    if (!match) return "Time TBC";
-    var hour = Number(match[1]);
-    if (hour > 23) return "Time TBC";
-    var suffix = hour < 12 ? "am" : "pm";
-    var hour12 = hour % 12;
-    if (hour12 === 0) hour12 = 12;
-    return hour12 + ":" + match[2] + suffix;
-  }
-
   function statusLabelFor(item) {
     var base = item.status === "approved" ? "Added" : item.status === "skipped" ? "Skipped" : "To review";
     if (window.SchoolBellFilters.isPastEvent(item.date, item.endDate)) {
@@ -183,7 +168,7 @@
   function mergeDetailLines(item) {
     var parts = [
       formatDateRangeLabel(item),
-      formatTimeLabel(item),
+      item.time,
       item.location,
       yearsLabelFor(item),
       statusLabelFor(item)
@@ -207,11 +192,7 @@
       }
 
       if (!hasApproved || item.status !== "approved") {
-        var srcInput = document.createElement("input");
-        srcInput.type = "hidden";
-        srcInput.name = "source_fingerprints[]";
-        srcInput.value = item.fp;
-        hidden.appendChild(srcInput);
+        addHidden(hidden, "source_fingerprints[]", item.fp);
       }
     });
     return targetFieldset;
@@ -247,9 +228,12 @@
       body.appendChild(warning);
     }
 
-    appendMergePicker(body, "title", "Title", items, undefined, defaultTargetIdx);
-    appendMergePicker(body, "start_date", "Date", items, "date", defaultTargetIdx);
-    appendMergePicker(body, "location", "Location", items, undefined, defaultTargetIdx);
+    var pickers = [
+      appendMergePicker(body, "title", "Title", items, textOption("title")),
+      appendMergePicker(body, "start_date", "Date", items, dateOption(items)),
+      appendMergePicker(body, "location", "Location", items, textOption("location"))
+    ].filter(Boolean);
+    connectPickers(body, items, pickers, items[defaultTargetIdx]);
 
     if (typeof dialog.showModal === "function") {
       dialog.showModal();
@@ -258,24 +242,92 @@
     }
   }
 
-  function appendMergePicker(container, field, heading, items, itemKey, defaultTargetIdx) {
-    var key = itemKey || field;
-    var values = [];
-    items.forEach(function (item) {
-      var val = (item[key] || "").trim();
-      if (val && values.indexOf(val) === -1) values.push(val);
-    });
-    if (values.length <= 1) return;
+  function textOption(key) {
+    return function (item) {
+      var text = item[key].trim();
+      return { value: text, label: text, endDate: "" };
+    };
+  }
 
-    var targetItem = items[defaultTargetIdx || 0];
-    var targetValue = ((targetItem && targetItem[key]) || "").trim();
-    var selectedIdx = targetValue && values.indexOf(targetValue) !== -1 ? values.indexOf(targetValue) : 0;
+  // A one-day event shares the end of a longer one that starts the same day,
+  // because the server fills it in the same way, unless a parent changed it.
+  function dateOption(items) {
+    return function (item) {
+      var longer = [item].concat(item.endEdited ? [] : items).filter(function (other) {
+        return other.date === item.date && other.endDate > other.date;
+      });
+      var endDate = longer.length ? longer[0].endDate : "";
+      return { value: item.date, label: formatDateRangeLabel({ date: item.date, endDate: endDate }), endDate: endDate };
+    };
+  }
 
+  function appendMergePicker(container, field, heading, items, optionFor) {
+    var options = [];
+    var radios = [];
     var fs = createFieldset(heading);
-    values.forEach(function (val, idx) {
-      fs.appendChild(createRadioOption(field, val, val, idx === selectedIdx));
+    function indexOf(option) {
+      return options.map(function (other) { return other.value + "|" + other.endDate; })
+        .indexOf(option.value + "|" + option.endDate);
+    }
+
+    items.forEach(function (item) {
+      var option = optionFor(item);
+      if (!option.value || indexOf(option) !== -1) return;
+      options.push(option);
+      var label = createRadioOption("pick_" + field, option.value, option.label, false);
+      radios.push(label.querySelector("input"));
+      fs.appendChild(label);
     });
+    if (options.length <= 1) return null;
+
     container.appendChild(fs);
+    return {
+      name: "pick_" + field,
+      picked: false,
+      select: function (item) { radios[Math.max(indexOf(optionFor(item)), 0)].checked = true; },
+      changesTo: function (item) {
+        var index = radios.findIndex(function (radio) { return radio.checked; });
+        if (index === indexOf(optionFor(item))) return {};
+        var fields = {};
+        fields[field] = options[index].value;
+        if (field === "start_date") fields.end_date = options[index].endDate;
+        return fields;
+      }
+    };
+  }
+
+  // Each detail follows the event being kept until the parent picks one by hand.
+  // Only what differs from that event is sent, because the server may already
+  // have something newer than this page shows.
+  function connectPickers(body, items, pickers, keptItem) {
+    var changes = document.createElement("div");
+    body.appendChild(changes);
+
+    function keep(item) {
+      pickers.forEach(function (picker) { if (!picker.picked) picker.select(item); });
+      while (changes.firstChild) changes.removeChild(changes.firstChild);
+      pickers.forEach(function (picker) {
+        var fields = picker.changesTo(item);
+        Object.keys(fields).forEach(function (name) { addHidden(changes, name, fields[name]); });
+      });
+    }
+
+    keep(keptItem);
+    body.onchange = function (event) {
+      if (event.target.name === "target_fingerprint") {
+        keptItem = items.filter(function (item) { return item.fp === event.target.value; })[0];
+      }
+      pickers.forEach(function (picker) { if (picker.name === event.target.name) picker.picked = true; });
+      keep(keptItem);
+    };
+  }
+
+  function addHidden(container, name, value) {
+    var input = document.createElement("input");
+    input.type = "hidden";
+    input.name = name;
+    input.value = value;
+    container.appendChild(input);
   }
 
   function closeDialog() {

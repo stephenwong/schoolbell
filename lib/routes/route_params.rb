@@ -10,6 +10,8 @@ module SchoolBell
     MAX_RAW_TEXT_CHARS = 2048
     MAX_YEAR_GROUP_SPLITS = 100
     MAX_CHILD_ROWS = 20
+    SAVED_TOGETHER = [%w[start_date end_date], %w[start_time end_time]].freeze
+    DATE_FIELDS = %w[start_date end_date deadline].freeze
 
     private
 
@@ -50,12 +52,25 @@ module SchoolBell
       }
     end
 
+    # Drops the fields that weren't changed on the page (public/js/own-changes.js),
+    # so an old page can't put old details back over newer ones.
+    def only_changed(attrs, changed)
+      return attrs unless changed.is_a?(String)
+
+      names = safe_utf8(changed).split(",")
+      SAVED_TOGETHER.each { |pair| names |= pair if names.intersect?(pair) }
+      # A typed start time doesn't show while the event is saved as all day.
+      names |= ["all_day"] if names.include?("start_time") && attrs["start_time"]
+      attrs.slice(*names)
+    end
+
     def normalize_date_range(params)
       start_date = valid_iso_date(params["start_date"]) || ""
       end_date = ValidationConstants.clamp_end_date(start_date, valid_iso_date(params["end_date"]))
       [start_date, end_date]
     end
 
+    # A child without a school year is kept, so that the parent can be asked for it.
     def sanitize_children_params(raw)
       return [] unless raw.is_a?(Array)
 
@@ -64,7 +79,7 @@ module SchoolBell
 
         name = clean_notice_text(row["name"] || row[:name], ValidationConstants::MAX_CHILD_NAME_LENGTH)
         year = safe_utf8(row["year_group"] || row[:year_group]).strip
-        next if name.empty? || !YearGroups::PRIMARY_YEAR_GROUPS.include?(year)
+        next if name.empty? || !["", *YearGroups::PRIMARY_YEAR_GROUPS].include?(year)
 
         { name: name, year_group: year }
       end
@@ -100,7 +115,13 @@ module SchoolBell
     end
 
     def valid_iso_date(val)
-      ValidationConstants.normalize_iso_date(safe_utf8(val).strip)
+      date = ValidationConstants.normalize_iso_date(safe_utf8(val).strip)
+      date if date&.between?(ValidationConstants::EARLIEST_TYPED_DATE, ValidationConstants::LATEST_TYPED_DATE)
+    end
+
+    def ensure_dates!(req)
+      typed = req.params.values_at(*DATE_FIELDS).reject { |date| safe_utf8(date).strip.empty? }
+      req.halt 422, "Enter dates between 2000 and 2099" unless typed.all? { |date| valid_iso_date(date) }
     end
 
     def valid_time(val)

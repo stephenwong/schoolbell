@@ -13,7 +13,6 @@ module SchoolBell
         ["pending", "to review"], ["approved", "added"], ["skipped", "skipped"], ["past", "past"]
       ].freeze
       ROUTINE_FOUND_SEGMENTS = [["pending", "to review"], ["synced", "added"], ["skipped", "skipped"]].freeze
-      TRAILING_TERM_WEEK_REGEX = /[,\s]*Term \d+ Week \d+\s*\z/i
 
       module_function
 
@@ -191,8 +190,10 @@ module SchoolBell
         ["ISSUE", "—", "", label, nil]
       end
 
+      # The title leaves out only what the tile already says. A school's own
+      # week number stays when it is different.
       def term_tile_parts(label, term:, week:)
-        stripped = label.sub(TRAILING_TERM_WEEK_REGEX, "").strip
+        stripped = label.sub(/[,\s\-–—|:·]*Term #{term} Week #{week}\s*\z/i, "").strip
         return ["Term #{term}", week.to_s, "Week", label, nil] if stripped.empty?
 
         ["Term #{term}", week.to_s, "Week", stripped, "Term #{term} Week #{week}"]

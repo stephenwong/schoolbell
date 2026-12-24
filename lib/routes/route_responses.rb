@@ -22,6 +22,10 @@ module SchoolBell
       request.halt status, message unless AppHelpers::FINGERPRINT_REGEX.match?(value)
     end
 
+    def ensure_title!(req, attrs)
+      req.halt 422, "Enter a name" if attrs["title"].empty?
+    end
+
     def assign_newsletters_state(newsletters, notices, routines, default_year_groups: [], demo_mode: false)
       @newsletters = sort_newsletters(newsletters)
       @newsletter_yield = group_newsletter_yield(notices, routines, default_year_groups: default_year_groups)
@@ -34,15 +38,15 @@ module SchoolBell
                                 newsletters_by_sha: nil)
       notices ||= sort_notices_by_date(deps[:repo].list_notices)
       children ||= saved_children
-      newsletters_by_sha ||= newsletters_by_sha_map
+      newsletters_by_sha ||= newsletters_after_saving
       render("_notice_list", locals: { notices: notices, demo_mode: demo_mode, merge_message: merge_message,
                                        children: children, newsletters_by_sha: newsletters_by_sha })
     end
 
-    def render_notice_list_or_redirect(req, redirect_to:, merge_message: nil)
-      return render_notice_list_htmx(merge_message: merge_message) if htmx_request?
+    def render_notice_list_or_redirect(req, redirect_to:, merge_message: nil, notices: nil)
+      return req.redirect(redirect_to) unless htmx_request?
 
-      req.redirect redirect_to
+      "#{render_notice_list_htmx(notices: notices, merge_message: merge_message)}#{guide_update("/events")}"
     end
 
     def handle_record_delete(req, record, linked_message:, redirect_to:, not_found_message:)
@@ -87,7 +91,15 @@ module SchoolBell
       return {} unless htmx_request?
       return {} if NewsletterProvenance.for_record(record).empty?
 
+      newsletters_after_saving
+    end
+
+    # What the parent did has been saved, so show the cards without their links.
+    def newsletters_after_saving
       newsletters_by_sha_map
+    rescue StandardError => e
+      deps[:logger].warn(event: "card_newsletters_failed", message: e.message, error_class: e.class.name)
+      {}
     end
   end
 end

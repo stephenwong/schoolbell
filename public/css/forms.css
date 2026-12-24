@@ -27,8 +27,15 @@
   gap: var(--space-4);
 }
 
-.form-field-wide {
+.form-field-wide,
+.form-grid > .alert {
   grid-column: 1 / -1;
+}
+
+.form-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
 }
 
 .form-field label {
@@ -164,4 +171,8 @@
 
 .day-chip:has(input:checked) input[type="checkbox"] {
   accent-color: var(--surface);
+}
+
+.day-chip:has(input:checked) input:focus-visible {
+  outline-color: #ffffff;
 }

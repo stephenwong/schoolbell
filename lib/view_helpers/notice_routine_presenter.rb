@@ -47,12 +47,12 @@ module SchoolBell
         }
       end
 
-      # Routines persist needs_review folded from confidence OR year-drift OR
-      # routine-end-review; present low confidence also flags (manual routines
-      # carry neither field and stay unflagged).
+      # needs_review already covers low confidence, and is cleared once the
+      # routine is added. Confidence decides only for routines saved without it.
       def routine_needs_review?(record)
-        record[:needs_review] == true ||
-          (!record[:confidence].nil? && record[:confidence].to_f < ValidationConstants::REVIEW_THRESHOLD)
+        return record[:needs_review] == true unless record[:needs_review].nil?
+
+        !record[:confidence].nil? && record[:confidence].to_f < ValidationConstants::REVIEW_THRESHOLD
       end
 
       def notice_past?(notice, today: Date.today)
@@ -74,11 +74,11 @@ module SchoolBell
         week = TermCalendar.week_group_for(record[:start_date])
         { "data-status" => record[:status].to_s, "data-start-date" => record[:start_date].to_s,
           "data-end-date" => record[:end_date].to_s,
+          "data-end-date-edited" => Array(record[:edited_fields]).include?("end_date").to_s,
           "data-start-time" => record[:start_time].to_s,
           "data-year-groups" => YearGroups.notice_year_group_attr(record),
           "data-action-required" => notice_action_required?(record).to_s,
           "data-needs-review" => (record[:needs_review] == true).to_s,
-          "data-all-day" => (record[:all_day] == true).to_s,
           "data-week-key" => week[:key], "data-week-label" => week[:label],
           "data-week-range" => week[:date_range] }
       end

@@ -36,6 +36,20 @@ RSpec.describe "SchoolBell event merging" do
       expect(last_response.body).to include("Merged duplicate into Sports Carnival.")
     end
 
+    it "merges into the event that the card names, even if the possible duplicate has changed since" do
+      seed_notice(fp2, title: "Crazy Walkathon")
+      seed_notice(fp_non_htmx, title: "Sausage Sizzle")
+      seed_notice(fp1, title: "Walkathon Fundraiser",
+                       possible_duplicate_of: fp2, possible_duplicate_title: "Crazy Walkathon")
+      get "/events"
+      expect(last_response.body).to include(%(hx-vals='{"target_fingerprint": "#{fp2}"}'))
+
+      seed_notice(fp1, possible_duplicate_of: fp_non_htmx, possible_duplicate_title: "Sausage Sizzle")
+      expect(deps[:repo]).to receive(:merge_notice_into).with(fp1, fp2).and_call_original
+      post_with_csrf("/notices/#{fp1}/merge", { "target_fingerprint" => fp2 }, csrf: csrf, htmx: true)
+      expect(last_response.body).to include("Merged duplicate into Crazy Walkathon.")
+    end
+
     it "redirects to /events on non-HTMX notice merge" do
       seed_notice(fp1, title: "Athletics Day", status: "pending",
                        possible_duplicate_of: fp2, possible_duplicate_title: "Sports Carnival")
@@ -46,12 +60,11 @@ RSpec.describe "SchoolBell event merging" do
       expect(last_response.headers["location"]).to end_with("/events")
     end
 
-    it "returns 422 when merging a notice without a valid possible_duplicate_of target" do
+    it "explains that there is nothing to merge once the other event is gone" do
       seed_notice(fp1, status: "pending")
-
       post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(422)
-      expect(last_response.body).to include("No merge target")
+      expect(last_response.body).to eq("The other event has been deleted, so there is nothing to merge.")
     end
 
     it "returns 422 with a clear message when merging an approved source into a pending target" do
@@ -65,24 +78,54 @@ RSpec.describe "SchoolBell event merging" do
       expect(deps[:repo].get_notice(fp1)[:status]).to eq("approved")
     end
 
-    it "returns 422 for a merge cycle instead of 500" do
-      seed_notice(fp1, title: "Cycle 1", status: "pending", possible_duplicate_of: fp2)
-      seed_notice(fp2, title: "Cycle 2", status: "merged", merged_into: fp1)
+    # Deleting an event clears the warnings that name it, but not when it went
+    # through a third event, or was deleted by an earlier version of the app.
+    describe "a warning about an event that is no longer separate" do
+      let(:kept_message) { "The other event is no longer separate, so this one was kept." }
 
-      post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
-      expect(last_response.status).to eq(422)
-      expect(last_response.body).to include("cycle")
-    end
+      def press_merge
+        post_with_csrf("/notices/#{fp1}/merge", { "target_fingerprint" => fp2 }, csrf: csrf, htmx: true)
+      end
 
-    it "returns 404 when merging into a target notice that does not exist" do
-      seed_notice(fp1, status: "pending", possible_duplicate_of: fp2)
-      allow(deps[:repo]).to receive(:merge_notice_into)
-        .with(fp1, fp2)
-        .and_raise(SchoolBell::Store::NotFoundError, "missing target")
+      before do
+        seed_notice(fp1, title: "Athletics Carnival", start_date: (Date.today + 7).iso8601,
+                         possible_duplicate_of: fp2, possible_duplicate_title: "Kindy Athletics")
+      end
 
-      post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
-      expect(last_response.status).to eq(404)
-      expect(last_response.body).to include("missing target")
+      def expect_warning_cleared
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include(kept_message, "Athletics Carnival")
+        expect(last_response.body).not_to include("Possible duplicate of")
+        expect(deps[:repo].get_notice(fp1)[:status]).to eq("pending")
+      end
+
+      it "goes when that event was merged into a third one, which was then deleted" do
+        seed_notice(fp2, title: "Kindy Athletics")
+        seed_notice(fp_non_htmx, title: "Kindy Athletics Day")
+        deps[:repo].merge_notice_into(fp2, fp_non_htmx)
+        deps[:repo].update_notice_sync(fp_non_htmx, status: "skipped")
+        deps[:repo].delete_notice(fp_non_htmx)
+
+        press_merge
+        expect_warning_cleared
+      end
+
+      it "goes when that event is already part of this one" do
+        seed_notice(fp2, title: "Kindy Athletics", status: "merged", merged_into: fp1)
+
+        press_merge
+        expect_warning_cleared
+      end
+
+      it "stays when it is a newer one, about another event" do
+        seed_notice(fp_non_htmx, title: "Sports Day")
+        seed_notice(fp1, possible_duplicate_of: fp_non_htmx, possible_duplicate_title: "Sports Day")
+
+        press_merge
+        expect(last_response.status).to eq(404)
+        expect(last_response.body).to eq("One of these events has been deleted. Refresh the page and try again.")
+        expect(deps[:repo].get_notice(fp1)[:possible_duplicate_of]).to eq(fp_non_htmx)
+      end
     end
   end
 
@@ -92,7 +135,7 @@ RSpec.describe "SchoolBell event merging" do
       seed_notice(fp1, title: "Book Week Parade", start_date: future, status: "pending")
       seed_notice(fp2, title: "Book Week Parade Reminder", start_date: future, status: "pending")
       allow(deps[:notice_deduplicator]).to receive(:run)
-        .and_return({ merged: 2, routine_overlaps: 1, flagged: 1 })
+        .and_return({ merged: 2, routine_overlaps: 1, flagged: 1, incomplete: 0 })
 
       get "/events"
       expect(last_response.body).to include('action="/notices/deduplicate"')
@@ -109,10 +152,19 @@ RSpec.describe "SchoolBell event merging" do
       expect(last_response.body).to include("1 flagged to review")
     end
 
+    it "stays on the page that shows every year group" do
+      %w[a b].each { |char| seed_notice(char * 64, title: "Camp Meeting", start_date: (Date.today + 7).iso8601) }
+      get "/events?all=1"
+      expect(last_response.body).to include('action="/notices/deduplicate?all=1"')
+
+      post_with_csrf("/notices/deduplicate?all=1", csrf: csrf)
+      expect(last_response.location).to include("/events?all=1&dedup_merged=")
+    end
+
     it "passes a monotonic 50-second deadline to the dedup sweep" do
       expect(deps[:notice_deduplicator]).to receive(:run) do |deadline:|
         expect(deadline).to be_within(5).of(Process.clock_gettime(Process::CLOCK_MONOTONIC) + 50)
-        { merged: 0, routine_overlaps: 0, flagged: 0 }
+        { merged: 0, routine_overlaps: 0, flagged: 0, incomplete: 0 }
       end
 
       post_with_csrf("/notices/deduplicate", csrf: csrf)
@@ -128,6 +180,11 @@ RSpec.describe "SchoolBell event merging" do
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include("Google Calendar")
     end
+  end
+
+  it "shows the events page when a clean-up count is not valid UTF-8" do
+    get "/events?dedup_merged=%FF"
+    expect(last_response.status).to eq(200)
   end
 
   describe "POST /notices/merge_batch" do
@@ -157,6 +214,42 @@ RSpec.describe "SchoolBell event merging" do
       expect(merged[:location]).to eq("Oval")
       expect(deps[:repo].get_notice(fp2)[:status]).to eq("merged")
       expect(deps[:repo].get_notice(fp3)[:status]).to eq("merged")
+    end
+
+    it "ignores a chosen name that is blank once cleaned" do
+      seed_notice(fp1, title: "Athletics Day", status: "pending")
+      seed_notice(fp2, title: "Sports Carnival", status: "pending")
+
+      post_with_csrf(
+        "/notices/merge_batch",
+        { "target_fingerprint" => fp1, "source_fingerprints" => [fp2], "title" => "<b> </b>", "location" => "Oval" },
+        csrf: csrf, htmx: true
+      )
+
+      expect(deps[:repo].get_notice(fp1)).to include(title: "Athletics Day", location: "Oval")
+    end
+
+    it "refuses a picked date that was saved as the year 27, and keeps the good one" do
+      seed_notice(fp1, title: "Cake Stall", start_date: "2027-03-11")
+      seed_notice(fp2, title: "Cake Stall Day", start_date: "0027-03-12")
+
+      post_with_csrf(
+        "/notices/merge_batch",
+        { "target_fingerprint" => fp1, "source_fingerprints" => [fp2], "start_date" => "0027-03-12", "end_date" => "" },
+        csrf: csrf, htmx: true
+      )
+
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("between 2000 and 2099")
+      expect(deps[:repo].get_notice(fp1)[:start_date]).to eq("2027-03-11")
+    end
+
+    it "treats fingerprints that are not valid UTF-8 as not valid" do
+      [{ "target_fingerprint" => "\xFF", "source_fingerprints" => [fp2] },
+       { "target_fingerprint" => fp1, "source_fingerprints" => ["\xFF"] }].each do |params|
+        post_with_csrf("/notices/merge_batch", params, csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(422)
+      end
     end
 
     it "merges a skipped source into a past pending target" do
@@ -200,7 +293,7 @@ RSpec.describe "SchoolBell event merging" do
         csrf: csrf, htmx: true
       )
       expect(last_response.status).to eq(404)
-      expect(last_response.body).to include("Source notice #{missing} not found")
+      expect(last_response.body).to include("One of these events has been deleted")
       expect(deps[:repo].get_notice(fp2)[:status]).to eq("pending")
     end
 

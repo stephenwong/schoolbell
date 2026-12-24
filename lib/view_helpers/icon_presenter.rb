@@ -25,13 +25,22 @@ module SchoolBell
         "community" => EVENT_ICON_PATHS[:community],
         "general" => EVENT_ICON_PATHS[:general]
       }.freeze
+      # Only the words that also turn up inside unrelated ones are held to a
+      # whole word: "Zoom", "Campus", "bookings", "Eastern" and "transport" are
+      # not zoo, camp, book, Easter and sport. "Grandparents" is still a parent.
       EVENT_ICON_RULES = [
-        [/sport|athletic|swim|cross\s+country|gala|carnival|soccer|netball|rugby|cricket/i, EVENT_ICON_PATHS[:sport]],
-        [/excursion|zoo|camp|museum|bus|field\s+trip|incursion/i, EVENT_ICON_PATHS[:excursion]],
-        [/book|library|report|reading|literacy|numeracy|curriculum|stem|science/i, EVENT_ICON_PATHS[:book]],
-        [/pupil\s+free|development\s+day|holiday|vacation|oosh|last\s+day|first\s+day/i, EVENT_ICON_PATHS[:holiday]],
+        [/(?<!tran|pas)sport|athletic|swim|cross\s+country|\bgalas?\b|carnival|soccer|netball|rugby|cricket/i,
+         EVENT_ICON_PATHS[:sport]],
+        [/excursion|\bzoos?\b|\bcamp(?:s|ing|outs?|fires?|ers?)?\b|museum|\b(?:mini)?bus(?:es)?\b|field\s+trip|
+          incursion/ix,
+         EVENT_ICON_PATHS[:excursion]],
+        [/(?<!face)book(?!ing)|library|report|\breading|literacy|numeracy|curriculum|\bstem\b|science/i,
+         EVENT_ICON_PATHS[:book]],
+        [/pupil[\s-]+free|development\s+day|holiday|vacation|\boosh\b|last\s+day|first\s+day/i,
+         EVENT_ICON_PATHS[:holiday]],
         [/canteen|lunch|bbq|sausage|pizza|bakery|breakfast|food|coffee/i, EVENT_ICON_PATHS[:canteen]],
-        [/assembly|award|graduation|concert|carol|mass|liturgy|nativity|parade|christmas|easter|presentation/i,
+        [/assembl(?:y|ies)|award|graduation|concert|\bcarol(?:s|l?ing)?\b|\bmass(?:es)?\b|liturgy|nativity|parade|
+          christmas|\beaster(?!n)|presentation/ix,
          EVENT_ICON_PATHS[:celebration]],
         [/p&c|p&f|parent|meeting|wellbeing|community|mufti|fundrais|volunteer|harmony|uniform|mercy/i,
          EVENT_ICON_PATHS[:community]]

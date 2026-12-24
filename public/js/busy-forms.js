@@ -40,6 +40,10 @@
       }
     }
 
+    // The reply replaces the whole page, so nothing new can be typed on a card until then.
+    var list = document.querySelector(".notice-list");
+    if (list) list.inert = active;
+
     var banner = document.querySelector("[data-ingest-status]");
     if (banner) {
       // Only newsletter scans have the slow wait this banner describes.
@@ -81,24 +85,36 @@
     setBusyState(form, true);
   }, true);
 
-  window.addEventListener("pageshow", function () {
+  function endBusyForms() {
     var busyForms = document.querySelectorAll('[data-busy-form][data-busy-active="true"]');
     for (var i = 0; i < busyForms.length; i += 1) {
       setBusyState(busyForms[i], false);
     }
     // Preserve the unconditional reset on a plain pageshow (no busy form).
     if (busyForms.length === 0) setBusyState(null, false);
-  });
+  }
+
+  window.addEventListener("pageshow", endBusyForms);
+  // Pressing Stop leaves the same page showing, with the wrong link to correct.
+  // A search ends the browser's record of the load too, but the form is still
+  // being sent. The browser then reports the new address straight afterwards.
+  if (window.navigation) {
+    window.navigation.addEventListener("navigateerror", function () {
+      var stopped = window.setTimeout(endBusyForms);
+      window.navigation.addEventListener("navigate", function () { window.clearTimeout(stopped); }, { once: true });
+    });
+  }
 
   function showRoutineWeekdayError(form) {
     var existing = form.querySelector("[data-routine-weekday-error]");
     if (existing) filters.removeElements([existing]);
     var banner = filters.createAlert("Select at least one weekday for the routine", "data-routine-weekday-error", "true");
-    form.insertBefore(banner, form.firstChild);
-    var fieldset = form.querySelector(".day-picker-fieldset") || form.querySelector("fieldset");
-    if (fieldset) {
-      fieldset.setAttribute("tabindex", "-1");
-      if (fieldset.focus) fieldset.focus();
-    }
+    // Beside the days, because the top of the form can be off the screen. Below
+    // them, so a second press of Save lands on the message and not on a day.
+    var fieldset = form.querySelector(".day-picker-fieldset");
+    fieldset.after(banner);
+    fieldset.setAttribute("tabindex", "-1");
+    fieldset.focus();
+    banner.scrollIntoView({ block: "nearest" });
   }
 })();

@@ -222,12 +222,11 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.body).to include('data-term-current="true"')
       end
 
-      it "guards the manual create form against double-submit (#71) and states the TTL hint (#25)" do
+      it "guards the manual create form against double-submit (#71)" do
         get "/routines"
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("data-busy-form")
         expect(last_response.body).to include('data-busy-label="Saving…"')
-        expect(last_response.body).to include("180 days from last change")
       end
 
       it "discloses kept-until date for an unlinked routine with expires_at (#25)" do
@@ -254,13 +253,13 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.body).to include('data-show-all-years="true"')
       end
 
-      it "shows the To review badge for a needs_review routine (#127)" do
+      it "shows the Double-check badge for a needs_review routine (#127)" do
         flagged = sample_routine.merge(needs_review: true)
         allow(deps[:repo]).to receive(:list_routines).and_return([flagged])
 
         get "/routines"
         expect(last_response.status).to eq(200)
-        expect(last_response.body).to include(%(badge badge-review">To review</span>))
+        expect(last_response.body).to include(%(badge badge-review">Double-check</span>))
       end
 
       it "does not contain inline script or style attributes" do
@@ -325,6 +324,23 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.headers["location"]).to end_with("/routines")
       end
 
+      it "shows every year group when the new routine is for other years, so it doesn't seem lost" do
+        { "Year 6" => "/routines?all=1", "Year 2" => "/routines" }.each do |years, address|
+          post_with_csrf("/routines", { "title" => "Band", "year_groups" => years, "days_of_week" => ["MO"] },
+                         csrf: csrf)
+          expect(last_response.headers["location"]).to end_with(address)
+        end
+      end
+
+      it "stays on every year group when the form was opened there" do
+        get "/routines?all=1"
+        expect(last_response.body).to include('action="/routines?all=1"')
+
+        post_with_csrf("/routines?all=1", { "title" => "Band", "year_groups" => "Year 2", "days_of_week" => ["MO"] },
+                       csrf: csrf)
+        expect(last_response.headers["location"]).to end_with("/routines?all=1")
+      end
+
       it "rejects creating a routine with no selected weekdays" do
         expect(deps[:repo]).not_to receive(:create_routine)
 
@@ -338,19 +354,12 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.body).to include("weekday")
       end
 
-      it "clears inverted end_date when creating a routine" do
-        expect(deps[:repo]).to receive(:create_routine) do |attrs|
-          expect(attrs["start_date"]).to eq("2026-11-10")
-          expect(attrs["end_date"]).to be_nil
-          sample_routine
-        end
+      it "rejects creating a routine whose name is blank once cleaned" do
+        expect(deps[:repo]).not_to receive(:create_routine)
 
-        post_with_csrf(
-          "/routines",
-          { title: "Band", days_of_week: ["MO"], start_date: "2026-11-10", end_date: "2026-11-01" },
-          csrf: csrf
-        )
-        expect(last_response.status).to eq(302)
+        post_with_csrf("/routines", { "title" => " <i></i> ", "days_of_week" => ["MO"] }, csrf: csrf)
+        expect(last_response.status).to eq(422)
+        expect(last_response.body).to eq("Enter a name")
       end
     end
 
@@ -384,6 +393,13 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("Library Bag Day")
         expect(last_response.body).to include("06:45")
+      end
+
+      it "rejects editing a routine to a blank name" do
+        expect(deps[:repo]).not_to receive(:update_routine_fields)
+
+        post_with_csrf("/routines/#{routine_fp}/edit", { "title" => " ", "days_of_week" => ["TU"] }, csrf: csrf)
+        expect(last_response.status).to eq(422)
       end
 
       it "rejects editing a routine with no selected weekdays" do
@@ -446,7 +462,7 @@ RSpec.describe "SchoolBell /routines routes" do
         )
         synced = sample_routine.merge(status: "synced", cal_event_id: "cal-r-1", sync_status: "created")
         expect(deps[:repo]).to receive(:update_routine_sync).with(
-          routine_fp, status: "synced", cal_event_id: "cal-r-1", sync_status: "created"
+          routine_fp, status: "synced", cal_event_id: "cal-r-1", sync_status: "created", sent: @seeded_routine
         ).and_return(synced)
 
         post_with_csrf(
@@ -469,7 +485,7 @@ RSpec.describe "SchoolBell /routines routes" do
         end
         synced = detached_routine.merge(status: "synced", cal_event_id: "cal-new", sync_status: "synced")
         expect(deps[:repo]).to receive(:update_routine_sync).with(
-          routine_fp, status: "synced", cal_event_id: "cal-new", sync_status: "synced"
+          routine_fp, status: "synced", cal_event_id: "cal-new", sync_status: "synced", sent: detached_routine
         ).and_return(synced)
 
         post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
@@ -484,7 +500,7 @@ RSpec.describe "SchoolBell /routines routes" do
         )
         detached = sample_routine.merge(sync_status: "detached")
         expect(deps[:repo]).to receive(:update_routine_sync).with(
-          routine_fp, sync_status: "detached"
+          routine_fp, sync_status: "detached", sent: @seeded_routine
         ).and_return(detached)
 
         post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf)
@@ -540,16 +556,48 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.headers["location"]).to end_with("/auth/login?reconsent=1")
       end
 
-      it "returns 404 when the routine vanishes before a sync is persisted" do
+      it "brings back a routine deleted while Google was answering, because Google Calendar has it" do
         stub_refresh_access_token(mocks[:oauth], access_token: "tok")
-        allow(mocks[:sync_service]).to receive(:sync_routine)
-          .and_return({ sync_status: "synced", cal_event_id: "cal-r-1", html_link: nil })
-        allow(deps[:repo]).to receive(:update_routine_sync)
-          .and_raise(SchoolBell::Store::NotFoundError, "Routine #{routine_fp} not found")
+        seed_routine(routine_fp, needs_review: true)
+        saved = deps[:repo].update_routine_fields(routine_fp, { days_of_week: ["TH"] })
+        allow(mocks[:sync_service]).to receive(:sync_routine) do
+          deps[:repo].delete_routine(routine_fp)
+          { sync_status: "synced", cal_event_id: "cal-r-1", html_link: nil }
+        end
 
         post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+
+        expect(last_response.status).to eq(200)
+        expect(deps[:repo].get_routine(routine_fp)).to include(
+          status: "synced", sync_status: "synced", cal_event_id: "cal-r-1", edited_fields: ["days_of_week"],
+          needs_review: false,
+          **saved.slice(:title, :days_of_week, :year_groups, :start_date, :end_date, :source)
+        )
+      end
+
+      it "doesn't bring a deleted routine back when Google Calendar no longer has it" do
+        stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+        allow(mocks[:sync_service]).to receive(:sync_routine) do
+          deps[:repo].delete_routine(routine_fp)
+          { sync_status: "detached", cal_event_id: nil, html_link: nil }
+        end
+        post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+
         expect(last_response.status).to eq(404)
-        expect(last_response.body).to include("Routine not found")
+        expect(deps[:repo].get_routine(routine_fp)).to be_nil
+      end
+
+      it "keeps a parent's own days on a deleted routine it brings back" do
+        stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+        deps[:repo].update_routine_fields(routine_fp, { days_of_week: ["WE"] })
+        allow(mocks[:sync_service]).to receive(:sync_routine) do
+          deps[:repo].delete_routine(routine_fp)
+          { sync_status: "synced", cal_event_id: "cal-r-1", html_link: nil }
+        end
+        post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+
+        deps[:repo].upsert_routine(routine_fp, { title: "Library Day", days_of_week: ["TU"] })
+        expect(deps[:repo].get_routine(routine_fp)).to include(days_of_week: ["WE"], sync_status: "synced")
       end
     end
 
@@ -617,6 +665,21 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.body).to include("Add to Calendar")
       end
 
+      it "puts a routine that is still in the calendar back under Added" do
+        deps[:repo].update_routine_sync(routine_fp, status: "skipped", sync_status: "synced", cal_event_id: "gcal-1")
+
+        post_with_csrf("/routines/#{routine_fp}/restore", {}, csrf: csrf, htmx: true)
+        expect(deps[:repo].get_routine(routine_fp)[:status]).to eq("synced")
+      end
+
+      it "asks for a routine to be added again when a newsletter moved it while it was skipped" do
+        deps[:repo].update_routine_sync(routine_fp, status: "skipped", sync_status: "unsynced", cal_event_id: "gcal-1")
+
+        post_with_csrf("/routines/#{routine_fp}/restore", {}, csrf: csrf, htmx: true)
+        expect(deps[:repo].get_routine(routine_fp)[:status]).to eq("pending")
+        expect(last_response.body).to include("Add to Calendar")
+      end
+
       it "returns 404 when routine fingerprint does not exist" do
         post_with_csrf("/routines/#{"f" * 64}/skip", {}, csrf: csrf)
         expect(last_response.status).to eq(404)
@@ -640,6 +703,11 @@ RSpec.describe "SchoolBell /routines routes" do
     end
 
     describe "POST /routines/:fp/delete" do
+      it "asks first, because a deleted routine can't be brought back" do
+        get "/routines"
+        expect(last_response.body).to match(%r{<form [^>]*/delete"[^>]*hx-confirm="Permanently delete this routine\?"}m)
+      end
+
       it "refuses to delete a routine linked to Google Calendar and hides its delete form" do
         synced_routine = sample_routine.merge(status: "synced", sync_status: "created", cal_event_id: "cal-r-1")
         allow(deps[:repo]).to receive(:get_routine).with(routine_fp).and_return(synced_routine)

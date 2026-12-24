@@ -2,6 +2,10 @@
   <strong>Demo mode</strong> — Try editing, adding to calendar, or skipping these sample weekly routines. Nothing is saved.
 </section>
 
+<% if @show_demo_action %>
+  <div class="alert alert-info" role="status" aria-live="polite">Demo mode — sign in with Google to add your own routines.</div>
+<% end %>
+
 <section class="page-intro">
   <h2>Routines</h2>
   <p>Manage weekly recurring reminders like library day, sport uniform, or music lessons.</p>

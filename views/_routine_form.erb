@@ -4,7 +4,7 @@
 
 <div class="form-field form-field-wide">
   <label for="<%= id_prefix %>-title">Routine name</label>
-  <input id="<%= id_prefix %>-title" type="text" name="title" value="<%= routine[:title] %>" maxlength="200" required placeholder="e.g. Library Day">
+  <input id="<%= id_prefix %>-title" type="text" name="title" value="<%= routine[:title] %>" maxlength="200" required pattern=".*\S.*" title="Enter a name" placeholder="e.g. Library Day">
 </div>
 
 <div class="form-field">
@@ -24,14 +24,14 @@
 
 <div class="form-field">
   <label for="<%= id_prefix %>-start-date">Start date</label>
-  <input id="<%= id_prefix %>-start-date" type="date" name="start_date" value="<%= routine[:start_date] %>">
+  <input id="<%= id_prefix %>-start-date" type="date" min="<%= SchoolBell::ValidationConstants::EARLIEST_TYPED_DATE %>" max="<%= SchoolBell::ValidationConstants::LATEST_TYPED_DATE %>" name="start_date" value="<%= routine[:start_date] %>">
 </div>
 
 <div class="form-field">
   <label for="<%= id_prefix %>-end-date">End date</label>
-  <input id="<%= id_prefix %>-end-date" type="date" name="end_date" value="<%= routine[:end_date] %>">
-  <span class="muted-text">Not added to calendar ⇒ kept 180 days from last change.</span>
+  <input id="<%= id_prefix %>-end-date" type="date" min="<%= SchoolBell::ValidationConstants::EARLIEST_TYPED_DATE %>" max="<%= SchoolBell::ValidationConstants::LATEST_TYPED_DATE %>" name="end_date" value="<%= routine[:end_date] %>">
 </div>
+<p class="form-note form-field-wide">Leave a date blank to use the term above. A routine you don't add to your calendar is kept at least 180 days after it ends, or after the last change if it has no end.</p>
 
 <fieldset class="form-field form-field-wide day-picker-fieldset">
   <legend>Days of week</legend>

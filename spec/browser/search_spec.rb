@@ -91,6 +91,44 @@ RSpec.describe "Search in a real browser" do
       end
     end
 
+    # The searches that don't behave as expected on this card.
+    def wrong(card, finds:, misses: [])
+      check = "SchoolBellSearch.textMatches(arguments[0], arguments[1])"
+      finds.reject { |query| page.evaluate_script(check, card, query) } +
+        misses.select { |query| page.evaluate_script(check, card, query) }
+    end
+
+    it "finds P&C however it is spaced" do
+      ["P&C Meeting | Hall", "P & C Meeting | Hall", "P and C Meeting | Hall"].each do |card|
+        expect(wrong(card, finds: ["P&C", "P & C", "P and C", "p&c meeting", "P & C meeting"],
+                           misses: ["P&A"])).to eq([])
+      end
+      expect(wrong("Pizza lunch | Meeting point: the Canteen", finds: ["pizza"], misses: ["P & C meeting"])).to eq([])
+      expect(wrong("P&C’s Trivia Night", finds: ["pcs trivia", "P & C trivia"])).to eq([])
+      ["Class A & B photos", "Class A&B photos", "Class A and B photos", "Class A & Class B photos"].each do |card|
+        expect(wrong(card, finds: ["class a", "class b", "photos"])).to eq([])
+      end
+      expect(wrong("P and C Meeting for Class A and B", finds: ["p and", "class a and class b"])).to eq([])
+    end
+
+    it "finds a date printed month first" do
+      expect(wrong("RSVP by October 12 to the office | Friday 6 November 2026",
+                   finds: ["October 12", "12 oct", "12th October", "oct 12 office"],
+                   misses: ["2 oct", "october 1", "12 november", "6 oct"])).to eq([])
+      expect(wrong("Week 1 October 12, November 13", finds: ["12 oct", "nov 13", "week 1"])).to eq([])
+    end
+
+    it "doesn't take the time or number after a date for its day" do
+      expect(wrong("Book Parade, Thursday 14 October 9:30am", finds: ["14 oct", "October 14"],
+                                                              misses: ["9 oct", "October 9"])).to eq([])
+      expect(wrong("Heats: 5 November, 6 December", finds: ["5 nov", "6 dec"], misses: ["6 nov", "5 dec"])).to eq([])
+      expect(wrong("Junior 5 a side, decorate 6 cupcakes", finds: ["junior 5"], misses: ["5 jun", "6 dec"])).to eq([])
+    end
+
+    it "finds words that JavaScript itself uses" do
+      expect(wrong("Bridge constructor day | Library", finds: %w[constructor library], misses: ["swim"])).to eq([])
+    end
+
     it "treats a search with no letters or numbers as no search" do
       total = shown
       search("&!")
@@ -124,7 +162,7 @@ RSpec.describe "Search in a real browser" do
       page.find("[aria-label='Clear search']").click
       expect(shows?("Swimming Carnival", "Swim Trials", "Book Fair")).to be(true)
       expect(counts?(upcoming: 3, pending: 2, approved: 1, skipped: 1, past: 2)).to be(true)
-      expect(page.has_css?("[data-meta-review]")).to be(true)
+      expect(page.has_css?("[data-meta-review]", exact_text: "1 to double-check")).to be(true)
       expect(focused).to include("data-search-box")
       expect(page.has_no_css?("[aria-label='Clear search']")).to be(true)
     end
@@ -223,7 +261,8 @@ RSpec.describe "Search in a real browser" do
       seed_notice(fp("9"), title: "Netball", start_date: day(7), possible_duplicate_of: fp("1"),
                            possible_duplicate_title: "Swimming Carnival")
       page.visit "/events?q=netball"
-      page.click_button("Merge into existing")
+      question = page.accept_confirm { page.click_button("Merge into existing") }
+      expect(question).to include("keeps its own date", "only fills in what is missing, such as a start time")
       expect(page.has_css?("[data-search-message]", exact_text: "No events for your year groups match “netball”."))
         .to be(true)
       expect(page.find("[data-search-other-page]")["href"]).to end_with("/routines?q=netball")
@@ -310,6 +349,48 @@ RSpec.describe "Search in a real browser" do
       expect(highlighted).to eq(["Sport"])
       search("for")
       expect(highlighted).to eq(%w[for For])
+    end
+
+    it "highlights P&C and dates as they are printed" do
+      rsvp = Date.today + 45 # Never in the same month as the other events' own dates.
+      seed_notice(fp("9"), title: "P & C Meeting", start_date: day(5),
+                           source_quote: rsvp.strftime("RSVP by %B %-d, please"))
+      page.visit "/events?q=#{URI.encode_www_form_component("p&c")}"
+      expect(shows?("P & C Meeting")).to be(true)
+      expect(highlighted).to eq(["P & C"])
+      search(rsvp.strftime("%-d %b").downcase)
+      expect(highlighted).to eq([rsvp.strftime("%B %-d")])
+    end
+
+    it "keeps what was typed before the page's scripts were ready" do
+      typed = <<~JS
+        document.addEventListener("readystatechange", () => {
+          if (document.readyState === "interactive") document.querySelector("[data-search-box]").value = "fair";
+        });
+      JS
+      page.driver.browser.page.command("Page.addScriptToEvaluateOnNewDocument", source: typed)
+      page.visit "/events"
+      expect(shows?("Book Fair")).to be(true)
+      expect(page.find("[data-search-box]").value).to eq("fair")
+
+      page.visit "/events?q=photos"
+      page.find("[data-search-box]").send_keys(:enter)
+      expect(page).to have_current_path("/events?q=fair&tab=upcoming")
+    end
+
+    it "keeps the tab and the card in the address when Enter is pressed with nothing typed" do
+      page.visit "/events?tab=past#notice-#{fp("1")}"
+      page.find("[data-search-box]").send_keys(:enter)
+      expect(page.current_url).to end_with("/events?tab=past#notice-#{fp("1")}")
+    end
+
+    it "doesn't highlight the note on a skipped event that is still in the calendar" do
+      seed_notice(fp("9"), title: "Calendar Sale", start_date: day(5), status: "skipped", cal_event_id: "cal-1",
+                           sync_status: "synced")
+      page.visit "/events?q=calendar"
+      tab("skipped").click
+      expect(page.has_css?(".skipped-note")).to be(true)
+      expect(highlighted).to eq(["Calendar"])
     end
 
     it "highlights matches through tab changes and sorting, but not unsearched text" do
@@ -428,7 +509,8 @@ RSpec.describe "Search in a real browser" do
 
   describe "layout" do
     sizes = BrowserHarness::VIEWPORTS.merge(small: [320, 700])
-    { "/demo" => "zoo", "/demo/routines" => "day" }.each do |path, found|
+    # The photo day has no date, so it never becomes a past event.
+    { "/demo" => "photo", "/demo/routines" => "day" }.each do |path, found|
       sizes.each do |name, size|
         it "fits #{path} at #{name} width, with matches and without", :aggregate_failures do
           page.current_window.resize_to(*size)

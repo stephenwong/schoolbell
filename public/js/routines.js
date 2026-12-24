@@ -38,7 +38,12 @@
     var list = document.querySelector("[data-routine-list]");
     if (list) {
       var emptyState = list.querySelector("[data-routine-empty-filter]");
-      if (emptyState) emptyState.hidden = visibleCount > 0 || (cards.length === 0 && !search.isActive());
+      if (emptyState) {
+        emptyState.hidden = visibleCount > 0 || (cards.length === 0 && !search.isActive());
+        // Pressing it here would change nothing.
+        emptyState.querySelector("[data-routine-clear-filters]").hidden =
+          activeFilter === "active" && selectedYears.length === 0;
+      }
       syncRoutineList(list);
       search.refresh({
         list: list,
@@ -82,11 +87,8 @@
   function syncRoutineList(list) {
     filters.removeElements(list.querySelectorAll("[data-term-divider]"));
 
-    var cards = Array.prototype.slice.call(list.querySelectorAll("[data-routine-status]"));
-    cards.sort(compareTermSortKeys);
-    for (var i = 0; i < cards.length; i += 1) {
-      list.appendChild(cards[i]);
-    }
+    var shown = Array.prototype.slice.call(list.querySelectorAll("[data-routine-status]"));
+    var cards = filters.placeInOrder(list, shown, compareTermSortKeys, null);
 
     var lastKey = null;
     for (var j = 0; j < cards.length; j += 1) {

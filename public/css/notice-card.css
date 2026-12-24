@@ -8,6 +8,13 @@
   padding: var(--space-16) var(--space-20);
   box-shadow: var(--shadow-riso);
   transition: box-shadow 0.15s ease, transform 0.15s ease;
+  overflow-wrap: anywhere; /* newsletters print long links and email addresses */
+}
+
+@media (max-width: 680px) {
+  .notice-card {
+    padding: var(--space-14);
+  }
 }
 
 .notice-card:hover {
@@ -37,18 +44,24 @@
 
 .skipped-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--space-12);
 }
 
+/* Alone on a line of its own, the tick box stays on the left. */
+.skipped-row > .merge-select-control {
+  margin-right: auto;
+}
+
 .skipped-info {
+  flex: 1 1 8rem; /* with less room, the buttons go below, so words stay whole */
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-8);
   min-width: 0;
-  margin-right: auto;
 }
 
 .skipped-title {
@@ -58,7 +71,8 @@
   text-decoration: line-through;
 }
 
-.skipped-date {
+.skipped-date,
+.skipped-note {
   font-size: var(--text-sm);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -128,6 +142,7 @@
 
 .newsletter-source-prefix {
   font-weight: 600;
+  overflow-wrap: normal;
 }
 
 .mention-newsletter {
@@ -183,6 +198,7 @@
   flex-shrink: 0;
   text-align: center;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: normal; /* the card's setting would split "WEEKLY" and the day names */
 }
 
 .date-month {
@@ -218,6 +234,11 @@
   font-weight: 800;
   color: var(--text);
   line-height: 1.15;
+}
+
+/* An event without a date has no weekday below it. */
+.date-day:last-child {
+  margin-bottom: auto;
 }
 
 .date-weekday {
@@ -267,6 +288,7 @@
 }
 
 .notice-title {
+  min-width: 0;
   margin: 0;
   font-size: var(--text-lg);
   font-weight: 800;
@@ -506,12 +528,6 @@
     padding-block-start: var(--space-8);
     margin-block-start: var(--space-2);
     border-block-start: 1px dashed var(--border-soft);
-  }
-}
-
-@media (max-width: 680px) {
-  .notice-card {
-    padding: var(--space-14);
   }
 }
 

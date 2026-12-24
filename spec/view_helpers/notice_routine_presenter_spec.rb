@@ -60,11 +60,11 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         "data-status" => "pending",
         "data-start-date" => "2026-09-18",
         "data-end-date" => "",
+        "data-end-date-edited" => "false",
         "data-start-time" => "09:00",
         "data-year-groups" => "Year 3|Year 4",
         "data-action-required" => "true",
         "data-needs-review" => "true",
-        "data-all-day" => "true",
         "data-week-key" => "2026-09-14",
         "data-week-label" => "Term 3 · Week 9",
         "data-week-range" => "14–20 Sep 2026"
@@ -81,11 +81,11 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         "data-status" => "skipped",
         "data-start-date" => "",
         "data-end-date" => "",
+        "data-end-date-edited" => "false",
         "data-start-time" => "",
         "data-year-groups" => "all",
         "data-action-required" => "false",
         "data-needs-review" => "false",
-        "data-all-day" => "false",
         "data-week-key" => "tbd",
         "data-week-label" => "Date TBC",
         "data-week-range" => ""
@@ -157,12 +157,14 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
       )
     end
 
-    it "derives data-needs-review from the persisted flag or present low confidence only" do
+    it "derives data-needs-review from the persisted flag, or from low confidence when no flag is saved" do
       today = Date.new(2026, 11, 2)
       expect(presenter.routine_card_data_attrs({ needs_review: true }, today: today)["data-needs-review"])
         .to eq("true")
       expect(presenter.routine_card_data_attrs({ confidence: 0.58 }, today: today)["data-needs-review"])
         .to eq("true")
+      expect(presenter.routine_card_data_attrs({ confidence: 0.58, needs_review: false }, today: today))
+        .to include("data-needs-review" => "false")
       expect(presenter.routine_card_data_attrs({ confidence: 0.95 }, today: today)["data-needs-review"])
         .to eq("false")
     end
@@ -212,7 +214,8 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         past: 2,
         action_count: 0,
         review_count: 0,
-        active_count: 4
+        active_count: 4,
+        clearable: 1
       )
     end
 
@@ -230,7 +233,8 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         past: 0,
         action_count: 0,
         review_count: 0,
-        active_count: 1
+        active_count: 1,
+        clearable: 0
       )
     end
   end
@@ -254,7 +258,7 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
 
       expect(presenter.notice_tab_counts(notices, today: today)).to eq(
         upcoming: 1, pending: 1, approved: 0, skipped: 1, past: 1,
-        action_count: 0, review_count: 0, active_count: 1
+        action_count: 0, review_count: 0, active_count: 1, clearable: 1
       )
     end
 

@@ -23,7 +23,7 @@
   <%== render("_notice_list", locals: { notices: @notices, demo_mode: false, children: @children, newsletters_by_sha: @newsletters_by_sha }) %>
 
   <div class="merge-bar" data-merge-bar hidden role="region" aria-label="Merge selected events">
-    <span class="merge-bar-count"><strong data-merge-count>0</strong> selected</span>
+    <span class="merge-bar-count"><strong><span data-merge-count>0</span> selected</strong> (choose 2 to 10)</span>
     <div class="merge-bar-actions">
       <button type="button" class="btn btn-primary btn-sm" data-merge-open disabled>Compare &amp; merge</button>
       <button type="button" class="btn btn-ghost btn-sm" data-merge-cancel>Cancel</button>
@@ -37,7 +37,7 @@
           hx-target="#notice-list"
           hx-swap="outerHTML"
           hx-sync="this:drop"
-          hx-disabled-elt="find button[type='submit']"
+          hx-disabled-elt="find button[type='submit'], #notice-list button, #notice-list .form-grid input, [hx-target='#notice-list']"
           data-merge-form>
       <%== csrf_tag("/notices/merge_batch") %>
       <div class="merge-dialog-header">

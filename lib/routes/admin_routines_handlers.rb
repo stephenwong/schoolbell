@@ -4,14 +4,14 @@ require_relative "../app_helpers"
 require_relative "../item_counts"
 require_relative "../year_groups"
 require_relative "calendar_sync_action"
-require_relative "route_params"
 require_relative "route_responses"
+require_relative "routine_form"
 
 module SchoolBell
   module AdminRoutinesHandlers
     include CalendarSyncAction
-    include RouteParams
     include RouteResponses
+    include RoutineForm
 
     private
 
@@ -39,10 +39,11 @@ module SchoolBell
     end
 
     def handle_create_routine(req)
-      attrs = sanitize_routine_params(req.params)
-      ensure_routine_weekdays!(req, attrs)
-      deps[:repo].create_routine(attrs)
-      req.redirect "/routines"
+      attrs = routine_from_form(req)
+      load_family_settings!
+      routine = deps[:repo].create_routine(attrs)
+      show_all = req.params["all"] == "1" || ItemCounts.other_years?(routine, family_settings.default_year_groups)
+      req.redirect(show_all ? "/routines?all=1" : "/routines")
     end
 
     def handle_admin_routine_action(req, fingerprint)
@@ -51,6 +52,7 @@ module SchoolBell
       routine = deps[:repo].get_routine(fingerprint)
       req.halt 404, "Routine not found" unless routine
 
+      load_family_settings!
       dispatch_routine_action(req, fingerprint, routine)
     rescue Store::NotFoundError
       req.halt 404, "Routine not found"
@@ -58,13 +60,13 @@ module SchoolBell
 
     def dispatch_routine_action(req, fingerprint, routine)
       req.post("edit") do
-        attrs = sanitize_routine_params(req.params)
-        ensure_routine_weekdays!(req, attrs)
-        respond_routine(req, deps[:repo].update_routine_fields(fingerprint, attrs))
+        respond_routine(req, deps[:repo].update_routine_fields(fingerprint, routine_edits(req, routine)))
       end
       req.post("sync") { respond_routine(req, track_calendar_save(sync_routine_to_calendar(routine))) }
       req.post("skip") { respond_routine(req, deps[:repo].update_routine_sync(fingerprint, status: "skipped")) }
-      req.post("restore") { respond_routine(req, deps[:repo].update_routine_sync(fingerprint, status: "pending")) }
+      req.post("restore") do
+        respond_routine(req, deps[:repo].update_routine_sync(fingerprint, status: restored_routine_status(routine)))
+      end
       req.post("delete") { handle_delete_routine(req, routine) }
     end
 
@@ -78,14 +80,12 @@ module SchoolBell
 
     def sync_routine_to_calendar(routine)
       sync_record_to_calendar(routine, sync_method: :sync_routine, success_status: "synced") do |fingerprint, updates|
-        deps[:repo].update_routine_sync(fingerprint, **updates)
+        deps[:repo].update_routine_sync(fingerprint, **updates, sent: routine)
+      rescue Store::NotFoundError
+        raise unless updates[:cal_event_id]
+
+        deps[:repo].upsert_routine(fingerprint, routine.merge(updates, needs_review: false))
       end
-    end
-
-    def ensure_routine_weekdays!(req, attrs)
-      return unless attrs["days_of_week"].empty?
-
-      req.halt 422, "Select at least one weekday for the routine"
     end
   end
 end

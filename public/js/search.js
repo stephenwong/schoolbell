@@ -12,15 +12,17 @@
   var TYPING_PAUSE_MS = 150;
   var HIGHLIGHT_NAME = "card-search";
   var FIELD_BREAK = "|";
-  var WORD = /[\p{L}\p{M}\p{N}]+(?:['\u2019&][\p{L}\p{M}\p{N}]+)*/gu;
+  // "P & C" and "P and C" are one word, the same as "P&C".
+  var WORD = /\p{L}(?:\s*&\s*|\s+and\s+)\p{L}(?:['\u2019]\p{L}+)?(?![\p{L}\p{M}\p{N}])|[\p{L}\p{M}\p{N}]+(?:['\u2019&][\p{L}\p{M}\p{N}]+)*/giu;
   var NUMBER = /^\d+$/;
   var DAY = /^\d{1,2}$/;
   var MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september",
     "october", "november", "december"];
   var NUMBERED = ["term", "week", "year", "stage"];
-  var ALIASES = { wk: "week", yr: "year", years: "year" };
+  var ALIASES = new Map([["wk", "week"], ["yr", "year"], ["years", "year"]]);
   // On the card but not searched, so never highlighted.
-  var UNSEARCHED = ".badge, .meta-time, .meta-kept, .mentions-toggle, .action-callout-label, .newsletter-source-prefix";
+  var UNSEARCHED = ".badge, .meta-time, .meta-kept, .mentions-toggle, .action-callout-label, .newsletter-source-prefix, " +
+    ".skipped-note";
   // "Term 4 Wk 1 \u00b7 12 Oct": only the date is searched. An undated newsletter
   // shows its title, which isn't searched at all.
   var SOURCE_LABELS = ".newsletter-source-link, .skipped-source-link, .mention-newsletter";
@@ -37,9 +39,9 @@
 
   function normaliseWord(word) {
     var plain = word.toLowerCase().normalize("NFD")
-      .replace(/[\p{M}'\u2019&]/gu, "")
+      .replace(/\s+and\s+|[\p{M}\s'\u2019&]/gu, "")
       .replace(/^(\d+)(st|nd|rd|th)$/, "$1");
-    return ALIASES[plain] || plain;
+    return ALIASES.get(plain) || plain;
   }
 
   function wordsIn(text) {
@@ -81,14 +83,34 @@
     return NUMBER.test(typed) ? word === typed : word.indexOf(typed) === 0;
   }
 
-  function partAt(words, index, part) {
+  function startsAt(words, index, part) {
     return part.every(function (typed, offset) {
       return index + offset < words.length && wordMatches(words[index + offset], typed);
     });
   }
 
+  function belongTogether(word, next) {
+    if (DAY.test(next)) return NUMBERED.indexOf(word) !== -1 || isMonth(word);
+    return DAY.test(word) && isMonth(next);
+  }
+
+  // Whether a card prints the day last here: "October 12". Pairs the words from
+  // the left, so the 9 in "14 October 9:30am" isn't taken for a day in October.
+  function dayComesLast(words, index) {
+    var at = 0;
+    while (at < index) at += belongTogether(words[at], words[at + 1]) ? 2 : 1;
+    return at === index && isMonth(words[index]);
+  }
+
+  function partAt(words, index, part) {
+    if (startsAt(words, index, part)) return true;
+    return part.length === 2 && DAY.test(part[0]) && startsAt(words, index, [part[1], part[0]]) &&
+      dayComesLast(words, index);
+  }
+
   function hasParts(text, parts) {
-    var fields = text.split(FIELD_BREAK).map(wordsIn);
+    // Split at "&" and before "and" as well, so that "class b" finds "Class A and B" too.
+    var fields = text.split(FIELD_BREAK).concat(text.split(/[|&]|\b(?=and\b)/i)).map(wordsIn);
     return parts.every(function (part) {
       return fields.some(function (words) {
         return words.some(function (_word, index) { return partAt(words, index, part); });
@@ -301,6 +323,8 @@
   // The search is done, not paused halfway through a word or a number.
   function finishTyping() {
     applyTyped();
+    // Words typed before this script loaded aren't in the address yet.
+    if (isActive()) syncAddress();
     onFinish();
   }
 
@@ -331,7 +355,8 @@
     onFinish = finished;
     var typed = new URLSearchParams(global.location.search).get("q") || "";
     var linksToCard = /^#(notice|routine)-/.test(global.location.hash);
-    input.value = linksToCard ? "" : typed.slice(0, MAX_LENGTH);
+    // The parent may have typed something before this script loaded.
+    input.value = linksToCard ? "" : (input.value || typed).slice(0, MAX_LENGTH);
     setQuery(input.value);
     syncClearButton();
 

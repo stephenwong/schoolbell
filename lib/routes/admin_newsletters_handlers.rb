@@ -3,10 +3,12 @@
 require_relative "../app_helpers"
 require_relative "../ingestion/pipeline_constants"
 require_relative "../view_helpers"
+require_relative "route_params"
 require_relative "route_responses"
 
 module SchoolBell
   module AdminNewslettersHandlers
+    include RouteParams
     include RouteResponses
     include ViewHelpers
 
@@ -29,10 +31,14 @@ module SchoolBell
       req.post("fetch") { handle_fetch_post(req) }
       req.post(String, "retry") { |sha256| handle_newsletter_retry(req, sha256) }
       req.post(String, "rescan") { |sha256| handle_newsletter_rescan(req, sha256) }
+      # A failed scan leaves one of these in the address bar.
+      req.get("fetch") { req.redirect "/newsletters" }
+      req.get(String, %w[retry rescan]) { req.redirect "/newsletters" }
     end
 
     def handle_fetch_post(req)
-      fetch_and_ingest(req, req.params["url"].to_s.strip, action: "fetch")
+      @scanned_url = safe_utf8(req.params["url"]).strip
+      fetch_and_ingest(req, @scanned_url, action: "fetch")
     end
 
     def handle_newsletter_retry(req, sha256)

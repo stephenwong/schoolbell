@@ -68,7 +68,7 @@ Capybara.default_max_wait_time = 5 # also the limit for the axe run
 Capybara.register_driver(:schoolbell_chrome) do |app|
   Capybara::Cuprite::Driver.new(
     app, browser_path: BrowserHarness.chrome_path, js_errors: true, timeout: 15, process_timeout: 20,
-         browser_options: { "no-sandbox" => nil }
+         raise_on_unhandled_modal: true, browser_options: { "no-sandbox" => nil }
   )
 end
 
@@ -83,8 +83,6 @@ RSpec.shared_context "with a real browser" do
   before do
     skip "no headless Chrome installed (see README, Testing)" unless BrowserHarness.available?
 
-    # Three client specs call WebMock.disable_net_connect! without allow_localhost and never restore it.
-    WebMock.disable_net_connect!(allow_localhost: true)
     allow(mocks[:oauth]).to receive(:oauth_token_record).and_return(nil)
     BrowserHarness.current_app = SchoolBell::App.rack_app(deps)
   end
@@ -121,11 +119,17 @@ RSpec.shared_context "with a real browser" do
     page.evaluate_script(BrowserHarness::LAYOUT_JS)
   end
 
+  # The page's dotted background is hidden meanwhile, because axe skips the contrast of any
+  # text in front of a pattern.
   def axe_violations
     page.driver.browser.execute(File.read(BrowserHarness::AXE_JS))
+    page.execute_script("document.body.style.backgroundImage = 'none'")
     page.evaluate_async_script(<<~JS)
       const done = arguments[arguments.length - 1];
-      axe.run().then((r) => done(r.violations.map((v) => v.id + ": " + v.nodes.map((n) => n.target.join(" ")).join(", "))));
+      axe.run().then((r) => {
+        document.body.style.backgroundImage = "";
+        done(r.violations.map((v) => v.id + ": " + v.nodes.map((n) => n.target.join(" ")).join(", ")));
+      });
     JS
   end
 

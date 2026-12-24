@@ -36,6 +36,23 @@ RSpec.describe SchoolBell::ViewHelpers::NewsletterPresenter do
       expect(tile[:term_week]).to eq("Term 4 Week 1")
     end
 
+    it "keeps the week the school printed when it differs from the tile's" do
+      heading = "Newsletter Term 4 Week 3"
+      row = { status: "ok", newsletter_heading: heading, newsletter_date: "2026-12-08" }
+      tile = presenter.newsletter_tile_data(row, nil)
+
+      expect(tile.values_at(:top, :num, :display_title)).to eq(["Term 4", "9", heading])
+    end
+
+    it "leaves no stray mark where the term and week were" do
+      ["-", "–", "—", "|", ":", ",", "·"].each do |mark|
+        heading = "Newsletter 14th December #{mark} Term 4 Week 10"
+        tile = presenter.newsletter_tile_data({ status: "ok", newsletter_heading: heading,
+                                                newsletter_heading_date: "2026-12-14" }, nil)
+        expect(tile[:display_title]).to eq("Newsletter 14th December")
+      end
+    end
+
     it "keeps the full label and nil term_week when stripping would empty the title (BL-030)" do
       row = { status: "ok", newsletter_heading: "Term 4 Week 1", newsletter_heading_date: "2026-10-12" }
       tile = presenter.newsletter_tile_data(row, nil)

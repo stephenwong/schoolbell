@@ -1,11 +1,15 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "nokogiri"
 require_relative "../support/fake_deps"
 require_relative "../support/invalid_utf8"
 
 RSpec.describe "SchoolBell /demo" do
   include_context "rack app with fake deps"
+
+  # The sample dates are fixed, so today has to be too.
+  before { allow(Date).to receive(:today).and_return(Date.new(2026, 12, 21)) }
 
   describe "/demo notices" do
     let(:csrf) { csrf_token_for("/demo") }
@@ -19,7 +23,7 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.body).to include("Demo mode")
         expect(last_response.body).to include("<h2>Upcoming Events</h2>")
         expect(last_response.body).to include("Zone Athletics Carnival")
-        expect(last_response.body).to include(%(badge badge-review">To review</span>))
+        expect(last_response.body).to include(%(badge badge-review">Double-check</span>))
         expect(last_response.body).to include("From newsletter")
         expect(last_response.body).to include("Skip remaining")
         expect(last_response.body).to include("Add to Calendar")
@@ -108,6 +112,15 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.body).to include("Updated Carnival")
       end
 
+      it "refuses a name or a date that the real page refuses" do
+        { "title" => ["<b></b>", "Enter a name"],
+          "start_date" => ["0026-08-14", "Enter dates between 2000 and 2099"] }.each do |field, (typed, message)|
+          form = { "title" => "Carnival", "start_date" => "2026-08-14", field => typed }
+          post_with_csrf("/demo/notices/demo-1/edit", form, csrf: csrf, htmx: true)
+          expect([last_response.status, last_response.body]).to eq([422, message])
+        end
+      end
+
       it "scrubs invalid UTF-8 form values and array year_groups on edit without 500" do
         post_with_csrf(
           "/demo/notices/demo-1/edit",
@@ -144,6 +157,13 @@ RSpec.describe "SchoolBell /demo" do
     end
 
     describe "POST /demo/notices/:id/approve" do
+      it "refuses an event with no date, as the real page does" do
+        post_with_csrf("/demo/notices/demo-6/approve", {}, csrf: csrf, htmx: true)
+        expect(last_response.status).to eq(422)
+        expect(last_response.body).to include("This event has no date. Edit it to add one first.", "Add to Calendar")
+        expect(last_response.body).not_to include("Added (demo)")
+      end
+
       it "keeps For badges on HTMX demo notice re-renders" do
         post_with_csrf("/demo/notices/demo-1/approve", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)
@@ -197,6 +217,50 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("status-skipped")
         expect(last_response.body).to include("Zone Athletics Carnival")
+      end
+
+      it "goes back to the sample when a card sends a state it can't have" do
+        [{ "demo-7" => { title: "Changed", status: "deleted", sync_status: "unsynced" } },
+         { "demo-7" => { title: "Changed", status: "approved", sync_status: "synced" } },
+         { "demo-7" => "junk" }, "junk"].each do |demo|
+          post_with_csrf("/demo/notices/demo-7/skip", { demo: demo }, csrf: csrf, htmx: true)
+          expect(last_response.status).to eq(200)
+          expect(last_response.body).to include("Year 6 Canberra excursion").and(include("status-skipped"))
+        end
+      end
+
+      it "cleans what a card sends back, like any other form" do
+        state = { title: "<script>x</script>Camp", location: "Hall\u202E", start_date: "2030-02-31", status: "pending",
+                  sync_status: "unsynced" }
+        post_with_csrf("/demo/notices/demo-7/skip", { demo: { "demo-7" => state } }, csrf: csrf, htmx: true)
+        expect(last_response.body).to match(%r{skipped-title">[^<]*Camp</span>})
+        expect(last_response.body).not_to include("<script")
+        expect(last_response.body).not_to include("\u202E")
+        expect(last_response.body).to include('name="demo[demo-7][start_date]" value=""')
+      end
+
+      it "drops the Double-check badge once a demo event is added, as the real page does" do
+        edits = { title: "Book Fair", start_date: "2030-09-27" }
+        post_with_csrf("/demo/notices/demo-4/edit", edits, csrf: csrf, htmx: true)
+        expect(last_response.body).to include("Double-check</span>")
+        post_with_csrf("/demo/notices/demo-4/approve", csrf: csrf, htmx: true)
+        expect(last_response.body).not_to include("Double-check</span>")
+
+        added = { "demo-4" => edits.merge(status: "approved", sync_status: "demo_synced") }
+        post_with_csrf("/demo/notices/skip_remaining", { demo: added }, csrf: csrf, htmx: true)
+        card = Nokogiri::HTML5(last_response.body).at_css("#notice-demo-4")
+        expect(card["class"]).to include("status-approved")
+        expect(card.text).not_to include("Double-check")
+      end
+
+      it "drops the Double-check badge once a demo routine is added, as the real page does" do
+        choir = SchoolBell::DemoSampleData.demo_routines_template.find { |routine| routine[:title] =~ /Choir/ }
+        edits = choir.slice(:title, :days_of_week)
+        post_with_csrf("/demo/routines/#{choir[:id]}/edit", edits, csrf: csrf, htmx: true)
+        expect(last_response.body).to include("Double-check</span>")
+        post_with_csrf("/demo/routines/#{choir[:id]}/sync", csrf: csrf, htmx: true)
+        expect(last_response.body).to include("Added (demo)")
+        expect(last_response.body).not_to include("Double-check</span>")
       end
 
       it "leaves added and past demo events alone, like the real page" do
@@ -337,11 +401,23 @@ RSpec.describe "SchoolBell /demo" do
     end
 
     describe "POST /demo/routines" do
-      it "redirects to /demo/routines after creating a demo routine" do
+      it "says that adding a routine needs a sign-in" do
+        note = "Demo mode — sign in with Google to add your own routines."
         post_with_csrf("/demo/routines", { "title" => "Music" }, csrf: csrf)
         expect(last_response.status).to eq(302)
-        expect(last_response.headers["location"]).to end_with("/demo/routines")
+        follow_redirect!
+        expect(last_response.body).to include(note)
+        expect(get("/demo/routines").body).not_to include(note)
       end
+    end
+
+    it "offers Delete only on routines that aren't added, as the real page does" do
+      page = get("/demo/routines").body
+      expect(page).to include('action="/demo/routines/demo-r-1/delete"')
+      expect(page).not_to include('action="/demo/routines/demo-r-2/delete"')
+
+      post_with_csrf("/demo/routines/demo-r-1/sync", {}, csrf: csrf, htmx: true)
+      expect(last_response.body).not_to include("/delete")
     end
 
     describe "POST /demo/routines/:id/sync" do
@@ -429,8 +505,8 @@ RSpec.describe "SchoolBell /demo" do
       expect(last_response.body).not_to include("<th>Action</th>")
       expect(last_response.body).to include('href="/demo/newsletters"')
       # BL-030: visible heading stripped, term/week survives sr-only.
-      expect(last_response.body).to include("Newsletter 12th October")
-      expect(last_response.body).to include('<span class="sr-only">, Term 4 Week 1</span>')
+      expect(last_response.body).to include("Newsletter 9th September")
+      expect(last_response.body).to include('<span class="sr-only">, Term 3 Week 8</span>')
       expect(last_response.body).to include(">3 events</strong>")
       expect(last_response.body).to include(">3 routines</strong>")
       expect(last_response.body).not_to include("found-link")
@@ -446,7 +522,7 @@ RSpec.describe "SchoolBell /demo" do
       expect(last_response.body).to include(%(class="btn btn-ghost btn-sm">Rescan</button>))
       expect(last_response.body).to include(%(class="btn btn-primary btn-sm">Find Events</button>))
       expect(last_response.body.scan(">Source</a>").size).to eq(6)
-      expect(last_response.body).to match(/title="Rescanned 12 Oct,[^"]*· first scanned 5 Oct"/)
+      expect(last_response.body).to match(/title="Rescanned 10 Sep,[^"]*· first scanned 9 Sep"/)
       expect(last_response.body).not_to include("sign in with Google to scan")
       expect(last_response.body).not_to include("data-busy-form")
       expect(last_response.body).not_to include("data-ingest-status")

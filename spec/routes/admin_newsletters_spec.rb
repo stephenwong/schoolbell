@@ -107,6 +107,30 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.body).to include("Blocked IP")
     end
 
+    it "opens Newsletters when the address of a refused scan is opened again" do
+      ["fetch", "#{"a" * 64}/retry", "#{"a" * 64}/rescan"].each do |path|
+        get "/newsletters/#{path}"
+        expect(last_response.status).to eq(302)
+        expect(last_response.headers["location"]).to end_with("/newsletters")
+      end
+    end
+
+    it "keeps the pasted link in the box when the scan fails, so it can be tried again" do
+      allow(mocks[:url_fetcher]).to receive(:fetch_with_final_url)
+        .and_raise(SchoolBell::Ingestion::UrlFetchError, "The page took too long to answer")
+      link = "https://school.example.edu.au/news?week=3&page=1"
+
+      post_with_csrf("/newsletters/fetch", { "url" => link }, csrf: csrf)
+      expect(last_response.status).to eq(422)
+      expect(last_response.body).to match(%r{name="url"[^>]*value="https://school\.example\.edu\.au/news\?week=3&amp;page=1"})
+    end
+
+    it "treats an address that is not valid UTF-8 as a bad address" do
+      expect_url_fetch_error("", SchoolBell::Ingestion::UrlFetchError, "Invalid URL")
+      post_with_csrf("/newsletters/fetch", { "url" => "\xFF" }, csrf: csrf)
+      expect(last_response.status).to eq(422)
+    end
+
     it "persists failed extraction and allows manual Retry Extraction on /newsletters" do
       url = "https://school.example.edu.au/enews?nid=2"
       expect_url_fetch(url, data: sample_html, times: 2)
@@ -331,17 +355,17 @@ RSpec.describe "SchoolBell /newsletters" do
         deps[:repo].save_children([{ name: "Mia", year_group: "Year 3" }])
         deps[:repo].save_newsletter(sha_future, { source_url: "https://school.example.edu.au/enews?nid=99",
                                                   status: "ok", newsletter_title: "Future Title",
-                                                  newsletter_heading_date: "2030-09-23",
-                                                  newsletter_date: "2030-09-23",
-                                                  parsed_at: Time.utc(2030, 9, 23, 1) })
-        deps[:repo].upsert_notice("fp-future", { title: "Future Event", start_date: "2030-09-26", all_day: true,
+                                                  newsletter_heading_date: "2099-09-23",
+                                                  newsletter_date: "2099-09-23",
+                                                  parsed_at: Time.utc(2099, 9, 23, 1) })
+        deps[:repo].upsert_notice("fp-future", { title: "Future Event", start_date: "2099-09-26", all_day: true,
                                                  year_groups: ["Year 3"], newsletter_sha256: sha_future,
                                                  status: "pending" })
-        deps[:repo].upsert_notice("fp-other-year", { title: "Other Year Event", start_date: "2030-09-27",
+        deps[:repo].upsert_notice("fp-other-year", { title: "Other Year Event", start_date: "2099-09-27",
                                                      all_day: true, year_groups: ["Year 6"],
                                                      newsletter_sha256: sha_future, status: "pending" })
         deps[:repo].upsert_routine("rfp-future", { title: "Future Routine", days_of_week: ["WE"],
-                                                   start_date: "2030-09-24", year_groups: ["Year 3"],
+                                                   start_date: "2099-09-24", year_groups: ["Year 3"],
                                                    newsletter_sha256: sha_future })
 
         get "/newsletters"
@@ -402,6 +426,20 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(body).to include(%(<span class="found-segment">past</span>))
       expect(body).to include(">1 routine</strong>")
       expect(body).not_to include("Nothing found")
+    end
+
+    it "says an issue that only repeats known events has no new items, not that nothing was found" do
+      %w[7 8].each do |char|
+        deps[:repo].save_newsletter(char * 64, { source_url: "https://school.example.edu.au/enews?nid=#{char}",
+                                                 status: "ok", newsletter_title: "Issue #{char}" })
+      end
+      seed_notice("a" * 64, title: "Swimming Carnival", start_date: "2026-10-20",
+                            newsletter_sha256: "7" * 64, newsletter_sha256s: ["7" * 64, "8" * 64])
+
+      get "/newsletters"
+      card = last_response.body[%r{<article id="nl-8.*?</article>}m]
+      expect(card).to include("No new items", ">1 item<")
+      expect(card).not_to include("Nothing found")
     end
 
     it "gates rescan forms on the validated source URL (#96)" do

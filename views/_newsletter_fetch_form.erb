@@ -2,7 +2,7 @@
   <%== csrf_tag(fetch_action) %>
   <div class="form-field form-field-wide">
     <label for="newsletter-url">Newsletter web link (e.g. Schoolzine)</label>
-    <input id="newsletter-url" type="url" name="url" placeholder="https://school.example.edu.au/enews?nid=1" required>
+    <input id="newsletter-url" type="url" name="url" value="<%= @scanned_url %>" placeholder="https://school.example.edu.au/enews?nid=1" required>
   </div>
   <div class="form-actions">
     <button type="submit" class="btn btn-primary btn-sm">Find Events</button>
