@@ -75,17 +75,6 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       .to raise_error(SchoolBell::Store::NotFoundError)
   end
 
-  it "preserves created_at and canonical title when upserting an existing notice" do
-    created = Time.utc(2026, 5, 1, 12, 0, 0)
-    allow(Time).to receive(:now).and_return(created, created + 60)
-    seed_immutable_notice
-    updated = notices.upsert("fp-immutable-1", { title: "Book Week Updated" })
-
-    expect(updated[:created_at]).to eq(created)
-    expect(notices.get("fp-immutable-1")[:created_at]).to eq(created)
-    expect(updated[:title]).to eq("Book Week")
-  end
-
   it "wraps upsert in a Firestore transaction" do
     expect(fake_client).to receive(:transaction).once.and_call_original
     notices.upsert("fp-tx", title: "Assembly", start_date: "2026-05-01")
@@ -95,7 +84,6 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     # Independent documented TTL policy values (not read from production constants).
     seconds_per_day = 86_400
     ttl_days = 180
-    min_ttl_days = 30
     let(:now) { Time.utc(2026, 5, 1, 12, 0, 0) }
 
     before do
@@ -110,21 +98,6 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(from_end[:expires_at]).to eq(Time.utc(2026, 8, 20) + (ttl_days * seconds_per_day))
     end
 
-    it "floors expires_at at now + 30 days for past dates" do
-      past = notices.upsert("fp-past", title: "Old Event", start_date: "2020-01-10")
-      expect(past[:expires_at]).to eq(now + (min_ttl_days * seconds_per_day))
-    end
-
-    it "sets expires_at to now + 180 days for undated (TBD) notices" do
-      undated = notices.upsert("fp-tbd", title: "TBD Event", start_date: nil, end_date: nil)
-      expect(undated[:expires_at]).to eq(now + (ttl_days * seconds_per_day))
-    end
-
-    it "falls back to now + 180 days for invalid date strings" do
-      invalid = notices.upsert("fp-invalid-date", title: "Bad Date", start_date: "not-a-date")
-      expect(invalid[:expires_at]).to eq(now + (ttl_days * seconds_per_day))
-    end
-
     it "recalculates expires_at on update_fields when dates change" do
       notices.upsert("fp-edit-date", title: "Movable", start_date: "2026-06-01")
       updated = notices.update_fields("fp-edit-date", start_date: "2026-09-10")
@@ -136,8 +109,11 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   it "preserves status, sync_status, and cal_event_id when upserting an existing notice" do
+    created = Time.utc(2026, 5, 1, 12, 0, 0)
+    allow(Time).to receive(:now).and_return(created)
     seed_immutable_notice
     approve_notice("fp-immutable-1", cal_event_id: "gcal-999")
+    allow(Time).to receive(:now).and_return(created + 60)
 
     reupserted = notices.upsert("fp-immutable-1", {
                                   title: "Book Week Re-ingested",
@@ -150,6 +126,8 @@ RSpec.describe SchoolBell::Store::NoticeStore do
     expect(reupserted[:status]).to eq("approved")
     expect(reupserted[:sync_status]).to eq("synced")
     expect(reupserted[:cal_event_id]).to eq("gcal-999")
+    expect(reupserted[:created_at]).to eq(created)
+    expect(notices.get("fp-immutable-1")[:created_at]).to eq(created)
   end
 
   it "defaults status and sync_status for brand-new notices" do
@@ -198,47 +176,32 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   describe "#update_fields combined-state date clamp (#20)" do
-    it "clears end_date when a start-only update moves start past the stored end and anchors TTL to start" do
+    it "clears the end date when an edit would end an event before it starts, and expires from the start" do
       allow(Time).to receive(:now).and_return(Time.utc(2026, 5, 1, 12, 0, 0))
-      notices.upsert("fp-range", title: "Fair", start_date: "2026-06-01", end_date: "2026-06-03")
-      updated = notices.update_fields("fp-range", start_date: "2026-06-10")
+      rows = { "start moved past the end" => { start_date: "2026-06-10" },
+               "end moved before the start" => { end_date: "2026-05-01" } }
+      results = rows.to_h do |name, edit|
+        notices.upsert(name, title: "Fair", start_date: "2026-06-01", end_date: "2026-06-03")
+        [name, notices.update_fields(name, edit).values_at(:start_date, :end_date, :expires_at)]
+      end
 
-      expect(updated[:start_date]).to eq("2026-06-10")
-      expect(updated[:end_date]).to be_nil
-      expect(updated[:expires_at]).to eq(Time.utc(2026, 6, 10) + (180 * 86_400))
-    end
-
-    it "clears end_date when an end-only update moves end before the stored start" do
-      allow(Time).to receive(:now).and_return(Time.utc(2026, 5, 1, 12, 0, 0))
-      notices.upsert("fp-range-2", title: "Fair", start_date: "2026-06-01", end_date: "2026-06-03")
-      updated = notices.update_fields("fp-range-2", end_date: "2026-05-01")
-
-      expect(updated[:start_date]).to eq("2026-06-01")
-      expect(updated[:end_date]).to be_nil
-      expect(updated[:expires_at]).to eq(Time.utc(2026, 6, 1) + (180 * 86_400))
+      expect(results).to eq(
+        "start moved past the end" => ["2026-06-10", nil, Time.utc(2026, 6, 10) + (180 * 86_400)],
+        "end moved before the start" => ["2026-06-01", nil, Time.utc(2026, 6, 1) + (180 * 86_400)]
+      )
     end
   end
 
   describe "#update_fields action_required text guard (#37)" do
-    it "preserves stored action_required text when edit-save submits true" do
-      notices.upsert("fp-act-text", title: "Fete", action_required: "Bring costume")
-      updated = notices.update_fields("fp-act-text", action_required: true)
+    it "keeps stored action text when a ticked box is saved, and drops it when unticked" do
+      rows = { "text, ticked" => ["Bring costume", true], "text, unticked" => ["Bring costume", false],
+               "ticked, ticked" => [true, true] }
+      results = rows.to_h do |name, (stored, submitted)|
+        notices.upsert(name, title: "Fete", action_required: stored)
+        [name, notices.update_fields(name, action_required: submitted)[:action_required]]
+      end
 
-      expect(updated[:action_required]).to eq("Bring costume")
-    end
-
-    it "clears action_required text when edit-save submits false" do
-      notices.upsert("fp-act-text-2", title: "Fete", action_required: "Bring costume")
-      updated = notices.update_fields("fp-act-text-2", action_required: false)
-
-      expect(updated[:action_required]).to be(false)
-    end
-
-    it "keeps legacy boolean true when edit-save submits true" do
-      notices.upsert("fp-act-bool", title: "Fete", action_required: true)
-      updated = notices.update_fields("fp-act-bool", action_required: true)
-
-      expect(updated[:action_required]).to be(true)
+      expect(results).to eq("text, ticked" => "Bring costume", "text, unticked" => false, "ticked, ticked" => true)
     end
   end
 

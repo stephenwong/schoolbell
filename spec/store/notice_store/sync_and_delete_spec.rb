@@ -38,83 +38,41 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
   end
 
   describe "conditional deduper-only writes (#15)" do
-    it "skip_if_pending_unlinked skips a pending unlinked notice and returns it" do
-      notices.upsert("fp-cond-skip", title: "Dup", status: "pending")
-      applied = notices.skip_if_pending_unlinked("fp-cond-skip")
-
-      expect(applied[:status]).to eq("skipped")
-      expect(notices.get("fp-cond-skip")[:status]).to eq("skipped")
+    def calendar(id, sync_status)
+      notices.update_sync(id, cal_event_id: "gcal-1", sync_status: sync_status)
     end
 
-    it "skip_if_pending_unlinked does not clobber an approved calendar-linked notice" do
-      notices.upsert("fp-cond-approved", title: "Real", start_date: "2026-06-01")
-      approve_notice("fp-cond-approved", cal_event_id: "gcal-1")
+    it "skips only an event that is still pending and not in a calendar" do
+      %w[pending detached synced added merged target].each { |id| notices.upsert(id, title: id) }
+      calendar("detached", "detached")
+      calendar("synced", "synced")
+      approve_notice("added", cal_event_id: "gcal-2")
+      notices.merge_into("merged", "target")
 
-      expect(notices.skip_if_pending_unlinked("fp-cond-approved")).to be_nil
-      expect(notices.get("fp-cond-approved")[:status]).to eq("approved")
-    end
+      results = %w[pending detached synced added merged missing].to_h do |id|
+        applied = notices.skip_if_pending_unlinked(id)
+        [id, [applied&.fetch(:status), notices.get(id)&.fetch(:status)]]
+      end
 
-    it "skip_if_pending_unlinked skips a pending detached notice carrying a stale cal_event_id" do
-      notices.upsert("fp-cond-detached", title: "Dup", status: "pending")
-      notices.update_sync("fp-cond-detached", cal_event_id: "gcal-stale", sync_status: "detached")
-
-      applied = notices.skip_if_pending_unlinked("fp-cond-detached")
-
-      expect(applied[:status]).to eq("skipped")
-      expect(notices.get("fp-cond-detached")[:status]).to eq("skipped")
-    end
-
-    it "skip_if_pending_unlinked does not apply to a pending synced calendar-linked notice" do
-      notices.upsert("fp-cond-pending-synced", title: "Dup", status: "pending")
-      notices.update_sync("fp-cond-pending-synced", cal_event_id: "gcal-1", sync_status: "synced")
-
-      expect(notices.skip_if_pending_unlinked("fp-cond-pending-synced")).to be_nil
-      expect(notices.get("fp-cond-pending-synced")[:status]).to eq("pending")
-    end
-
-    it "flag_possible_duplicate_if_pending_unlinked flags a pending detached notice but not a pending synced one" do
-      notices.upsert("fp-cond-flag-detached", title: "Dup", status: "pending")
-      notices.update_sync("fp-cond-flag-detached", cal_event_id: "gcal-stale", sync_status: "detached")
-      flagged = notices.flag_possible_duplicate_if_pending_unlinked(
-        "fp-cond-flag-detached", target_fingerprint: "fp-t", target_title: "Target"
+      expect(results).to eq(
+        "pending" => %w[skipped skipped], "detached" => %w[skipped skipped],
+        "synced" => [nil, "pending"], "added" => [nil, "approved"],
+        "merged" => [nil, "merged"], "missing" => [nil, nil]
       )
-      expect(flagged[:possible_duplicate_of]).to eq("fp-t")
-
-      notices.upsert("fp-cond-flag-synced", title: "Dup", status: "pending")
-      notices.update_sync("fp-cond-flag-synced", cal_event_id: "gcal-2", sync_status: "synced")
-      expect(
-        notices.flag_possible_duplicate_if_pending_unlinked(
-          "fp-cond-flag-synced", target_fingerprint: "fp-t", target_title: "Target"
-        )
-      ).to be_nil
-      expect(notices.get("fp-cond-flag-synced")[:possible_duplicate_of]).to be_nil
     end
 
-    it "skip_if_pending_unlinked does not resurrect a merged notice and returns nil for a missing notice" do
-      notices.upsert("fp-cond-target", title: "Target")
-      notices.upsert("fp-cond-merged", title: "Dup")
-      notices.merge_into("fp-cond-merged", "fp-cond-target")
+    it "flags a possible duplicate under the same rule" do
+      %w[detached synced].each { |id| notices.upsert(id, title: id) }
+      calendar("detached", "detached")
+      calendar("synced", "synced")
 
-      expect(notices.skip_if_pending_unlinked("fp-cond-merged")).to be_nil
-      expect(notices.get("fp-cond-merged")[:status]).to eq("merged")
-      expect(notices.skip_if_pending_unlinked("fp-cond-missing")).to be_nil
-    end
+      flag = lambda do |id|
+        notices.flag_possible_duplicate_if_pending_unlinked(id, target_fingerprint: "fp-t", target_title: "T")
+      end
 
-    it "flag_possible_duplicate_if_pending_unlinked flags only pending unlinked notices" do
-      notices.upsert("fp-cond-flag", title: "Dup", status: "pending")
-      flagged = notices.flag_possible_duplicate_if_pending_unlinked(
-        "fp-cond-flag", target_fingerprint: "fp-t", target_title: "Target"
-      )
-      expect(flagged[:possible_duplicate_of]).to eq("fp-t")
-
-      notices.upsert("fp-cond-flag-approved", title: "Real", start_date: "2026-06-01")
-      approve_notice("fp-cond-flag-approved", cal_event_id: "gcal-1")
-      expect(
-        notices.flag_possible_duplicate_if_pending_unlinked(
-          "fp-cond-flag-approved", target_fingerprint: "fp-t", target_title: "Target"
-        )
-      ).to be_nil
-      expect(notices.get("fp-cond-flag-approved")[:possible_duplicate_of]).to be_nil
+      expect(flag.call("detached")).to include(possible_duplicate_of: "fp-t", possible_duplicate_title: "T")
+      expect(flag.call("synced")).to be_nil
+      expect(notices.get("synced")[:possible_duplicate_of]).to be_nil
     end
   end
 
@@ -142,6 +100,7 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
       notices.upsert("fp-bulk-b", title: "B", status: "pending")
 
       expect(notices.bulk_update_sync([], status: "skipped")).to eq([])
+      expect(fake_client).to receive(:transaction).once.and_call_original
       updated = notices.bulk_update_sync(%w[fp-bulk-a fp-bulk-missing fp-bulk-b], status: "skipped")
 
       expect(updated.map { |n| n[:fingerprint] }).to eq(%w[fp-bulk-a fp-bulk-b])
@@ -154,10 +113,11 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
       approve_notice("fp-exp-approved", cal_event_id: "gcal-1")
       notices.upsert("fp-exp-target", title: "Target")
       notices.upsert("fp-exp-merged", title: "Merged")
+      notices.upsert("fp-exp-restored", title: "Restored", cal_event_id: "gcal-old", sync_status: "detached")
       notices.merge_into("fp-exp-merged", "fp-exp-target")
 
       updated = notices.bulk_update_sync(
-        %w[fp-exp-pending fp-exp-approved fp-exp-merged fp-exp-missing],
+        %w[fp-exp-pending fp-exp-approved fp-exp-merged fp-exp-restored fp-exp-missing],
         status: "skipped", expected_status: "pending"
       )
 
@@ -165,18 +125,10 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
       expect(notices.get("fp-exp-approved")[:status]).to eq("approved")
       expect(notices.get("fp-exp-merged")[:status]).to eq("merged")
       by_fp = updated.to_h { |n| [n[:fingerprint], n] }
-      expect(by_fp.keys).to contain_exactly("fp-exp-pending", "fp-exp-approved", "fp-exp-merged")
+      expect(by_fp.keys).to contain_exactly("fp-exp-pending", "fp-exp-approved", "fp-exp-merged", "fp-exp-restored")
+      expect(by_fp["fp-exp-restored"][:status]).to eq("skipped")
       expect(by_fp["fp-exp-approved"][:status]).to eq("approved")
       expect(by_fp["fp-exp-merged"][:status]).to eq("merged")
-    end
-
-    it "with expected_status pending still skips a restored pending notice that retains a cal_event_id (#21)" do
-      notices.upsert("fp-exp-restored", title: "Restored", status: "pending", cal_event_id: "gcal-old",
-                                        sync_status: "detached")
-
-      updated = notices.bulk_update_sync(["fp-exp-restored"], status: "skipped", expected_status: "pending")
-
-      expect(updated.first[:status]).to eq("skipped")
     end
 
     it "applies explicit details_updated true/false in bulk_update_sync" do
@@ -201,17 +153,6 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
 
       expect(notices.delete("fp-skip")).to be(true)
       expect(notices.get("fp-skip")).to be_nil
-    end
-
-    it "deletes all skipped notices and returns the deleted count" do
-      notices.upsert("fp-skip-1", title: "Skip 1", status: "skipped")
-      notices.upsert("fp-skip-2", title: "Skip 2", status: "skipped")
-      notices.upsert("fp-keep", title: "Keep", status: "pending")
-
-      expect(notices.delete_skipped).to eq(2)
-      expect(notices.get("fp-skip-1")).to be_nil
-      expect(notices.get("fp-skip-2")).to be_nil
-      expect(notices.get("fp-keep")).not_to be_nil
     end
 
     it "clears Possible duplicate on the events that pointed to a deleted one" do
@@ -245,14 +186,6 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
 
       expect(notices.delete("fp-one")).to be(true)
       expect(notices.get("fp-one")).to be_nil
-    end
-
-    it "deletes skipped notices in chunked transactions rather than one transaction per document" do
-      5.times { |i| notices.upsert("fp-bulk-#{i}", title: "Skip #{i}", status: "skipped") }
-      expect(fake_client).to receive(:transaction).once.and_call_original
-
-      expect(notices.delete_skipped).to eq(5)
-      5.times { |i| expect(notices.get("fp-bulk-#{i}")).to be_nil }
     end
 
     it "deletes more than 500 events in transactions of at most 500" do
@@ -307,8 +240,11 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
       notices.upsert("fp-linked", title: "Linked", status: "skipped", sync_status: "synced", cal_event_id: "gcal-1")
       notices.upsert("fp-detached", title: "Detached", status: "skipped", sync_status: "detached",
                                     cal_event_id: "gcal-old")
+      notices.upsert("fp-keep", title: "Keep", status: "pending")
+      expect(fake_client).to receive(:transaction).once.and_call_original
 
       expect(notices.delete_skipped).to eq(2)
+      expect(notices.get("fp-keep")).not_to be_nil
       expect(notices.get("fp-plain")).to be_nil
       expect(notices.get("fp-detached")).to be_nil
       expect(notices.get("fp-linked")).not_to be_nil

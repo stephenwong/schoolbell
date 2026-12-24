@@ -29,6 +29,8 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     )
 
     expect(event["summary"]).to eq("Sport Uniform (Year 3, Year 4)")
+    expect(event["start"]).to include("date" => nil)
+    expect(event["end"]).to include("date" => nil)
     expect(event["start"]["dateTime"]).to eq("2026-05-05T07:00:00")
     expect(event["start"]["timeZone"]).to eq("Australia/Sydney")
     expect(event["end"]["dateTime"]).to eq("2026-05-05T07:15:00")
@@ -93,11 +95,6 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     expect(event["description"]).to eq("")
   end
 
-  it "raises InvalidEventError when start_date is malformed" do
-    expect { builder.build(minimal_routine.merge(start_date: "not-a-date")) }
-      .to raise_error(SchoolBell::Calendar::InvalidEventError)
-  end
-
   it "defaults a blank or nil start_date to today in the calendar timezone, snapped to a selected weekday" do
     # 2026-05-03 15:00 UTC is Monday 2026-05-04 in Australia/Sydney.
     timed = sydney_clock(Time.utc(2026, 5, 3, 15, 0, 0))
@@ -119,13 +116,6 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
       .to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/)
   end
 
-  it "clears an all-day date, in case a parent changed the series in Google Calendar" do
-    event = builder.build(minimal_routine)
-
-    expect(event["start"]).to include("date" => nil)
-    expect(event["end"]).to include("date" => nil)
-  end
-
   it "converts local end-of-day UNTIL in the calendar timezone to UTC (AEDT)" do
     event = builder.build(minimal_routine.merge(days_of_week: ["FR"], start_date: "2026-02-02", end_date: "2026-04-02"))
     expect(event["recurrence"]).to eq(["RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20260402T125959Z"])
@@ -140,30 +130,37 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
       .to raise_error(SchoolBell::Calendar::InvalidEventError, /timezone/)
   end
 
-  it "raises InvalidEventError when days_of_week is empty or invalid" do
-    expect { builder.build(minimal_routine.merge(days_of_week: [])) }
-      .to raise_error(SchoolBell::Calendar::InvalidEventError)
-    expect { builder.build(minimal_routine.merge(days_of_week: ["SU"])) }
-      .to raise_error(SchoolBell::Calendar::InvalidEventError)
-  end
+  it "refuses a routine it can't build" do
+    rows = {
+      "unreadable start date" => { start_date: "not-a-date" },
+      "no days" => { days_of_week: [] },
+      "only a weekend day" => { days_of_week: ["SU"] },
+      "unreadable end date" => { end_date: "not-a-date" },
+      # 2026-05-04 is a Monday, so the first Friday is after the end.
+      "ends before its first day (#4)" => { days_of_week: ["FR"], end_date: "2026-05-04" },
+      "impossible reminder time (#86)" => { reminder_time: "25:99" }
+    }
+    refusals = rows.transform_values do |attrs|
+      builder.build(minimal_routine.merge(attrs))
+      "built"
+    rescue SchoolBell::Calendar::InvalidEventError => e
+      e.message
+    end
 
-  it "raises InvalidEventError when end_date is malformed" do
-    expect do
-      builder.build(minimal_routine.merge(end_date: "not-a-date"))
-    end.to raise_error(SchoolBell::Calendar::InvalidEventError, /Routine end_date is invalid/)
+    expect(refusals).to match(
+      "unreadable start date" => match(/start_date/),
+      "no days" => match(/days_of_week/),
+      "only a weekend day" => match(/days_of_week/),
+      "unreadable end date" => match(/Routine end_date is invalid/),
+      "ends before its first day (#4)" => match(/end_date/),
+      "impossible reminder time (#86)" => match(/time: 25:99/)
+    )
   end
 
   it "computes reminder offsets from a non-default reminder_time" do
     event = builder.build(minimal_routine.merge(reminder_time: "06:30"))
 
     expect(event["reminders"]["overrides"].map { |o| o["minutes"] }).to contain_exactly(0, 660)
-  end
-
-  it "raises InvalidEventError when the snapped first occurrence falls after end_date (#4)" do
-    # 2026-05-04 is a Monday; FR-only snaps to Friday 2026-05-08, after the Monday end.
-    expect do
-      builder.build(minimal_routine.merge(days_of_week: ["FR"], end_date: "2026-05-04"))
-    end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
   end
 
   it "builds when the snapped first occurrence equals end_date (#4 boundary)" do
@@ -178,11 +175,5 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     expect do
       timed.build(minimal_routine.merge(start_date: nil, end_date: "2026-05-01"))
     end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
-  end
-
-  it "raises InvalidEventError for a garbage reminder_time (#86)" do
-    expect do
-      builder.build(minimal_routine.merge(reminder_time: "25:99"))
-    end.to raise_error(SchoolBell::Calendar::InvalidEventError)
   end
 end

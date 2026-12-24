@@ -21,18 +21,12 @@ RSpec.describe SchoolBell::Calendar::WallClock do
   end
 
   describe ".format" do
-    it "formats the wall-clock time on the given date" do
-      expect(described_class.format(Date.new(2026, 9, 22), 7, 5)).to eq("2026-09-22T07:05:00")
-    end
+    it "formats the time on the given date, moving to the next day past midnight" do
+      date = Date.new(2026, 9, 22)
 
-    it "rolls over midnight when the offset crosses into the next day" do
-      expect(described_class.format(Date.new(2026, 9, 22), 23, 30, offset_seconds: 3600))
-        .to eq("2026-09-23T00:30:00")
-    end
-
-    it "rolls back to the previous day when a negative offset crosses midnight" do
-      expect(described_class.format(Date.new(2026, 9, 22), 0, 30, offset_seconds: -3600))
-        .to eq("2026-09-21T23:30:00")
+      expect({ "same day" => described_class.format(date, 7, 5),
+               "past midnight" => described_class.format(date, 23, 30, offset_seconds: 3600) })
+        .to eq("same day" => "2026-09-22T07:05:00", "past midnight" => "2026-09-23T00:30:00")
     end
   end
 

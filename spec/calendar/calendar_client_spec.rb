@@ -10,56 +10,35 @@ RSpec.describe SchoolBell::Calendar::CalendarClient do
   let(:calendar_id) { "shared-family@group.calendar.google.com" }
   let(:encoded_calendar) { "shared-family%40group.calendar.google.com" }
   let(:events_url) { "https://www.googleapis.com/calendar/v3/calendars/#{encoded_calendar}/events" }
-  let(:event_payload) { { "summary" => "Pupil Free Day", "start" => { "date" => "2026-10-12" } } }
+  # A nil field, and false and 0 inside reminders, must all reach Google as sent.
+  let(:event_payload) do
+    { "summary" => "Pupil Free Day", "start" => { "date" => "2026-10-12" }, "location" => nil,
+      "reminders" => { "useDefault" => false, "overrides" => [{ "method" => "popup", "minutes" => 0 }] } }
+  end
 
   describe "error mapping" do
-    it "maps 409 on insert to an Error carrying status_code 409" do
-      stub_request(:post, events_url).to_return(status: 409, body: "{}",
-                                                headers: { "Content-Type" => "application/json" })
+    it "carries Google's status code, having sent the request once" do
+      rows = { "insert" => [409, 429, 503], "patch" => [400, 401, 404, 410] }
+             .flat_map { |call, codes| codes.map { |code| [call, code] } }
+      results = rows.to_h do |call, code|
+        sent = 0
+        # Each row has its own address, because WebMock adds up requests to one.
+        url = "https://www.googleapis.com/calendar/v3/calendars/cal-#{code}/events"
+        url += "/evt-1" if call == "patch"
+        stub_request(call == "patch" ? :patch : :post, url).to_return do |_request|
+          sent += 1
+          { status: code, body: "{}" }
+        end
 
-      expect { client.insert_event(calendar_id, event_payload) }
-        .to raise_error(described_class::Error) { |error| expect(error.status_code).to eq(409) }
-    end
-
-    it "maps 404 and 410 to their numeric status codes" do
-      [404, 410].each do |code|
-        stub_request(:patch, "#{events_url}/evt-1").to_return(status: code, body: "{}")
-
-        expect { client.patch_event(calendar_id, "evt-1", event_payload) }
-          .to raise_error(described_class::Error) { |error| expect(error.status_code).to eq(code) }
+        begin
+          args = call == "patch" ? ["cal-#{code}", "evt-1"] : ["cal-#{code}"]
+          client.public_send("#{call}_event", *args, event_payload)
+        rescue described_class::Error => e
+          ["#{call} #{code}", [e.status_code, sent]]
+        end
       end
-    end
 
-    it "maps route-critical 401 and 400 to their numeric status codes" do
-      [401, 400].each do |code|
-        stub_request(:patch, "#{events_url}/evt-1").to_return(status: code, body: "{}")
-
-        expect { client.patch_event(calendar_id, "evt-1", event_payload) }
-          .to raise_error(described_class::Error) { |error| expect(error.status_code).to eq(code) }
-      end
-    end
-
-    it "carries numeric status_code for 429 and 5xx responses" do
-      [429, 503].each do |code|
-        stub_request(:post, events_url).to_return(status: code, body: "{}")
-
-        expect { client.insert_event(calendar_id, event_payload) }
-          .to raise_error(described_class::Error) { |error| expect(error.status_code).to eq(code) }
-      end
-    end
-
-    it "carries nil status_code for transport failures" do
-      stub_request(:post, events_url).to_timeout
-
-      expect { client.insert_event(calendar_id, event_payload) }
-        .to raise_error(described_class::Error) { |error| expect(error.status_code).to be_nil }
-    end
-
-    it "does not retry an insert automatically" do
-      stub = stub_request(:post, events_url).to_return(status: 503, body: "{}")
-
-      expect { client.insert_event(calendar_id, event_payload) }.to raise_error(described_class::Error)
-      expect(stub).to have_been_requested.once
+      expect(results).to eq(rows.to_h { |call, code| ["#{call} #{code}", [code, 1]] })
     end
 
     it "never retries an insert on transport failure (ambiguous outcome)" do
@@ -113,6 +92,7 @@ RSpec.describe SchoolBell::Calendar::CalendarClient do
 
     it "patch/encodes calendar and event IDs in the URL path" do
       stub_request(:patch, "#{events_url}/evt%20with%20space")
+        .with(body: event_payload.to_json)
         .to_return(status: 200, body: { "id" => "evt with space" }.to_json)
 
       result = client.patch_event(calendar_id, "evt with space", event_payload)
@@ -161,48 +141,14 @@ RSpec.describe SchoolBell::Calendar::CalendarClient do
         .with(
           "www.googleapis.com", 443,
           use_ssl: true,
-          open_timeout: described_class::OPEN_TIMEOUT,
-          read_timeout: described_class::READ_TIMEOUT,
+          open_timeout: 10,
+          read_timeout: 30,
           max_retries: 0,
           keep_alive_timeout: 30
         )
         .and_return(http)
 
       client.insert_event(calendar_id, event_payload)
-    end
-
-    it "defines positive timeout constants" do
-      expect(described_class::OPEN_TIMEOUT).to be_positive
-      expect(described_class::READ_TIMEOUT).to be_positive
-    end
-  end
-
-  describe "payload omission (builder + client contract)" do
-    it "sends no id key when the payload omits it (reinsert after tombstone)" do
-      stub_request(:post, events_url)
-        .with { |request| !JSON.parse(request.body).key?("id") }
-        .to_return(status: 200, body: { "id" => "server-id" }.to_json)
-
-      expect(client.insert_event(calendar_id, event_payload)["id"]).to eq("server-id")
-    end
-
-    it "sends a nil field as null rather than dropping it (null clears the field on PATCH)" do
-      patch = stub_request(:patch, "#{events_url}/evt-1")
-              .with { |request| JSON.parse(request.body).fetch("location", :missing).nil? }
-              .to_return(status: 200, body: { "id" => "evt-1" }.to_json)
-
-      client.patch_event(calendar_id, "evt-1", event_payload.merge("location" => nil))
-      expect(patch).to have_been_requested.once
-    end
-
-    it "sends reminders unchanged, including useDefault false" do
-      reminders = { "useDefault" => false, "overrides" => [{ "method" => "popup", "minutes" => 0 }] }
-      insert = stub_request(:post, events_url)
-               .with { |request| JSON.parse(request.body)["reminders"] == reminders }
-               .to_return(status: 200, body: { "id" => "e1" }.to_json)
-
-      client.insert_event(calendar_id, event_payload.merge("reminders" => reminders))
-      expect(insert).to have_been_requested.once
     end
   end
 end

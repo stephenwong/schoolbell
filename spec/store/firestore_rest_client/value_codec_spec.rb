@@ -9,12 +9,7 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
 
   describe "value codec (exact wire assertions)" do
     it "encodes nil as explicit nullValue, integers as strings, floats, booleans, timestamps, empty arrays and maps" do
-      captured = nil
-      stub_request(:patch, doc_url).with do |req|
-        captured = JSON.parse(req.body)
-        true
-      end
-                                   .to_return(status: 200, body: "{}")
+      patches = record_bodies(:patch, doc_url)
 
       collection("notices").doc("fp1").set(
         {
@@ -24,7 +19,7 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
         }
       )
 
-      expect(captured["fields"]).to eq(
+      expect(patches.last["fields"]).to eq(
         "nothing" => { "nullValue" => nil },
         "flag" => { "booleanValue" => true },
         "count" => { "integerValue" => "42" },

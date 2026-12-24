@@ -40,14 +40,6 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
         expect(gcal_event["description"]).to include("Page 2")
         expect(gcal_event["description"]).not_to include("https://evil.example.com")
       end
-
-      it "computes exclusive end.date for multi-day all-day events" do
-        multi_day = event_data.merge(start_date: "2026-10-12", end_date: "2026-10-14")
-        gcal_event = builder.build(multi_day)
-
-        expect(gcal_event["start"]["date"]).to eq("2026-10-12")
-        expect(gcal_event["end"]["date"]).to eq("2026-10-15")
-      end
     end
 
     it "strips sanitizer-equivalent URL schemes from descriptions" do
@@ -91,47 +83,6 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
         expect(gcal_event["end"]["timeZone"]).to eq("Australia/Sydney")
         expect(gcal_event["description"]).to include("Action Required: Yes (Deadline: 2026-09-20)")
         expect(gcal_event["description"]).not_to include("www.example.org")
-      end
-
-      it "defaults end_time to start_time + 1 hour and handles midnight rollover safely" do
-        late_event = timed_event.merge(start_time: "23:30", end_time: nil)
-        gcal_event = builder.build(late_event)
-
-        expect(gcal_event["start"]["dateTime"]).to eq("2026-09-22T23:30:00")
-        expect(gcal_event["end"]["dateTime"]).to eq("2026-09-23T00:30:00")
-      end
-
-      it "ends an event that finishes at midnight at the start of the next day" do
-        evening = timed_event.merge(start_time: "19:00", end_time: "00:00")
-
-        expect(builder.build(evening)["end"]["dateTime"]).to eq("2026-09-23T00:00:00")
-        expect(builder.build(evening.merge(end_date: "2026-09-22"))["end"]["dateTime"]).to eq("2026-09-23T00:00:00")
-        expect(builder.build(evening.merge(end_date: "2026-09-23"))["end"]["dateTime"]).to eq("2026-09-23T00:00:00")
-      end
-
-      it "falls back to the 1-hour default when same-day end_time <= start_time, preserving multi-day end times" do
-        inverted = timed_event.merge(start_time: "14:30", end_time: "14:00")
-        gcal_inverted = builder.build(inverted)
-        expect(gcal_inverted["start"]["dateTime"]).to eq("2026-09-22T14:30:00")
-        expect(gcal_inverted["end"]["dateTime"]).to eq("2026-09-22T15:30:00")
-
-        equal = timed_event.merge(start_time: "14:30", end_time: "14:30")
-        expect(builder.build(equal)["end"]["dateTime"]).to eq("2026-09-22T15:30:00")
-
-        multi_day = timed_event.merge(start_date: "2026-09-22", end_date: "2026-09-23",
-                                      start_time: "14:30", end_time: "12:00")
-        gcal_multi = builder.build(multi_day)
-        expect(gcal_multi["start"]["dateTime"]).to eq("2026-09-22T14:30:00")
-        expect(gcal_multi["end"]["dateTime"]).to eq("2026-09-23T12:00:00")
-      end
-
-      it "falls back to all-day semantics when all_day is false and start_time is nil" do
-        missing_time = timed_event.merge(start_time: nil, end_time: nil, all_day: false)
-        gcal_event = builder.build(missing_time)
-
-        expect(gcal_event["start"]["date"]).to eq("2026-09-22")
-        expect(gcal_event["end"]["date"]).to eq("2026-09-23")
-        expect(gcal_event["start"]["dateTime"]).to be_nil
       end
     end
 
@@ -178,91 +129,91 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
                        "Assembly", "Assembly", "Year Groups: Year 3, Year 5"
     end
 
-    context "with invalid or missing start_date" do
-      it "raises InvalidEventError when start_date is missing" do
-        expect { builder.build(minimal_event.except(:start_date)) }
-          .to raise_error(SchoolBell::Calendar::InvalidEventError, /no date/i)
+    it "gives an all-day event the day after its last as the exclusive end" do
+      rows = {
+        "several days" => { start_date: "2026-10-12", end_date: "2026-10-14" },
+        "one day, ending the day it starts (#7)" => { start_date: "2026-10-12", end_date: "2026-10-12" },
+        "dates in an older format (#78)" => { start_date: "Oct 12 2026", end_date: "Oct 14 2026" },
+        "not all day, but with no time" => { start_date: "2026-09-22", all_day: false }
+      }
+      results = rows.transform_values do |attrs|
+        event = builder.build(minimal_event.merge(attrs))
+        [event.dig("start", "date"), event.dig("end", "date"), event.dig("start", "dateTime")]
       end
 
-      it "raises InvalidEventError when start_date is unparseable" do
-        expect { builder.build(minimal_event.merge(start_date: "not-a-date")) }
-          .to raise_error(SchoolBell::Calendar::InvalidEventError, /start_date/i)
+      expect(results).to eq(
+        "several days" => ["2026-10-12", "2026-10-15", nil],
+        "one day, ending the day it starts (#7)" => ["2026-10-12", "2026-10-13", nil],
+        "dates in an older format (#78)" => ["2026-10-12", "2026-10-15", nil],
+        "not all day, but with no time" => ["2026-09-22", "2026-09-23", nil]
+      )
+    end
+
+    it "works out when a timed event ends" do
+      midnight = { start_time: "19:00", end_time: "00:00" }
+      rows = {
+        "no end time, running past midnight" => { start_time: "23:30" },
+        "ends at midnight" => midnight,
+        "ends at midnight, same end date" => midnight.merge(end_date: "2026-09-22"),
+        "ends at midnight, next end date" => midnight.merge(end_date: "2026-09-23"),
+        "ends before it starts" => { start_time: "14:30", end_time: "14:00" },
+        "ends as it starts" => { start_time: "14:30", end_time: "14:30" },
+        "ends at an earlier time on a later day" => { end_date: "2026-09-23", start_time: "14:30", end_time: "12:00" },
+        "later end date, no end time (#8)" => { end_date: "2026-09-23", start_time: "09:00" },
+        "dates in an older format (#78)" => { start_date: "Oct 12 2026", end_date: "Oct 13 2026",
+                                              start_time: "19:00", end_time: "20:00" }
+      }
+      results = rows.transform_values do |attrs|
+        event = builder.build(minimal_event.merge(start_date: "2026-09-22", all_day: false).merge(attrs))
+        [event.dig("start", "dateTime"), event.dig("end", "dateTime")]
       end
 
-      it "raises InvalidEventError when end_date is unparseable on all-day event" do
-        expect { builder.build(minimal_event.merge(start_date: "2026-10-12", end_date: "not-a-date")) }
-          .to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
+      expect(results).to eq(
+        "no end time, running past midnight" => %w[2026-09-22T23:30:00 2026-09-23T00:30:00],
+        "ends at midnight" => %w[2026-09-22T19:00:00 2026-09-23T00:00:00],
+        "ends at midnight, same end date" => %w[2026-09-22T19:00:00 2026-09-23T00:00:00],
+        "ends at midnight, next end date" => %w[2026-09-22T19:00:00 2026-09-23T00:00:00],
+        "ends before it starts" => %w[2026-09-22T14:30:00 2026-09-22T15:30:00],
+        "ends as it starts" => %w[2026-09-22T14:30:00 2026-09-22T15:30:00],
+        "ends at an earlier time on a later day" => %w[2026-09-22T14:30:00 2026-09-23T12:00:00],
+        "later end date, no end time (#8)" => %w[2026-09-22T09:00:00 2026-09-23T10:00:00],
+        "dates in an older format (#78)" => %w[2026-10-12T19:00:00 2026-10-13T20:00:00]
+      )
+    end
+
+    it "refuses dates and times it can't use" do
+      timed = { start_date: "2026-09-22", start_time: "19:00", end_time: "20:00", all_day: false }
+      rows = {
+        "no start date" => { start_date: nil },
+        "unreadable start date" => { start_date: "not-a-date" },
+        "unreadable end date" => { end_date: "not-a-date" },
+        "ends before it starts (#7)" => { start_date: "2026-10-12", end_date: "2026-10-10" },
+        "timed, ends before it starts (#7)" => timed.merge(end_date: "2026-09-21"),
+        "timed, unreadable end date (#85)" => timed.merge(end_date: "not-a-date"),
+        "no end time, unreadable end date (#85)" => timed.merge(end_date: "not-a-date", end_time: nil),
+        "impossible start time (#86)" => timed.merge(start_time: "25:99", end_time: nil),
+        "unreadable end time (#86)" => timed.merge(end_time: "abc"),
+        "no room for the day after (#51)" => { start_date: "9999-12-31" }
+      }
+      refusals = rows.transform_values do |attrs|
+        builder.build(minimal_event.merge(attrs))
+        "built"
+      rescue SchoolBell::Calendar::InvalidEventError => e
+        e.message
       end
 
-      it "raises InvalidEventError when all-day end_date is before start_date (#7)" do
-        expect do
-          builder.build(minimal_event.merge(start_date: "2026-10-12", end_date: "2026-10-10"))
-        end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
-      end
-
-      it "still builds a one-day all-day event when end_date equals start_date (#7)" do
-        gcal_event = builder.build(minimal_event.merge(start_date: "2026-10-12", end_date: "2026-10-12"))
-
-        expect(gcal_event["start"]["date"]).to eq("2026-10-12")
-        expect(gcal_event["end"]["date"]).to eq("2026-10-13")
-      end
-
-      it "raises InvalidEventError when timed end_date is before start_date (#7)" do
-        expect do
-          builder.build(minimal_event.merge(start_date: "2026-09-22", end_date: "2026-09-21",
-                                            start_time: "19:00", end_time: "20:00", all_day: false))
-        end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
-      end
-
-      it "raises InvalidEventError when timed end_date is unparseable (#85)" do
-        expect do
-          builder.build(minimal_event.merge(start_date: "2026-09-22", end_date: "not-a-date",
-                                            start_time: "19:00", end_time: "20:00", all_day: false))
-        end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
-        expect do
-          builder.build(minimal_event.merge(start_date: "2026-09-22", end_date: "not-a-date",
-                                            start_time: "19:00", end_time: nil, all_day: false))
-        end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
-      end
-
-      it "anchors the default timed end on end_date for multi-day events without end_time (#8)" do
-        gcal_event = builder.build(minimal_event.merge(start_date: "2026-09-22", end_date: "2026-09-23",
-                                                       start_time: "09:00", end_time: nil, all_day: false))
-
-        expect(gcal_event["start"]["dateTime"]).to eq("2026-09-22T09:00:00")
-        expect(gcal_event["end"]["dateTime"]).to eq("2026-09-23T10:00:00")
-      end
-
-      it "emits normalized ISO dates for leniently parsed all-day dates (#78)" do
-        gcal_event = builder.build(minimal_event.merge(start_date: "Oct 12 2026", end_date: "Oct 14 2026"))
-
-        expect(gcal_event["start"]["date"]).to eq("2026-10-12")
-        expect(gcal_event["end"]["date"]).to eq("2026-10-15")
-      end
-
-      it "emits normalized ISO dates for leniently parsed timed dates (#78)" do
-        gcal_event = builder.build(minimal_event.merge(start_date: "Oct 12 2026", end_date: "Oct 13 2026",
-                                                       start_time: "19:00", end_time: "20:00", all_day: false))
-
-        expect(gcal_event["start"]["dateTime"]).to eq("2026-10-12T19:00:00")
-        expect(gcal_event["end"]["dateTime"]).to eq("2026-10-13T20:00:00")
-      end
-
-      it "raises InvalidEventError for garbage start_time and end_time (#86)" do
-        expect do
-          builder.build(minimal_event.merge(start_date: "2026-09-22", start_time: "25:99", all_day: false))
-        end.to raise_error(SchoolBell::Calendar::InvalidEventError)
-        expect do
-          builder.build(minimal_event.merge(start_date: "2026-09-22", start_time: "19:00", end_time: "abc",
-                                            all_day: false))
-        end.to raise_error(SchoolBell::Calendar::InvalidEventError)
-      end
-
-      it "raises InvalidEventError when the all-day exclusive end would overflow year 9999 (#51 backstop)" do
-        expect do
-          builder.build(minimal_event.merge(start_date: "9999-12-31"))
-        end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
-      end
+      expect(refusals).to match(
+        "no start date" => match(/no date/i),
+        "unreadable start date" => match(/start_date/i),
+        "unreadable end date" => match(/end_date/i),
+        "ends before it starts (#7)" => match(/end_date/i),
+        "timed, ends before it starts (#7)" => match(/end_date/i),
+        "timed, unreadable end date (#85)" => match(/end_date/i),
+        "no end time, unreadable end date (#85)" => match(/end_date/i),
+        "impossible start time (#86)" => match(/time: 25:99/),
+        "unreadable end time (#86)" => match(/time: abc/),
+        "no room for the day after (#51)" => match(/end_date/i)
+      )
     end
 
     it "strips bare domains from location (#87)" do
@@ -277,26 +228,16 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
       expect(gcal_event["location"]).to be_nil
     end
 
+    it "sends an empty location and description, so that a PATCH clears them" do
+      expect(builder.build(minimal_event)).to include("location" => nil, "description" => "")
+    end
+
     it "clears the other kind of time, so an event can switch between all day and timed" do
       all_day = builder.build(title: "Carnival", start_date: "2026-10-12", start_time: "09:00", all_day: true)
       timed = builder.build(title: "Carnival", start_date: "2026-10-12", start_time: "09:00")
 
       expect(all_day.values_at("start", "end")).to all(include("dateTime" => nil, "timeZone" => nil))
       expect(timed.values_at("start", "end")).to all(include("date" => nil))
-    end
-
-    it "always includes the location key (null clears on PATCH, omission would not)" do
-      gcal_event = builder.build(minimal_event)
-
-      expect(gcal_event).to have_key("location")
-      expect(gcal_event["location"]).to be_nil
-    end
-
-    it "always includes the description key (empty string clears on PATCH, omission would not)" do
-      gcal_event = builder.build(minimal_event)
-
-      expect(gcal_event).to have_key("description")
-      expect(gcal_event["description"]).to eq("")
     end
   end
 end

@@ -31,4 +31,20 @@ RSpec.shared_context "firestore rest client" do
   let(:doc_name) { "projects/test-project/databases/(default)/documents/notices/fp1" }
 
   def collection(name) = client.col(name)
+
+  # Answers 200 and returns the list that each sent body is added to.
+  def record_bodies(method, url)
+    bodies = []
+    stub_request(method, url)
+      .with { |request| bodies << JSON.parse(request.body) }
+      .to_return(status: 200, body: "{}")
+    bodies
+  end
+
+  # A transaction begins as tx-1, and each read finds a document with these fields.
+  def stub_transaction(fields: {})
+    stub_request(:post, "#{base}:beginTransaction").to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
+    stub_request(:post, "#{base}:batchGet")
+      .to_return(status: 200, body: [{ "found" => { "name" => doc_name, "fields" => fields } }].to_json)
+  end
 end

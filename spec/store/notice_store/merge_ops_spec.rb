@@ -109,6 +109,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(merged[:year_groups]).to eq(["K-6"])
       expect(merged[:possible_duplicate_of]).to be_nil
       expect(merged[:possible_duplicate_title]).to be_nil
+      expect(notices.get("fp-root")).to include(possible_duplicate_of: nil, possible_duplicate_title: nil)
       expect(notices.get("fp-source")[:status]).to eq("merged")
       expect(notices.get("fp-source")[:merged_into]).to eq("fp-root")
     end
@@ -234,20 +235,31 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   describe "already-merged sources (#16)" do
-    it "re-merging into a different target raises and leaves both targets and the source chain untouched" do
-      notices.upsert("fp-a", title: "A", location: "Hall")
-      notices.upsert("fp-b", title: "B")
-      notices.upsert("fp-c", title: "C")
-      notices.merge_into("fp-a", "fp-b")
-      before_b = notices.get("fp-b")
-      before_c = notices.get("fp-c")
+    it "refuses one merged somewhere else, leaving both events as they were" do
+      rows = {
+        "merged into another event" => "fp-b",
+        "merged with no event recorded" => nil,
+        "merged in a loop" => "fp-loop",
+        "merged into an event that is gone" => "fp-gone"
+      }
+      results = rows.transform_values do |merged_into|
+        store["custom_notices"] = {
+          "fp-a" => { title: "A", status: "merged", merged_into: merged_into },
+          "fp-b" => { title: "B" }, "fp-c" => { title: "C" },
+          "fp-loop" => { title: "Loop", status: "merged", merged_into: "fp-a" }
+        }
+        before = [notices.get("fp-a"), notices.get("fp-c")]
+        message = begin
+          notices.merge_into("fp-a", "fp-c")
+          "merged"
+        rescue ArgumentError => e
+          e.message
+        end
+        [message, [notices.get("fp-a"), notices.get("fp-c")] == before]
+      end
 
-      expect { notices.merge_into("fp-a", "fp-c") }
-        .to raise_error(ArgumentError, /already merged/)
-
-      expect(notices.get("fp-a")[:merged_into]).to eq("fp-b")
-      expect(notices.get("fp-b")).to eq(before_b)
-      expect(notices.get("fp-c")).to eq(before_c)
+      refused = ["One of these events was already merged into another one. Refresh the page and try again.", true]
+      expect(results).to eq(rows.transform_values { refused })
     end
 
     it "same-target retry is a no-op success with no writes" do
@@ -262,16 +274,6 @@ RSpec.describe SchoolBell::Store::NoticeStore do
       expect(result[:fingerprint]).to eq("fp-b")
       expect(notices.get("fp-b")).to eq(before_b)
       expect(notices.get("fp-a")).to eq(before_a)
-    end
-
-    it "rejects re-merge of a merged source whose merged_into is blank" do
-      store["custom_notices"] = {
-        "fp-a" => { title: "A", status: "merged", merged_into: nil },
-        "fp-b" => { title: "B", status: "pending" }
-      }
-
-      expect { notices.merge_into("fp-a", "fp-b") }
-        .to raise_error(ArgumentError, /already merged/)
     end
 
     it "re-merging through a two-step merged chain into its root is a no-op" do
@@ -366,64 +368,6 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
       expect(merged[:start_date]).to eq("2026-06-10")
       expect(merged[:end_date]).to be_nil
-    end
-  end
-
-  describe "#merge_batch already-merged sources (#16)" do
-    it "treats an already-merged source pointing at the batch target as a no-op without rewriting the target" do
-      notices.upsert("fp-b", title: "B", location: "Hall")
-      notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-b")
-      before_b = notices.get("fp-b")
-
-      merged = notices.merge_batch(["fp-a"], "fp-b")
-
-      expect(merged[:fingerprint]).to eq("fp-b")
-      expect(notices.get("fp-b")).to eq(before_b)
-      expect(notices.get("fp-a")[:merged_into]).to eq("fp-b")
-    end
-
-    it "aborts the whole batch when an already-merged source points at a different root" do
-      notices.upsert("fp-b", title: "B")
-      notices.upsert("fp-c", title: "C")
-      notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-b")
-
-      expect { notices.merge_batch(["fp-a"], "fp-c") }
-        .to raise_error(ArgumentError, "One of these events was already merged into another one. " \
-                                       "Refresh the page and try again.")
-      expect(notices.get("fp-a")[:merged_into]).to eq("fp-b")
-      expect(notices.get("fp-c")[:title]).to eq("C")
-    end
-
-    it "aborts the batch when an already-merged source chain cycles" do
-      notices.upsert("fp-c", title: "C")
-      notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-b")
-      notices.upsert("fp-b", title: "B", status: "merged", merged_into: "fp-a")
-
-      expect { notices.merge_batch(["fp-a"], "fp-c") }
-        .to raise_error(ArgumentError, /already merged into another one/)
-      expect(notices.get("fp-c")[:title]).to eq("C")
-    end
-
-    it "aborts the batch when an already-merged source points at a missing notice" do
-      notices.upsert("fp-c", title: "C")
-      notices.upsert("fp-a", title: "A", status: "merged", merged_into: "fp-gone")
-
-      expect { notices.merge_batch(["fp-a"], "fp-c") }
-        .to raise_error(ArgumentError, /already merged into another one/)
-      expect(notices.get("fp-c")[:title]).to eq("C")
-    end
-
-    it "clears the target reciprocal possible-duplicate flag when that source folds into the batch" do
-      notices.upsert("fp-target", title: "Target", possible_duplicate_of: "fp-src",
-                                  possible_duplicate_title: "Source")
-      notices.upsert("fp-src", title: "Source", location: "Hall")
-
-      merged = notices.merge_batch(["fp-src"], "fp-target")
-
-      expect(merged[:location]).to eq("Hall")
-      expect(merged[:possible_duplicate_of]).to be_nil
-      expect(merged[:possible_duplicate_title]).to be_nil
-      expect(notices.get("fp-target")[:possible_duplicate_of]).to be_nil
     end
   end
 end

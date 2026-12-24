@@ -65,66 +65,40 @@ RSpec.describe SchoolBell::Store::NewsletterStore do
     expect(newsletters.get("sha-retry")[:error_reason]).to be_nil
   end
 
-  it "persists an extracted newsletter_date and returns it as an ISO string" do
-    newsletters.save("sha-date", { newsletter_title: "Week 1", status: "ok", newsletter_date: "2026-05-11" })
+  it "gives the printed date of a newsletter, or else the day it was scanned" do
+    noon = Time.utc(2026, 5, 12, 12, 0)
+    rows = {
+      "printed" => { newsletter_date: "2026-05-11" },
+      # 14:00 UTC on 11 October is already 12 October in Sydney.
+      "scanned only" => { parsed_at: Time.utc(2026, 10, 11, 14, 0) },
+      "scan time as a DateTime" => { parsed_at: DateTime.new(2026, 5, 12, 12, 0) },
+      "unreadable printed date" => { newsletter_date: "not-a-date", parsed_at: noon },
+      "neither" => {}
+    }
+    results = rows.to_h do |name, attrs|
+      newsletters.save(name, attrs)
+      [name, newsletters.get(name)[:newsletter_date]]
+    end
 
-    expect(newsletters.get("sha-date")[:newsletter_date]).to eq("2026-05-11")
+    expect(results).to eq(
+      "printed" => "2026-05-11", "scanned only" => "2026-10-12", "scan time as a DateTime" => "2026-05-12",
+      "unreadable printed date" => "2026-05-12", "neither" => nil
+    )
   end
 
-  it "derives the effective date from parsed_at in local time when no date was extracted" do
-    # 2026-10-11 14:00 UTC is Mon 2026-10-12 01:00 in Australia/Sydney (AEDT).
-    newsletters.save("sha-legacy", { newsletter_title: "Week 1", status: "ok",
-                                     parsed_at: Time.utc(2026, 10, 11, 14, 0) })
+  it "gives the heading and its date, without using the scan date for it" do
+    heading = "Newsletter 8th December, Term 4 Week 9"
+    rows = {
+      "both" => { newsletter_heading: heading, newsletter_heading_date: "2026-12-08" },
+      "neither" => {},
+      "unreadable date" => { newsletter_heading_date: "not-a-date", parsed_at: Time.utc(2026, 5, 12, 12, 0) }
+    }
+    results = rows.to_h do |name, attrs|
+      newsletters.save(name, attrs)
+      [name, newsletters.get(name).values_at(:newsletter_heading, :newsletter_heading_date)]
+    end
 
-    expect(newsletters.get("sha-legacy")[:newsletter_date]).to eq("2026-10-12")
-  end
-
-  it "derives the fallback date from a DateTime parsed_at via to_time" do
-    newsletters.save("sha-datetime", { newsletter_title: "Week 1", status: "ok",
-                                       parsed_at: DateTime.new(2026, 5, 12, 12, 0) })
-
-    expect(newsletters.get("sha-datetime")[:newsletter_date]).to eq("2026-05-12")
-  end
-
-  it "re-validates a malformed stored newsletter_date and falls back to parsed_at" do
-    newsletters.save("sha-bad-date", { newsletter_title: "Week 1", status: "ok", newsletter_date: "not-a-date",
-                                       parsed_at: Time.utc(2026, 5, 12, 12, 0) })
-
-    expect(newsletters.get("sha-bad-date")[:newsletter_date]).to eq("2026-05-12")
-  end
-
-  it "returns a nil effective date when neither_date nor parsed_at exists" do
-    newsletters.save("sha-no-date", { newsletter_title: "Week 1", status: "ok" })
-
-    expect(newsletters.get("sha-no-date")[:newsletter_date]).to be_nil
-  end
-
-  it "persists newsletter_heading and newsletter_heading_date and returns them" do
-    newsletters.save("sha-heading", { newsletter_title: "Week 9", status: "ok",
-                                      newsletter_heading: "Newsletter 8th December, Term 4 Week 9",
-                                      newsletter_heading_date: "2026-12-08" })
-
-    record = newsletters.get("sha-heading")
-    expect(record[:newsletter_heading]).to eq("Newsletter 8th December, Term 4 Week 9")
-    expect(record[:newsletter_heading_date]).to eq("2026-12-08")
-  end
-
-  it "returns nil heading fields for legacy documents saved without them" do
-    newsletters.save("sha-legacy-heading", { newsletter_title: "Week 9", status: "ok" })
-
-    record = newsletters.get("sha-legacy-heading")
-    expect(record[:newsletter_heading]).to be_nil
-    expect(record[:newsletter_heading_date]).to be_nil
-  end
-
-  it "re-validates a malformed heading date to nil without substituting the scanned date for it" do
-    newsletters.save("sha-bad-heading-date", { newsletter_title: "Week 1", status: "ok",
-                                               newsletter_heading_date: "not-a-date",
-                                               parsed_at: Time.utc(2026, 5, 12, 12, 0) })
-
-    record = newsletters.get("sha-bad-heading-date")
-    expect(record[:newsletter_heading_date]).to be_nil
-    expect(record[:newsletter_date]).to eq("2026-05-12")
+    expect(results).to eq("both" => [heading, "2026-12-08"], "neither" => [nil, nil], "unreadable date" => [nil, nil])
   end
 
   it "lists every newsletter, however many there are" do

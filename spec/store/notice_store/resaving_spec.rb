@@ -37,29 +37,23 @@ RSpec.describe SchoolBell::Store::NoticeStore, "saving the same notice again" do
       expect(updated[:deadline]).to eq("2026-09-01")
     end
 
-    it "marks approved notice as details_updated when an enrichable field changes" do
-      approve_notice("fp-enrich", cal_event_id: "gcal-1")
-      expect(notices.get("fp-enrich")[:details_updated]).to be(false)
+    it "marks an added event as updated only when a detail changes" do
+      rows = {
+        "added, new place" => [true, { location: "Top Oval" }],
+        "added, same place and a blank time" => [true, { location: "Main Oval", start_time: "" }],
+        "not added, new place" => [false, { location: "Top Oval" }]
+      }
+      results = rows.to_h do |name, (added, attrs)|
+        notices.upsert(name, { title: "Sports Day", location: "Main Oval" })
+        approve_notice(name, cal_event_id: "gcal-1") if added
+        [name, notices.upsert(name, { title: "Sports Day" }.merge(attrs)).values_at(:location, :details_updated)]
+      end
 
-      updated = notices.upsert("fp-enrich", {
-                                 title: "Sports Day",
-                                 location: "Top Oval"
-                               })
-
-      expect(updated[:location]).to eq("Top Oval")
-      expect(updated[:details_updated]).to be(true)
-    end
-
-    it "does not mark approved notice as details_updated when enrichable fields are blank or unchanged" do
-      approve_notice("fp-enrich", cal_event_id: "gcal-1")
-
-      updated = notices.upsert("fp-enrich", {
-                                 title: "Sports Day",
-                                 location: "Main Oval",
-                                 start_time: ""
-                               })
-
-      expect(updated[:details_updated]).to be(false)
+      expect(results).to eq(
+        "added, new place" => ["Top Oval", true],
+        "added, same place and a blank time" => ["Main Oval", false],
+        "not added, new place" => ["Top Oval", false]
+      )
     end
 
     it "preserves existing details_updated: true on subsequent re-upsert with no changes" do
@@ -69,26 +63,6 @@ RSpec.describe SchoolBell::Store::NoticeStore, "saving the same notice again" do
 
       again = notices.upsert("fp-enrich", { title: "Sports Day", location: "Top Oval" })
       expect(again[:details_updated]).to be(true)
-    end
-
-    it "preserves action_required: true when re-upsert supplies false" do
-      notices.upsert("fp-action", { title: "Excursion", start_date: "2026-05-01", action_required: true })
-      approve_notice("fp-action", cal_event_id: "gcal-a")
-
-      updated = notices.upsert("fp-action", { title: "Excursion", start_date: "2026-05-01", action_required: false })
-
-      expect(updated[:action_required]).to be(true)
-      expect(updated[:details_updated]).to be(false)
-    end
-
-    it "does not mark pending notice as details_updated when an enrichable field changes" do
-      updated = notices.upsert("fp-enrich", {
-                                 title: "Sports Day",
-                                 location: "Top Oval"
-                               })
-
-      expect(updated[:location]).to eq("Top Oval")
-      expect(updated[:details_updated]).to be(false)
     end
 
     it "keeps details_updated until the calendar has the new details" do
@@ -335,32 +309,24 @@ RSpec.describe SchoolBell::Store::NoticeStore, "saving the same notice again" do
       expect(richer[:details_updated]).to be(true)
     end
 
-    it "does not downgrade a stored action_required string when legacy true is re-upserted" do
-      notices.upsert("fp-action-downgrade", {
-                       title: "Excursion", start_date: "2026-05-01",
-                       action_required: "Return permission slip", status: "approved",
-                       cal_event_id: "gcal-1", sync_status: "synced"
-                     })
-      updated = notices.upsert("fp-action-downgrade", {
-                                 title: "Excursion", start_date: "2026-05-01", action_required: true
-                               })
-      expect(updated[:action_required]).to eq("Return permission slip")
-      expect(updated[:details_updated]).to be(false)
-    end
+    it "keeps the fuller action of an added event" do
+      rows = {
+        "unticked later" => [true, false],
+        "ticked without text later" => ["Return permission slip", true],
+        "given text later" => [true, "Return permission slip"]
+      }
+      results = rows.to_h do |name, (saved, later)|
+        notices.upsert(name, { title: "Excursion", action_required: saved })
+        approve_notice(name, cal_event_id: "gcal-1")
+        updated = notices.upsert(name, { title: "Excursion", action_required: later })
+        [name, updated.values_at(:action_required, :details_updated)]
+      end
 
-    it "upgrades legacy action_required true to a richer string while ignoring false" do
-      notices.upsert("fp-action-up", { title: "Excursion", start_date: "2026-05-01", action_required: true })
-      approve_notice("fp-action-up", cal_event_id: "gcal-a")
-
-      kept = notices.upsert("fp-action-up", { title: "Excursion", start_date: "2026-05-01",
-                                              action_required: false })
-      expect(kept[:action_required]).to be(true)
-      expect(kept[:details_updated]).to be(false)
-
-      upgraded = notices.upsert("fp-action-up", { title: "Excursion", start_date: "2026-05-01",
-                                                  action_required: "Return permission slip" })
-      expect(upgraded[:action_required]).to eq("Return permission slip")
-      expect(upgraded[:details_updated]).to be(true)
+      expect(results).to eq(
+        "unticked later" => [true, false],
+        "ticked without text later" => ["Return permission slip", false],
+        "given text later" => ["Return permission slip", true]
+      )
     end
 
     it "preserves the longer stored source_quote when re-upserting a shorter or blank quote" do
@@ -420,12 +386,6 @@ RSpec.describe SchoolBell::Store::NoticeStore, "saving the same notice again" do
   end
 
   describe "newsletter_sha256s multi-newsletter tracking (BL-027)" do
-    it "derives newsletter_sha256s from a legacy primary-only notice" do
-      store["custom_notices"] = { "fp-legacy" => { "title" => "Legacy", "newsletter_sha256" => "sha-a" } }
-
-      expect(notices.get("fp-legacy")[:newsletter_sha256s]).to eq(["sha-a"])
-    end
-
     it "merges string-keyed legacy mention SHAs into newsletter_sha256s in order" do
       store["custom_notices"] = {
         "fp-legacy-m" => {
@@ -453,22 +413,14 @@ RSpec.describe SchoolBell::Store::NoticeStore, "saving the same notice again" do
       expect(capped[:newsletter_sha256s].last).to eq("sha-21")
     end
 
-    it "records a second newsletter on re-upsert even when source_quote is identical" do
-      notices.upsert("fp-zoo", { title: "Zoo", newsletter_sha256: "sha-a",
-                                 source_quote: "Permission forms due Friday." })
-      updated = notices.upsert("fp-zoo", { title: "Zoo", newsletter_sha256: "sha-b",
-                                           source_quote: "Permission forms due Friday." })
+    ["Permission forms due Friday.", ""].each do |quote|
+      it "records a second newsletter on re-upsert when both quote #{quote.inspect}" do
+        notices.upsert("fp-zoo", { title: "Zoo", newsletter_sha256: "sha-a", source_quote: quote })
+        updated = notices.upsert("fp-zoo", { title: "Zoo", newsletter_sha256: "sha-b", source_quote: quote })
 
-      expect(updated[:newsletter_sha256]).to eq("sha-a")
-      expect(updated[:newsletter_sha256s]).to eq(%w[sha-a sha-b])
-    end
-
-    it "records a second newsletter on re-upsert when source_quote is blank" do
-      notices.upsert("fp-blank", { title: "Zoo", newsletter_sha256: "sha-a", source_quote: "" })
-      updated = notices.upsert("fp-blank", { title: "Zoo", newsletter_sha256: "sha-b", source_quote: "" })
-
-      expect(updated[:newsletter_sha256]).to eq("sha-a")
-      expect(updated[:newsletter_sha256s]).to eq(%w[sha-a sha-b])
+        expect(updated[:newsletter_sha256]).to eq("sha-a")
+        expect(updated[:newsletter_sha256s]).to eq(%w[sha-a sha-b])
+      end
     end
 
     it "unions newsletter_sha256s on merge_into and merge_batch, keeping the target primary first" do

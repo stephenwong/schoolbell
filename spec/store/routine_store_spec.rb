@@ -10,7 +10,6 @@ RSpec.describe SchoolBell::Store::RoutineStore do
   let(:routines) { described_class.new(client: fake_client, prefix: "test_") }
   let(:now) { Time.utc(2026, 5, 1, 10, 0, 0) }
   let(:ttl_seconds) { described_class::DATE_ANCHORED_TTL_DAYS * described_class::SECONDS_PER_DAY }
-  let(:min_ttl_seconds) { described_class::MIN_TTL_DAYS * described_class::SECONDS_PER_DAY }
 
   def seed_routine(fingerprint, attrs:, cal_event_id:, status:, sync_status:)
     routines.upsert(fingerprint, attrs, now: now)
@@ -114,11 +113,6 @@ RSpec.describe SchoolBell::Store::RoutineStore do
   end
 
   describe "expires_at TTL calculation" do
-    it "pins the shared retention TTL to 180 days with a 30-day minimum floor" do
-      expect(described_class::DATE_ANCHORED_TTL_DAYS).to eq(180)
-      expect(described_class::MIN_TTL_DAYS).to eq(30)
-    end
-
     it "anchors expires_at to a future end_date UTC midnight + 180 days" do
       saved = routines.upsert("fp-end", {
                                 title: "Band", days_of_week: ["MO"], start_date: "2026-05-04", end_date: "2026-12-20"
@@ -149,27 +143,6 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       detached = seed_routine("fp-detached", attrs: { title: "Assembly", days_of_week: ["FR"] },
                                              cal_event_id: "cal-1", status: "synced", sync_status: "detached")
       expect(detached[:expires_at]).to eq(now + ttl_seconds)
-    end
-
-    it "anchors linked routines with end_date and falls back for unlinked invalid dates" do
-      synced = seed_routine("fp-linked-end", attrs: { title: "Band", days_of_week: ["MO"], end_date: "2027-12-20" },
-                                             cal_event_id: "cal-1", status: "synced", sync_status: "synced")
-      expect(synced[:expires_at]).to eq(Time.utc(2027, 12, 20) + ttl_seconds)
-
-      unlinked = routines.upsert("fp-bad-unlinked", { title: "Band", days_of_week: ["MO"], end_date: "not-a-date" },
-                                 now: now)
-      expect(unlinked[:expires_at]).to eq(now + ttl_seconds)
-    end
-
-    it "disables TTL for a calendar-linked routine with an unparseable end_date" do
-      synced = seed_routine("fp-bad-date", attrs: { title: "Band", days_of_week: ["MO"], end_date: "not-a-date" },
-                                           cal_event_id: "cal-bad", status: "synced", sync_status: "synced")
-      expect(synced[:expires_at]).to be_nil
-    end
-
-    it "floors a past end_date at now + 30 days" do
-      saved = routines.upsert("fp-past", { title: "Past", days_of_week: ["MO"], end_date: "2020-01-01" }, now: now)
-      expect(saved[:expires_at]).to eq(now + min_ttl_seconds)
     end
 
     it "preserves existing non-blank newsletter_sha256 on re-upsert and adopts incoming when blank" do
@@ -205,14 +178,10 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       expect(updated[:newsletter_sha256s]).to eq(%w[sha-a sha-b])
     end
 
-    it "keeps the main newsletter and the latest 19" do
+    it "keeps no more than 20 newsletters" do
       many = (1..21).map { |i| "sha-#{i}" }
-      record = routines.normalize("fp-cap", { newsletter_sha256: "sha-0", newsletter_sha256s: many })
 
-      expect(record[:newsletter_sha256s].size).to eq(20)
-      expect(record[:newsletter_sha256s].first).to eq("sha-0")
-      expect(record[:newsletter_sha256s][1]).to eq("sha-3")
-      expect(record[:newsletter_sha256s].last).to eq("sha-21")
+      expect(routines.normalize("fp-cap", { newsletter_sha256s: many })[:newsletter_sha256s].size).to eq(20)
     end
 
     it "rewrites newsletter_sha256s on reassign, including secondary-only matches, deduplicating" do

@@ -55,12 +55,7 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
           body: [{ "found" => { "name" => doc_name,
                                 "fields" => { "status" => { "stringValue" => "pending" } } } }].to_json
         )
-      commit_body = nil
-      stub_request(:post, commit_url).with do |req|
-        commit_body = JSON.parse(req.body)
-        true
-      end
-                                     .to_return(status: 200, body: "{}")
+      commits = record_bodies(:post, commit_url)
 
       result = client.transaction do |tx|
         ref = collection("notices").doc("fp1")
@@ -70,23 +65,16 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
       end
 
       expect(result).to eq("approved")
-      expect(commit_body["transaction"]).to eq("tx-1")
-      write = commit_body["writes"].first
+      expect(commits.last["transaction"]).to eq("tx-1")
+      write = commits.last["writes"].first
       expect(write["currentDocument"]).to be_nil
       expect(write["updateMask"]["fieldPaths"]).to eq(["status"])
       expect(write["update"]["fields"]["status"]).to eq({ "stringValue" => "approved" })
     end
 
     it "tx.update commits with an exists precondition" do
-      stub_request(:post, begin_url).to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
-      stub_request(:post, "#{base}:batchGet")
-        .to_return(status: 200, body: [{ "found" => { "name" => doc_name, "fields" => {} } }].to_json)
-      commit_body = nil
-      stub_request(:post, commit_url).with do |req|
-        commit_body = JSON.parse(req.body)
-        true
-      end
-                                     .to_return(status: 200, body: "{}")
+      stub_transaction
+      commits = record_bodies(:post, commit_url)
 
       client.transaction do |tx|
         ref = collection("notices").doc("fp1")
@@ -94,19 +82,12 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
         tx.update(ref, { status: "skipped" })
       end
 
-      expect(commit_body["writes"].first["currentDocument"]).to eq("exists" => true)
+      expect(commits.last["writes"].first["currentDocument"]).to eq("exists" => true)
     end
 
     it "tx.delete buffers a delete write" do
-      stub_request(:post, begin_url).to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
-      stub_request(:post, "#{base}:batchGet")
-        .to_return(status: 200, body: [{ "found" => { "name" => doc_name, "fields" => {} } }].to_json)
-      commit_body = nil
-      stub_request(:post, commit_url).with do |req|
-        commit_body = JSON.parse(req.body)
-        true
-      end
-                                     .to_return(status: 200, body: "{}")
+      stub_transaction
+      commits = record_bodies(:post, commit_url)
 
       client.transaction do |tx|
         ref = collection("notices").doc("fp1")
@@ -114,17 +95,11 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
         tx.delete(ref)
       end
 
-      expect(commit_body["writes"]).to eq([{ "delete" => doc_name }])
+      expect(commits.last["writes"]).to eq([{ "delete" => doc_name }])
     end
 
     it "delete followed by a merge-set resurrects attrs-only (no pre-delete fields)" do
-      stub_request(:post, begin_url).to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
-      stub_request(:post, "#{base}:batchGet").to_return(
-        status: 200,
-        body: [{ "found" => { "name" => doc_name,
-                              "fields" => { "status" => { "stringValue" => "pending" },
-                                            "title" => { "stringValue" => "Old" } } } }].to_json
-      )
+      stub_transaction(fields: { "status" => { "stringValue" => "pending" }, "title" => { "stringValue" => "Old" } })
       stub_request(:post, commit_url).to_return(status: 200, body: "{}")
 
       result = client.transaction do |tx|
@@ -141,12 +116,7 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
       stub_request(:post, begin_url).to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
       stub_request(:post, "#{base}:batchGet")
         .to_return(status: 200, body: [{ "missing" => doc_name }].to_json)
-      commit_body = nil
-      stub_request(:post, commit_url).with do |req|
-        commit_body = JSON.parse(req.body)
-        true
-      end
-                                     .to_return(status: 200, body: "{}")
+      commits = record_bodies(:post, commit_url)
 
       result = client.transaction do |tx|
         snap = tx.get(collection("notices").doc("fp1"))
@@ -154,20 +124,15 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
       end
 
       expect(result).to eq(:absent)
-      expect(commit_body["writes"]).to eq([])
+      expect(commits.last["writes"]).to eq([])
     end
 
     it "rolls back and re-raises when the block raises" do
       stub_request(:post, begin_url).to_return(status: 200, body: { "transaction" => "tx-1" }.to_json)
-      rollback_body = nil
-      stub_request(:post, rollback_url).with do |req|
-        rollback_body = JSON.parse(req.body)
-        true
-      end
-                                       .to_return(status: 200, body: "{}")
+      rollbacks = record_bodies(:post, rollback_url)
 
       expect { client.transaction { raise ArgumentError, "boom" } }.to raise_error(ArgumentError, "boom")
-      expect(rollback_body["transaction"]).to eq("tx-1")
+      expect(rollbacks.last["transaction"]).to eq("tx-1")
     end
 
     it "drops the session even when the rollback itself fails transport-wise" do
