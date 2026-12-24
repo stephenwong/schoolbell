@@ -3,9 +3,9 @@ terraform {
 
   backend "gcs" {
     # Terraform forbids variables in backend blocks, so this literal must
-    # equal "<project_id>-schoolbell-tfstate" in prod.tfvars. Changing
-    # project_id requires creating the new bucket and migrating state
-    # (`terraform init -migrate-state`); see terraform/README.md.
+    # equal "<project_id>-schoolbell-tfstate" in prod.tfvars. A new project
+    # needs a new, empty bucket and `terraform init -reconfigure`. Never copy the
+    # old state across: it lists the old project's resources. See terraform/README.md.
     bucket = "schoolbell-sw01-schoolbell-tfstate"
     prefix = "schoolbell/prod"
   }

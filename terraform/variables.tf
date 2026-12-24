@@ -147,3 +147,14 @@ variable "image_tag" {
     error_message = "image_tag must not be empty."
   }
 }
+
+variable "deploy_run" {
+  type        = string
+  default     = "manual"
+  description = "Which try at a deploy this is (GitHub run ID and attempt), so that every try starts a new copy of the app."
+
+  validation {
+    condition     = can(regex("^[a-z0-9_-]{1,63}$", var.deploy_run))
+    error_message = "deploy_run is used as a Cloud Run label: 1 to 63 lowercase letters, digits, dashes or underscores."
+  }
+}

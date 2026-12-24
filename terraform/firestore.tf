@@ -14,6 +14,8 @@ resource "google_firestore_field" "ttl" {
   database   = google_firestore_database.default.name
   collection = each.value
   field      = "expires_at"
+  # Google may need longer than a deploy is allowed to take.
+  skip_wait = true
 
   ttl_config {}
 

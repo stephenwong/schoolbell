@@ -14,7 +14,6 @@ jobs:
       id-token: write
     env:
       TF_IN_AUTOMATION: "true"
-      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -26,6 +25,7 @@ jobs:
       # Proceed only when this SHA is still the tip, or is an ancestor of
       # the tip and every later change is docs-only (its own publish ran
       # before the tip moved, but the tip push itself skipped publish).
+      # The empty path means that the later changes cancelled each other out.
       # Otherwise this run is superseded and later steps are skipped.
       - name: Check this SHA is still the deployable tip
         id: tip-guard
@@ -41,24 +41,16 @@ jobs:
             docs_only=true
             while IFS= read -r path; do
               case "$path" in
-                *.md|docs/*|.github/*|.rubocop.yml|.editorconfig) ;;
+                ''|*.md|docs/*|.github/*|.rubocop.yml|.editorconfig) ;;
                 *) docs_only=false; break ;;
               esac
-            done <<< "$(git diff --name-only "$sha" "$tip")"
+            done <<< "$(git diff --no-renames --name-only "$sha" "$tip")"
             if [ "$docs_only" = "true" ]; then
               proceed=true
             fi
           fi
           echo "tip=${tip} sha=${sha} proceed=${proceed}"
           echo "proceed=${proceed}" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Terraform providers
-        if: steps.tip-guard.outputs.proceed == 'true'
-        uses: actions/cache@v6
-        with:
-          path: ${{ github.workspace }}/.terraform-plugin-cache
-          key: ${{ runner.os }}-terraform-${{ hashFiles('terraform/versions.tf') }}
-          restore-keys: ${{ runner.os }}-terraform-
 
       - name: Authenticate to Google Cloud (Terraform WIF)
         if: steps.tip-guard.outputs.proceed == 'true'
@@ -76,14 +68,14 @@ jobs:
       - name: Terraform init
         if: steps.tip-guard.outputs.proceed == 'true'
         working-directory: terraform
-        run: |
-          mkdir -p "$TF_PLUGIN_CACHE_DIR"
-          terraform init -input=false -no-color
+        run: terraform init -input=false -no-color
 
+      # deploy_run makes every try a real change. Without it, trying again after
+      # the new version failed to start finds nothing to do and passes.
       - name: Terraform plan
         if: steps.tip-guard.outputs.proceed == 'true'
         working-directory: terraform
-        run: terraform plan -input=false -no-color -var-file=prod.tfvars -var="image_tag=${GITHUB_SHA}" -out=tfplan
+        run: terraform plan -input=false -no-color -var-file=prod.tfvars -var="image_tag=${GITHUB_SHA}" -var="deploy_run=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -out=tfplan
 
       - name: Terraform apply
         if: steps.tip-guard.outputs.proceed == 'true'

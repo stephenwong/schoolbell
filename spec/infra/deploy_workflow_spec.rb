@@ -23,7 +23,6 @@ RSpec.describe "Deploy Terraform reusable workflow" do
     expect(deploy_job).to include("runs-on: ubuntu-latest")
     expect(deploy_job).to include("environment: production")
     expect(deploy_job).to include('TF_IN_AUTOMATION: "true"')
-    expect(deploy_job).to include("TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache")
     expect(deploy_job.scan("contents: read").size).to eq(1)
     expect(deploy_job.scan("id-token: write").size).to eq(1)
     # The deploy-prod concurrency lock lives on the caller stub only.
@@ -32,7 +31,7 @@ RSpec.describe "Deploy Terraform reusable workflow" do
     # BL-023: bounded callee job, and the checkout deliberately keeps
     # default persisted credentials — the tip-guard's live
     # `git fetch origin` needs the token (the one carve-out from
-    # persist-credentials: false, applied to the other six checkouts).
+    # persist-credentials: false, applied to the other five checkouts).
     expect(deploy_job).to include("timeout-minutes: 15")
     expect(deploy_workflow).not_to include("persist-credentials: false")
   end
@@ -47,9 +46,9 @@ RSpec.describe "Deploy Terraform reusable workflow" do
     expect(apply).to include("git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main")
     expect(apply).to include("git merge-base --is-ancestor")
     expect(apply).to include('echo "proceed=${proceed}" >> "$GITHUB_OUTPUT"')
-    # Every step after the guard (cache, auth, setup, init, plan, apply,
-    # smoke) is skipped when superseded.
-    expect(apply.scan("if: steps.tip-guard.outputs.proceed == 'true'").size).to eq(7)
+    # Every step after the guard (auth, setup, init, plan, apply, smoke) is
+    # skipped when superseded.
+    expect(apply.scan("if: steps.tip-guard.outputs.proceed == 'true'").size).to eq(6)
     expect(apply.index("Terraform apply")).to be < smoke_at
     # The tip guard reuses the changes job's docs-only path list verbatim.
     expect(deploy_workflow.scan("*.md|docs/*|.github/*|.rubocop.yml|.editorconfig").size).to eq(1)
@@ -74,6 +73,10 @@ RSpec.describe "Deploy Terraform reusable workflow" do
       /terraform plan .*-var-file=prod\.tfvars .*-var="image_tag=\$\{GITHUB_SHA\}" .*-out=tfplan/
     )
     expect(deploy_workflow).to match(/terraform apply .*-auto-approve tfplan/)
+    # Without it, a second try finds nothing to change and passes, while the old version still runs.
+    expect(deploy_workflow).to match(/terraform plan .*-var="deploy_run=\$\{GITHUB_RUN_ID\}-\$\{GITHUB_RUN_ATTEMPT\}"/)
+    expect(read_repo_file("terraform/cloud_run.tf"))
+      .to match(/template \{\n\s+labels\s+=\s+\{ deploy_run = var\.deploy_run \}/)
     expect(deploy_workflow).to match(/service_account:\s+\$\{\{\s*vars\.GCP_TERRAFORM_SA\s*\}\}/)
     expect(deploy_workflow).to include("GCP_WIF_PROVIDER")
     expect(deploy_workflow).to include("terraform init -input=false -no-color")

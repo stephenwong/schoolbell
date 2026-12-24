@@ -33,9 +33,6 @@ jobs:
             echo "AR_REPO=${AR_REPO}"
           } >> "$GITHUB_ENV"
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
       - name: Get current date (UTC)
         id: trivy-date
         run: echo "date=$(date -u +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
@@ -55,13 +52,15 @@ jobs:
       - name: Prune Java DB from Trivy cache
         run: rm -rf "${{ github.workspace }}/.trivy-cache/java-db"
 
+      # No layer cache: each build must fetch the latest gems and system
+      # packages (ADR-021, latest versions over pinning).
       - name: Build container image
         env:
           BUILDKIT_PROGRESS: plain
         run: |
           IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/app:${IMAGE_TAG}"
           echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
-          docker buildx build --cache-from type=gha,ignore-error=true --cache-to type=gha,mode=max,ignore-error=true -t "${IMAGE}" --load .
+          docker build -t "${IMAGE}" .
 
       # BL-022 Gate 0 evidence: proves the Bootsnap cache baked into the
       # image is present and actually speeds the boot require. Diagnostic

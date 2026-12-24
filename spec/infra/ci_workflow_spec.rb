@@ -3,8 +3,8 @@
 require "spec_helper"
 require_relative "../support/repo_file_helpers"
 
-# Locks the BL-017 CI/CD contract: parallel CI jobs, buildx GHA layer caching,
-# Trivy skip-on-exact-cache-hit, docs-only deploy skip, and cache keep-warm.
+# Locks the BL-017 CI/CD contract: parallel CI jobs, Trivy skip-on-exact-cache-hit
+# and docs-only deploy skip (its scripts are run in docs_only_push_spec.rb).
 # Per ADR-021 (BL-020) Actions float by major version tag and jobs run on
 # ubuntu-latest — pinning was deliberately removed; the only full-tag
 # exception is trivy-action (no floating v0 exists upstream). Publish/deploy
@@ -13,10 +13,7 @@ require_relative "../support/repo_file_helpers"
 RSpec.describe "CI/CD workflow build speed (BL-017)" do
   include RepoFileHelpers
 
-  let(:setup_buildx_action) { "docker/setup-buildx-action@v4" }
   let(:actions_cache) { "actions/cache@v6" }
-  let(:tf_plugin_cache_dir) { "${{ github.workspace }}/.terraform-plugin-cache" }
-  let(:tf_cache_key) { "${{ runner.os }}-terraform-${{ hashFiles('terraform/versions.tf') }}" }
   let(:publish_if) do
     "if: github.ref == 'refs/heads/main' && github.event_name == 'push' " \
       "&& needs.changes.outputs.docs_only != 'true'"
@@ -42,8 +39,7 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
 
     expect(local_refs).to eq(["./.github/workflows/publish-image.yml",
                               "./.github/workflows/deploy-terraform.yml"])
-    expect(action_refs.map(&:size)).to eq([11, 7, 4])
-    expect(refs.size).to eq(22)
+    expect(action_refs.map(&:size)).to eq([8, 6, 3])
     trivy_refs = refs.select { |ref| ref.start_with?("aquasecurity/trivy-action@") }
     expect(trivy_refs).to eq(["aquasecurity/trivy-action@v0.36.0"] * 2)
     refs.each do |ref|
@@ -60,7 +56,7 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
   it "runs every job on ubuntu-latest (ADR-021/BL-020)" do
     runners = workflow_union.scan(/runs-on:\s*(\S+)/).flatten
 
-    expect(runners.size).to eq(7)
+    expect(runners.size).to eq(6)
     expect(runners.uniq).to eq(["ubuntu-latest"])
     expect(workflow_union).not_to include("ubuntu-24.04")
   end
@@ -73,20 +69,21 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
   end
 
   it "splits CI into parallel jobs that publish-image needs alongside changes" do
-    %w[ruby-ci secrets-scan terraform-check changes keep-warm].each do |job|
+    %w[ruby-ci secrets-scan terraform-check changes].each do |job|
       expect(workflow).to match(/^  #{job}:\s*$/), "missing #{job} job"
     end
     expect(workflow).to include("needs: [ruby-ci, secrets-scan, terraform-check, changes]")
   end
 
-  it "gives each parallel CI job its own cancel-in-progress concurrency group" do
+  it "cancels older checks on the same pull request, but never on another push" do
     %w[ruby secrets terraform].each do |lane|
-      expect(workflow).to include("group: ci-#{lane}-${{ github.ref }}")
+      expect(workflow).to include("group: ci-#{lane}-${{ github.event.pull_request.number || github.run_id }}")
     end
     expect(workflow.scan("cancel-in-progress: true").size).to eq(3)
-    # Deploy concurrency must stay non-cancelling (on the caller stub).
-    expect(workflow).to include("group: deploy-prod")
-    expect(workflow).to match(/group: deploy-prod\s*\n\s*cancel-in-progress: false/)
+  end
+
+  it "never cancels a deploy, or drops one that is waiting" do
+    expect(workflow).to match(/group: deploy-prod\s*\n\s*cancel-in-progress: false\s*\n\s*queue: max\n/)
   end
 
   it "runs RuboCop parallel against a cached cache root" do
@@ -100,9 +97,9 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
   it "gates the CI jobs to push/pull_request and keeps full-history checkouts where needed" do
     ci_if = "if: github.event_name == 'push' || github.event_name == 'pull_request'"
     expect(workflow.scan(ci_if).size).to eq(3)
-    # secrets-scan (gitleaks full history) and changes (push diff) keep
-    # history in the caller; terraform-apply (tip-guard ancestor check)
-    # keeps it in the deploy callee.
+    # secrets-scan (gitleaks reads the pushed commits) and changes (push
+    # diff) keep history in the caller; terraform-apply (tip-guard ancestor
+    # check) keeps it in the deploy callee.
     expect(workflow.scan("fetch-depth: 0").size).to eq(2)
     expect(workflow_union.scan("fetch-depth: 0").size).to eq(3)
     expect(job_section(text: workflow, job: "secrets-scan")).to include("fetch-depth: 0")
@@ -115,7 +112,7 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     expect(workflow).to match(/^  changes:\s*$/)
     expect(workflow).to include("docs_only: ${{ steps.docs.outputs.docs_only }}")
     expect(workflow).to include("docs_only=false")
-    expect(workflow).to include("git diff --name-only")
+    expect(job_section(text: workflow, job: "changes")).to include("actions: read")
     # Workflow/config-only paths never enter the runtime image (.dockerignore),
     # so they skip publish/deploy like docs. The tip guard reuses this list:
     # one copy in the caller (changes), one in the deploy callee (tip guard).
@@ -124,21 +121,10 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     expect(workflow_union.scan(docs_pattern).size).to eq(2)
   end
 
-  it "keeps the Docker cache warm twice-weekly without deploying" do
-    expect(workflow).to include('cron: "0 6 * * 1,4"')
-    expect(workflow).to include("workflow_dispatch:")
-    expect(workflow).to include("if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'")
-    expect(workflow).to include("--output type=cacheonly")
-    expect(workflow).to include("--cache-to type=gha,mode=max,ignore-error=true")
-    expect(job_section(text: workflow, job: "keep-warm")).to include(setup_buildx_action)
-  end
-
-  it "caches Terraform providers identically in the check and apply jobs" do
-    expect(workflow_union.scan("TF_PLUGIN_CACHE_DIR: #{tf_plugin_cache_dir}").size).to eq(2)
-    expect(workflow_union.scan("path: #{tf_plugin_cache_dir}").size).to eq(2)
-    expect(workflow_union.scan("key: #{tf_cache_key}").size).to eq(2)
-    expect(workflow_union.scan('mkdir -p "$TF_PLUGIN_CACHE_DIR"').size).to eq(2)
-    expect(workflow.scan("TF_PLUGIN_CACHE_DIR: #{tf_plugin_cache_dir}").size).to eq(1)
+  it "keeps no Docker layers or Terraform providers between builds (ADR-021)" do
+    # Kept layers would hold back new gems and system packages, and Terraform
+    # ignores kept providers when there is no lock file.
+    expect(workflow_union).not_to match(/type=gha|buildx|schedule:|TF_PLUGIN_CACHE_DIR/)
   end
 
   it "calls the reusable publish/deploy workflows from gating stubs with the permissions pair" do
@@ -171,7 +157,7 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
       expect(stub).not_to include("timeout-minutes:")
     end
     expect(workflow_union.scan("id-token: write").size).to eq(4)
-    expect(workflow_union.scan("contents: read").size).to eq(5)
+    expect(workflow_union.scan("contents: read").size).to eq(6)
     expect(workflow_union.scan("environment: production").size).to eq(2)
     expect(workflow_union).not_to include("secrets: inherit")
   end
@@ -182,17 +168,16 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     expect(job_section(text: workflow, job: "secrets-scan")).to include("timeout-minutes: 10")
     expect(job_section(text: workflow, job: "terraform-check")).to include("timeout-minutes: 10")
     expect(job_section(text: workflow, job: "changes")).to include("timeout-minutes: 5")
-    expect(job_section(text: workflow, job: "keep-warm")).to include("timeout-minutes: 15")
-    # Five of the seven checkouts (all in this file) run no post-checkout
-    # git network ops; the publish callee is the sixth. The deploy callee
+    # Four of the six checkouts (all in this file) run no post-checkout
+    # git network ops; the publish callee is the fifth. The deploy callee
     # keeps persisted credentials for its tip-guard git fetch. Bound
     # per-job (not just file-wide count) so a misplaced occurrence
     # cannot satisfy the count.
-    %w[ruby-ci secrets-scan terraform-check changes keep-warm].each do |job|
+    %w[ruby-ci secrets-scan terraform-check changes].each do |job|
       expect(job_section(text: workflow, job: job)).to include("persist-credentials: false"),
                                                        "missing persist-credentials: false in #{job}"
     end
-    expect(workflow.scan("persist-credentials: false").size).to eq(5)
+    expect(workflow.scan("persist-credentials: false").size).to eq(4)
   end
 
   it "runs terraform fmt/init/validate in the caller terraform-check job" do

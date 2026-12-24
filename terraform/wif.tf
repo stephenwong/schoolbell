@@ -25,12 +25,9 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   depends_on = [google_project_service.this]
 }
 
-data "google_project" "this" {
-  project_id = var.project_id
-}
-
 locals {
-  wif_principal_set = "principalSet://iam.googleapis.com/projects/${data.google_project.this.number}/locations/global/workloadIdentityPools/${local.wif_pool_id}/attribute.repository/${var.github_repo}"
+  # Built from the pool itself, so that Terraform creates the pool first.
+  wif_principal_set = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_repo}"
 }
 
 resource "google_service_account_iam_member" "deploy_workload_identity_user" {

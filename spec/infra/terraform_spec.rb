@@ -116,15 +116,40 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     expect(terraform_config).not_to include("google_secret_manager_secret_version")
   end
 
-  it "keeps the bootstrap README role loop in sync with terraform_project_roles" do
-    locals_roles_block = read_repo_file("terraform/locals.tf")[/terraform_project_roles = toset\(\[(.*?)\]\)/m, 1].to_s
-    locals_roles = locals_roles_block.scan(%r{"(roles/[^"]+)"}).flatten
-    loop_body = read_repo_file("terraform/README.md")[/for role in[^\n]*\n(.*?)^do$/m, 1].to_s
-    readme_roles = loop_body.scan(%r{roles/[\w.-]+})
+  # GitHub Actions can't create what it needs to sign in and upload, so the
+  # owner's one local apply has to cover all of it.
+  it "has the one-time setup create everything the first push needs" do
+    setup = read_repo_file("terraform/README.md")[/^## One-time setup.*?(?=^## )/m].to_s
+    targets = setup.scan(/-target=(\w+)\.(\w+)/)
+    declared = terraform_config.scan(/^resource "(\w+)" "(\w+)"/)
 
-    expect(locals_roles).not_to be_empty
-    expect(readme_roles).not_to be_empty
-    expect(readme_roles.sort).to eq(locals_roles.sort)
+    expect(targets).to contain_exactly(
+      %w[google_project_service this],
+      %w[google_artifact_registry_repository_iam_member deploy_writer],
+      %w[google_iam_workload_identity_pool_provider github],
+      %w[google_project_iam_member terraform],
+      %w[google_secret_manager_secret_iam_member runtime_accessor],
+      %w[google_service_account_iam_member deploy_workload_identity_user],
+      %w[google_service_account_iam_member terraform_act_as_runtime],
+      %w[google_service_account_iam_member terraform_workload_identity_user]
+    )
+    expect(declared).to include(*targets)
+    # Terraform can't turn these two on itself: it needs them to start.
+    expect(setup).to include("gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleapis.com")
+    # The four services Google lists for signing in from a deployment pipeline.
+    expect(read_repo_file("terraform/apis.tf"))
+      .to include('"iam.googleapis.com"', '"cloudresourcemanager.googleapis.com"',
+                  '"iamcredentials.googleapis.com"', '"sts.googleapis.com"')
+    # Kept outside Terraform, which would otherwise manage its own state bucket.
+    expect(setup).to match(/buckets add-iam-policy-binding.*schoolbell-terraform@.*storage\.admin/m)
+  end
+
+  it "lists every secret that needs a first value in the one-time setup" do
+    setup = read_repo_file("terraform/README.md")[/^## One-time setup.*?(?=^## )/m].to_s
+    names = read_repo_file("terraform/locals.tf")[/secret_names = toset\(\[(.*?)\]\)/m, 1].scan(/"(\w+)"/).flatten
+
+    expect(names).not_to be_empty
+    expect(names.reject { |name| setup.include?("`#{name}`") }).to eq([])
   end
 
   it "manages Firestore TTL policies and Firebase Hosting/rules releases" do
@@ -226,7 +251,27 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     bucket = versions[/bucket\s+=\s+"([^"]+)"/, 1]
 
     expect(bucket).to eq("#{tfvar_string("project_id")}-schoolbell-tfstate")
-    expect(versions).to include("-migrate-state")
+  end
+
+  # Copied state still lists the old project's resources, so Terraform would try to
+  # delete the old site.
+  it "tells people to start a new project with empty state" do
+    %w[terraform/versions.tf terraform/README.md].each do |path|
+      text = read_repo_file(path)
+      expect(text).to include("terraform init -reconfigure"), path
+      expect(text).not_to match(/(?<!never )(?<!not )(?:run|running) `?terraform init -migrate-state/i), path
+    end
+  end
+
+  it "waits for GitHub's identity pool before letting it sign in as an account" do
+    expect(read_repo_file("terraform/wif.tf"))
+      .to include("principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/")
+  end
+
+  # Google can take longer to build one than a deploy may last, and a deploy that is
+  # cut off leaves the state locked.
+  it "doesn't wait for Google to build an expiry rule" do
+    expect(read_repo_file("terraform/firestore.tf")).to match(/"google_firestore_field" "ttl" \{.*?skip_wait\s+= true/m)
   end
 
   it "excludes oauth_tokens from the exact TTL collection set" do

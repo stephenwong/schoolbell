@@ -36,6 +36,7 @@ resource "google_cloud_run_v2_service" "app" {
   }
 
   template {
+    labels                           = { deploy_run = var.deploy_run }
     service_account                  = google_service_account.runtime.email
     max_instance_request_concurrency = 10
     timeout                          = "90s"

@@ -5,9 +5,6 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  schedule:
-    - cron: "0 6 * * 1,4"
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,8 +15,10 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Only newer commits on the same pull request cancel these checks. Every push
+    # to main finishes its own, so each one shows whether it passed.
     concurrency:
-      group: ci-ruby-${{ github.ref }}
+      group: ci-ruby-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     steps:
       - name: Checkout repository
@@ -71,7 +70,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: ci-secrets-${{ github.ref }}
+      group: ci-secrets-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     steps:
       - name: Checkout repository
@@ -91,22 +90,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: ci-terraform-${{ github.ref }}
+      group: ci-terraform-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
-    env:
-      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - name: Cache Terraform providers
-        uses: actions/cache@v6
-        with:
-          path: ${{ github.workspace }}/.terraform-plugin-cache
-          key: ${{ runner.os }}-terraform-${{ hashFiles('terraform/versions.tf') }}
-          restore-keys: ${{ runner.os }}-terraform-
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v4
@@ -119,7 +109,6 @@ jobs:
       - name: Terraform validate
         working-directory: terraform
         run: |
-          mkdir -p "$TF_PLUGIN_CACHE_DIR"
           terraform init -backend=false -input=false -no-color
           terraform validate -no-color
 
@@ -128,6 +117,9 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       docs_only: ${{ steps.docs.outputs.docs_only }}
     steps:
@@ -137,14 +129,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check whether the push touched only docs
+      # Compare with the last push whose run succeeded, not just the push before
+      # this one: if that one failed, its code still has to go live. Read every
+      # commit since then, not just the net difference: a failed run can still have
+      # put its code live, so undoing that code needs a deploy too. An empty commit
+      # always deploys: it restarts the app to load new secrets
+      # (docs/runbooks/production-settings.md).
+      - name: Check whether only docs changed since the last successful push
         id: docs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           docs_only=false
-          before="${{ github.event.before }}"
-          if [ -n "$before" ] && [ "$before" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${before}^{commit}" 2>/dev/null; then
-            changed="$(git diff --name-only "$before" "${{ github.sha }}" 2>/dev/null || true)"
-            if [ -n "$changed" ]; then
+          before="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci-cd.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)"
+          if [ -n "$before" ] && git merge-base --is-ancestor "$before" "$GITHUB_SHA" 2>/dev/null; then
+            changed="$(git log --format= --first-parent --no-renames --name-only "${before}..${GITHUB_SHA}" 2>/dev/null || true)"
+            commits="$(git rev-list --count --first-parent "${before}..${GITHUB_SHA}")"
+            # "-- ." leaves out the empty commits.
+            if [ -n "$changed" ] && [ "$commits" = "$(git rev-list --count --first-parent "${before}..${GITHUB_SHA}" -- .)" ]; then
               docs_only=true
               while IFS= read -r path; do
                 # Keep coupled to .dockerignore: files that never enter the
@@ -168,32 +170,16 @@ jobs:
       contents: read
       id-token: write
 
-  keep-warm:
-    name: Keep Docker cache warm
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Refresh build cache
-        env:
-          BUILDKIT_PROGRESS: plain
-        run: docker buildx build --cache-from type=gha,ignore-error=true --cache-to type=gha,mode=max,ignore-error=true --output type=cacheonly .
-
   terraform-apply:
     name: Terraform Apply (Production)
     needs: publish-image
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    # Let every waiting deploy have its turn. By default a slower, older one
+    # that arrives last would push out a newer one that is still waiting.
     concurrency:
       group: deploy-prod
       cancel-in-progress: false
+      queue: max
     uses: ./.github/workflows/deploy-terraform.yml
     permissions:
       contents: read

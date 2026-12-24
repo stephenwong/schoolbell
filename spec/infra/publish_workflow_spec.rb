@@ -4,13 +4,12 @@ require "spec_helper"
 require_relative "../support/repo_file_helpers"
 
 # Locks the reusable publish workflow (S9 split of ci-cd.yml): Trivy
-# skip-on-exact-cache-hit, buildx GHA layer caching, late WIF auth, and
-# prod.tfvars sed parsing. Caller gating/stubs live in ci_workflow_spec.rb.
+# skip-on-exact-cache-hit, late WIF auth, and prod.tfvars sed parsing. Caller
+# gating/stubs live in ci_workflow_spec.rb.
 RSpec.describe "Publish container image reusable workflow" do
   include RepoFileHelpers
 
   let(:trivy_action) { "aquasecurity/trivy-action@v0.36.0" }
-  let(:setup_buildx_action) { "docker/setup-buildx-action@v4" }
   let(:trivy_cache_dir) { "${{ github.workspace }}/.trivy-cache" }
 
   def publish_workflow
@@ -35,9 +34,9 @@ RSpec.describe "Publish container image reusable workflow" do
   end
 
   it "skips DB updates only on an exact Trivy cache hit, with both scan steps otherwise identical" do
-    # Daily bucket (BL-023): hourly keys churned ~1 GiB entries/day and
-    # evicted the buildx layer cache via the repo cache quota. Accepted
-    # tradeoff: worst-case DB age ~48h at the UTC boundary.
+    # Daily bucket (BL-023): hourly keys filled the repo cache quota with
+    # ~1 GiB entries. Accepted tradeoff: worst-case DB age ~48h at the UTC
+    # boundary.
     expect(publish_workflow).to include("date=$(date -u +'%Y-%m-%d')")
     expect(publish_workflow).to include("id: trivy-cache")
     expect(publish_workflow).to include("key: trivy-db-${{ steps.trivy-date.outputs.date }}")
@@ -73,12 +72,8 @@ RSpec.describe "Publish container image reusable workflow" do
     expect(publish_workflow.scan('exit-code: "1"').size).to eq(2)
   end
 
-  it "builds with buildx GHA layer caching that cannot fail the build" do
-    expect(publish_workflow).to include(setup_buildx_action)
-    expect(publish_workflow).to include("--cache-from type=gha,ignore-error=true")
-    expect(publish_workflow).to include("--cache-to type=gha,mode=max,ignore-error=true")
-    expect(publish_workflow).to include("--load .")
-    expect(publish_job).to include(setup_buildx_action)
+  it "builds the image that is then scanned and pushed" do
+    expect(publish_job).to include(%(docker build -t "${IMAGE}" .))
   end
 
   it "inspects the Bootsnap cache in the built image before scanning (BL-022 Gate 0, non-blocking)" do
@@ -149,7 +144,7 @@ RSpec.describe "Publish container image reusable workflow" do
     dockerignore = read_repo_file(".dockerignore")
     gitignore = read_repo_file(".gitignore")
 
-    ["gha-creds-*.json", "**/credentials.json", "**/*.pem", "**/*.key",
+    ["**/.env*", ".claude/", "gha-creds-*.json", "**/credentials.json", "**/*.pem", "**/*.key",
      "config/secrets.txt", "**/*.tfstate*", "**/tfplan", ".rubocop_cache/",
      # BL-023: the CI-restored Trivy cache (~3.5 GB unpacked) must never
      # enter the Docker build context / image.
