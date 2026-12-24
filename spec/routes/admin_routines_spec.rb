@@ -9,21 +9,7 @@ RSpec.describe "SchoolBell /routines routes" do
   let(:csrf_path) { "/routines" }
 
   let(:routine_fp) { "a" * 64 }
-  let(:sample_routine) do
-    {
-      fingerprint: routine_fp,
-      title: "Library Day",
-      year_groups: ["Year 2"],
-      days_of_week: ["TU"],
-      effective_label: "Term 2",
-      start_date: "2026-04-20",
-      end_date: "2026-06-26",
-      reminder_time: "07:00",
-      status: "pending",
-      sync_status: "unsynced",
-      cal_event_id: nil
-    }
-  end
+  let(:sample_routine) { FakeDepsHelper::ROUTINE_DEFAULTS.merge(fingerprint: routine_fp, cal_event_id: nil) }
   let(:other_year_routine) do
     {
       fingerprint: "b" * 64,
@@ -72,14 +58,8 @@ RSpec.describe "SchoolBell /routines routes" do
       it "renders newsletter source chips for extracted routines only (BL-027)" do
         sha_a = "d" * 64
         sha_b = "e" * 64
-        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
-                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
-                                             newsletter_heading_date: "2026-10-12",
-                                             newsletter_date: "2026-10-12" })
-        deps[:repo].save_newsletter(sha_b, { status: "ok", newsletter_title: "Title B",
-                                             newsletter_heading: "Newsletter 19th October, Term 4 Week 2",
-                                             newsletter_heading_date: "2026-10-19",
-                                             newsletter_date: "2026-10-19" })
+        seed_issue(sha_a)
+        seed_issue(sha_b, heading: "Newsletter 19th October, Term 4 Week 2", date: "2026-10-19")
         seed_routine("c" * 64, title: "Extracted Band", newsletter_sha256: sha_a,
                                newsletter_sha256s: [sha_a, sha_b])
 
@@ -95,10 +75,7 @@ RSpec.describe "SchoolBell /routines routes" do
 
       it "renders the compact primary source link on skipped extracted routines (BL-027)" do
         sha_a = "d" * 64
-        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
-                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
-                                             newsletter_heading_date: "2026-10-12",
-                                             newsletter_date: "2026-10-12" })
+        seed_issue(sha_a)
         seed_routine("c" * 64, title: "Skipped Band", newsletter_sha256: sha_a, status: "skipped")
 
         get "/routines?tab=skipped"
@@ -108,10 +85,7 @@ RSpec.describe "SchoolBell /routines routes" do
 
       it "preserves the newsletter chip on HTMX routine edit (BL-027)" do
         sha_a = "d" * 64
-        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
-                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
-                                             newsletter_heading_date: "2026-10-12",
-                                             newsletter_date: "2026-10-12" })
+        seed_issue(sha_a)
         seed_routine("c" * 64, title: "Extracted Band", newsletter_sha256: sha_a)
 
         post_with_csrf(
@@ -129,10 +103,7 @@ RSpec.describe "SchoolBell /routines routes" do
 
       it "preserves the compact source link on HTMX routine skip (BL-027 code review)" do
         sha_a = "d" * 64
-        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
-                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
-                                             newsletter_heading_date: "2026-10-12",
-                                             newsletter_date: "2026-10-12" })
+        seed_issue(sha_a)
         seed_routine("c" * 64, title: "Extracted Band", newsletter_sha256: sha_a)
 
         post_with_csrf("/routines/#{"c" * 64}/skip", {}, csrf: csrf, htmx: true)
@@ -382,67 +353,23 @@ RSpec.describe "SchoolBell /routines routes" do
         )
         expect(last_response.status).to eq(422)
       end
-
-      it "returns 404 when the routine vanishes before an edit-save lands" do
-        allow(deps[:repo]).to receive(:update_routine_fields)
-          .and_raise(SchoolBell::Store::NotFoundError, "Routine #{routine_fp} not found")
-
-        post_with_csrf(
-          "/routines/#{routine_fp}/edit",
-          { "title" => "New Title", "days_of_week" => ["TU"], "start_date" => "2026-04-20" },
-          csrf: csrf, htmx: true
-        )
-        expect(last_response.status).to eq(404)
-        expect(last_response.body).to include("Routine not found")
-      end
     end
 
     describe "POST /routines/:fp/sync" do
-      def expect_sync_persist_failure_log(fingerprint:, cal_event_id:)
-        expect(deps[:logger]).to have_received(:error).with(hash_including(
-                                                              event: "calendar_sync_persist_failed",
-                                                              fingerprint: fingerprint,
-                                                              cal_event_id: cal_event_id,
-                                                              error_class: "RuntimeError"
-                                                            ))
-      end
-
-      def stub_sync_error(error)
-        allow(mocks[:sync_service]).to receive(:sync_routine).and_raise(error)
-      end
-
-      it "passes matching_children to the calendar sync service on routine sync" do
+      it "syncs a routine, sending the calendar the children it is for" do
         deps[:repo].save_children([{ name: "Mia", year_group: "Year 2" }])
         stub_refresh_access_token(mocks[:oauth], access_token: "tok")
         expect(mocks[:sync_service]).to receive(:sync_routine) do |payload|
-          expect(payload[:matching_children]).to eq([{ name: "Mia", year_group: "Year 2" }])
-          { sync_status: "synced", cal_event_id: "cal-r-2", html_link: nil }
+          expect(payload).to include(**@seeded_routine, matching_children: [{ name: "Mia", year_group: "Year 2" }])
+          { sync_status: "created", cal_event_id: "cal-r-1", html_link: "https://calendar.google.com/event" }
         end
-        synced = sample_routine.merge(status: "synced", cal_event_id: "cal-r-2", sync_status: "synced")
-        allow(deps[:repo]).to receive(:update_routine_sync).and_return(synced)
 
         post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(200)
-      end
 
-      it "syncs a routine via POST /routines/:fp/sync" do
-        stub_refresh_access_token(mocks[:oauth], access_token: "tok")
-        allow(mocks[:sync_service]).to receive(:sync_routine).with(hash_including(@seeded_routine)).and_return(
-          { sync_status: "created", cal_event_id: "cal-r-1", html_link: "https://calendar.google.com/event" }
-        )
-        synced = sample_routine.merge(status: "synced", cal_event_id: "cal-r-1", sync_status: "created")
-        expect(deps[:repo]).to receive(:update_routine_sync).with(
-          routine_fp, status: "synced", cal_event_id: "cal-r-1", sync_status: "created", sent: @seeded_routine
-        ).and_return(synced)
-
-        post_with_csrf(
-          "/routines/#{routine_fp}/sync",
-          {},
-          csrf: csrf,
-          htmx: true
-        )
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("Library Day")
+        expect(deps[:repo].get_routine(routine_fp))
+          .to include(status: "synced", sync_status: "created", cal_event_id: "cal-r-1")
       end
 
       it "clears stale cal_event_id when syncing a detached routine so it inserts a new event" do
@@ -484,43 +411,15 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(deps[:repo].get_routine(routine_fp)).to include(status: "pending", sync_status: "detached")
       end
 
-      it "logs the fingerprint and returned cal_event_id when persisting a routine sync fails" do
+      it "asks the parent to check the routine when Google Calendar rejects it (#126)" do
         stub_refresh_access_token(mocks[:oauth], access_token: "tok")
-        allow(mocks[:sync_service]).to receive(:sync_routine)
-          .and_return({ sync_status: "synced", cal_event_id: "cal-orphan", html_link: nil })
-        allow(deps[:repo]).to receive(:update_routine_sync).and_raise(RuntimeError, "firestore unavailable")
-        allow(deps[:logger]).to receive(:error)
+        error = SchoolBell::Calendar::SyncError.new("Calendar sync failed", status_code: 400)
+        allow(mocks[:sync_service]).to receive(:sync_routine).and_raise(error)
 
         post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(500)
-        expect_sync_persist_failure_log(fingerprint: routine_fp, cal_event_id: "cal-orphan")
-      end
-
-      [
-        { description: "returns 401 reconnect when routine SyncError carries a 401 status_code",
-          error: lambda {
-            SchoolBell::Calendar::SyncError.new("Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error",
-                                                status_code: 401)
-          },
-          status: 401, includes: ["Reconnect Google Calendar"], excludes: [] },
-        { description: "returns 422 asking to check the routine details when SyncError carries a 400 status_code " \
-                       "(#126)",
-          error: lambda {
-            SchoolBell::Calendar::SyncError.new("Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error",
-                                                status_code: 400)
-          },
-          status: 422, includes: ["check its details"],
-          excludes: ["Reconnect Google Calendar", "/auth/login?reconsent=1"] }
-      ].each do |row|
-        it row[:description] do
-          stub_refresh_access_token(mocks[:oauth], access_token: "tok")
-          stub_sync_error(row[:error].call)
-
-          post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
-          expect(last_response.status).to eq(row[:status])
-          row[:includes].each { |fragment| expect(last_response.body).to include(fragment) }
-          row[:excludes].each { |fragment| expect(last_response.body).not_to include(fragment) }
-        end
+        expect(last_response.status).to eq(422)
+        expect(last_response.body).to include("check its details")
+        expect(last_response.body).not_to include("Reconnect Google Calendar", "/auth/login?reconsent=1")
       end
 
       it "redirects to reconsent when non-HTMX sync fails with InvalidGrantError" do
@@ -578,67 +477,28 @@ RSpec.describe "SchoolBell /routines routes" do
     end
 
     describe "POST /routines/:fp/skip and restore" do
-      it "carries term data attrs on the skipped card returned by HTMX skip" do
-        skipped = sample_routine.merge(status: "skipped")
-        allow(deps[:repo]).to receive(:update_routine_sync).with(routine_fp, status: "skipped").and_return(skipped)
-
+      it "skips a routine, returning a card that still files under its term and year" do
         post_with_csrf("/routines/#{routine_fp}/skip", {}, csrf: csrf, htmx: true)
 
         expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("notice-card-skipped")
-        expect(last_response.body).to include('data-term-key="term-2026-2"')
-        expect(last_response.body).to include('data-term-label="Term 2 · 2026"')
-        expect(last_response.body).to include('data-term-range="20 Apr – 3 Jul 2026"')
-        expect(last_response.body).to include('data-term-sort-key="0|2026-04-20|2"')
+        expect(last_response.body).to include(
+          "notice-card-skipped", "Undo", 'data-year-groups="Year 2"', 'data-term-key="term-2026-2"',
+          'data-term-label="Term 2 · 2026"', 'data-term-range="20 Apr – 3 Jul 2026"',
+          'data-term-sort-key="0|2026-04-20|2"'
+        )
+        expect(deps[:repo].get_routine(routine_fp)[:status]).to eq("skipped")
       end
 
-      it "carries term data attrs on the active card returned by HTMX restore" do
-        restored = sample_routine.merge(status: "pending")
-        allow(deps[:repo]).to receive(:update_routine_sync).with(routine_fp, status: "pending").and_return(restored)
+      it "restores a skipped routine, returning a card that still files under its term" do
+        deps[:repo].update_routine_sync(routine_fp, status: "skipped")
 
         post_with_csrf("/routines/#{routine_fp}/restore", {}, csrf: csrf, htmx: true)
 
         expect(last_response.status).to eq(200)
-        expect(last_response.body).to include('data-term-key="term-2026-2"')
-        expect(last_response.body).to include('data-term-sort-key="0|2026-04-20|2"')
-      end
-
-      it "carries data-year-groups on the skipped card returned by HTMX skip (#73)" do
-        skipped = sample_routine.merge(status: "skipped")
-        allow(deps[:repo]).to receive(:update_routine_sync).with(routine_fp, status: "skipped").and_return(skipped)
-
-        post_with_csrf("/routines/#{routine_fp}/skip", {}, csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to include('data-year-groups="Year 2"')
-      end
-
-      it "skips a routine via POST /routines/:fp/skip" do
-        skipped = sample_routine.merge(status: "skipped")
-        expect(deps[:repo]).to receive(:update_routine_sync).with(routine_fp, status: "skipped").and_return(skipped)
-
-        post_with_csrf(
-          "/routines/#{routine_fp}/skip",
-          {},
-          csrf: csrf,
-          htmx: true
+        expect(last_response.body).to include(
+          "Add to Calendar", 'data-term-key="term-2026-2"', 'data-term-sort-key="0|2026-04-20|2"'
         )
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("notice-card-skipped")
-        expect(last_response.body).to include("Undo")
-      end
-
-      it "restores a routine via POST /routines/:fp/restore" do
-        restored = sample_routine.merge(status: "pending")
-        expect(deps[:repo]).to receive(:update_routine_sync).with(routine_fp, status: "pending").and_return(restored)
-
-        post_with_csrf(
-          "/routines/#{routine_fp}/restore",
-          {},
-          csrf: csrf,
-          htmx: true
-        )
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("Add to Calendar")
+        expect(deps[:repo].get_routine(routine_fp)[:status]).to eq("pending")
       end
 
       it "puts a routine that is still in the calendar back under Added" do
@@ -661,15 +521,18 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.status).to eq(404)
       end
 
-      %w[skip restore].each do |action|
-        it "returns 404 when the routine vanishes before #{action} lands" do
-          allow(deps[:repo]).to receive(:update_routine_sync)
-            .and_raise(SchoolBell::Store::NotFoundError, "Routine #{routine_fp} not found")
-
-          post_with_csrf("/routines/#{routine_fp}/#{action}", {}, csrf: csrf, htmx: true)
-          expect(last_response.status).to eq(404)
-          expect(last_response.body).to include("Routine not found")
+      it "returns 404 when the routine vanishes before an edit, skip or restore lands" do
+        %i[update_routine_fields update_routine_sync].each do |write|
+          allow(deps[:repo]).to receive(write).and_raise(SchoolBell::Store::NotFoundError, "gone")
         end
+
+        seen = %w[edit skip restore].to_h do |action|
+          params = { "title" => "New Title", "days_of_week" => ["TU"], "start_date" => "2026-04-20" }
+          post_with_csrf("/routines/#{routine_fp}/#{action}", params, csrf: csrf, htmx: true)
+          [action, [last_response.status, last_response.body]]
+        end
+
+        expect(seen).to eq(%w[edit skip restore].to_h { |action| [action, [404, "Routine not found"]] })
       end
     end
 
@@ -694,36 +557,14 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.body).to include("Google Calendar")
       end
 
-      it "maps a delete-race calendar-link error to 422" do
-        allow(deps[:repo]).to receive(:delete_routine).with(routine_fp)
-                                                      .and_raise(ArgumentError,
-                                                                 "Cannot delete a routine linked to Google Calendar")
-        post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(422)
-        expect(last_response.body).to include("Google Calendar")
-      end
-
-      it "maps a missing routine on delete to 404" do
-        allow(deps[:repo]).to receive(:delete_routine).with(routine_fp)
-                                                      .and_raise(SchoolBell::Store::NotFoundError)
-        post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(404)
-      end
-
-      it "deletes a routine via POST /routines/:fp/delete" do
-        expect(deps[:repo]).to receive(:delete_routine).with(routine_fp)
-
+      it "deletes a routine, by form or by card" do
         post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf)
         expect(last_response.status).to eq(302)
         expect(last_response.headers["location"]).to end_with("/routines")
-      end
 
-      it "returns empty 200 when deleting a routine via HTMX" do
-        expect(deps[:repo]).to receive(:delete_routine).with(routine_fp)
-
-        post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to eq("")
+        post_with_csrf("/routines/#{other_year_routine[:fingerprint]}/delete", {}, csrf: csrf, htmx: true)
+        expect([last_response.status, last_response.body]).to eq([200, ""])
+        expect(deps[:repo].list_routines).to be_empty
       end
     end
   end

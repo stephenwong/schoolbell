@@ -191,6 +191,11 @@ RSpec.describe "SchoolBell event merging" do
   describe "POST /notices/merge_batch" do
     let(:fp3) { "d" * 64 }
 
+    def merge_batch(target, sources, htmx: true, **fields)
+      params = { target_fingerprint: target, source_fingerprints: sources, **fields }
+      post_with_csrf("/notices/merge_batch", params.transform_keys(&:to_s), csrf: csrf, htmx: htmx)
+    end
+
     it "merges selected notices into target via HTMX and sanitizes field overrides" do
       seed_notice(fp1, title: "Athletics Day", status: "pending")
       seed_notice(fp2, title: "Sports Carnival", status: "pending")
@@ -221,11 +226,7 @@ RSpec.describe "SchoolBell event merging" do
       seed_notice(fp1, title: "Athletics Day", status: "pending")
       seed_notice(fp2, title: "Sports Carnival", status: "pending")
 
-      post_with_csrf(
-        "/notices/merge_batch",
-        { "target_fingerprint" => fp1, "source_fingerprints" => [fp2], "title" => "<b> </b>", "location" => "Oval" },
-        csrf: csrf, htmx: true
-      )
+      merge_batch(fp1, [fp2], title: "<b> </b>", location: "Oval")
 
       expect(deps[:repo].get_notice(fp1)).to include(title: "Athletics Day", location: "Oval")
     end
@@ -234,11 +235,7 @@ RSpec.describe "SchoolBell event merging" do
       seed_notice(fp1, title: "Cake Stall", start_date: "2027-03-11")
       seed_notice(fp2, title: "Cake Stall Day", start_date: "0027-03-12")
 
-      post_with_csrf(
-        "/notices/merge_batch",
-        { "target_fingerprint" => fp1, "source_fingerprints" => [fp2], "start_date" => "0027-03-12", "end_date" => "" },
-        csrf: csrf, htmx: true
-      )
+      merge_batch(fp1, [fp2], start_date: "0027-03-12", end_date: "")
 
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include("between 2000 and 2099")
@@ -256,8 +253,7 @@ RSpec.describe "SchoolBell event merging" do
       }
 
       seen = rows.transform_values do |(target, sources, _)|
-        params = { "target_fingerprint" => target, "source_fingerprints" => sources }
-        post_with_csrf("/notices/merge_batch", params, csrf: csrf, htmx: true)
+        merge_batch(target, sources)
         [last_response.status, last_response.body]
       end
 
@@ -268,11 +264,7 @@ RSpec.describe "SchoolBell event merging" do
       seed_notice(fp1, title: "Past Fete", start_date: (Date.today - 7).iso8601, status: "pending")
       seed_notice(fp2, title: "Skipped Fete Copy", start_date: (Date.today - 7).iso8601, status: "skipped")
 
-      post_with_csrf(
-        "/notices/merge_batch",
-        { "target_fingerprint" => fp1, "source_fingerprints" => [fp2] },
-        csrf: csrf, htmx: true
-      )
+      merge_batch(fp1, [fp2])
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include("Merged 1 event into Past Fete.")
       expect(deps[:repo].get_notice(fp2)[:status]).to eq("merged")
@@ -284,11 +276,7 @@ RSpec.describe "SchoolBell event merging" do
       seed_notice(fp1, title: "Athletics Day", status: "pending")
       seed_notice(fp2, title: "Sports Carnival", status: "pending")
 
-      post_with_csrf(
-        "/notices/merge_batch",
-        { "target_fingerprint" => fp1, "source_fingerprints" => [fp2] },
-        csrf: csrf
-      )
+      merge_batch(fp1, [fp2], htmx: false)
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/events")
       expect(deps[:repo].get_notice(fp2)[:status]).to eq("merged")
@@ -299,11 +287,7 @@ RSpec.describe "SchoolBell event merging" do
       seed_notice(fp2, title: "Source A", status: "pending")
       missing = "e" * 64
 
-      post_with_csrf(
-        "/notices/merge_batch",
-        { "target_fingerprint" => fp1, "source_fingerprints" => [fp2, missing] },
-        csrf: csrf, htmx: true
-      )
+      merge_batch(fp1, [fp2, missing])
       expect(last_response.status).to eq(404)
       expect(last_response.body).to include("One of these events has been deleted")
       expect(deps[:repo].get_notice(fp2)[:status]).to eq("pending")
@@ -313,9 +297,7 @@ RSpec.describe "SchoolBell event merging" do
       seed_notice(fp1, title: "Target", status: "pending")
       seed_notice(fp2, title: "Approved Source", status: "approved", sync_status: "synced", cal_event_id: "gcal-1")
 
-      post_with_csrf("/notices/merge_batch",
-                     { "target_fingerprint" => fp1, "source_fingerprints" => [fp2] },
-                     csrf: csrf, htmx: true)
+      merge_batch(fp1, [fp2])
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include("Google Calendar")
     end

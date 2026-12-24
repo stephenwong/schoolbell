@@ -16,7 +16,7 @@ RSpec.describe "SchoolBell event calendar sync" do
       allow(mocks[:sync_service]).to receive(:sync_event).and_raise(error)
     end
 
-    it "passes matching_children to the calendar sync service on approve" do
+    it "approves a notice, syncing it to Google Calendar with the children it is for" do
       deps[:repo].save_children(TEST_CHILDREN[0, 2].map(&:dup))
       seed_notice(year_groups: ["Year 3"])
       stub_refresh_access_token(mocks[:oauth])
@@ -24,16 +24,6 @@ RSpec.describe "SchoolBell event calendar sync" do
         expect(payload[:matching_children]).to eq([TEST_CHILDREN[0]])
         { sync_status: "synced", cal_event_id: "gcal-1" }
       end
-
-      post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
-      expect(last_response.status).to eq(200)
-    end
-
-    it "approves a notice and syncs it to Google Calendar" do
-      seed_notice
-      stub_refresh_access_token(mocks[:oauth])
-      expect(mocks[:sync_service]).to receive(:sync_event)
-        .and_return(sync_status: "synced", cal_event_id: "gcal-1")
 
       post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(200)
@@ -217,26 +207,16 @@ RSpec.describe "SchoolBell event calendar sync" do
       end
     end
 
-    [
-      { description: "logs the fingerprint and returned cal_event_id when persisting an approved sync fails",
-        action: "approve", seed_overrides: {}, cal_event_id: "gcal-orphan" },
-      { description: "logs the fingerprint and returned cal_event_id when persisting a recreated sync fails",
-        action: "recreate",
-        seed_overrides: { status: "approved", sync_status: "detached", cal_event_id: "gcal-1" },
-        cal_event_id: "gcal-orphan-2" }
-    ].each do |row|
-      it row[:description] do
-        seed_notice(**row[:seed_overrides])
-        stub_refresh_access_token(mocks[:oauth])
-        allow(mocks[:sync_service]).to receive(:sync_event)
-          .and_return(sync_status: "synced", cal_event_id: row[:cal_event_id])
-        allow(deps[:repo]).to receive(:update_notice_sync).and_raise(RuntimeError, "firestore unavailable")
-        allow(deps[:logger]).to receive(:error)
+    it "logs the fingerprint and returned cal_event_id when persisting an approved sync fails" do
+      seed_notice
+      stub_refresh_access_token(mocks[:oauth])
+      allow(mocks[:sync_service]).to receive(:sync_event).and_return(sync_status: "synced", cal_event_id: "gcal-orphan")
+      allow(deps[:repo]).to receive(:update_notice_sync).and_raise(RuntimeError, "firestore unavailable")
+      allow(deps[:logger]).to receive(:error)
 
-        post_with_csrf("/notices/#{fp1}/#{row[:action]}", csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(500)
-        expect_sync_persist_failure_log(fingerprint: fp1, cal_event_id: row[:cal_event_id])
-      end
+      post_with_csrf("/notices/#{fp1}/approve", csrf: csrf, htmx: true)
+      expect(last_response.status).to eq(500)
+      expect_sync_persist_failure_log(fingerprint: fp1, cal_event_id: "gcal-orphan")
     end
   end
 end

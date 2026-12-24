@@ -155,11 +155,6 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("Added (demo)")
       end
-
-      it "returns 404 for unknown demo notice IDs" do
-        post_with_csrf("/demo/notices/demo-999/approve", csrf: csrf)
-        expect(last_response.status).to eq(404)
-      end
     end
 
     describe "POST /demo/notices/:id/skip and restore" do
@@ -325,13 +320,6 @@ RSpec.describe "SchoolBell /demo" do
       expect(last_response.body).not_to include("/delete")
     end
 
-    describe "POST /demo/routines/:id/sync" do
-      it "returns 404 for unknown demo routine IDs on sync" do
-        post_with_csrf("/demo/routines/demo-r-999/sync", {}, csrf: csrf)
-        expect(last_response.status).to eq(404)
-      end
-    end
-
     describe "POST /demo/routines/:id/skip" do
       it "skips demo routines via HTMX" do
         post_with_csrf("/demo/routines/demo-r-1/skip", {}, csrf: csrf, htmx: true)
@@ -380,6 +368,19 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.headers["location"]).to end_with("/demo/routines")
       end
     end
+  end
+
+  it "returns 404 for demo ids that aren't in the sample" do
+    csrf = csrf_token_for("/demo")
+    paths = ["notices/demo-999/approve", "routines/demo-r-999/sync",
+             "newsletters/demo-n-999/rescan", "newsletters/demo-n-999/retry"]
+
+    seen = paths.to_h do |path|
+      post_with_csrf("/demo/#{path}", {}, csrf: csrf)
+      [path, last_response.status]
+    end
+
+    expect(seen).to eq(paths.to_h { |path| [path, 404] })
   end
 
   describe "/demo/newsletters" do
@@ -458,39 +459,15 @@ RSpec.describe "SchoolBell /demo" do
       expect(last_response.body).not_to include("sign in with Google to scan")
     end
 
-    describe "POST /demo/newsletters/fetch" do
-      it "redirects to the demo newsletters page on fetch" do
-        post_with_csrf("/demo/newsletters/fetch",
-                       { "url" => "https://school.example.edu.au/enews?nid=999" }, csrf: csrf)
-        expect(last_response.status).to eq(302)
-        expect(last_response.headers["location"]).to end_with("/demo/newsletters?demo_action=1")
-      end
-    end
+    it "sends fetch, rescan and retry back to the demo newsletters with the sign-in note" do
+      paths = ["fetch", "demo-n-1/rescan", "demo-n-4/retry"]
 
-    describe "POST /demo/newsletters/:sha/rescan" do
-      it "redirects to the demo newsletters page on rescan" do
-        post_with_csrf("/demo/newsletters/demo-n-1/rescan", {}, csrf: csrf)
-        expect(last_response.status).to eq(302)
-        expect(last_response.headers["location"]).to end_with("/demo/newsletters?demo_action=1")
+      seen = paths.to_h do |path|
+        post_with_csrf("/demo/newsletters/#{path}", {}, csrf: csrf)
+        [path, [last_response.status, last_response.headers["location"].to_s[%r{/demo.*}]]]
       end
 
-      it "returns 404 for unknown demo newsletter IDs on rescan" do
-        post_with_csrf("/demo/newsletters/demo-n-999/rescan", {}, csrf: csrf)
-        expect(last_response.status).to eq(404)
-      end
-    end
-
-    describe "POST /demo/newsletters/:sha/retry" do
-      it "redirects to the demo newsletters page on retry" do
-        post_with_csrf("/demo/newsletters/demo-n-4/retry", {}, csrf: csrf)
-        expect(last_response.status).to eq(302)
-        expect(last_response.headers["location"]).to end_with("/demo/newsletters?demo_action=1")
-      end
-
-      it "returns 404 for unknown demo newsletter IDs on retry" do
-        post_with_csrf("/demo/newsletters/demo-n-999/retry", {}, csrf: csrf)
-        expect(last_response.status).to eq(404)
-      end
+      expect(seen).to eq(paths.to_h { |path| [path, [302, "/demo/newsletters?demo_action=1"]] })
     end
   end
 end

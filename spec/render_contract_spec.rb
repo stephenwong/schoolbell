@@ -7,27 +7,26 @@ require_relative "support/fake_deps"
 RSpec.describe "Server-rendered UI contracts" do
   include_context "rack app with fake deps"
 
-  it "renders the layout shell, stylesheets, and ordered deferred scripts" do
+  it "links every stylesheet and script once, versioned, with the scripts deferred and in order" do
     get "/demo"
 
     expect(last_response.status).to eq(200)
     body = last_response.body
     expect(body).to include(%(<meta name="htmx-config" content='{"includeIndicatorStyles": false))
 
-    stylesheets = body.scan(/<link rel="stylesheet" href="([^"]+)">/).flatten
-    expect(stylesheets.map { |src| src.split("?").first }).to eq(
-      ["/css/base.css", "/css/header.css", "/css/components.css", "/css/guide.css",
-       "/css/newsletters.css", "/css/toolbar.css", "/css/notice-list.css", "/css/notice-card.css",
-       "/css/edit-drawer.css",
-       "/css/merge-dialog.css", "/css/forms.css"]
-    )
+    root = File.expand_path("../public", __dir__)
+    on_disk = ->(kind) { Dir.glob("#{kind}/*.#{kind}", base: root).map { |file| "/#{file}" } }
+    stylesheets = body.scan(/<link rel="stylesheet" href="([^"?]+)\?v=\h{12}">/).flatten
+    scripts = body.scan(%r{<script src="([^"?]+)\?v=\h{12}" defer></script>}).flatten
+    expect(stylesheets).to match_array(on_disk.call("css"))
+    expect(scripts).to match_array(on_disk.call("js") + ["/htmx.min.js"])
+    expect([body.scan('rel="stylesheet"').size, body.scan("<script").size]).to eq([stylesheets.size, scripts.size])
+    # The later scripts use these three as they load.
+    expect(scripts.first(3)).to eq(["/htmx.min.js", "/js/search.js", "/js/filters.js"])
+    expect(scripts.last).to eq("/js/app.js")
 
-    scripts = body.scan(%r{<script src="([^"]+)" defer></script>}).flatten
-    expect(scripts.map { |src| src.split("?").first }).to eq(
-      ["/htmx.min.js", "/js/search.js", "/js/filters.js", "/js/merge-dialog.js", "/js/routines.js",
-       "/js/own-changes.js", "/js/busy-forms.js", "/js/app.js"]
-    )
-    expect(scripts).to all(include("?v="))
+    expect(body).to match(%r{<link rel="icon" href="/favicon\.svg\?v=\h{12}" type="image/svg\+xml">})
+    expect(body).to match(%r{<link rel="icon" href="/favicon\.ico\?v=\h{12}" sizes="32x32">})
   end
 
   it "tells a screen reader the date, which the tile hides from it" do

@@ -14,8 +14,8 @@ RSpec.describe "Getting started card" do
   let(:current_step) { card.to_s[%r{<li class="guide-step is-now".*?</li>}m].to_s }
 
   def seed_newsletter(status: "ok")
-    deps[:repo].save_newsletter("c" * 64, source_url: "https://school.example.edu.au/enews?nid=1", status: status,
-                                          newsletter_heading: "Newsletter 8th February, Term 1 Week 2")
+    seed_issue("c" * 64, status: status, source_url: "https://school.example.edu.au/enews?nid=1",
+                         heading: "Newsletter 8th February, Term 1 Week 2", date: nil)
   end
 
   def seed_event(fingerprint = event_fp, **) = seed_notice(fingerprint, start_date: soon, **)

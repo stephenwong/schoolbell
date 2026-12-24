@@ -92,13 +92,20 @@ module FakeDepsHelper
     deps[:repo].upsert_notice(fingerprint, defaults.merge(overrides))
   end
 
+  ROUTINE_DEFAULTS = {
+    title: "Library Day", year_groups: ["Year 2"], days_of_week: ["TU"],
+    effective_label: "Term 2", start_date: "2026-04-20", end_date: "2026-06-26",
+    reminder_time: "07:00", status: "pending", sync_status: "unsynced"
+  }.freeze
+
   def seed_routine(fingerprint = "a" * 64, **overrides)
-    defaults = {
-      title: "Library Day", year_groups: ["Year 2"], days_of_week: ["TU"],
-      effective_label: "Term 2", start_date: "2026-04-20", end_date: "2026-06-26",
-      reminder_time: "07:00", status: "pending", sync_status: "unsynced"
-    }
-    deps[:repo].upsert_routine(fingerprint, defaults.merge(overrides))
+    deps[:repo].upsert_routine(fingerprint, ROUTINE_DEFAULTS.merge(overrides))
+  end
+
+  # A scanned issue. Not seed_newsletter, which the pipeline specs already use.
+  def seed_issue(sha = "d" * 64, heading: "Newsletter 12th October, Term 4 Week 1", date: "2026-10-12", **fields)
+    defaults = { status: "ok", newsletter_heading: heading, newsletter_heading_date: date, newsletter_date: date }
+    deps[:repo].save_newsletter(sha, defaults.merge(fields))
   end
 
   def stub_refresh_access_token(oauth, access_token: "ya29.fresh", sub: "sub-parent-1")

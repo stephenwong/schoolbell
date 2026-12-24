@@ -2,11 +2,10 @@
 
 require "spec_helper"
 require_relative "../support/fake_deps"
-require_relative "../support/children_fixtures"
+require_relative "../support/admin_events_context"
 
 RSpec.describe "SchoolBell /events and /notices" do
   include_context "rack app with fake deps"
-  include ChildrenFixtures
 
   it "redirects unauthenticated visitors from /events to /auth/login" do
     get "/events"
@@ -15,13 +14,7 @@ RSpec.describe "SchoolBell /events and /notices" do
   end
 
   context "when authenticated" do
-    before do
-      sign_in_via_callback(mocks[:oauth])
-    end
-
-    let(:fp1) { "a" * 64 }
-    let(:fp2) { "b" * 64 }
-    let(:fp_non_htmx) { "c" * 64 }
+    include_context "signed-in events page"
 
     describe "GET /events" do
       it "shows For badges for matching children on notice cards" do
@@ -47,14 +40,8 @@ RSpec.describe "SchoolBell /events and /notices" do
       it "renders primary and secondary newsletter source chips on event cards (BL-027)" do
         sha_a = "d" * 64
         sha_b = "e" * 64
-        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
-                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
-                                             newsletter_heading_date: "2026-10-12",
-                                             newsletter_date: "2026-10-12" })
-        deps[:repo].save_newsletter(sha_b, { status: "ok", newsletter_title: "Title B",
-                                             newsletter_heading: "Newsletter 19th October, Term 4 Week 2",
-                                             newsletter_heading_date: "2026-10-19",
-                                             newsletter_date: "2026-10-19" })
+        seed_issue(sha_a)
+        seed_issue(sha_b, heading: "Newsletter 19th October, Term 4 Week 2", date: "2026-10-19")
         seed_notice(fp1, title: "Zoo Excursion", start_date: "2099-06-10",
                          newsletter_sha256: sha_a, newsletter_sha256s: [sha_a, sha_b])
 
@@ -81,10 +68,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
       it "renders the compact primary source link on skipped event cards (BL-027)" do
         sha_a = "d" * 64
-        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
-                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
-                                             newsletter_heading_date: "2026-10-12",
-                                             newsletter_date: "2026-10-12" })
+        seed_issue(sha_a)
         seed_notice(fp1, title: "Skipped Zoo", start_date: "2099-06-10", status: "skipped",
                          newsletter_sha256: sha_a)
 
@@ -128,18 +112,15 @@ RSpec.describe "SchoolBell /events and /notices" do
       end
 
       it "does not offer merge when only one past or skipped event exists" do
-        seed_notice(fp1, title: "Past Fete", start_date: (Date.today - 7).iso8601, status: "pending")
-
+        seed_notice(fp1, title: "Lone Fete", start_date: (Date.today - 7).iso8601, status: "pending")
         get "/events"
         expect(last_response.status).to eq(200)
         expect(last_response.body).not_to include("Select to merge")
-      end
 
-      it "does not offer merge when only one skipped event exists" do
-        seed_notice(fp1, title: "Skipped Fete", start_date: (Date.today + 7).iso8601, status: "skipped")
-
+        seed_notice(fp1, title: "Lone Fete", start_date: (Date.today + 7).iso8601)
+        deps[:repo].update_notice_sync(fp1, status: "skipped")
         get "/events"
-        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include("Lone Fete")
         expect(last_response.body).not_to include("Select to merge")
       end
 
@@ -211,26 +192,25 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(last_response.body).to include(%(hx-disabled-elt="#{held_back}"))
       end
 
-      it "shows a no-duplicates message when dedup sweep finds nothing" do
-        get "/events?dedup_merged=0&dedup_routines=0&dedup_flagged=0"
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("No duplicate events found.")
-      end
+      it "words the clean-up banner from the counts in the address" do
+        rows = {
+          "dedup_merged=0&dedup_routines=0&dedup_flagged=0" => ["No duplicate events found."],
+          "dedup_merged=0&dedup_routines=0&dedup_flagged=0&dedup_incomplete=1" =>
+            ["Some events could not be checked. Please try again."],
+          "dedup_merged=2&dedup_routines=0&dedup_flagged=0&dedup_incomplete=1" =>
+            ["Some events could not be checked. Please try again.",
+             "Merged 2 duplicate events. Some events could not be checked."],
+          "dedup_merged=1&dedup_routines=2&dedup_flagged=abc" =>
+            ["Merged 1 duplicate event", "2 routine overlaps skipped"]
+        }
+        messages = rows.values.flatten.uniq
 
-      it "says so when some events could not be checked" do
-        get "/events?dedup_merged=0&dedup_routines=0&dedup_flagged=0&dedup_incomplete=1"
-        expect(last_response.body).to include("Some events could not be checked. Please try again.")
-        expect(last_response.body).not_to include("No duplicate events found.")
+        seen = rows.keys.to_h do |query|
+          get "/events?#{query}"
+          [query, messages.select { |message| last_response.body.include?(message) }]
+        end
 
-        get "/events?dedup_merged=2&dedup_routines=0&dedup_flagged=0&dedup_incomplete=1"
-        expect(last_response.body).to include("Merged 2 duplicate events. Some events could not be checked.")
-      end
-
-      it "shows merged and routine-overlap counts when dedup sweep finds duplicates" do
-        get "/events?dedup_merged=1&dedup_routines=2&dedup_flagged=abc"
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("Merged 1 duplicate event")
-        expect(last_response.body).to include("2 routine overlaps skipped")
+        expect(seen).to eq(rows)
       end
     end
 
@@ -248,18 +228,7 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(deps[:repo].get_notice(fp1)[:status]).to eq("pending")
       end
 
-      it "redirects on non-HTMX notice edit" do
-        seed_notice(fp_non_htmx, title: "Assembly", start_date: "2026-06-12")
-
-        post_with_csrf(
-          "/notices/#{fp_non_htmx}/edit",
-          { "title" => "School Assembly", "start_date" => "2026-06-12", "all_day" => "1" },
-          csrf: csrf
-        )
-        expect(last_response.status).to eq(302)
-      end
-
-      it "does not fetch newsletters on a non-HTMX notice edit redirect (BL-027 code review)" do
+      it "redirects on non-HTMX notice edit without fetching newsletters (BL-027 code review)" do
         seed_notice(fp_non_htmx, title: "Assembly", start_date: "2026-06-12", newsletter_sha256: "d" * 64)
         token = csrf # evaluate now: fetching the token GETs /events, which legitimately lists newsletters
         expect(deps[:repo]).not_to receive(:list_newsletters)
@@ -316,17 +285,6 @@ RSpec.describe "SchoolBell /events and /notices" do
         end
         expect(deps[:repo].get_notice(fp1)[:title]).to eq("P&C Meeting")
       end
-
-      it "returns 404 when the notice vanishes before an edit-save lands" do
-        seed_notice
-
-        allow(deps[:repo]).to receive(:update_notice_fields)
-          .and_raise(SchoolBell::Store::NotFoundError, "Notice #{fp1} not found")
-
-        post_with_csrf("/notices/#{fp1}/edit", { "title" => "New Title" }, csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(404)
-        expect(last_response.body).to include("Notice not found")
-      end
     end
 
     describe "POST /notices/:fp/skip and restore" do
@@ -354,10 +312,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
       it "preserves the compact source link on HTMX skip and the chip on HTMX restore (BL-027)" do
         sha_a = "d" * 64
-        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
-                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
-                                             newsletter_heading_date: "2026-10-12",
-                                             newsletter_date: "2026-10-12" })
+        seed_issue(sha_a)
         seed_notice(fp1, title: "Zoo Excursion", start_date: "2099-06-10", newsletter_sha256: sha_a)
 
         post_with_csrf("/notices/#{fp1}/skip", {}, csrf: csrf, htmx: true)
@@ -370,26 +325,27 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(last_response.body).to include(%(class="newsletter-source-link is-primary"))
       end
 
-      [
-        { description: "returns 404 when skipping an unknown notice", fingerprint: "does-not-exist" },
-        { description: "returns 404 when skipping a valid-format but missing notice", fingerprint: "f" * 64 }
-      ].each do |row|
-        it row[:description] do
-          post_with_csrf("/notices/#{row[:fingerprint]}/skip", csrf: csrf)
-          expect(last_response.status).to eq(404)
+      it "returns 404 when skipping an unknown notice, badly formed or not" do
+        seen = ["does-not-exist", "f" * 64].to_h do |fingerprint|
+          post_with_csrf("/notices/#{fingerprint}/skip", csrf: csrf)
+          [fingerprint, last_response.status]
         end
+
+        expect(seen).to eq("does-not-exist" => 404, "f" * 64 => 404)
       end
 
-      %w[skip restore].each do |action|
-        it "returns 404 when the notice vanishes before #{action} lands" do
-          seed_notice
-          allow(deps[:repo]).to receive(:update_notice_sync)
-            .and_raise(SchoolBell::Store::NotFoundError, "Notice #{fp1} not found")
-
-          post_with_csrf("/notices/#{fp1}/#{action}", csrf: csrf, htmx: true)
-          expect(last_response.status).to eq(404)
-          expect(last_response.body).to include("Notice not found")
+      it "returns 404 when the notice vanishes before an edit, skip or restore lands" do
+        seed_notice
+        %i[update_notice_fields update_notice_sync].each do |write|
+          allow(deps[:repo]).to receive(write).and_raise(SchoolBell::Store::NotFoundError, "gone")
         end
+
+        seen = %w[edit skip restore].to_h do |action|
+          post_with_csrf("/notices/#{fp1}/#{action}", { "title" => "New Title" }, csrf: csrf, htmx: true)
+          [action, [last_response.status, last_response.body]]
+        end
+
+        expect(seen).to eq(%w[edit skip restore].to_h { |action| [action, [404, "Notice not found"]] })
       end
     end
 
@@ -409,10 +365,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
       it "preserves newsletter chips through the HTMX list funnel (BL-027 code review)" do
         sha_a = "d" * 64
-        deps[:repo].save_newsletter(sha_a, { status: "ok", newsletter_title: "Title A",
-                                             newsletter_heading: "Newsletter 12th October, Term 4 Week 1",
-                                             newsletter_heading_date: "2026-10-12",
-                                             newsletter_date: "2026-10-12" })
+        seed_issue(sha_a)
         seed_notice(fp1, start_date: future_date, status: "pending", newsletter_sha256: sha_a)
 
         post_with_csrf("/notices/skip_remaining", {}, csrf: csrf, htmx: true)
@@ -690,17 +643,6 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(last_response.body).to include("No skipped events to clear.")
       end
 
-      it "deletes all skipped notices via HTMX and returns updated _notice_list" do
-        seed_notice(fp1, title: "Old Assembly", status: "skipped")
-        expect(deps[:repo]).to receive(:delete_skipped_notices).and_return(1)
-
-        post_with_csrf("/notices/clear_skipped", csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to include('id="notice-list"')
-        expect(last_response.body).to include('role="status"')
-        expect(last_response.body).to include("Cleared 1 skipped event.")
-      end
-
       it "mentions calendar-linked skipped events were kept when some remain" do
         future = (Date.today + 7).iso8601
         seed_notice(fp1, title: "Synced Assembly", start_date: future, status: "skipped",
@@ -709,7 +651,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
         post_with_csrf("/notices/clear_skipped", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("Cleared 1 skipped event.")
+        expect(last_response.body).to include('id="notice-list"', 'role="status"', "Cleared 1 skipped event.")
         expect(last_response.body).to include("kept")
         expect(deps[:repo].get_notice(fp1)).not_to be_nil
         expect(deps[:repo].get_notice(fp2)).to be_nil

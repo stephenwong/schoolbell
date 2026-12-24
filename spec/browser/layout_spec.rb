@@ -29,8 +29,7 @@ RSpec.describe "Layout with unusual text and screen sizes" do
   end
 
   def save_newsletter(sha, heading, date = nil)
-    deps[:repo].save_newsletter(sha, status: "ok", source_url: "https://school.example.edu.au/enews?nid=1",
-                                     newsletter_heading: heading, newsletter_heading_date: date)
+    seed_issue(sha, heading: heading, date: date, source_url: "https://school.example.edu.au/enews?nid=1")
   end
 
   def line_counts(selector)

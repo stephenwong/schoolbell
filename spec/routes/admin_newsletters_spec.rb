@@ -145,14 +145,17 @@ RSpec.describe "SchoolBell /newsletters" do
       expect(last_response.status).to eq(302)
     end
 
-    [
-      { description: "returns 404 when retrying an unknown newsletter", sha: "missing-sha" },
-      { description: "returns 404 when retrying a valid-format but missing newsletter", sha: "e" * 64 }
-    ].each do |row|
-      it row[:description] do
-        post_with_csrf("/newsletters/#{row[:sha]}/retry", csrf: csrf)
-        expect(last_response.status).to eq(404)
+    it "returns 404 for retry and rescan of a newsletter that isn't there" do
+      addresses = %w[retry rescan].product(["not-a-sha", "e" * 64]).map do |action, sha|
+        "/newsletters/#{sha}/#{action}"
       end
+
+      seen = addresses.to_h do |address|
+        post_with_csrf(address, csrf: csrf)
+        [address, last_response.status]
+      end
+
+      expect(seen).to eq(addresses.to_h { |address| [address, 404] })
     end
 
     it "returns 422 when retrying a failed newsletter without a source_url" do
@@ -193,16 +196,6 @@ RSpec.describe "SchoolBell /newsletters" do
       # SHA, so an unpinned rescan would mint a second newsletter document.
       expect(deps[:repo].list_newsletters.size).to eq(1)
       expect(deps[:repo].get_newsletter(sha)[:newsletter_title]).to eq("Rescanned Title")
-    end
-
-    [
-      { description: "returns 404 when rescanning an invalid newsletter", sha: "not-a-sha" },
-      { description: "returns 404 when rescanning a valid-format but missing newsletter", sha: "d" * 64 }
-    ].each do |row|
-      it row[:description] do
-        post_with_csrf("/newsletters/#{row[:sha]}/rescan", csrf: csrf)
-        expect(last_response.status).to eq(404)
-      end
     end
 
     it "opens the other issue when the rescanned link now serves a different one" do

@@ -141,16 +141,6 @@ RSpec.describe SchoolBell::App do
     end
   end
 
-  describe "Versioned static asset URLs in layout" do
-    it "renders content-hashed ?v= query strings for CSS and JS assets" do
-      get "/demo"
-      expect(last_response.status).to eq(200)
-      expect(last_response.body).to match(%r{href="/css/base\.css\?v=[a-f0-9]{12}"})
-      expect(last_response.body).to match(%r{src="/js/app\.js\?v=[a-f0-9]{12}"})
-      expect(last_response.body).to match(%r{src="/htmx\.min\.js\?v=[a-f0-9]{12}"})
-    end
-  end
-
   describe "Static asset serving allowlist" do
     it "serves allowlisted assets and falls through for a post-boot dotfile under public" do
       probe = File.expand_path("../public/.hidden-probe", __dir__)

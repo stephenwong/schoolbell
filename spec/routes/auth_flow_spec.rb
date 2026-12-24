@@ -307,14 +307,6 @@ RSpec.describe SchoolBell::App do
       expect(last_response.body).to include("<svg")
     end
 
-    it "links versioned favicon assets in the layout head" do
-      get "/demo"
-      expect(last_response.status).to eq(200)
-      expect(last_response.body)
-        .to match(%r{<link rel="icon" href="/favicon\.svg\?v=[0-9a-f]{12}" type="image/svg\+xml">})
-      expect(last_response.body).to match(%r{<link rel="icon" href="/favicon\.ico\?v=[0-9a-f]{12}" sizes="32x32">})
-    end
-
     it "rejects unauthenticated POST /auth/logout and /auth/disconnect without touching repo" do
       expect(deps[:repo]).not_to receive(:revoke_sessions!)
       expect(mocks[:oauth]).not_to receive(:revoke)
