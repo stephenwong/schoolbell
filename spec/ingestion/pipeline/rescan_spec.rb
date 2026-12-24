@@ -23,12 +23,6 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       ingesting_pipeline.ingest(sample_html, source_url: source_url)
     end
 
-    def stub_same_event_extraction
-      allow(extraction_client).to receive(:extract).and_return(
-        "newsletter_title" => "Term 4 Week 9", "events" => [book_week_event], "routines" => []
-      )
-    end
-
     def seed_sibling(sha:, source:, status: "ok", heading_date: :unset)
       attrs = { source_url: source, status: status, newsletter_title: "Term 4 Week 9" }
       attrs[:newsletter_heading] = "Newsletter 8th December, Term 4 Week 9"
@@ -85,7 +79,6 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
                                                 merged_into: first[:notices].first[:fingerprint] })
       repo.upsert_routine("rfp-sibling", { title: "Sibling Routine", days_of_week: ["WE"],
                                            year_groups: ["Year 3"], newsletter_sha256: sibling_sha })
-      stub_same_event_extraction
 
       result = pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
                                               previous_sha256: keeper_sha)
@@ -121,7 +114,6 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       repo.upsert_notice("fp-diff-url", { title: "Other Issue Event", start_date: "2026-12-10", all_day: true,
                                           year_groups: ["Year 3"], newsletter_sha256: diff_url_sha,
                                           status: "pending" })
-      stub_same_event_extraction
 
       pipeline.ingest(modified_html, source_url: source_url, force_retry: true, previous_sha256: keeper_sha)
 
@@ -136,7 +128,6 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       sibling_sha = "b" * 64
       seed_sibling(sha: sibling_sha, source: source_url,
                    heading_date: first[:newsletter][:newsletter_heading_date])
-      stub_same_event_extraction
 
       fetched = pipeline.ingest(modified_html, source_url: source_url)
       blank_pinned = pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
@@ -158,7 +149,6 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       seed_sibling(sha: sibling_sha, source: source_url,
                    heading_date: first[:newsletter][:newsletter_heading_date])
       allow(repo).to receive(:reassign_notice_newsletter_sha256).and_raise(RuntimeError, "firestore boom")
-      stub_same_event_extraction
 
       result = failing_pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
                                                       previous_sha256: keeper_sha)
@@ -179,7 +169,6 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       seed_sibling(sha: "b" * 64, source: source_url,
                    heading_date: first[:newsletter][:newsletter_heading_date])
       allow(repo).to receive(:reassign_notice_newsletter_sha256).and_raise(RuntimeError, "firestore boom")
-      stub_same_event_extraction
 
       result = raising_pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
                                                       previous_sha256: keeper_sha)
@@ -191,7 +180,6 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     it "does not serve a content-sha cache hit when pinned to a different sha" do
       first = first_ingest_with_event
       keeper_sha = first[:newsletter][:sha256]
-      stub_same_event_extraction
       pipeline.ingest(modified_html, source_url: source_url)
       expect(repo.get_newsletter(content_sha_for(modified_html))).not_to be_nil
 
@@ -214,7 +202,6 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
       repo.upsert_notice("fp-second-sibling", { title: "Second Sibling Event", start_date: "2026-12-12",
                                                 all_day: true, year_groups: ["Year 3"],
                                                 newsletter_sha256: "c" * 64, status: "pending" })
-      stub_same_event_extraction
 
       result = real_pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
                                                    previous_sha256: keeper_sha)
@@ -422,7 +409,6 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
         expired[:value] = true
         original.call(*args, **kwargs)
       end
-      stub_same_event_extraction
 
       result = real_pipeline.ingest(modified_html, source_url: source_url, force_retry: true,
                                                    previous_sha256: keeper_sha, deadline: deadline)

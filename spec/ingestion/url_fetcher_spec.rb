@@ -102,34 +102,34 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     response
   end
 
+  def stub_http_response(response, &)
+    http = http_double
+    stub_http_new(http)
+    allow(response).to receive(:read_body, &)
+    allow(http).to receive(:start).and_yield(http)
+    allow(http).to receive(:request).and_yield(response)
+  end
+
   describe "URL scheme and port validation" do
-    it "rejects non-HTTPS schemes" do
-      expect { fetcher.fetch("http://example.com/newsletter.pdf") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /HTTPS/)
-    end
+    it "refuses an address that isn't a plain HTTPS one, saying why" do
+      reasons = {
+        "http://example.com/newsletter.pdf" => "HTTPS",
+        "file:///etc/passwd" => "HTTPS",
+        "ftp://example.com/a.pdf" => "HTTPS",
+        "https://example.com:8443/newsletter.pdf" => "443",
+        "https://user:pass@example.com/newsletter.html" => "userinfo",
+        "not a url" => "Malformed",
+        "https:///path" => "valid host"
+      }
 
-    it "rejects file:// and ftp:// schemes" do
-      expect { fetcher.fetch("file:///etc/passwd") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /HTTPS/)
-      expect { fetcher.fetch("ftp://example.com/a.pdf") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /HTTPS/)
-    end
+      seen = reasons.to_h do |url, reason|
+        fetcher.fetch(url)
+        [url, :fetched]
+      rescue SchoolBell::Ingestion::UrlFetchError => e
+        [url, e.message[reason] || e.message]
+      end
 
-    it "rejects non-443 ports" do
-      expect { fetcher.fetch("https://example.com:8443/newsletter.pdf") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /443/)
-    end
-
-    it "rejects URLs containing userinfo" do
-      expect { fetcher.fetch("https://user:pass@example.com/newsletter.html") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /userinfo/i)
-    end
-
-    it "rejects malformed URLs or missing host" do
-      expect { fetcher.fetch("not a url") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError)
-      expect { fetcher.fetch("https:///path") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError)
+      expect(seen).to eq(reasons)
     end
   end
 
@@ -201,7 +201,8 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
     it "fetches a valid HTML newsletter over HTTPS using a single DNS lookup and pinned IP" do
       html_body = "<!DOCTYPE html><html><body><h1>Term 4 Newsletter</h1></body></html>"
       stub_request(:get, "https://school.example.edu.au/enews?nid=1")
-        .with(headers: { "Host" => "school.example.edu.au", "Accept" => "text/html,application/xhtml+xml" })
+        .with(headers: { "Host" => "school.example.edu.au", "Accept" => "text/html,application/xhtml+xml",
+                         "Accept-Encoding" => "identity" })
         .to_return(status: 200, body: html_body, headers: { "Content-Type" => "text/html; charset=UTF-8" })
 
       expect(resolver).to receive(:getaddresses).with("school.example.edu.au").once
@@ -312,46 +313,37 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   end
 
   describe "#fetch_image" do
-    it "fetches a valid image over HTTPS with SSRF pinning and returns mime_type and data" do
-      img_bytes = "RIFF\x12\x00\x00\x00WEBPfake-webp".b
-      stub_image_get("https://school.example.edu.au/_rimage/media/2/flyer.webp", body: img_bytes,
-                                                                                 content_type: "image/webp")
-
-      result = fetcher.fetch_image("https://school.example.edu.au/_rimage/media/2/flyer.webp")
-      expect(result).to eq(mime_type: "image/webp", data: img_bytes)
+    def fetched_image(sent_type, body)
+      url = "https://school.example.edu.au/flyer"
+      stub_image_get(url, body: body, content_type: sent_type)
+      fetcher.fetch_image(url)
+    rescue SchoolBell::Ingestion::UrlFetchError => e
+      e.message
     end
 
-    it "rejects non-image Content-Type responses" do
-      stub_request(:get, "https://school.example.edu.au/not-an-image")
-        .to_return(status: 200, body: "<html></html>", headers: { "Content-Type" => "text/html" })
+    it "returns a WebP, PNG or JPEG under the type the AI knows it by" do
+      webp = "RIFF\x12\x00\x00\x00WEBPfake-webp".b
+      png = "\x89PNG\r\n\x1a\nfake-png".b
+      jpeg = "\xFF\xD8\xFFfake-jpeg".b
+      sent = { "image/webp" => [webp, "image/webp"], "IMAGE/PNG" => [png, "image/png"],
+               "image/jpg" => [jpeg, "image/jpeg"] }
 
-      expect { fetcher.fetch_image("https://school.example.edu.au/not-an-image") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /image/i)
+      seen = sent.to_h { |type, (body, _)| [type, fetched_image(type, body)] }
+
+      expect(seen).to eq(sent.to_h { |type, (body, read_as)| [type, { mime_type: read_as, data: body }] })
     end
 
-    it "normalizes uppercase image Content-Type to lowercase" do
-      img_bytes = "\x89PNG\r\n\x1a\nfake-png".b
-      stub_image_get("https://school.example.edu.au/_rimage/media/2/flyer.png", body: img_bytes,
-                                                                                content_type: "IMAGE/PNG")
+    # A GIF among the images makes the AI refuse the whole request.
+    it "leaves out a reply that isn't one of those images" do
+      sent = {
+        "text/html" => ["<html></html>", "Expected image Content-Type"],
+        "image/gif" => ["GIF89a#{"x" * 30}", "Expected image Content-Type"],
+        "image/png" => ["not-a-png", "Image content does not match declared Content-Type"]
+      }
 
-      result = fetcher.fetch_image("https://school.example.edu.au/_rimage/media/2/flyer.png")
-      expect(result).to eq(mime_type: "image/png", data: img_bytes)
-    end
+      seen = sent.to_h { |type, (body, _)| [type, fetched_image(type, body)] }
 
-    it "reads a JPEG labelled image/jpg, which Gemini knows only as image/jpeg" do
-      img_bytes = "\xFF\xD8\xFFfake-jpeg".b
-      stub_image_get("https://school.example.edu.au/flyer.jpg", body: img_bytes, content_type: "image/jpg")
-
-      expect(fetcher.fetch_image("https://school.example.edu.au/flyer.jpg"))
-        .to eq(mime_type: "image/jpeg", data: img_bytes)
-    end
-
-    # Gemini refuses the whole request when one image in it is a GIF.
-    it "leaves out GIFs" do
-      stub_image_get("https://school.example.edu.au/spacer.gif", body: "GIF89a#{"x" * 30}", content_type: "image/gif")
-
-      expect { fetcher.fetch_image("https://school.example.edu.au/spacer.gif") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Expected image Content-Type")
+      expect(seen).to eq(sent.transform_values(&:last))
     end
 
     it "aborts streaming when image exceeds 2 MiB" do
@@ -385,14 +377,6 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   end
 
   describe "request hardening and total timeout" do
-    it "sends Accept-Encoding: identity on requests" do
-      stub_request(:get, "https://school.example.edu.au/enews?nid=1")
-        .with(headers: { "Accept-Encoding" => "identity" })
-        .to_return(status: 200, body: "<html><body>OK</body></html>", headers: { "Content-Type" => "text/html" })
-
-      expect(fetcher.fetch("https://school.example.edu.au/enews?nid=1")).to eq("<html><body>OK</body></html>")
-    end
-
     it "reads a page that the server compresses anyway" do
       page = "<html><body>Swimming carnival</body></html>"
       { "gzip" => Zlib.gzip(page), "deflate" => Zlib::Deflate.deflate(page) }.each do |encoding, body|
@@ -452,18 +436,13 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       clock = -> { now }
       timed_fetcher = timed_fetcher(clock)
 
-      http = http_double
-      stub_http_new(http)
-
       response = Net::HTTPOK.new("1.1", "200", "OK")
       response["Content-Type"] = "text/html"
-      allow(response).to receive(:read_body) do |&blk|
+      stub_http_response(response) do |&blk|
         blk.call("chunk1")
         now += 16.0
         blk.call("chunk2")
       end
-      allow(http).to receive(:start).and_yield(http)
-      allow(http).to receive(:request).and_yield(response)
 
       expect { timed_fetcher.fetch("https://school.example.edu.au/slow") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Request exceeded total timeout")
@@ -509,17 +488,11 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       now = 0.0
       clock = -> { now }
       timed_fetcher = timed_fetcher(clock)
-      stub_dns(public_ip)
-
-      http = http_double
-      stub_http_new(http)
       response = Net::HTTPFound.new("1.1", "302", "Found")
       response["Location"] = "https://school.example.edu.au/next"
-      allow(response).to receive(:read_body) do |&blk|
+      stub_http_response(response) do |&blk|
         blk.call("A" * 70_000)
       end
-      allow(http).to receive(:start).and_yield(http)
-      allow(http).to receive(:request).and_yield(response)
 
       expect { timed_fetcher.fetch("https://school.example.edu.au/start") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, /limit/i)
@@ -529,19 +502,13 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       now = 0.0
       clock = -> { now }
       timed_fetcher = timed_fetcher(clock)
-      stub_dns(public_ip)
-
-      http = http_double
-      stub_http_new(http)
       response = Net::HTTPFound.new("1.1", "302", "Found")
       response["Location"] = "https://school.example.edu.au/next"
-      allow(response).to receive(:read_body) do |&blk|
+      stub_http_response(response) do |&blk|
         blk.call("chunk1")
         now += 20.0
         blk.call("chunk2")
       end
-      allow(http).to receive(:start).and_yield(http)
-      allow(http).to receive(:request).and_yield(response)
 
       expect { timed_fetcher.fetch("https://school.example.edu.au/start") }
         .to raise_error(SchoolBell::Ingestion::UrlFetchError, "Request exceeded total timeout")
@@ -580,14 +547,6 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       end
     end
 
-    it "rejects images whose bytes do not match declared Content-Type" do
-      stub_request(:get, "https://school.example.edu.au/fake.png")
-        .to_return(status: 200, body: "not-a-png", headers: { "Content-Type" => "image/png" })
-
-      expect { fetcher.fetch_image("https://school.example.edu.au/fake.png") }
-        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /does not match/i)
-    end
-
     it "logs ssrf_blocked through LogRedactor with an event keyword" do
       require "stringio"
       require "json"
@@ -618,53 +577,30 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
   end
 
   describe "declared charset transcoding (HTML profile)" do
-    it "transcodes ISO-8859-1 declared bytes to UTF-8 including curly quotes" do
-      body_bytes = "<html><body><p>Caf\xE9 \x93Night\x94</p></body></html>".b
-      stub_html_get("https://school.example.edu.au/enews-iso", body: body_bytes,
-                                                               content_type: "text/html; charset=ISO-8859-1")
+    it "turns a page into UTF-8 from the charset the header names" do
+      url = "https://school.example.edu.au/charset"
+      page = ->(text) { "<html><body><p>#{text}</p></body></html>" }
+      bytes = ->(text, encoding) { page.call(text).encode(encoding).b }
+      rows = {
+        "ISO-8859-1 with curly quotes" =>
+          ["text/html; charset=ISO-8859-1", page.call("Caf\xE9 \x93Night\x94").b, page.call("Café “Night”")],
+        "quoted, spaced and capitals" =>
+          ['text/html; CHARSET = "Windows-1252"', page.call("Caf\xE9").b, page.call("Café")],
+        "UTF-16LE" => ["text/html; charset=UTF-16LE", bytes.call("Hi all", Encoding::UTF_16LE), page.call("Hi all")],
+        "UTF-16 with a BE mark" =>
+          ["text/html; charset=UTF-16", "\xFE\xFF".b + bytes.call("BE", Encoding::UTF_16BE), page.call("BE")],
+        "UTF-16 with no mark" =>
+          ["text/html; charset=utf-16", bytes.call("LE", Encoding::UTF_16LE), page.call("LE")],
+        "UTF-16 with an LE mark" =>
+          ["text/html; charset=UTF-16", "\xFF\xFE".b + bytes.call("LE BOM", Encoding::UTF_16LE), page.call("LE BOM")]
+      }
 
-      result = fetcher.fetch("https://school.example.edu.au/enews-iso")
-      expect(result.encoding).to eq(Encoding::UTF_8)
-      expect(result).to eq("<html><body><p>Café “Night”</p></body></html>")
-    end
+      seen = rows.to_h do |name, (type, body, _)|
+        stub_html_get(url, body: body, content_type: type)
+        [name, fetcher.fetch(url)]
+      end
 
-    it "tolerates quoted, spaced, uppercase charset declarations" do
-      body_bytes = "<html><body><p>Caf\xE9</p></body></html>".b
-      stub_html_get("https://school.example.edu.au/enews-cp1252", body: body_bytes,
-                                                                  content_type: 'text/html; CHARSET = "Windows-1252"')
-
-      expect(fetcher.fetch("https://school.example.edu.au/enews-cp1252"))
-        .to eq("<html><body><p>Café</p></body></html>")
-    end
-
-    it "transcodes UTF-16LE declared bodies to UTF-8" do
-      body = "<html><body><p>Hi all</p></body></html>".encode(Encoding::UTF_16LE)
-      stub_html_get("https://school.example.edu.au/enews-16", body: body,
-                                                              content_type: "text/html; charset=UTF-16LE")
-
-      expect(fetcher.fetch("https://school.example.edu.au/enews-16"))
-        .to eq("<html><body><p>Hi all</p></body></html>")
-    end
-
-    it "transcodes bare UTF-16 by BOM sniffing (BE BOM and no-BOM LE)" do
-      be_body = "\xFE\xFF".b + "<html><body><p>BE</p></body></html>".encode(Encoding::UTF_16BE).b
-      stub_html_get("https://school.example.edu.au/enews-16be", body: be_body,
-                                                                content_type: "text/html; charset=UTF-16")
-      le_body = "<html><body><p>LE</p></body></html>".encode(Encoding::UTF_16LE)
-      stub_html_get("https://school.example.edu.au/enews-16le", body: le_body,
-                                                                content_type: "text/html; charset=utf-16")
-
-      expect(fetcher.fetch("https://school.example.edu.au/enews-16be")).to eq("<html><body><p>BE</p></body></html>")
-      expect(fetcher.fetch("https://school.example.edu.au/enews-16le")).to eq("<html><body><p>LE</p></body></html>")
-    end
-
-    it "transcodes bare UTF-16LE bodies identified by BOM" do
-      body_bytes = "\xFF\xFE".b + "<html><body><p>LE BOM</p></body></html>".encode(Encoding::UTF_16LE).b
-      stub_html_get("https://school.example.edu.au/enews-16lebom", body: body_bytes,
-                                                                   content_type: "text/html; charset=UTF-16")
-
-      expect(fetcher.fetch("https://school.example.edu.au/enews-16lebom"))
-        .to eq("<html><body><p>LE BOM</p></body></html>")
+      expect(seen).to eq(rows.transform_values(&:last))
     end
 
     # Deleting the byte for a dash turned "9–13 March" into "913 March".
@@ -765,28 +701,15 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       stub_http_new(first, second)
     end
 
-    it "retries the next validated IP on a pre-yield connect failure with a fresh Net::HTTP" do
-      stub_first_ip_failing_with(Errno::ECONNREFUSED)
+    it "tries the next address when the first fails before answering" do
+      errors = [Errno::ECONNREFUSED, Timeout::Error, EOFError, Errno::EPIPE]
 
-      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
-    end
+      seen = errors.to_h do |error|
+        stub_first_ip_failing_with(error)
+        [error.name, fetcher.fetch("https://school.example.edu.au/enews")]
+      end
 
-    it "retries the next validated IP when the first attempt times out before yielding" do
-      stub_first_ip_failing_with(Timeout::Error)
-
-      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
-    end
-
-    it "retries the next validated IP on a pre-yield EOFError connect failure" do
-      stub_first_ip_failing_with(EOFError)
-
-      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
-    end
-
-    it "retries the next validated IP on a pre-yield EPIPE connect failure" do
-      stub_first_ip_failing_with(Errno::EPIPE)
-
-      expect(fetcher.fetch("https://school.example.edu.au/enews")).to eq("<html><body>Second IP</body></html>")
+      expect(seen).to eq(errors.to_h { |error| [error.name, "<html><body>Second IP</body></html>"] })
     end
 
     it "leaves time for the second address when the first one hangs" do

@@ -209,78 +209,33 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(result[:newsletter][:status]).to eq("ok")
   end
 
+  let(:dropped_advert) do
+    { kind: "event", title: "Local Sponsor Ad", reason: "low_relevance", score: 0.12, matched_fingerprint: nil }
+  end
+
+  # The duplicate check drops the advert, so nothing the AI read is saved.
+  def advert_dropping_pipeline(logger)
+    matcher = instance_double(SchoolBell::Dedup::DuplicateMatcher)
+    allow(matcher).to receive(:match_all).and_return(events: [], routines: [], dropped: [dropped_advert])
+    stub_extraction(title: "Term 4 Week 10", events: [book_week_event])
+    build_pipeline(duplicate_matcher: matcher, logger: logger)
+  end
+
   it "logs auto-dropped items and skips persisting them" do
     logger = instance_double(SchoolBell::Security::LogRedactor)
-    matcher = instance_double(SchoolBell::Dedup::DuplicateMatcher)
-    logged_pipeline = build_pipeline(
-      model_name: "gemini-3.5-flash-lite", duplicate_matcher: matcher, logger: logger
-    )
-    allow(extraction_client).to receive(:extract).and_return(
-      "newsletter_title" => "Term 4 Week 10",
-      "events" => [
-        {
-          "title" => "Local Sponsor Ad",
-          "start_date" => "2026-11-20",
-          "all_day" => true,
-          "year_groups" => [],
-          "confidence" => 0.5,
-          "source_quote" => "Visit our sponsor"
-        }
-      ],
-      "routines" => []
-    )
-    expect(matcher).to receive(:match_all).and_return(
-      events: [],
-      routines: [],
-      dropped: [
-        {
-          kind: "event",
-          title: "Local Sponsor Ad",
-          reason: "low_relevance",
-          score: 0.12,
-          matched_fingerprint: nil
-        }
-      ]
-    )
-    expect(logger).to receive(:info).with(
-      hash_including(
-        event: "ingestion_item_dropped",
-        kind: "event",
-        title: "Local Sponsor Ad",
-        reason: "low_relevance",
-        score: 0.12,
-        matched_fingerprint: nil
-      )
-    )
+    expect(logger).to receive(:info).with(hash_including(event: "ingestion_item_dropped", **dropped_advert))
 
-    result = logged_pipeline.ingest(sample_html, source_url: source_url)
+    result = advert_dropping_pipeline(logger).ingest(sample_html, source_url: source_url)
+
     expect(result[:notices]).to be_empty
     expect(repo.list_notices).to be_empty
   end
 
   it "still persists when dropped-item logging raises" do
     logger = instance_double(SchoolBell::Security::LogRedactor)
-    matcher = instance_double(SchoolBell::Dedup::DuplicateMatcher)
-    raising_pipeline = build_pipeline(duplicate_matcher: matcher, logger: logger)
-    allow(extraction_client).to receive(:extract).and_return(
-      "newsletter_title" => "Term 4 Week 10", "events" => [], "routines" => []
-    )
-    allow(matcher).to receive(:match_all).and_return(
-      events: [],
-      routines: [],
-      dropped: [
-        {
-          kind: "event",
-          title: "Local Sponsor Ad",
-          reason: "low_relevance",
-          score: 0.12,
-          matched_fingerprint: nil
-        }
-      ]
-    )
     allow(logger).to receive(:info).and_raise(RuntimeError, "logger boom")
 
-    result = raising_pipeline.ingest(sample_html, source_url: source_url)
+    result = advert_dropping_pipeline(logger).ingest(sample_html, source_url: source_url)
 
     expect(result[:cached]).to be(false)
     expect(result[:newsletter][:status]).to eq("ok")
