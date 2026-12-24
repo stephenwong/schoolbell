@@ -187,7 +187,7 @@
       </div>
     <% end %>
 
-    <% if !notice[:possible_duplicate_of].to_s.empty? && notice[:status] != "approved" && !linked_to_calendar %>
+    <% if !notice[:possible_duplicate_of].to_s.empty? && notice[:status] != "approved" && !linked_to_calendar && (!defined?(offer_merge) || offer_merge) %>
       <div class="alert alert-warn notice-alert">
         <span>Possible duplicate of <%= notice[:possible_duplicate_title] || "an existing event" %></span>
         <button type="button" class="btn btn-secondary btn-sm"

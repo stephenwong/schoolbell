@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "collection_helpers"
+require_relative "../hidden_words"
 require_relative "../text_scrub"
 require_relative "../validation_constants"
 require_relative "../year_groups"
@@ -16,7 +17,8 @@ module SchoolBell
       # Everything the family document holds. `children` is nil when no
       # `children` key has ever been saved (legacy settings). A missing
       # `guide_finished_by` means nobody has finished the guide.
-      FamilySettings = Data.define(:children, :default_year_groups, :guide_finished_by) do
+      FamilySettings = Data.define(:children, :default_year_groups, :guide_finished_by,
+                                   :hidden_words, :keep_words) do
         def guide_finished?(sub)
           guide_finished_by.include?(sub.to_s)
         end
@@ -27,7 +29,9 @@ module SchoolBell
         FamilySettings.new(
           children: data.key?(:children) ? sanitize_children(data[:children]) : nil,
           default_year_groups: year_groups_from(data),
-          guide_finished_by: Array(data[:guide_finished_by])
+          guide_finished_by: Array(data[:guide_finished_by]),
+          hidden_words: sanitize_word_list(data[:hidden_words]),
+          keep_words: sanitize_word_list(data[:keep_words])
         )
       end
 
@@ -37,6 +41,12 @@ module SchoolBell
 
       def save_children(children, now: Time.now.utc)
         save_family_field(:children, sanitize_children(children), now)
+      end
+
+      # BL-043: both lists in one write.
+      def save_hidden_words(hidden_words, keep_words, now: Time.now.utc)
+        fields = { hidden_words: sanitize_word_list(hidden_words), keep_words: sanitize_word_list(keep_words) }
+        save_family_fields(fields, now)
       end
 
       # BL-034: records who has finished or closed the Getting started card, by
@@ -65,9 +75,18 @@ module SchoolBell
       end
 
       def save_family_field(field, sanitized, now)
-        doc_ref = col(COLLECTION).doc(FAMILY_DOC_ID)
-        transactional_upsert(doc_ref, { field => sanitized, updated_at: now }, now)
+        save_family_fields({ field => sanitized }, now)
         sanitized
+      end
+
+      def save_family_fields(fields, now)
+        doc_ref = col(COLLECTION).doc(FAMILY_DOC_ID)
+        transactional_upsert(doc_ref, fields.merge(updated_at: now), now)
+        fields
+      end
+
+      def sanitize_word_list(raw)
+        HiddenWords.clean(raw).first(ValidationConstants::MAX_HIDDEN_WORDS)
       end
 
       def canonical_year_groups(groups)

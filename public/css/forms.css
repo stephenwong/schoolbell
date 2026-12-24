@@ -17,8 +17,38 @@
   gap: var(--space-10);
 }
 
-.children-form .form-actions {
+.children-form .form-actions,
+.words-form .form-actions {
   margin-top: var(--space-16);
+}
+
+.hidden-now ul {
+  margin: 0;
+  padding-left: var(--space-20);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+
+.hidden-now li span {
+  color: var(--text-muted);
+}
+
+.hidden-count {
+  margin: 0 0 var(--space-12);
+  font-size: var(--text-md);
+}
+
+.hidden-count a,
+.nl-found .muted-text a {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+/* Side by side where there is room, otherwise one above the other. */
+.words-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-16);
 }
 
 .form-field {

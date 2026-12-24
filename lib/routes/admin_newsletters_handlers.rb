@@ -107,10 +107,13 @@ module SchoolBell
       notices = deps[:repo].list_notices
       routines = deps[:repo].list_routines
       @guide = load_guide("/newsletters", newsletters: newsletters, notices: notices, routines: routines)
+      shown_notices, hidden_notices = split_by_words(notices)
+      shown_routines, hidden_routines = split_by_words(routines)
       assign_newsletters_state(
-        newsletters, notices, routines,
+        newsletters, shown_notices, shown_routines,
         default_year_groups: family_settings.default_year_groups
       )
+      @newsletter_hidden = hidden_by_newsletter(hidden_notices, hidden_routines, family_settings.default_year_groups)
       view("admin/newsletters")
     end
 

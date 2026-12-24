@@ -36,6 +36,7 @@ Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-sec
 
 Some behaviour is easy to miss:
 
+- **Hidden words:** `HiddenWords` decides what the family's words take off a page. Nothing is deleted, and scans and Clean up duplicates still see every item. A page that lists or counts events or routines must go through `visible_notices` or `visible_routines` (or `split_by_words`) in `RequestRecords`.
 - **Year filter:** pages show the children's year groups by default, and `?all=1` shows every year. The saved children decide this, not the browser.
 - **Links between pages:** a newsletter lists its events, and each event links back to its newsletters. These links carry the tab, plus `&all=1` for other years. The page then scrolls to the card and highlights it.
 - **Newsletter labels:** an issue is named by its printed heading, then its saved title, then its ID.
@@ -133,6 +134,7 @@ The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `Re
 - **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2", and its weeks, such as "Weeks 5 to 10".
 - **`YearGroups`:** the list of year groups, and matching children to items.
 - **`GettingStarted`:** which step the guide is on.
+- **`HiddenWords`:** matching the hidden and keep words, and tidying them for saving.
 - **`FieldLookup`:** reads a field whether its key is a string or a symbol.
 - **`TextScrub`** and **`ValidationConstants`:** text cleaning and shared limits.
 - **`RestHttpSession`:** reused HTTP connections for the REST clients and sign-in. Only safe requests are retried.

@@ -20,7 +20,25 @@ RSpec.describe "Pages in a real browser" do
     deps[:repo].save_newsletter(newsletter_sha, source_url: "https://school.example.edu.au/enews?nid=1", status: "ok",
                                                 newsletter_title: "Term 4 Week 10 Newsletter",
                                                 newsletter_date: Date.today.iso8601)
+    # Something for the family's words to hide on each page (BL-043).
+    deps[:repo].save_hidden_words(["Mass", "association meeting"], ["graduation"])
+    seed_notice("9" * 64, title: "End of Year Mass", start_date: (Date.today + 6).iso8601,
+                          newsletter_sha256: "d" * 64)
+    seed_routine("b" * 64, title: "Choir for Mass", newsletter_sha256: "d" * 64, end_date: (Date.today + 60).iso8601)
+    deps[:repo].save_newsletter("d" * 64, source_url: "https://school.example.edu.au/enews?nid=2", status: "ok",
+                                          newsletter_title: "Parish News")
     sign_in
+  end
+
+  it "hides events as soon as a word is saved, and lists them in Settings (BL-043)", :aggregate_failures do
+    page.visit "/settings"
+    page.fill_in "Hidden words", with: "Mass\nSwimming"
+    page.click_button "Save Words"
+    page.visit "/events"
+    expect(page).to have_no_css(".notice-title", text: "Swimming Carnival", visible: :all)
+    page.click_link "2 hidden by your filters"
+    expect(page).to have_css("#hidden-now li", text: "Swimming Carnival")
+    expect(page).to have_css("#hidden-now li", text: "End of Year Mass")
   end
 
   # What each page must show, so the checks below cannot pass on missing content.

@@ -51,6 +51,19 @@ module SchoolBell
       !matches_selected?(YearGroups.symbolize_keys(record), selected)
     end
 
+    # BL-043: the hidden items that "hidden by your filters" counts, from
+    # [record, word] pairs. Past events and other year groups don't count.
+    def countable_hidden_notices(pairs, default_year_groups: [], today: Date.today)
+      Array(pairs).reject do |notice, _word|
+        notice[:status].to_s == "merged" || notice_past?(notice, today: today) ||
+          other_years?(notice, default_year_groups)
+      end
+    end
+
+    def countable_hidden_routines(pairs, default_year_groups: [])
+      Array(pairs).reject { |routine, _word| other_years?(routine, default_year_groups) }
+    end
+
     def notice_tab_counts(notices, today: Date.today, default_year_groups: [], show_all: false)
       counts = {
         upcoming: 0, pending: 0, approved: 0, skipped: 0, past: 0,

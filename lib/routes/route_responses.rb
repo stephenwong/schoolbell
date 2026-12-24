@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../app_helpers"
+require_relative "../item_counts"
 require_relative "../newsletter_provenance"
 require_relative "../view_helpers"
 require_relative "guide_responses"
@@ -34,13 +35,26 @@ module SchoolBell
                                                  default_year_groups: default_year_groups, demo_mode: demo_mode)
     end
 
+    # { sha256 => count } for every newsletter with a hidden item, even one it
+    # only mentions or one that isn't counted (BL-043).
+    def hidden_by_newsletter(hidden_notices, hidden_routines, default_year_groups)
+      linked = group_newsletter_items(hidden_notices.map(&:first), hidden_routines.map(&:first))
+      counted = ItemCounts.countable_hidden_notices(hidden_notices, default_year_groups: default_year_groups) +
+                ItemCounts.countable_hidden_routines(hidden_routines, default_year_groups: default_year_groups)
+      totals = counted.map { |record, _word| record[:newsletter_sha256] }.tally
+      linked.keys.to_h { |sha| [sha, totals.fetch(sha, 0)] }
+    end
+
     def render_notice_list_htmx(notices: nil, demo_mode: false, children: nil, merge_message: nil,
                                 newsletters_by_sha: nil)
       notices ||= sort_notices_by_date(deps[:repo].list_notices)
+      # The demo has no saved words, and no one signed in to read them for.
+      notices = visible_notices(notices) unless demo_mode
       children ||= saved_children
       newsletters_by_sha ||= newsletters_after_saving
       render("_notice_list", locals: { notices: notices, demo_mode: demo_mode, merge_message: merge_message,
-                                       children: children, newsletters_by_sha: newsletters_by_sha })
+                                       children: children, newsletters_by_sha: newsletters_by_sha,
+                                       hiding: !demo_mode && family_settings.hidden_words.any? })
     end
 
     def render_notice_list_or_redirect(req, redirect_to:, merge_message: nil, notices: nil)
@@ -72,8 +86,22 @@ module SchoolBell
     def respond_notice(req, notice)
       respond_card(req, notice, template: "_notice_card",
                                 locals: { notice: notice, demo_mode: false, children: saved_children,
-                                          newsletters_by_sha: card_newsletters_by_sha(notice) },
+                                          newsletters_by_sha: card_newsletters_by_sha(notice),
+                                          offer_merge: offer_merge?(notice) },
                                 redirect_to: "/events")
+    end
+
+    # BL-043: with words set, a card only offers a merge into an event that can
+    # be seen. The change is saved by now, so a failed read just drops the offer.
+    def offer_merge?(notice)
+      return true unless htmx_request? && family_settings.hidden_words.any?
+      return false if notice[:possible_duplicate_of].to_s.empty?
+
+      other = deps[:repo].get_notice(notice[:possible_duplicate_of])
+      !other.nil? && other[:status] != "merged" && visible_notices([other]).any?
+    rescue StandardError => e
+      deps[:logger].warn(event: "card_duplicate_failed", message: e.message, error_class: e.class.name)
+      false
     end
 
     def respond_routine(req, routine)

@@ -2,6 +2,8 @@
   <% if defined?(merge_message) && merge_message && !merge_message.to_s.empty? %>
     <div class="alert alert-info" role="status" aria-live="polite"><%= merge_message %></div>
   <% end %>
+  <%# With hidden words set, a merge is only offered into an event on this page (BL-043). %>
+  <% shown_fps = (notices.map { |n| n[:fingerprint] }.to_set if defined?(hiding) && hiding) %>
   <% last_week_key = nil %>
   <% notices.each do |notice| %>
     <% week = week_group_for(notice[:start_date]) %>
@@ -14,7 +16,7 @@
         <% end %>
       </div>
     <% end %>
-    <%== render("_notice_card", locals: { notice: notice, demo_mode: demo_mode, children: (defined?(children) ? children : []), newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {}) }) %>
+    <%== render("_notice_card", locals: { notice: notice, demo_mode: demo_mode, children: (defined?(children) ? children : []), newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {}), offer_merge: !shown_fps || shown_fps.include?(notice[:possible_duplicate_of]) }) %>
   <% end %>
   <div class="empty-filter-state card" data-empty-filter hidden>
     <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" loading="lazy" class="empty-illustration">

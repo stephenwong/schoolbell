@@ -32,6 +32,20 @@ RSpec.describe SchoolBell::Store::SettingsStore do
     end
   end
 
+  describe "#save_hidden_words" do
+    it "saves both lists together, cleaned, without repeats or wordless entries, up to the limit" do
+      expect(settings.family_settings.to_h).to include(hidden_words: [], keep_words: [])
+
+      settings.save_hidden_words([" Mass ", "masses", "&", "<b>OOSH</b>", "x" * 50] + (1..40).map { |i| "word#{i}" },
+                                 ["graduation\u202E", "", nil])
+
+      saved = settings.family_settings
+      expect(saved.hidden_words.first(3)).to eq(["Mass", "OOSH", "x" * 40])
+      expect(saved.hidden_words.size).to eq(30)
+      expect(saved.keep_words).to eq(["graduation"])
+    end
+  end
+
   describe "#save_children" do
     it "returns nil when the family document has no children key (legacy settings)" do
       expect(settings.family_settings.children).to be_nil

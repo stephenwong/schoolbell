@@ -29,13 +29,20 @@ module SchoolBell
       @default_year_groups = family_settings.default_year_groups
       @show_all = req.params["all"] == "1"
       all_routines = Array(deps[:repo].list_routines)
-      @has_routines = all_routines.any?
-      @routines = sort_routines_by_term(
-        ItemCounts.filter_by_year_groups(all_routines, default_year_groups: @default_year_groups, show_all: @show_all)
-      )
+      assign_shown_routines(all_routines)
       @newsletters_by_sha = newsletters_by_sha_map
       @guide = load_guide("/routines", routines: all_routines, newsletters: @newsletters_by_sha.values)
       view("admin/routines")
+    end
+
+    def assign_shown_routines(all_routines)
+      shown, hidden = split_by_words(all_routines)
+      @has_routines = shown.any?
+      @any_hidden = hidden.any?
+      @hidden_count = ItemCounts.countable_hidden_routines(hidden, default_year_groups: @default_year_groups).size
+      @routines = sort_routines_by_term(
+        ItemCounts.filter_by_year_groups(shown, default_year_groups: @default_year_groups, show_all: @show_all)
+      )
     end
 
     def handle_create_routine(req)

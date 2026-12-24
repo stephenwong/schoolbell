@@ -32,12 +32,15 @@ module SchoolBell
     end
 
     def handle_events_index(req)
-      @notices = sort_notices_by_date(deps[:repo].list_notices)
+      all_notices = sort_notices_by_date(deps[:repo].list_notices)
       @default_year_groups = family_settings.default_year_groups
+      @notices, hidden = split_by_words(all_notices)
+      @any_hidden = hidden.any?
+      @hidden_count = ItemCounts.countable_hidden_notices(hidden, default_year_groups: @default_year_groups).size
       @show_all = req.params["all"] == "1"
       @children = saved_children
       @newsletters_by_sha = newsletters_by_sha_map
-      @guide = load_guide("/events", notices: @notices, newsletters: @newsletters_by_sha.values)
+      @guide = load_guide("/events", notices: all_notices, newsletters: @newsletters_by_sha.values)
       @dedup_summary = parse_dedup_summary(req.params)
       view("admin/events")
     end
@@ -152,7 +155,7 @@ module SchoolBell
 
     def handle_clear_skipped(req)
       show_all = req.params["all"] == "1"
-      notices = deps[:repo].list_notices
+      notices = visible_notices
       scoped_skipped = scoped_non_past_notices(notices, status: "skipped", show_all: show_all)
       count = deps[:repo].delete_skipped_notices(fingerprints: scoped_skipped.map { |n| n[:fingerprint] })
       msg = if count.positive?
@@ -169,7 +172,7 @@ module SchoolBell
 
     def handle_skip_remaining(req)
       show_all = req.params["all"] == "1"
-      notices = sort_notices_by_date(deps[:repo].list_notices)
+      notices = sort_notices_by_date(visible_notices)
       pending_fps = scoped_non_past_notices(notices, status: "pending", show_all: show_all).map { |n| n[:fingerprint] }
       updated = if pending_fps.empty?
                   []

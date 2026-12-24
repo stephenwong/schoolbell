@@ -1,0 +1,126 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require_relative "../support/fake_deps"
+
+# Guards the rule in AGENTS.md: a page never shows, counts or changes what the
+# family's words hide (BL-043). Add new pages and buttons to the lists below.
+RSpec.describe "Hidden words, compared with items that never existed" do
+  include Rack::Test::Methods
+  include FakeDepsHelper
+
+  attr_reader :deps, :mocks
+
+  let(:sha) { "c" * 64 }
+  let(:other_sha) { "d" * 64 }
+  let(:monday) { SchoolBell::TermCalendar.monday_of(Date.today + 7) }
+  let(:pages) { %w[/events /events?all=1 /routines /routines?all=1 /newsletters] }
+  let(:first) { fingerprint(0) }
+  let(:routine) { fingerprint(100) }
+  # In this order: the Getting started card goes once something is added to the
+  # calendar, and each Skip remaining needs an event brought back for it to skip.
+  let(:buttons) do
+    [["/notices/#{first}/edit", { "title" => "Sports 0", "start_date" => monday.iso8601 }],
+     ["/notices/#{first}/skip"], ["/notices/#{first}/restore"],
+     ["/routines/#{routine}/edit", { "title" => "Library 0", "days_of_week" => ["TU"] }],
+     ["/routines/#{routine}/skip"], ["/routines/#{routine}/restore"],
+     ["/notices/#{first}/approve"], ["/routines/#{routine}/sync"],
+     ["/notices/#{fingerprint(2)}/convert_to_routine"],
+     ["/notices/#{fingerprint(1)}/merge", { "target_fingerprint" => first }],
+     ["/notices/merge_batch", { "target_fingerprint" => first, "source_fingerprints" => [fingerprint(13)] }],
+     ["/notices/#{fingerprint(12)}/restore"], ["/notices/skip_remaining"],
+     ["/notices/#{fingerprint(14)}/restore"], ["/notices/skip_remaining?all=1"],
+     ["/notices/clear_skipped"], ["/notices/clear_skipped?all=1"]]
+  end
+
+  def app = @app ||= ->(env) { @family_app.call(env) }
+
+  def fingerprint(number) = format("%064x", number + 1)
+
+  def start_family(hidden_words:)
+    @deps, @mocks = build_test_deps
+    allow(mocks[:oauth]).to receive(:oauth_token_record).and_return(nil)
+    @family_app = SchoolBell::App.rack_app(deps)
+    clear_cookies
+    sign_in_via_callback(mocks[:oauth])
+    stub_calendar
+    deps[:repo].save_children([{ name: "Mia", year_group: "Year 2" }])
+    deps[:repo].save_hidden_words(hidden_words, [])
+    [sha, other_sha].each { |id| deps[:repo].save_newsletter(id, status: "ok", newsletter_title: "News #{id[0]}") }
+  end
+
+  def stub_calendar
+    stub_refresh_access_token(mocks[:oauth])
+    allow(mocks[:sync_service]).to receive_messages(
+      sync_event: { sync_status: "synced", cal_event_id: "cal-1" },
+      sync_routine: { sync_status: "synced", cal_event_id: "cal-2" }
+    )
+  end
+
+  # One of each kind: every status, upcoming and past, and three sets of years.
+  def seed_items(event_title, routine_title, from: 0)
+    kinds = %w[pending approved skipped].product([monday, monday - 28], [["Year 2"], [], ["Year 5"]])
+    kinds.each_with_index do |(status, date, years), i|
+      seed_notice(fingerprint(from + i), title: "#{event_title} #{i}", status: status, start_date: date.iso8601,
+                                         year_groups: years, newsletter_sha256: sha, needs_review: true,
+                                         newsletter_sha256s: [sha, other_sha], action_required: "Pay")
+    end
+    %w[pending synced skipped].product([["Year 2"], ["Year 5"]]).each_with_index do |(status, years), i|
+      seed_routine(fingerprint(from + 100 + i), title: "#{routine_title} #{i}", status: status, year_groups: years,
+                                                newsletter_sha256: sha)
+    end
+  end
+
+  # Everything the family sees, without form tokens and the count of hidden items.
+  def responses
+    seen = pages.to_h { |path| [path, (get path) && comparable] }
+    csrf = csrf_token_for("/events")
+    buttons.each do |(path, params)|
+      post_with_csrf(path, params || {}, csrf: csrf, htmx: true)
+      seen["POST #{path}"] = comparable
+    end
+    seen
+  end
+
+  def comparable
+    body = last_response.body.gsub(%r{<p class="hidden-count">.*?</p>}m, "")
+                        .gsub(/(name="_csrf"[^>]*?value|name="csrf-token" content)="[^"]*"/, "")
+    [last_response.status, body.gsub(/\s+/, " ").gsub("> <", "><")]
+  end
+
+  def hidden_items
+    (deps[:repo].list_notices + deps[:repo].list_routines).select { |item| item[:title].include?("Mass") }
+  end
+
+  it "gives the same pages and button results, and leaves the hidden items alone" do
+    start_family(hidden_words: ["Mass"])
+    seed_items("Sports", "Library")
+    seed_items("Parish Mass", "Choir Mass", from: 1000)
+    before = hidden_items
+    expect(before.size).to eq(24)
+    filtered = responses
+    expect(hidden_items).to eq(before)
+
+    start_family(hidden_words: [])
+    seed_items("Sports", "Library")
+    without = responses
+
+    expect(filtered.values.map(&:first).uniq).to eq([200])
+    expect(filtered.reject { |path, seen| seen == without[path] }.keys).to eq([])
+  end
+
+  # A new page isn't compared above until it is added. If it reads a whole list
+  # itself, this says so. Reads outside lib/routes are not checked.
+  it "knows every place in the routes that reads a whole list" do
+    root = File.expand_path("../../lib/routes", __dir__)
+    reads = Dir["#{root}/**/*.rb"].to_h do |file|
+      [file.delete_prefix("#{root}/"), File.read(file).scan(/\blist_(?:notices|routines)\b/).size]
+    end
+
+    expect(reads.select { |_file, count| count.positive? }).to eq(
+      "admin_events_handlers.rb" => 1, "admin_newsletters_handlers.rb" => 2, "admin_routines_handlers.rb" => 1,
+      "admin_settings_handlers.rb" => 2, "guide_responses.rb" => 2, "request_records.rb" => 2, "route_responses.rb" => 1
+    ), "A page reads a whole list in a new place. Pass it through visible_notices, visible_routines or " \
+       "split_by_words, add the page to this spec, then update these counts. Found: #{reads}"
+  end
+end

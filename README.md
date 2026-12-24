@@ -49,6 +49,7 @@ flowchart LR
 - 🔁 **Duplicate handling:** repeats are merged, and possible duplicates are flagged for you to decide.
 - 📋 **Review tabs** (Upcoming, To review, Added, Skipped, Past) with editing and Undo.
 - 🔎 **Search** titles, places, notes, dates, year groups and children's names, such as "gold coin" or "term 4 week 3".
+- 🙈 **Hidden words:** hide events your family never goes to, such as Mass or band, with keep words for exceptions. Nothing is deleted.
 - 🎒 **Weekly routines** such as sport and library day, added as morning reminders.
 - 🔗 **Links back to the source:** every event shows which newsletter it came from.
 - 📅 **Safe to repeat:** scanning or adding something again updates it instead of creating a copy.
@@ -61,6 +62,7 @@ flowchart LR
 - **Sent to Google Calendar:** only the events and routines you add. Each entry includes the names and school years of the children it applies to. Entries for the whole school, or with no year group, include every child.
 - **Kept in your own Firestore database:** events and routines for about 180 days after they end, and newsletter records for about a year after they were last processed. Some things have no expiry date:
   - **Children's names and school years** stay until you remove them in Settings.
+  - **Hidden words and keep words** stay until you remove them in Settings. They are not sent to the AI models.
   - **A routine in your calendar with no end date** stays until you give it one.
   - **Your Google access (stored encrypted) and email address** stay until you press **Disconnect Google Calendar**.
   - **A Google account ID** stays for each person who has finished or closed the Getting started card. It isn't their email address, and the app has no button to remove it.

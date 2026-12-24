@@ -65,6 +65,25 @@ RSpec.describe SchoolBell::GettingStarted do
     end
   end
 
+  describe "events hidden by the family's words (BL-043)" do
+    it "keeps the step, counts only what is visible, and says when the words hide something" do
+      hidden = event("approved")
+
+      expect(state(notices: [hidden], visible_notices: [])).to include(step: 3, added: 0, hidden_by_filters: false)
+      expect(state(notices: [event], visible_notices: []))
+        .to include(step: 2, events_to_review: 0, hidden_by_filters: true, hidden_by_years: false)
+    end
+
+    it "counts every year group, but not past events" do
+      results = { "upcoming" => "2026-05-20", "past" => "2026-04-01" }.transform_values do |date|
+        state(notices: [event(date: date, year_groups: ["Year 5"])], visible_notices: [],
+              default_year_groups: ["Year 2"])[:hidden_by_filters]
+      end
+
+      expect(results).to eq("upcoming" => true, "past" => false)
+    end
+  end
+
   describe "the counts" do
     it "counts what is left to review and what the family has added" do
       result = state(notices: [event, event, event("approved")], routines: [routine, routine("synced")])

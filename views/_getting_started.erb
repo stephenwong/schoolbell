@@ -73,6 +73,8 @@ HTML
           <p>You have <%= to_check.map { |count, noun| count_label.call(count, noun) }.join(" and ") %> to check. Fix anything that looks wrong, and skip what you don't need.</p>
         <% elsif guide[:hidden_by_years] %>
           <p>Nothing to check for your year groups right now. <a href="/newsletters">Add another newsletter</a></p>
+        <% elsif guide[:hidden_by_filters] %>
+          <p>Nothing to check right now. Some are hidden by your filters. <a href="/settings#hidden-now">See what's hidden</a></p>
         <% else %>
           <p>Everything we found is in the past. <a href="/newsletters">Try a newer newsletter</a></p>
         <% end %>

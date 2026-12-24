@@ -26,10 +26,12 @@ module SchoolBell
       repo = deps[:repo]
       newsletters = loaded.fetch(:newsletters) { newsletters_by_sha_map.values }
       latest = sort_newsletters(newsletters).find { |newsletter| newsletter[:status] == "ok" }
+      notices = loaded.fetch(:notices) { repo.list_notices }
+      routines = loaded.fetch(:routines) { repo.list_routines }
       state = GettingStarted.state(
         newsletters: newsletters,
-        notices: loaded.fetch(:notices) { repo.list_notices },
-        routines: loaded.fetch(:routines) { repo.list_routines },
+        notices: notices, visible_notices: visible_notices(notices),
+        routines: routines, visible_routines: visible_routines(routines),
         default_year_groups: family_settings.default_year_groups
       )
       state.merge(page: page, show_all: showing_all_years?, suggest_children: saved_children.empty?,

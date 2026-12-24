@@ -1,5 +1,6 @@
 <%== render("_newsletters_page", locals: { newsletters: @newsletters, newsletter_yield: @newsletter_yield,
                                       duplicate_weeks: @duplicate_weeks, newsletter_items: @newsletter_items,
+                                      newsletter_hidden: @newsletter_hidden,
                                       demo_mode: false, guide: @guide,
                                       fetch_action: "/newsletters/fetch",
                                       rescan_action: "/newsletters/", retry_action: "/newsletters/" }) %>

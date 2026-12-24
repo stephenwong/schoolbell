@@ -15,6 +15,8 @@ module SchoolBell
     MAX_YEAR_GROUP_LENGTH = 50
     MAX_CHILDREN = 6
     MAX_CHILD_NAME_LENGTH = 30
+    MAX_HIDDEN_WORDS = 30
+    MAX_HIDDEN_WORD_LENGTH = 40
     MAX_MENTIONS = 5
     ISO_DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
     # What the date boxes accept, so that a year typed as "27" isn't saved as 0027.

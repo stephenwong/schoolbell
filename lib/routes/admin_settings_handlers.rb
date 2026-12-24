@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../hidden_words"
+require_relative "../item_counts"
 require_relative "../validation_constants"
 require_relative "route_params"
 require_relative "route_responses"
@@ -23,6 +25,8 @@ module SchoolBell
       req.post("children") { handle_save_children(req) }
       # A refused save leaves this in the address bar.
       req.get("children") { req.redirect "/settings" }
+      req.post("hidden_words") { handle_save_hidden_words(req) }
+      req.get("hidden_words") { req.redirect "/settings" }
     end
 
     def handle_save_children(req)
@@ -66,10 +70,67 @@ module SchoolBell
       (kept - replaced) | changed
     end
 
+    def handle_save_hidden_words(req)
+      hidden = words_after_save(req.params, "hidden_words", family_settings.hidden_words)
+      keep = words_after_save(req.params, "keep_words", family_settings.keep_words)
+      if [hidden, keep].all? { |list| list.size <= ValidationConstants::MAX_HIDDEN_WORDS }
+        deps[:repo].save_hidden_words(hidden, keep)
+        req.redirect "/settings"
+      end
+
+      @words_error = "Each list can have up to #{ValidationConstants::MAX_HIDDEN_WORDS} entries. " \
+                     "Please remove some and try again."
+      assign_settings_state
+      @children = saved_children
+      @hidden_words = hidden
+      @keep_words = keep
+      response.status = 422
+      view("admin/settings")
+    end
+
+    # As for children: what this parent added, respelled and removed is applied
+    # to the list as it is now. A respelled entry keeps its place.
+    def words_after_save(params, field, saved)
+      submitted = typed_words(params[field])
+      shown_field = "shown_#{field}"
+      shown = params.key?(shown_field) ? typed_words(params[shown_field]) : saved
+      removed = word_keys(shown) - word_keys(submitted)
+      changed = (submitted - shown).to_h { |entry| [HiddenWords.words(entry), entry] }
+      kept = saved.reject { |entry| removed.include?(HiddenWords.words(entry)) }
+      respelled = kept.map { |entry| changed.delete(HiddenWords.words(entry)) || entry }
+      respelled + changed.values
+    end
+
+    def typed_words(value)
+      HiddenWords.clean(safe_utf8(value).lines)
+    end
+
+    def word_keys(entries)
+      entries.map { |entry| HiddenWords.words(entry) }
+    end
+
     def assign_settings_state
+      @hidden_words = family_settings.hidden_words
+      @keep_words = family_settings.keep_words
+      assign_hidden_now
       @token_record = deps[:oauth].oauth_token_record(sub: current_sub)
       @calendar_id = deps[:config].default_calendar_id
       @timezone = deps[:config].calendar_timezone
+    end
+
+    # What the saved words hide, by the same rule as the counts on the pages.
+    def assign_hidden_now
+      @hidden_events = []
+      @hidden_routines = []
+      @any_hidden = false
+      return if family_settings.hidden_words.empty?
+
+      events = split_by_words(sort_notices_by_date(deps[:repo].list_notices)).last
+      routines = split_by_words(sort_routines_by_term(deps[:repo].list_routines)).last
+      @any_hidden = events.any? || routines.any?
+      years = family_settings.default_year_groups
+      @hidden_events = ItemCounts.countable_hidden_notices(events, default_year_groups: years)
+      @hidden_routines = ItemCounts.countable_hidden_routines(routines, default_year_groups: years)
     end
 
     def distinct_child_count(children)

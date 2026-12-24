@@ -11,16 +11,24 @@
   <%== render("_getting_started", locals: { guide: @guide, oob: false }) %>
 <% end %>
 
+<%== render("_hidden_count", locals: { count: @hidden_count }) %>
+
+<%# The last Getting started step says nothing about filters, so with nothing counted this does (BL-043). %>
+<% quiet_guide = @guide && @guide[:step] == 3 && @any_hidden && @hidden_count.zero? %>
 <% if @notices.empty? %>
-  <% unless @guide %>
+  <% if !@guide || quiet_guide %>
   <section class="card empty-state">
     <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" loading="lazy" class="empty-illustration">
-    <p>No events to review yet. <a href="/newsletters">Add a school newsletter link</a> to get started.</p>
+    <% if @any_hidden %>
+      <p>Nothing to show here. Some are hidden by your filters.</p>
+    <% else %>
+      <p>No events to review yet. <a href="/newsletters">Add a school newsletter link</a> to get started.</p>
+    <% end %>
   </section>
   <% end %>
 <% else %>
   <%== render("_event_toolbar", locals: { notices: @notices, demo_mode: false, default_year_groups: @default_year_groups, show_all: @show_all }) %>
-  <%== render("_notice_list", locals: { notices: @notices, demo_mode: false, children: @children, newsletters_by_sha: @newsletters_by_sha }) %>
+  <%== render("_notice_list", locals: { notices: @notices, demo_mode: false, children: @children, newsletters_by_sha: @newsletters_by_sha, hiding: family_settings.hidden_words.any? }) %>
 
   <div class="merge-bar" data-merge-bar hidden role="region" aria-label="Merge selected events">
     <span class="merge-bar-count"><strong><span data-merge-count>0</span> selected</strong> (choose 2 to 10)</span>

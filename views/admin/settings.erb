@@ -68,3 +68,60 @@
   </form>
   <p class="settings-note">You can save up to <%= SchoolBell::ValidationConstants::MAX_CHILDREN %> children. To remove one, clear the name and save. Whole-school events include every child's name. For events already in your calendar, use <strong>Update Calendar</strong> to refresh the names.</p>
 </section>
+
+<section class="card">
+  <h2>Hidden events</h2>
+  <p class="card-subtitle">Events and routines whose title or newsletter section has one of these words are hidden for the whole family. Nothing is deleted, and anything in Google Calendar still shows.</p>
+  <% if @words_error %>
+    <div class="alert alert-danger" role="alert"><%= @words_error %></div>
+  <% end %>
+  <form class="words-form" method="post" action="/settings/hidden_words">
+    <%== csrf_tag("/settings/hidden_words") %>
+    <%# The saved lists, so that the server can tell what this parent changed. %>
+    <input type="hidden" name="shown_hidden_words" value="<%= family_settings.hidden_words.join("\n") %>">
+    <input type="hidden" name="shown_keep_words" value="<%= family_settings.keep_words.join("\n") %>">
+    <div class="words-fields">
+      <div class="form-field">
+        <label for="hidden-words">Hidden words</label>
+        <textarea id="hidden-words" name="hidden_words" rows="6" aria-describedby="hidden-words-hint">
+<%= @hidden_words.join("\n") %></textarea>
+        <p id="hidden-words-hint" class="form-note">One word or phrase per line, such as Mass, P&amp;F, P&amp;C, association meeting, OOSH, OSHC, after school care, before school care, vacation care or band.</p>
+      </div>
+      <div class="form-field">
+        <label for="keep-words">Keep words</label>
+        <textarea id="keep-words" name="keep_words" rows="6" aria-describedby="keep-words-hint">
+<%= @keep_words.join("\n") %></textarea>
+        <p id="keep-words-hint" class="form-note">Exceptions that always show when they are in the title, such as graduation.</p>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">Save Words</button>
+    </div>
+  </form>
+  <p class="settings-note">Each list can have up to <%= SchoolBell::ValidationConstants::MAX_HIDDEN_WORDS %> entries of up to <%= SchoolBell::ValidationConstants::MAX_HIDDEN_WORD_LENGTH %> characters.</p>
+
+  <% if @any_hidden %>
+    <div id="hidden-now" class="hidden-now">
+      <h3>Hidden now</h3>
+      <% if @hidden_events.empty? && @hidden_routines.empty? %>
+        <p class="settings-note">Only past events or other year groups are hidden right now.</p>
+      <% end %>
+      <% unless @hidden_events.empty? %>
+        <h4>Events</h4>
+        <ul>
+          <% @hidden_events.each do |event, word| %>
+            <li><strong><%= event[:title] %></strong> <span><%= event[:start_date].to_s.empty? ? "Date not set" : format_short_date(event[:start_date]) %> · Hidden by “<%= word %>”</span></li>
+          <% end %>
+        </ul>
+      <% end %>
+      <% unless @hidden_routines.empty? %>
+        <h4>Routines</h4>
+        <ul>
+          <% @hidden_routines.each do |routine, word| %>
+            <li><strong><%= routine[:title] %></strong> <span>Every <%= routine[:days_of_week].map { |day| SchoolBell::ViewHelpers::NewsletterLinkingPresenter::DAY_LABELS.fetch(day, day) }.join(", ") %> · Hidden by “<%= word %>”</span></li>
+          <% end %>
+        </ul>
+      <% end %>
+    </div>
+  <% end %>
+</section>

@@ -171,6 +171,64 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       end
     end
 
+    describe "hidden words (BL-043)" do
+      def lists = deps[:repo].family_settings.to_h.values_at(:hidden_words, :keep_words)
+
+      def save_words(hidden, keep = "", shown: nil)
+        params = { "hidden_words" => hidden, "keep_words" => keep }
+        params.merge!("shown_hidden_words" => shown[0], "shown_keep_words" => shown[1]) if shown
+        post_with_csrf("/settings/hidden_words", params, csrf: csrf)
+        last_response
+      end
+
+      it "saves one entry per line and shows them again, with examples to type" do
+        expect(save_words("Mass\r\nassociation meeting\r\n\r\n&\r\n", "graduation").status).to eq(302)
+        expect(lists).to eq([["Mass", "association meeting"], ["graduation"]])
+
+        get "/settings"
+        expect(last_response.body).to include("Mass\nassociation meeting</textarea>",
+                                              "graduation</textarea>", "vacation care")
+        get "/settings/hidden_words"
+        expect(last_response.headers["location"]).to end_with("/settings")
+      end
+
+      it "keeps the other parent's changes" do
+        deps[:repo].save_hidden_words(%w[Mass OOSH], ["graduation"])
+
+        # This page was opened before OOSH was added and "fete" removed.
+        save_words("band", "graduation\naward", shown: %W[Mass\nfete graduation])
+
+        expect(lists).to eq([%w[OOSH band], %w[graduation award]])
+      end
+
+      it "saves a new spelling in the same place" do
+        deps[:repo].save_hidden_words(%w[mass OOSH], [])
+
+        save_words("Masses\nOOSH", shown: ["mass\nOOSH", ""])
+
+        expect(lists.first).to eq(%w[Masses OOSH])
+      end
+
+      it "saves nothing over the limit, and redraws both parents' entries" do
+        full = (1..30).map { |i| "word#{i}" }
+        deps[:repo].save_hidden_words(full, [])
+
+        response = save_words("band", shown: ["", ""])
+
+        expect(response.status).to eq(422)
+        expect(response.body).to include("Each list can have up to 30 entries.", "word30\nband</textarea>")
+        expect(lists).to eq([full, []])
+      end
+
+      it "keeps the saved words on the page when the children form is refused" do
+        deps[:repo].save_hidden_words(["Mass"], [])
+
+        post_with_csrf("/settings/children", { "children" => [{ "name" => "Jo", "year_group" => "" }] }, csrf: csrf)
+
+        expect(last_response.body).to include("Mass</textarea>")
+      end
+    end
+
     it "saves seven submitted rows when they contain a duplicate child so only six distinct children remain" do
       children = (1..6).map { |i| { "name" => "Kid#{i}", "year_group" => "Year 1" } }
       children << { "name" => "Kid1", "year_group" => "Year 1" }
