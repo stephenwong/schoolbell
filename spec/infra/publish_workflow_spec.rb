@@ -89,6 +89,7 @@ RSpec.describe "Publish container image reusable workflow" do
     end
     expect(gitignore).to include("gha-creds-*.json")
     expect(gitignore).to include(".trivy-cache/")
+    expect(gitignore).to include("config/secrets.txt")
   end
 
   it "deletes jars and runs apt noninteractively in the builder stage (BL-023)" do

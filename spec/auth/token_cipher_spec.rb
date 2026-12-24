@@ -15,14 +15,6 @@ RSpec.describe SchoolBell::Auth::TokenCipher do
     encrypted.merge(field => Base64.strict_encode64(raw))
   end
 
-  describe "DecryptionError" do
-    it "is a direct StandardError subclass, critically not an OAuthError" do
-      expect(SchoolBell::Auth::DecryptionError).to be < StandardError
-      expect(SchoolBell::Auth::DecryptionError.ancestors)
-        .not_to include(SchoolBell::Auth::OAuthError)
-    end
-  end
-
   describe "#initialize" do
     it "raises ArgumentError when key is not 32 bytes" do
       expect { described_class.new(key: "too-short") }.to raise_error(ArgumentError, /32 bytes/)

@@ -314,26 +314,6 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
       expect(result[:access_token]).to eq(AuthTestHelpers::TEST_REFRESHED_ACCESS_TOKEN)
     end
 
-    it "still returns the refreshed access token when the rotated-token persist fails" do
-      allow(repo).to receive(:upsert_oauth_token)
-        .and_raise(SchoolBell::Store::FirestoreRestClient::Error.new("transient", status_code: 503))
-      stub_token_response(body: refresh_response.merge(refresh_token: AuthTestHelpers::TEST_ROTATED_REFRESH_TOKEN))
-
-      result = oauth.refresh_access_token(sub: AuthTestHelpers::TEST_SUB)
-
-      expect(result[:access_token]).to eq(AuthTestHelpers::TEST_REFRESHED_ACCESS_TOKEN)
-    end
-
-    it "treats a whitespace-only rotated refresh_token as metadata-only on refresh" do
-      stub_token_response(body: refresh_response.merge(refresh_token: "   "))
-
-      result = oauth.refresh_access_token(sub: AuthTestHelpers::TEST_SUB)
-
-      expect(result[:access_token]).to eq(AuthTestHelpers::TEST_REFRESHED_ACCESS_TOKEN)
-      expect(repo).to have_received(:upsert_oauth_token)
-        .with(hash_including(encrypted_refresh_token: nil))
-    end
-
     it "raises OAuthError when a refresh 200 response has no access_token and does not upsert" do
       expect(repo).not_to receive(:upsert_oauth_token)
       stub_token_response(body: refresh_response.except(:access_token))

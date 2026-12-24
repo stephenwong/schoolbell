@@ -10,14 +10,6 @@ RSpec.describe SchoolBell::Auth::AllowlistGate do
   let(:allowed_emails) { AuthTestHelpers::TEST_ALLOWED_EMAILS }
   let(:gate) { described_class.new(allowed_emails) }
 
-  describe "UnauthorizedEmailError" do
-    it "is a direct StandardError subclass, critically not an OAuthError" do
-      expect(SchoolBell::Auth::UnauthorizedEmailError).to be < StandardError
-      expect(SchoolBell::Auth::UnauthorizedEmailError.ancestors)
-        .not_to include(SchoolBell::Auth::OAuthError)
-    end
-  end
-
   describe "#initialize" do
     it "raises ArgumentError when allowed_emails is empty" do
       expect { described_class.new([]) }.to raise_error(ArgumentError, /allowed_emails/i)

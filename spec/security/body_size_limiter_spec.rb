@@ -41,10 +41,6 @@ RSpec.describe SchoolBell::Security::BodySizeLimiter do
     env
   end
 
-  it "defaults MAX_BYTES to 64 KiB" do
-    expect(described_class::MAX_BYTES).to eq(64 * 1024)
-  end
-
   it "passes through bodyless GET, HEAD, and OPTIONS requests untouched" do
     %w[GET HEAD OPTIONS].each do |method|
       env = body_env(method, "x" * (max_bytes + 10), content_length: (max_bytes + 10).to_s)

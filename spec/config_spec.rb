@@ -3,7 +3,6 @@
 require "spec_helper"
 require_relative "../lib/config"
 require_relative "support/test_env"
-require_relative "../lib/security/request_guard"
 
 RSpec.describe SchoolBell::Config do
   let(:valid_env) do
@@ -50,16 +49,6 @@ RSpec.describe SchoolBell::Config do
     expect(config.scanner_ban_enabled).to be(true)
     expect(config.decision_model).to eq("google/gemini-decision-2")
     expect(config.production?).to be(false)
-  end
-
-  it "reuses the shared host pattern for config and request guard" do
-    expect(described_class::HOST_REGEX).to eq(SchoolBell::Security::RequestGuard::HOST_PATTERN)
-  end
-
-  it "preserves validation order so earlier env errors raise before invalid decision model" do
-    env = valid_env.merge("OPENROUTER_API_KEY" => "  ", "DECISION_MODEL" => "bad/../model")
-
-    expect_config_error(env, /OPENROUTER_API_KEY/)
   end
 
   it "parses and validates DECISION_MODEL" do

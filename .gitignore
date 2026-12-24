@@ -17,5 +17,6 @@ crash.*.log
 gha-creds-*.json
 .trivy-cache/
 Gemfile.lock
+config/secrets.txt
 terraform/.terraform.lock.hcl
 .claude/

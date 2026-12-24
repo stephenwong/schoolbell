@@ -80,7 +80,7 @@ RSpec.describe "config/puma.rb lowlevel_error_handler" do
     cloud_run = File.read(File.expand_path("../../terraform/cloud_run.tf", __dir__))
     tf_concurrency = cloud_run[/max_instance_request_concurrency\s+=\s+(\d+)/, 1].to_i
     expect(built.fetch(:threads_args).last).to eq(tf_concurrency)
-    expect(built.fetch(:content_length_limit)).to eq(SchoolBell::Security::BodySizeLimiter::MAX_BYTES)
+    expect(built.fetch(:content_length_limit)).to eq(64 * 1024)
 
     original_stderr = $stderr
     begin

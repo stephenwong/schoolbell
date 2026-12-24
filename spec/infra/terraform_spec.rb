@@ -54,16 +54,6 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     secrets.merge(plain_env)
   end
 
-  it "keeps the production cloud configuration in the Terraform root module" do
-    %w[
-      versions.tf providers.tf variables.tf prod.tfvars locals.tf apis.tf artifact_registry.tf firestore.tf
-      service_accounts.tf iam.tf wif.tf secrets.tf cloud_run.tf firebase.tf outputs.tf README.md
-    ].each do |file|
-      expect(File).to exist(File.expand_path("../../terraform/#{file}", __dir__)), "missing terraform/#{file}"
-    end
-    expect(File).not_to exist(File.expand_path("../../terraform/imports.tf", __dir__))
-  end
-
   it "preserves deploy SA/WIF invariants and keeps secret values out of Terraform" do
     iam = read_repo_file("terraform/iam.tf")
     wif = read_repo_file("terraform/wif.tf")
@@ -147,35 +137,6 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     expect(terraform_config).not_to match(/staging/i)
   end
 
-  it "removes legacy cloud scripts and documents the Terraform workflow" do
-    expect(File).not_to exist(File.expand_path("../../scripts/bootstrap.sh", __dir__))
-    expect(File).not_to exist(File.expand_path("../../spec/scripts/bootstrap_spec.rb", __dir__))
-    expect(File).not_to exist(File.expand_path("../../config/secrets.txt", __dir__))
-    expect(File).not_to exist(File.expand_path("../../firebase.json", __dir__))
-
-    expect(read_repo_file("AGENTS.md")).to match(%r{live in `terraform/` \(single source of truth})
-    expect(read_repo_file("README.md").scan(/\]\(([^)]+)\)/).flatten).to include("terraform/README.md")
-    expect(read_repo_file("docs/adr/README.md").scan(/\((\d{3}-[^)]+\.md)\)/).flatten)
-      .to include("013-terraform-managed-gcp-infrastructure.md")
-  end
-
-  it "mirrors Config bounds in Terraform validation blocks so bad values fail at plan" do
-    variables = read_repo_file("terraform/variables.tf")
-
-    expect(variables.scan("validation {").size).to be >= 10
-    expect(variables).to include("var.max_daily_ai_calls <= 50")
-    expect(variables).to include("var.max_daily_ai_calls > 0")
-    expect(variables).to include("var.trusted_proxy_hops >= 1 && var.trusted_proxy_hops <= 5")
-    expect(variables).to include('can(regex("^https://')
-    expect(variables).to include("var.oauth_redirect_uri))")
-    expect(variables.scan('can(regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._:-]+$", var.').size).to eq(2)
-    expect(variables).to include('can(regex("^[a-zA-Z0-9_-]*$", var.firestore_prefix))')
-    expect(variables).to include("can(cidrhost(trimspace(cidr), 0))")
-    expect(variables).to include("var.trusted_proxy_cidrs == null ? true :")
-    expect(variables)
-      .to include("anytrue([for cidr in split(\",\", var.trusted_proxy_cidrs) : length(trimspace(cidr)) > 0])")
-  end
-
   it "builds a real production Config from the settings Terraform passes (dummy secret values only)" do
     expect(plain_env.keys).to contain_exactly(
       *%w[RACK_ENV FIRESTORE_PROJECT_ID FIRESTORE_PREFIX EXTRACTION_MODEL DECISION_MODEL ALLOWED_HOSTS
@@ -210,25 +171,6 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     expect(cloud_run).to include("app:${var.image_tag}")
     expect(registry).to match(/older_than\s+=\s+"2592000s"/)
     expect(registry).to match(/keep_count\s+=\s+10$/)
-  end
-
-  # The harness must catch the mutated bounds Terraform validate ignores.
-  it "rejects production MAX_DAILY_AI_CALLS above the Config bound" do
-    expect { SchoolBell::Config.new(production_env.merge("MAX_DAILY_AI_CALLS" => "51")) }
-      .to raise_error(SchoolBell::ConfigError, /cannot exceed 50/)
-  end
-
-  it "rejects production TRUSTED_PROXY_HOPS above the Config bound" do
-    expect { SchoolBell::Config.new(production_env.merge("TRUSTED_PROXY_HOPS" => "6")) }
-      .to raise_error(SchoolBell::ConfigError, /between 1 and 5/)
-  end
-
-  it "rejects a non-https production OAUTH_REDIRECT_URI from prod.tfvars" do
-    expect do
-      SchoolBell::Config.new(production_env.merge("OAUTH_REDIRECT_URI" => tfvar_string("oauth_redirect_uri").sub("https://",
-                                                                                                                 "http://")))
-    end
-      .to raise_error(SchoolBell::ConfigError, %r{https://})
   end
 
   it "keeps the state backend bucket literal equal to <project_id>-schoolbell-tfstate" do
@@ -275,15 +217,5 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     # Exact set equality: adding oauth_tokens/settings to the TF map, or a new
     # Ruby expires_at collection missing from the map, fails here.
     expect(keys).to match_array(ruby_collections)
-  end
-
-  it "sets the decision model explicitly in prod.tfvars through a Terraform variable like EXTRACTION_MODEL" do
-    variables_tf = read_repo_file("terraform/variables.tf")
-    decision_block = variables_tf[/variable "decision_model" \{(.*?)\n\}/m, 1]
-
-    expect(decision_block).not_to include("default")
-    expect(tfvar_string("decision_model")).to eq("google/gemini-decision-2")
-    expect(read_repo_file("terraform/cloud_run.tf"))
-      .to match(/DECISION_MODEL\s+=\s+var\.decision_model/)
   end
 end

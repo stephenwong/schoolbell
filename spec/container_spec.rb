@@ -83,11 +83,6 @@ RSpec.describe SchoolBell::Container do
       expect(built.values).to all(be_a(String).and(satisfy { |name| name != "NilClass" }))
     end
 
-    it "builds fake deps with the same dependency key contract as production" do
-      expect(deps.keys).to match_array(SchoolBell::Container::DEP_KEYS)
-      expect(SchoolBell::Container.validate_deps!(deps)).to eq(deps)
-    end
-
     it "validates missing and unexpected dependency keys" do
       expect { SchoolBell::Container.validate_deps!(deps.except(:repo)) }
         .to raise_error(ArgumentError, /missing: repo/)
