@@ -16,6 +16,10 @@ locals {
     "TOKEN_ENCRYPTION_KEY",
   ])
 
+  # Created, but not given to the app yet: it can't start while a secret it reads
+  # is empty. Once the secret has a value, move its name to secret_names above.
+  coming_secrets = toset(["OPENROUTER_API_KEY"])
+
   # Deliberate exclusion: oauth_tokens is NOT a TTL collection. Its
   # `expires_at` field carries the ~1-hour OAuth access-token expiry
   # (written by the token store), not a document lifecycle deadline.

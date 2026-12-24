@@ -144,6 +144,13 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     expect(setup).to match(/buckets add-iam-policy-binding.*schoolbell-terraform@.*storage\.admin/m)
   end
 
+  it "creates a coming secret without giving it to the app, which can't start while it is empty" do
+    expect(read_repo_file("terraform/locals.tf")).to match(/^  coming_secrets = toset\(\["OPENROUTER_API_KEY"\]\)/)
+    all = "for_each = setunion(local.secret_names, local.coming_secrets)"
+    expect(read_repo_file("terraform/secrets.tf").scan(all).size).to eq(2)
+    expect(read_repo_file("terraform/cloud_run.tf")).not_to match(/coming_secrets|OPENROUTER/)
+  end
+
   it "lists every secret that needs a first value in the one-time setup" do
     setup = read_repo_file("terraform/README.md")[/^## One-time setup.*?(?=^## )/m].to_s
     names = read_repo_file("terraform/locals.tf")[/secret_names = toset\(\[(.*?)\]\)/m, 1].scan(/"(\w+)"/).flatten
