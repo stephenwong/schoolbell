@@ -42,6 +42,8 @@ Sanitizer, so this catches malformed values but does not re-apply the
 `CALENDAR_TIMEZONE`) date of `parsed_at` for legacy and failed rows, with no
 migration.
 
+> **Amendment note (2026-12-24):** The list caps named under Consequences (100 newsletters, 500 notices and 500 routines) are gone. Newsletters, events and routines are now read page by page, so nothing is left out of the list, the duplicate check or the totals.
+
 ## Rationale
 
 - One extracted date is the minimum trustworthy identity: a late-scanned issue

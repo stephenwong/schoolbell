@@ -64,6 +64,8 @@ The page says why a scan failed. The same reason is in the `newsletter_ingest_fa
 | `Host is not in the allowed hosts list` | [Add the hostname](production-settings.md#change-a-secret) to `ALLOWED_NEWSLETTER_HOSTS` |
 | `Unexpected HTTP status …` | Open the link in a private window. It must work without signing in |
 | `Expected HTML Content-Type` | The link is a PDF or an image. Only web-page newsletters work |
+| `Unsupported Content-Encoding` | The school's website packs the page in a way the app can't open. Try again. If it still fails, add its events straight to Google Calendar |
+| `Failed to fetch URL: EOFError` | The page was cut off part-way. Try again in a few minutes |
 | `HTML newsletter contains no readable text` | The page builds its text with JavaScript or shows it as pictures. It can't be scanned |
 | `Daily Gemini quota exceeded` | Wait until midnight Sydney time. The limit is [already at its maximum](production-settings.md#change-a-terraform-setting) |
 | `Gemini API client error (HTTP 400)` or `403` | Check the Gemini key, and replace it if needed |
@@ -78,7 +80,7 @@ The page says why a scan failed. The same reason is in the `newsletter_ingest_fa
 | `Google Calendar authorization expired. Please reconnect.` | Google withdrew access, or `TOKEN_ENCRYPTION_KEY` changed. There is often no log line for this | Press **Reconnect Google Calendar** on the card. Signing out and in again isn't enough |
 | The same message every 7 days | The Google sign-in client is still in *Testing*, where [access lasts 7 days](https://developers.google.com/identity/protocols/oauth2#expiration) | Publish it in the Google Cloud console, then reconnect |
 | `Google Calendar rejected this event …` | Its details don't make sense to Google | Press **Edit**, check the dates and times, then try again |
-| `Could not sync to Google Calendar …` | Look at `status_code` in the `calendar_sync_failed` log event. `403`: this person may not be allowed to change the calendar. `404`: the calendar wasn't found. Anything else: a Google fault | For 403 or 404, check `DEFAULT_CALENDAR_ID` and who the calendar is shared with. Otherwise try again |
+| `Could not sync to Google Calendar …` | Look at `status_code` in the `calendar_sync_failed` log event. `403`: this person may not be allowed to change the calendar. `404`: the calendar wasn't found, or isn't shared with this person. Anything else: a Google fault | For 403 or 404, check `DEFAULT_CALENDAR_ID` and who the calendar is shared with. Otherwise try again |
 | `This event was deleted from Google Calendar.` | Someone deleted it there, or `DEFAULT_CALENDAR_ID` changed | Press **Add back to Calendar** |
 
 ## Events that are missing, wrong or doubled
@@ -89,7 +91,8 @@ The page says why a scan failed. The same reason is in the `newsletter_ingest_fa
 | The same event twice | **Actions ▾ → Clean up duplicates**. If they are still separate, use **Actions ▾ → Select to merge** |
 | Two different events became one | There is no undo. Edit the card that is left, and add the other event straight to Google Calendar |
 | A wrong date, time or place | Press **Edit**. If it keeps happening, see [Changing what the AI reads](ai-extraction.md) |
-| The same newsletter listed twice | Press **Rescan** on the one to keep. It absorbs the other if both have the same link and the same week |
+| The same newsletter listed twice | Press **Rescan** on the one to keep. It absorbs the other if both have the same link and print a date in the same week. Copies whose heading prints no date stay listed, because they may be different issues |
+| "Some events could not be checked" after cleaning up duplicates | Run it again. If it keeps happening, look for `dedup_sweep_item_failed` (an event couldn't be saved, or had just changed) or `dedup_sweep_deadline_exceeded` (out of time) |
 | More duplicates than usual | Look for `decisions_fallback`. Gemini's duplicate check failed, so simpler matching was used. Run **Clean up duplicates** later |
 
 ## A deploy failed
@@ -110,10 +113,32 @@ gh run view <run-id> --log-failed
 | Secret scan (gitleaks) | No | A key or password was committed. Treat it as stolen: [replace it](production-settings.md#change-a-secret) and [cancel the old one](production-settings.md#5-cancel-the-old-key) first, then remove it from the code. Removing it from the code doesn't remove it from Git history |
 | Terraform Check | No | Often only formatting. Run `terraform fmt -recursive terraform` |
 | Build and Push Container Image | No | Often a serious security hole found in a package that already has a fix. Rebuild once the package or base image is updated |
-| Terraform Apply | **Possibly** | Read the error. Some changes may already be live |
+| Terraform Apply | **Possibly** | Read the error. Some changes may already be live. After fixing a cause outside the code, such as a missing secret, re-run the failed job |
+| Terraform Apply, with "cannot destroy service without setting deletion_protection" | No, there is no live site yet | The very first deploy failed part-way. [Repair the first deploy](#repair-a-failed-first-deploy) |
+| Terraform Apply, with "Error acquiring the state lock" | No | An earlier deploy was cut off. Check that no deploy is running, then [release the lock](#release-a-stuck-lock) |
 | Terraform Apply, at *Smoke test public hostname* | **Yes, the new version is live** | Open `/demo` and `/auth/login` on the live site. If either is broken, undo the deploy |
 
-A push that only changes docs skips the last two jobs on purpose.
+The last two jobs are skipped on purpose when only docs, workflows or lint settings have changed since the last successful push. After a failed push, the next one that passes also deploys what the failed one left behind.
+
+### Repair a failed first deploy
+
+If a new project's first deploy couldn't start the app, for example because a secret was empty, Terraform wants to replace the half-made service and isn't allowed to. Fix the cause, then tell Terraform to keep the service:
+
+```bash
+gcloud auth application-default login && cd terraform && terraform init && terraform untaint google_cloud_run_v2_service.app
+```
+
+Verify: re-run the failed job, and it passes.
+
+### Release a stuck lock
+
+Terraform locks its state file while it works. The error message shows the lock's ID:
+
+```bash
+gcloud auth application-default login && cd terraform && terraform init && terraform force-unlock <lock-id>
+```
+
+Verify: re-run the failed job, and it passes.
 
 ## Undo a deploy
 

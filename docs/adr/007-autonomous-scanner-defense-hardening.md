@@ -34,6 +34,8 @@ We adopt a layered, application-level scanner defense and operational hardening 
 > **Operational note (ADR-013):** `config/secrets.txt` is retired; the authoritative secret list is `secret_names` in `terraform/locals.tf`. The `<FIRESTORE_PREFIX>newsletters` TTL policy is managed in `terraform/firestore.tf` rather than enabled manually.
 >
 > **Operational note (ADR-017):** Point 2's in-process store and the per-instance negative consequence below are superseded by ADR-017; throttles and bans now use the shared Firestore `rate_limits` store. All other ADR-007 decisions stand.
+>
+> **Amendment note (2026-12-24):** Point 7's handler no longer answers every fault with `500`. A request that Puma can't read gets Puma's own status (400, 501 or 505) and is logged as a warning, so scanners don't look like faults in the app. There is still no stack trace.
 
 ## Rationale
 

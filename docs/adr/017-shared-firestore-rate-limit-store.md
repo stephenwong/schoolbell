@@ -24,6 +24,8 @@ Back Rack::Attack with `SchoolBell::Store::RateLimitStore` in the `{prefix}rate_
 
 > **Operational note (ADR-024):** Static asset requests no longer use this store. Their throttle counts in a per-instance `MemoryStore` and they skip the scanner-ban check, because parallel assets on one page load contended on a single counter and returned 503. All other throttles and scanner bans still use this store. This also supersedes the statement below that `MemoryStore` remains only as a unit-test/default double.
 
+> **Amendment note (2026-12-24):** "Per IP" now means per IPv4 address or per IPv6 `/64`. One home connection has a whole `/64` and can use a new address in it for every request, so counting single IPv6 addresses gave no real limit.
+
 ## Rationale
 
 - **Limits become global and durable:** One counter and ban set serves every instance and survives scale-to-zero, which is the invariant ADR-007 intended.

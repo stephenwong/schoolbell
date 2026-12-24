@@ -45,7 +45,7 @@ You can't sign in yet, because `.env.example` holds a dummy Google client.
 
 > **This uses real accounts.** *Add to Calendar* writes to a real Google Calendar, and every scan uses your Gemini key. Make a separate test calendar first.
 
-1. **Create a Google sign-in client.** In the [Google Cloud console](https://console.cloud.google.com/auth/clients), make an OAuth client of type *Web application*, separate from the production one. Give it exactly this redirect address: `http://localhost:8080/auth/callback`. Turn on the Google Calendar API in the same project. If the project's sign-in screen is in *Testing*, add your own address to its test users.
+1. **Create a Google sign-in client.** In the [Google Cloud console](https://console.cloud.google.com/auth/clients), make an OAuth client of type *Web application* in **a separate project from the production one**. When someone disconnects or is refused, Google removes their access for every client in the same project, which would disconnect them from the live site too. Give the client exactly this redirect address: `http://localhost:8080/auth/callback`. Turn on the Google Calendar API in that separate project. If its sign-in screen is in *Testing*, add your own address to its test users.
 2. **Copy the settings file.** Git ignores `.env`, so your real values stay on your machine. The `-n` stops this from overwriting a `.env` you already have.
 
    ```bash
@@ -82,7 +82,7 @@ Settings are only read at startup, so restart the app after changing `.env`.
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 bundle exec rspec spec/store/firestore_rest_client_emulator_spec.rb
 ```
 
-Verify: `13 examples, 0 failures`, with no `pending`. Ignore the coverage warning; it always appears when you run only some specs.
+Verify: `0 failures`, with no `pending`. Ignore the coverage warning; it always appears when you run only some specs.
 
 ## When it doesn't work
 

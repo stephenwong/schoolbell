@@ -48,7 +48,7 @@ flowchart LR
 - 🖼️ **Reads flyers too:** up to 6 images per newsletter, skipping ads and galleries.
 - 🔁 **Duplicate handling:** repeats are merged, and possible duplicates are flagged for you to decide.
 - 📋 **Review tabs** (Upcoming, To review, Added, Skipped, Past) with editing and Undo.
-- 🔎 **Search** across everything on a card, such as "gold coin", "term 4 week 3" or a child's name.
+- 🔎 **Search** titles, places, notes, dates, year groups and children's names, such as "gold coin" or "term 4 week 3".
 - 🎒 **Weekly routines** such as sport and library day, added as morning reminders.
 - 🔗 **Links back to the source:** every event shows which newsletter it came from.
 - 📅 **Safe to repeat:** scanning or adding something again updates it instead of creating a copy.
@@ -57,7 +57,7 @@ flowchart LR
 
 ## 🔏 Privacy & Cost
 
-- **Sent to Gemini:** the newsletter's text and flyer images, plus the titles, dates, weekdays and year groups of saved events and routines, to spot duplicates. The children's names you save in Settings are not sent, but a name that appears in a newsletter, or that you type into a title, can be.
+- **Sent to Gemini:** the newsletter's text and flyer images, plus the titles, dates, start times, weekdays and year groups of saved events and routines, to spot duplicates. The children's names you save in Settings are not sent, but a name that appears in a newsletter, or that you type into a title, can be.
 - **Sent to Google Calendar:** only the events and routines you add. Each entry includes the names and school years of the children it applies to. Entries for the whole school, or with no year group, include every child.
 - **Kept in your own Firestore database:** events and routines for about 180 days after they end, and newsletter records for about a year after they were last processed. Some things have no expiry date:
   - **Children's names and school years** stay until you remove them in Settings.
@@ -139,7 +139,7 @@ Open `http://localhost:8080` 👀
 
 - 🧭 **Source of truth:** [`terraform/`](terraform/README.md) manages all Google Cloud resources and production settings.
 - 🧩 **Covers:** APIs, Artifact Registry, Firestore + TTLs, service accounts/IAM/WIF, Secret Manager shells, Cloud Run, and Firebase Hosting/rules.
-- 🚀 **On push to `main`:** GitHub Actions runs tests, builds/scans/pushes the SHA image, then `terraform apply` deploys code and infrastructure together. Builds use cached Docker layers/providers, and docs-only pushes skip the image publish and deploy.
+- 🚀 **On push to `main`:** GitHub Actions runs tests, builds/scans/pushes the SHA image, then `terraform apply` deploys code and infrastructure together. The publish and deploy are skipped when only docs, workflows or lint settings have changed since the last successful push.
 - 📖 **Setup details:** See [`terraform/README.md`](terraform/README.md) for the one-time bootstrap, adoption notes, and manual secret population.
 
 ---

@@ -82,6 +82,8 @@ get/set-merge/update/delete, `where(==)`/`order_by(:__name__)`/`limit`/
 
 > **Amendment note (2026-12-23, BL-038):** Decision 1's "nil fields omitted" no longer applies to an event's `location`, which is now always sent, as `null` when blank. Google leaves a field unchanged when a PATCH omits it, so a location cleared in SchoolBell stayed in Google Calendar. The dropped gem also sent `null`, so this restores the "semantically the same Calendar payloads" of Decision 4. All other ADR-022 decisions stand.
 
+> **Amendment note (2026-12-23):** The same now applies to the `start` and `end` of an event or routine. Each one names the kind of time it does not use (`date`, or `dateTime` and `timeZone`) as `null`. Google merges a PATCH into what it already has, so an event switched between all day and a set time kept both kinds, and Google refused the update.
+
 ## Rationale
 
 - **Boot and first-request latency**: after BL-021 Phases 1+2 the

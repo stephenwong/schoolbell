@@ -32,6 +32,8 @@ Introduce a post-extraction `gemini-decision-2` Decisions API stage (`POST /v1be
 - **Smart merge semantics**: Preserves existing `status`, `sync_status`, and `cal_event_id`; enriches blank fields without wiping user edits; and sets `details_updated: true` when an already-approved event gains new or changed details.
 - **Newsletter rescan route**: Adds `POST /newsletters/:sha256/rescan` (`force_retry: true`) to allow re-running extraction and decisioning on previously scanned newsletters while preserving existing event statuses.
 
+> **Amendment note (2026-12-24):** Events merge automatically from 0.75, not 0.85, so 0.45 to 0.75 is what gets flagged. The limit was lowered on 2026-12-22 to catch more variations of a title. The current limits are in `Dedup::DedupPolicy` and [the AI runbook](../runbooks/ai-extraction.md#change-how-duplicates-are-found).
+
 ## Rationale
 
 - **Defense-in-depth data isolation**: Running after `Extraction::Sanitizer` with opaque short IDs prevents prompt injection from raw HTML and avoids leaking internal Firestore fingerprints to the Decisions API.

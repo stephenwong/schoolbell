@@ -20,14 +20,13 @@ needs it.
   and record an ADR** (the trigger is listed in `docs/adr/README.md`). The
   sensitive field inventory, current as of writing:
   - **Queried server-side** (Firestore matches the stored value before Ruby
-    sees the document, so dual-read cannot rescue renamed keys):
-    `notices.newsletter_sha256` and `routines.newsletter_sha256`
-    (`NoticeStore#list`, `RoutineStore#list`), and
-    `notices.status == "skipped"` (`NoticeStore#delete_skipped`). These are
-    the only three `where` clauses in `lib/store/`.
+    sees the document, so dual-read cannot rescue a renamed key): only
+    `notices.status == "skipped"` (`NoticeStore#delete_skipped`). Lists read
+    every page and filter by newsletter in Ruby.
   - **Identity** (document IDs, not fields): notice fingerprints and
     extracted-routine fingerprints (`Deduper.fingerprint`,
-    `Deduper.routine_fingerprint` in `lib/dedup/deduper.rb`; manually
+    `Deduper.routine_fingerprint` in `lib/dedup/deduper.rb`, and `own_id` in
+    `lib/dedup/duplicate_matcher/routine_mentions.rb` for a second group; manually
     created routines instead get random `SecureRandom.hex(32)` IDs in
     `RoutineStore#create`), newsletter SHA-256 document IDs, usage-counter
     documents keyed by local `date_key`, the settings `family` document, and
@@ -50,7 +49,12 @@ needs it.
     tokens, and session revocations in the old collections; treat as a new
     empty database.
 - **Normalize-only fields** (read via `normalize`, never queried): a rename
-  needs dual-read only.
+  needs dual-read only, unless saved documents can name the field.
+  `edited_fields` (events and routines), `detail_dates` and `overruled` (events)
+  hold the names of other fields, and a scan reads them straight from the stored
+  document, not through `normalize`. Renaming a field they can name, such as
+  `deadline`, also needs the backfill in Step 2, for the field and for its name
+  inside them. Until then, a newsletter can overwrite what a parent typed.
 
 ## Step 1: Expand (one deploy)
 
@@ -58,8 +62,8 @@ needs it.
   for Tier 2 queried/identity-adjacent fields and for normalize-only fields.
 - **Dual-write where rollback or queries matter**: write both old and new keys
   with identical values while the old shape is still being read anywhere.
-  Queried fields *must* dual-write — a renamed queried field makes old
-  documents invisible to filtered lists until they are rewritten.
+  Queried fields *must* dual-write — a renamed queried field hides old
+  documents from that query until they are rewritten.
 - **Never change fingerprint inputs.** Add a new secondary field or key
   (the `canonical_key` pattern) instead of recomputing document IDs.
 - **Seed legacy-shaped fixtures in specs first** (strict TDD): write raw
@@ -90,16 +94,17 @@ review required by `AGENTS.md`.
   collections in `terraform/locals.tf`; its `expires_at` is access-token
   expiry), and calendar-linked routines as above. Tier 2 changes to those
   collections will not converge by waiting — they require the backfill below
-  or explicit `FieldValue.delete` before contracting.
+  before contracting.
 - **Backfill only when every document must be in the new shape before
   contracting** — e.g. a queried-field rename where filtered views cannot
   wait for lazy convergence. Build a one-off script on `FirestoreRepo`
-  (never a CI step) that: enumerates documents with paginated/direct
-  collection scans (store `list` methods cap at 500 for notices/routines and
-  100 for newsletters, so a list-based script silently misses the rest),
+  (never a CI step) that: enumerates documents page by page
+  (`list` on the notice, routine and newsletter stores reads every page, but
+  notices need `include_merged: true`, or merged ones are left out), reads each
+  stored document itself, because `list` doesn't show old keys,
   counts candidates first (dry run) and reconciles the count against a manual
   Firestore console count, is idempotent,
-  processes documents in batches of at most 500, preserves `created_at`,
+  changes one document per transaction, preserves `created_at`,
   `status`, `sync_status`, and calendar links, recomputes `expires_at`
   through the store's own helpers, and logs per-collection counts. Run it
   manually against `prod_` using the production container image and its
@@ -111,35 +116,30 @@ run, re-running the script changes zero documents (idempotency check).
 ## Step 3: Contract (a later, separate deploy)
 
 - Remove the old key from `normalize` reads and from write payloads only
-  after Step 2 completes or all old-shape documents have expired. Because
-  upserts write with `tx.set(..., merge: true)` and updates touch only named
-  fields (`tx.update`/`batch.update`), dropping a key from the payload does
-  **not** delete it from stored documents; an explicit `FieldValue.delete`
-  update (not currently used anywhere in `lib/`) or the Step 2 script must
-  remove it. Stale keys are harmless while `normalize`
-  ignores them, so deletion is cleanup, not correctness.
+  after Step 2 completes or all old-shape documents have expired. Upserts
+  write with `tx.set(..., merge: true)` and `tx.update` touches only the
+  fields it names, so dropping a key from the payload does **not** delete it
+  from stored documents. Stale keys are harmless while `normalize` ignores
+  them, so deletion is cleanup, not correctness.
+- **To delete a key**, read the document and write it back without that key,
+  in one transaction. `tx.set` without `merge: true` replaces the whole
+  document. Setting the key to `nil` only stores an empty value.
 
 Verify: full quality gate again, plus a grep proving no `lib/` code still
 reads the old key.
 
 ## Rollback rule
 
-- **During Expand, rollback is the safe window**: redeploy the previous image
-  SHA via Terraform (`image_tag`) and old code still reads the dual-written
-  documents — provided dual-write covers every field old code reads,
-  including raw-snapshot consumers such as the notice delete guard
+- **During Expand, rollback is the safe window**:
+  [revert the commit on `main`](production-problems.md#undo-a-deploy), and
+  GitHub Actions rebuilds and deploys the earlier code. It still reads the
+  dual-written documents, provided dual-write covers every field old code
+  reads. That includes raw-snapshot consumers such as the notice delete guard
   (`NoticeStore#delete`) and the merge guards (`NoticeStoreMergeOps`), not
-  only `normalize` paths; and provided the previous image still exists
-  in the registry under its SHA tag:
-  Artifact Registry cleanup deletes tagged images older than 30 days except
-  the 10 most recent versions (`terraform/artifact_registry.tf`), and every
-  push to `main` reapplies its own SHA, so a long expand phase must
-  pin/retain the base image or complete within the retention window.
-  The same cleanup has a second facet: during a long apply-failure freeze
-  with newer publishes, it can delete the registry copy of the image still
-  serving. Serving is unaffected (Cloud Run keeps its imported copy), but
-  same-tag redeploy/revision-recreate and direct-SHA rollback then break —
-  revert-and-rebuild remains available.
+  only `normalize` paths.
+- **Choosing an older image doesn't work.** Every push deploys its own commit,
+  so an `image_tag` in `terraform/prod.tfvars` is ignored, and re-running an
+  older deploy is skipped once newer code has been pushed.
 - **After contracted writes land, rollback is fix-forward only.** Previous
   code cannot read new-shape-only documents, and documents already rewritten
   (or duplicated by an identity change) are not undone by redeploying.

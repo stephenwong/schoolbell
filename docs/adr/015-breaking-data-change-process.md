@@ -51,6 +51,8 @@ migration framework:
   the 3 most recent versions (`terraform/artifact_registry.tf`), so long
   expand phases must pin/retain the base image.
 
+> **Amendment note (2026-12-24):** Four details here have changed since; the decision stands. Firestore now filters on one field only, `notices.status`, because lists filter by newsletter in Ruby. The REST client (ADR-022) has no `FieldValue.delete`, so the runbook says how to remove a field without it. Artifact Registry now keeps tagged images for 30 days, and always the 10 most recent. Going back to an earlier version means reverting the commit on `main`, which builds a new image.
+
 ## Rationale
 
 - A migration framework (per-document `schema_version` stamps, a migration

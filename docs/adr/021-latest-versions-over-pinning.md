@@ -76,6 +76,14 @@ every push to `main`.
 > `>= 4.0` floor, and the generated lockfile's RUBY VERSION stamp follows
 > the running Ruby, keeping Brakeman's CVE-2026-132825 check truthful.
 
+> **Amended (2026-12-24):** CI keeps no Docker layers between builds, and the
+> twice-weekly job that refreshed them is gone. That cache never took effect,
+> because GitHub gives its cache token only to actions, not to `run` steps. A
+> working one would have reused old gems and system packages until the
+> `Gemfile` or the base image changed, against decision 1, and a fix the image
+> scan was waiting for would not have been fetched until then. The Terraform
+> provider cache is gone too: Terraform ignores it when there is no lock file.
+
 ## Rationale
 
 - **Manual pin maintenance is the cost being removed**: every pinned

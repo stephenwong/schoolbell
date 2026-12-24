@@ -50,6 +50,8 @@ table also switches to `border-collapse: separate` so its header row can
 carry rounded corners inside the surrounding card, inside a
 horizontal-scroll wrapper.
 
+> **Amendment note (2026-12-24):** The `nid=<digits>` sub-line is gone. Any valid https address now has a **Source** link beside the scan date. A saved newsletter with a heading but no heading date now gets the date from its heading each time it is read, so records from before a kind of heading was understood need no migration. A heading date without a year can now be up to a month after the scan, so only one further ahead resolves to the year before (ADR-028, yearless dates from the newsletter's own date).
+
 ## Rationale
 
 - The printed heading is the issue's own identity: it cannot drift with

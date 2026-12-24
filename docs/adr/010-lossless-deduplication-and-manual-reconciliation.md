@@ -27,6 +27,8 @@ School newsletters frequently repeat the same event across multiple sections (su
 4. **Lossless merges & `mentions` persistence**: Store up to 5 deduplicated `{ quote, section_name, newsletter_sha256 }` entries in `mentions`, prefer the longer `source_quote`, clear `all_day: false` when a concrete `start_time` arrives, enrich blank fields, and union `year_groups`.
 5. **Manual reconciliation & skipped-notice cleanup**: Add `POST /notices/merge_batch` (backed by a toolbar **Select to merge** mode and strict-CSP native `<dialog>` field picker), `POST /notices/:fp/delete` (skipped-only guard), and `POST /notices/clear_skipped`.
 
+> **Amendment note (2026-12-24):** Decision 2's combined score, `1.0 - probs["new_item"]`, no longer merges events. A new event is merged only when one saved event reaches the limit by itself. The combined score can only flag it as a possible duplicate, because it says that a copy exists without saying which one. For Decision 3, ADR-028 (yearless dates) now says how a date without a year gets its year. For Decision 4, ADR-029 (combining mentions) now says which details may be combined.
+
 ## Rationale
 
 - Keeping `Deduper.fingerprint` stable avoids migrating existing Firestore document IDs while `canonical_key` catches formatting and venue differences deterministically without spending API quota.

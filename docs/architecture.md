@@ -25,10 +25,10 @@ Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-sec
 - **`admin_routines_handlers.rb`** runs Routines, grouped by school term.
 - **`admin_newsletters_handlers.rb`** runs Newsletters, including Rescan.
 - **`admin_settings_handlers.rb`** runs Settings.
-- **`demo_handlers.rb`** runs the public demo. Its made-up records come from `demo/sample_data.rb` and `data/sample_extracted.json`.
+- **`demo_handlers.rb`** runs the public demo. Its made-up records come from `demo/sample_data.rb` and `data/sample_extracted.json`. Nothing is saved: each card carries what the visitor has done to it, and `demo/page_state.rb` reads that back.
 - **`auth_handlers.rb`** runs Google sign-in.
 - **Shared modules:**
-  - `RouteParams` cleans submitted forms.
+  - `RouteParams` cleans submitted forms. `RoutineForm` checks the routine form, and fills a routine's missing dates from the term in its label.
   - `RouteResponses` renders cards and errors.
   - `RequestRecords` reads family settings and newsletters once per request.
   - `CalendarSyncAction` saves the result of a calendar sync.
@@ -42,6 +42,7 @@ Some behaviour is easy to miss:
 - **"Found" counts** include only items whose main source is that newsletter.
 - **Shared views:** Events and Routines use the same toolbar (`_list_toolbar.erb`) and card parts (`_card_*.erb`). Real and demo newsletters share `_newsletters_page.erb`.
 - **Scanning banner:** a form shows it by carrying `data-busy-scan`.
+- **While something is saving,** `hx-disabled-elt` holds back that card's other buttons and the ones that change the whole list. Otherwise a second press could finish first and leave the page showing the wrong state.
 
 ## Display helpers: `lib/view_helpers/`
 
@@ -54,6 +55,7 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
 - **`routines.js`** does the same for Routines, using the `filters.js` functions.
 - **`merge-dialog.js`** owns choosing and merging events.
 - **`busy-forms.js`** shows progress on slow forms.
+- **`own-changes.js`** tells the server which fields a parent changed, or which events the page shows. An old page then can't undo what the other parent has saved since. It also asks before a button throws away changes that haven't been saved.
 - **`app.js`** connects clicks and HTMX events to the others, so it loads last.
 - **Stylesheets** each cover one part of the page. Sizes come from `base.css`, and the order in `layout.erb` matters.
 
@@ -61,9 +63,10 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
 
 - **`pipeline.rb`** runs steps 1 to 6 and records failures.
   - `pipeline/rescan_identity.rb` decides which newsletter a rescan updates (ADR-023, rescan identity, and ADR-026, reused links).
+  - `pipeline/scan_lock.rb` lets one scan of a page finish before the next one starts in the same copy of the app. Two copies on Cloud Run can still scan it at once.
   - `pipeline/failure_marking.rb` records a newsletter that couldn't be read or saved.
   - `pipeline/sibling_reconciliation.rb` tidies up duplicate copies of the same issue after a rescan.
-- **`url_fetcher.rb`** accepts pages up to 5 MiB and same-site images up to 2 MiB. Its rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken).
+- **`url_fetcher.rb`** accepts pages up to 5 MiB and same-site JPEG, PNG and WebP images up to 2 MiB. Its rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `url_fetcher/charset.rb` turns a page into UTF-8, using the character set that its byte-order mark, header or `<meta>` tag names.
 - **`html_extractor.rb`** cleans the page and hashes its text. `CandidateImageExtractor` picks up to six flyer images. `HeadingDateParser` reads the printed date (ADR-016, newsletter heading identity).
 - **`quota_breaker.rb`** limits Gemini calls per day, counted in the family's timezone. If it can't count, it blocks the call.
 
@@ -76,7 +79,7 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
 ## Duplicates: `lib/dedup/`
 
 - **`deduper.rb`** makes the fingerprint that is each item's ID.
-- **`duplicate_matcher.rb`** compares newly scanned items with saved ones.
+- **`duplicate_matcher.rb`** compares newly scanned items with saved ones. In its folder, `consolidation.rb` first joins repeats within one newsletter, `different_events.rb` decides when two events that look alike must stay apart, `routine_overlap.rb` tells a reminder of a weekly routine from news about it, and `routine_mentions.rb` keeps each group's own days when routines share a name.
 - **`notice_deduplicator.rb`** runs **Clean up duplicates** over events already saved.
 - **`dedup_policy.rb`** holds the limits both of them use.
 - **`decision_enricher.rb`** applies extra details from the Decisions API, such as the event category.
@@ -105,8 +108,14 @@ Both use plain Ruby rules when the Decisions API is unavailable or time is short
 
 - **Collection names** start with `FIRESTORE_PREFIX`. The automatic removal rules are in `terraform/firestore.tf`.
 - **`firestore_rest_client.rb`** is a hand-written REST client. Its folder holds queries, document references, sending requests and value conversion. Transactions that clash are retried with a random delay.
-- **Saving an item again** keeps its title, dates, status and calendar link, and adds new year groups and details. The rules are in `notice/merge_policy.rb` and `notice/normalizer.rb`.
-- **Items on the calendar** are never merged away or deleted automatically.
+- **Saving an item again** keeps its title, dates, status and calendar link, and adds new year groups and details. The rules are in `notice/merge_policy.rb`, `notice/normalizer.rb` and `routine_store/merge_policy.rb`.
+  - **A parent's edits always stay.** The changed fields are listed in `edited_fields` (`edited_fields.rb`).
+  - **A later newsletter's details stay** when an older one is scanned afterwards. `detail_dates` holds the date each detail came from (`notice/detail_dates.rb`), and `issued_on` the date a routine's days came from.
+  - **An end date or time** only comes from a mention with the same start, or when one of the two gives no start time. A later newsletter can change an event's last day. A mention without a time never makes a timed event all day.
+  - **A repeat of a merged-away event** can't undo the details that were chosen in the merge (`notice/overruled_details.rb`).
+  - **No year groups means every child**, so naming one year later doesn't narrow it.
+  - **A routine repeated in a later term** moves to the new dates. If it is on the calendar, it goes back to To review, because Google still has the old dates. A skipped one does so when it is brought back.
+- **Items on the calendar** are never merged away or deleted automatically, and Undo puts them back under Added.
 - **Newsletter sources:** each item keeps up to 20 newsletter IDs, main one first (`NewsletterProvenance`). `NewsletterReassignment` moves items from one newsletter to another.
 
 ## Security: `lib/security/` and `lib/auth/`
@@ -116,7 +125,7 @@ The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `Re
 ## Shared modules: `lib/*.rb`
 
 - **`ItemCounts`:** year filtering, past dates, and tab and newsletter counts.
-- **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels.
+- **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2".
 - **`YearGroups`:** the list of year groups, and matching children to items.
 - **`GettingStarted`:** which step the guide is on.
 - **`FieldLookup`:** reads a field whether its key is a string or a symbol.
@@ -126,5 +135,5 @@ The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `Re
 ## Infrastructure: `terraform/` and `.github/workflows/`
 
 - **Terraform** owns every Google Cloud resource. Non-secret production settings are in `terraform/prod.tfvars`. See the [Terraform guide](../terraform/README.md).
-- **GitHub Actions** runs the tests, including the Firestore client against an emulator. On `main` it then publishes the image and applies Terraform, unless only docs changed.
+- **GitHub Actions** runs the tests, including the Firestore client against an emulator. On `main` it then publishes the image and applies Terraform, unless only docs, workflows or lint settings have changed since the last successful push. Each build fetches the latest gems and system packages, so no Docker layers are kept (ADR-021, latest versions over pinning).
 - **Trust between them** is split so that each job has only the access it needs (ADR-019, least-privilege deploys).

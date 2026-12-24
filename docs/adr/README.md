@@ -33,6 +33,8 @@ This directory records the significant architectural, security, and operational 
 | [025-real-browser-ui-specs.md](025-real-browser-ui-specs.md) | Real-Browser UI Specs with Capybara and Cuprite | Accepted | 2026-12-23 |
 | [026-rescan-of-a-reused-newsletter-link.md](026-rescan-of-a-reused-newsletter-link.md) | Rescan of a Reused Newsletter Link | Accepted | 2026-12-23 |
 | [027-separate-duplicate-detection-module.md](027-separate-duplicate-detection-module.md) | Separate Duplicate Detection Module | Accepted | 2026-12-23 |
+| [028-yearless-dates-from-the-newsletter-date.md](028-yearless-dates-from-the-newsletter-date.md) | Yearless Dates from the Newsletter's Own Date | Accepted | 2026-12-24 |
+| [029-combining-mentions-without-losing-details.md](029-combining-mentions-without-losing-details.md) | Combining Mentions Without Losing a Date, Time or Edit | Accepted | 2026-12-24 |
 
 Start new records from [000-template.md](000-template.md).
 

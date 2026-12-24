@@ -41,7 +41,7 @@ set -a && source .env.example && set +a && ALLOWED_EMAILS='parent1@example.com,p
 |---|---|---|
 | `ALLOWED_EMAILS` | Google addresses separated by commas. No quotes: a stray quote passes the check but locks that person out | A removed person is signed out at the next restart. See [below](#remove-someone-completely) |
 | `ALLOWED_NEWSLETTER_HOSTS` | Full hostnames separated by commas. No `https://`, paths or wildcards. List `www.` separately if the link uses it | Nothing else |
-| `DEFAULT_CALENDAR_ID` | A calendar's ID, or `primary` for each person's own main calendar | Events already added stay in the old calendar. Everyone who signs in needs permission to change the new one |
+| `DEFAULT_CALENDAR_ID` | A calendar's ID. If two or more people sign in, it must be one calendar they share. `primary` means the main calendar of whoever presses the button, so it only works for one person | Events already added stay in the old calendar. Everyone who signs in needs permission to change the new one |
 | `GEMINI_API_KEY` | From Google AI Studio or the Google Cloud console | Nothing else |
 | `GOOGLE_CLIENT_SECRET` | From the Google sign-in client | Nothing else |
 | `GOOGLE_CLIENT_ID` | From the Google sign-in client, which must list the `oauth_redirect_uri` in `terraform/prod.tfvars` | Change the client secret too. After the restart, everyone must open `/auth/login?reconsent=1` on the live site to reconnect their calendar; the **Reconnect** button may not appear |
@@ -77,7 +77,7 @@ openssl rand -base64 32 | gcloud secrets versions add TOKEN_ENCRYPTION_KEY --pro
 The app reads secrets only when it starts, so the old value stays in use until then.
 
 - **No hurry:** leave the site alone. It shuts down within about 15 minutes of the last visit and reads the new value the next time someone opens it.
-- **Now**, for example to remove someone: push an empty commit to `main`, which deploys a fresh copy. Re-running an old deploy doesn't work, because nothing in it has changed.
+- **Now**, for example to remove someone: push an empty commit to `main`, which deploys a fresh copy. Re-running an older deploy doesn't work: it is skipped once newer code has been pushed.
 
   ```bash
   git commit --allow-empty -m "chore: restart the app to load new secrets" && git push origin main
@@ -136,12 +136,14 @@ Everything else updates itself on each build ([ADR-021](../adr/021-latest-versio
 | [Google's proxy addresses](#refresh-googles-proxy-addresses) | Every few months, or when every page says `Forbidden` | The whole site can be blocked |
 | Gemini models | When Google announces a retirement date | Scans fail |
 | htmx (`public/htmx.min.js`) | When a release fixes something you need. Replace the file, then run `bundle exec rspec spec/browser` | You miss fixes |
-| Demo events (`data/sample_extracted.json`) and routines (`fallback_year` in `lib/routes/demo/sample_data.rb`) | Before October 2030. Change both together | Every demo event moves to the Past tab, and the routines show a finished term |
+| Demo events (`data/sample_extracted.json`), newsletters (`DEMO_NEWSLETTERS`) and routines (`SAMPLE_YEAR_START`), the last two in `lib/routes/demo/sample_data.rb` | Before 26 September 2030. Change all three together | Demo events move to the Past tab, the routines show a finished term, and the demo specs start to fail, which stops every deploy |
 
 ### Add school term dates
 
 1. In `spec/term_calendar_spec.rb`, find the `NSW_TERMS data` examples. Update the range of years in the first and the number of years (`* 6`) in the second, and check that both fail.
-2. Add the year to `NSW_TERMS` in `lib/term_calendar.rb`. Use the **Eastern division** dates from the NSW Department of Education's calendar page.
+2. Add the year to `NSW_TERMS` in `lib/term_calendar.rb`. Use the **Eastern division** dates from the NSW Department of Education's [calendar page](https://education.nsw.gov.au/schooling/calendars/future-and-past-nsw-term-and-vacation-dates).
+   - Start each term on the first day the page gives, even if only staff attend: schools count Week 1 from it.
+   - If the page lists school development days at the start of a term, add the first day after them as a third date. Weekly routines start then.
 3. Run `bundle exec rspec spec/term_calendar_spec.rb`.
 
 ### Refresh Google's proxy addresses

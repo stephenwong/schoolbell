@@ -16,6 +16,12 @@ ADR-016 made the printed newsletter heading the issue's display identity and rec
 
 Rescan/retry passes the clicked row's SHA to the pipeline as `previous_sha256:` (blank treated as absent), and when present it becomes the persistence identity for the newsletter save (ok and failed marking, including the persist-stage rescues), for stamping newly found notices/routines, and for the per-SHA ingestion lock; the content SHA still keys the plain-fetch cache lookup. After a successful pinned persist, the pipeline reconciles sibling `ok` newsletters with the same non-empty stored `source_url` and the same week key (heading date else effective `newsletter_date`, via the shared `TermCalendar.newsletter_week_key`): every notice (including `merged` ones) and routine stamped with a sibling SHA is re-pointed to the keeper through dedicated store reassign methods, and only then is the sibling newsletter document deleted (`NewsletterStore#delete`). Reconciliation is best-effort and deadline-aware (skipped when the ingestion deadline is expired, re-checked per sibling, failures logged without flipping the ok keeper to failed) and idempotent across re-clicks. This record extends ADR-016; ADR-016 remains `Accepted`.
 
+> **Amendment note (2026-12-24):** Three changes to how duplicates are absorbed.
+>
+> - **Only dates printed in headings are compared.** A saved newsletter always has a scan date, so the fallback to `newsletter_date` could match two different issues that were scanned in one week from one link, and delete one. Copies whose heading prints no date now stay listed.
+> - **Absorbing stops earlier.** It starts on a duplicate only when more than 10 seconds of the scan's time are left, so the page answers before Firebase Hosting gives up. Press Rescan again to finish.
+> - **No list cap.** The 100-document cap named under Rationale is gone, so an old duplicate is found too.
+
 ## Rationale
 
 - The clicked row is the user's explicit statement of which document is the issue: pinning persistence to it makes "rescan this row" update that row even when the source page changed since first scan, which is the behaviour ADR-016 already assumed.
