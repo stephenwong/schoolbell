@@ -66,7 +66,7 @@ RSpec.describe "Skipping a deploy when only docs changed" do
   it "skips when only docs, workflows or lint settings changed since the last successful push" do
     released = commit("lib/app.rb" => "1", "README.md" => "1")
     docs = commit("README.md" => "2", "docs/guide.md" => "1", ".github/workflows/ci-cd.yml" => "1",
-                  ".rubocop.yml" => "1")
+                  ".rubocop.yml" => "1", ".editorconfig" => "1")
 
     expect(docs_only(docs, last_success: released)).to eq("docs_only=true\n")
   end
@@ -142,15 +142,30 @@ RSpec.describe "Skipping a deploy when only docs changed" do
     expect(run_script(script("ci-cd.yml", "changes", "docs"), sha: docs)).to eq("docs_only=false\n")
   end
 
-  describe "a deploy that is no longer the newest push" do
-    def still_deploys?(sha)
-      guard = script("deploy-terraform.yml", "terraform-apply", "tip-guard").gsub("${{ github.sha }}", sha)
-      run_script(guard, sha: sha)
+  def still_deploys?(sha)
+    guard = script("deploy-terraform.yml", "terraform-apply", "tip-guard").gsub("${{ github.sha }}", sha)
+    run_script(guard, sha: sha)
+  end
+
+  it "never treats a change to the app as docs, in either script" do
+    paths = %w[app.rb Dockerfile Gemfile config/puma.rb data/terms.yml lib/app.rb public/js/app.js terraform/iam.tf
+               views/layout.erb]
+    head = commit("README.md" => "1")
+
+    results = paths.to_h do |path|
+      released = head
+      changed = head = commit(path => "changed")
+      [path, [docs_only(changed, last_success: released), still_deploys?(released)]]
     end
 
+    expect(results).to eq(paths.to_h { |path| [path, %W[docs_only=false\n proceed=false\n]] })
+  end
+
+  describe "a deploy that is no longer the newest push" do
     it "goes ahead if only docs came after it" do
       code = commit("lib/app.rb" => "1")
-      commit("README.md" => "1")
+      commit("README.md" => "1", "docs/guide.md" => "1", ".github/workflows/ci-cd.yml" => "1",
+             ".rubocop.yml" => "1", ".editorconfig" => "1")
 
       expect(still_deploys?(code)).to eq("proceed=true\n")
     end

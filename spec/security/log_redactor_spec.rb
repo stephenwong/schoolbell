@@ -203,28 +203,31 @@ RSpec.describe SchoolBell::Security::LogRedactor do
     expect(parsed["request_id"]).not_to include("parent@schoolbell.test")
   end
 
-  it "keeps query/KV secret pattern sources byte-identical over the shared 11-name base" do
-    expect(described_class::BASE_SECRET_NAMES).to eq(
-      %w[access_token refresh_token id_token api_key code_verifier state nonce token key secret password]
-    )
-    expect(described_class::BASE_SECRET_NAMES).to be_frozen
-    expect(described_class::QUERY_SECRET_PATTERN.source).to eq(
-      "([?&](?:access_token|refresh_token|id_token|api_key|code|code_verifier|" \
-      "state|nonce|token|key|secret|password)=)(?!\\[REDACTED)[^&\\s]+"
-    )
-    expect(described_class::CREDENTIAL_KV_PATTERN.source).to eq(
-      "\\b(access_token|refresh_token|id_token|api_key|client_secret|code_verifier|" \
-      "password|secret|token|nonce|state|key)\\s*=\\s*(?!\\[REDACTED)[^\\s&,;]+"
-    )
+  def redacted(message)
+    out = StringIO.new
+    described_class.new(io: out).info(event: "url", message: message)
+    parsed(out.string)["message"]
   end
 
-  it "redacts KV client_secret while leaving benign bare code pairs intact" do
-    logger.info(event: "kv", message: "client_secret=sekrit9 code=200 ok=1")
+  # Written out here, so a name dropped from the code fails.
+  it "hides every secret name in web addresses and name=value pairs, and keeps the rest" do
+    shared = %w[access_token refresh_token id_token api_key code_verifier state nonce token key secret password]
+    secret = "sek-rit.9"
+    cases = {}
+    (shared + %w[code]).flat_map { |name| [name, name.upcase] }.each do |name|
+      cases["?#{name}= first"] = ["https://app.test/cb?#{name}=#{secret}&next=/ok",
+                                  "https://app.test/cb?#{name}=[REDACTED]&next=/ok"]
+      cases["&#{name}= later"] = ["https://app.test/cb?a=1&#{name}=#{secret}",
+                                  "https://app.test/cb?a=1&#{name}=[REDACTED]"]
+    end
+    (shared + %w[client_secret]).flat_map { |name| [name, name.upcase] }.each do |name|
+      cases["#{name}= pair"] = ["#{name}=#{secret} code=200 ok=1", "#{name}=[REDACTED] code=200 ok=1"]
+      cases["#{name} = pair"] = ["#{name} = #{secret} ok=1", "#{name}=[REDACTED] ok=1"]
+    end
+    cases["two in one message"] = ["password=#{secret} token=#{secret}", "password=[REDACTED] token=[REDACTED]"]
 
-    parsed = parsed(io.string)
-    expect(parsed["message"]).to include("client_secret=[REDACTED]")
-    expect(parsed["message"]).to include("code=200")
-    expect(parsed["message"]).not_to include("sekrit9")
+    expect(cases.transform_values { |(message, _)| redacted(message) })
+      .to eq(cases.transform_values { |(_, expected)| expected })
   end
 
   it "canonicalizes keys for redaction comparison without renaming emitted keys" do
@@ -242,23 +245,6 @@ RSpec.describe SchoolBell::Security::LogRedactor do
     expect(parsed["nested"]["user_sub"]).to eq("[REDACTED]")
     expect(parsed["nested"]["sub"]).to eq("[REDACTED]")
     expect(parsed["nested"]["client.secret"]).to eq("[REDACTED]")
-  end
-
-  it "redacts URL query secrets and credential KV pairs while preserving benign code/ok pairs" do
-    logger.info(
-      event: "url",
-      message: "GET https://app.test/cb?token=sekrit&code=authcode99&next=/ok " \
-               "access_token=abc123 password=hunter2 code=200 ok=1"
-    )
-
-    parsed = parsed(io.string)
-    expect(parsed["message"]).not_to include("sekrit")
-    expect(parsed["message"]).not_to include("authcode99")
-    expect(parsed["message"]).not_to include("abc123")
-    expect(parsed["message"]).not_to include("hunter2")
-    expect(parsed["message"]).to include("next=/ok")
-    expect(parsed["message"]).to include("code=200")
-    expect(parsed["message"]).to include("ok=1")
   end
 
   it "serializes non-finite numeric fields as strings instead of raising JSON errors" do

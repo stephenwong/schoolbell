@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "json"
 require "nokogiri"
 require "spec_helper"
 require_relative "support/fake_deps"
@@ -12,7 +13,11 @@ RSpec.describe "Server-rendered UI contracts" do
 
     expect(last_response.status).to eq(200)
     body = last_response.body
-    expect(body).to include(%(<meta name="htmx-config" content='{"includeIndicatorStyles": false))
+    config = JSON.parse(body[/<meta name="htmx-config" content='([^']*)'>/, 1])
+    expect(config).to eq(
+      "includeIndicatorStyles" => false, "allowScriptTags" => false, "allowEval" => false, "selfRequestsOnly" => true,
+      "historyCacheSize" => 0, "historyEnabled" => false, "allowNestedOobSwaps" => false
+    )
 
     root = File.expand_path("../public", __dir__)
     on_disk = ->(kind) { Dir.glob("#{kind}/*.#{kind}", base: root).map { |file| "/#{file}" } }

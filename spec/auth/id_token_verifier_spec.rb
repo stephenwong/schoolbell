@@ -20,6 +20,14 @@ RSpec.describe SchoolBell::Auth::IdTokenVerifier do
     verifier.verify!(token, expected_nonce: expected_nonce)
   end
 
+  # The message of the refusal, or :accepted.
+  def refusal(token, expected_nonce: valid_nonce, with: verifier)
+    with.verify!(token, expected_nonce: expected_nonce)
+    :accepted
+  rescue SchoolBell::Auth::InvalidIdTokenError => e
+    e.message
+  end
+
   before do
     stub_jwks(url: jwks_url)
   end
@@ -45,16 +53,21 @@ RSpec.describe SchoolBell::Auth::IdTokenVerifier do
       expect(claims["sub"]).to eq(AuthTestHelpers::TEST_SUB)
     end
 
-    it "still rejects an iat far ahead of the server clock" do
-      expect { verify_token!(build_id_token({ iat: Time.now.to_i + 3600 })) }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /ID token verification failed/)
+    it "refuses claims that are not ours or not current" do
+      claims = {
+        "expired" => { exp: Time.now.to_i - 60 }, "wrong audience" => { aud: "other-client-id" },
+        "wrong issuer" => { iss: "accounts.example.com" }, "issued far ahead" => { iat: Time.now.to_i + 3600 }
+      }
+
+      expect(claims.transform_values { |claim| refusal(build_id_token(claim)) })
+        .to match(claims.transform_values { a_string_including("ID token verification failed") })
     end
 
-    [nil, "", "   ", 123_456].each do |bad_sub|
-      it "raises InvalidIdTokenError when sub is #{bad_sub.inspect}" do
-        expect { verify_token!(build_id_token({ sub: bad_sub })) }
-          .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /sub/)
-      end
+    it "refuses a token without a usable sub" do
+      subs = { "nil" => nil, "empty" => "", "spaces" => "   ", "a number" => 123_456 }
+
+      expect(subs.transform_values { |bad| refusal(build_id_token({ sub: bad })) })
+        .to match(subs.transform_values { a_string_including("sub") })
     end
 
     it "raises InvalidIdTokenError when id_token is nil or empty" do
@@ -64,16 +77,14 @@ RSpec.describe SchoolBell::Auth::IdTokenVerifier do
         .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Missing id_token/)
     end
 
-    ["wrong-nonce", ""].each do |bad_nonce|
-      it "raises InvalidIdTokenError on nonce mismatch when token nonce is #{bad_nonce.inspect}" do
-        expect { verify_token!(build_id_token({ nonce: bad_nonce })) }
-          .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /nonce mismatch/i)
-      end
-    end
+    it "refuses a nonce that does not match" do
+      results = {
+        "another nonce" => refusal(build_id_token({ nonce: "wrong-nonce" })),
+        "empty in the token" => refusal(build_id_token({ nonce: "" })),
+        "none expected" => refusal(build_id_token, expected_nonce: "")
+      }
 
-    it "raises InvalidIdTokenError on nonce mismatch when expected_nonce is empty" do
-      expect { verify_token!(build_id_token, expected_nonce: "") }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /nonce mismatch/i)
+      expect(results).to match(results.transform_values { a_string_including("nonce mismatch") })
     end
 
     it "raises InvalidIdTokenError on wrong signing key" do
@@ -81,75 +92,49 @@ RSpec.describe SchoolBell::Auth::IdTokenVerifier do
         .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /ID token verification failed/)
     end
 
-    it "raises InvalidIdTokenError on expired token" do
-      expect { verify_token!(build_id_token({ exp: Time.now.to_i - 60 })) }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /ID token verification failed/)
-    end
+    it "refuses every token while the key server is in trouble" do
+      troubles = {
+        "non-200" => [{ status: 503, body: "" }, "Failed to fetch Google JWKS"],
+        "network error" => [{ raise_error: Faraday::ConnectionFailed.new("offline") },
+                            "Failed to fetch Google JWKS: Faraday::ConnectionFailed"],
+        "not JSON" => [{ body: "not-json" }, "Invalid Google JWKS JSON"],
+        "a number" => [{ body: "123" }, "Invalid Google JWKS"],
+        "null" => [{ body: "null" }, "Invalid Google JWKS"]
+      }
 
-    it "raises InvalidIdTokenError on wrong audience" do
-      expect { verify_token!(build_id_token({ aud: "other-client-id" })) }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /ID token verification failed/)
-    end
-
-    it "raises InvalidIdTokenError when JWKS endpoint returns non-200" do
-      stub_jwks(status: 503, body: "", url: jwks_url)
-
-      expect { verify_token!(build_id_token) }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Failed to fetch Google JWKS/)
-    end
-
-    it "raises InvalidIdTokenError when JWKS endpoint raises Faraday error" do
-      stub_jwks(url: jwks_url, raise_error: Faraday::ConnectionFailed.new("offline"))
-
-      expect { verify_token!(build_id_token) }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Failed to fetch Google JWKS: Faraday::ConnectionFailed/)
-    end
-
-    it "raises InvalidIdTokenError when JWKS endpoint returns invalid JSON" do
-      stub_jwks(body: "not-json", url: jwks_url)
-
-      expect { verify_token!(build_id_token) }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Invalid Google JWKS JSON/)
-    end
-
-    %w[123 null].each do |body|
-      it "raises InvalidIdTokenError when JWKS endpoint returns a non-Hash JSON body (#{body})" do
-        stub_jwks(body: body, url: jwks_url)
-
-        expect { verify_token!(build_id_token) }
-          .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Invalid Google JWKS/)
+      results = troubles.transform_values do |(reply, _message)|
+        stub_jwks(url: jwks_url, **reply)
+        refusal(build_id_token)
       end
+
+      expect(results).to match(troubles.transform_values { |(_reply, message)| a_string_including(message) })
     end
 
-    %w[{"keys":123} {}].each do |body|
-      it "raises InvalidIdTokenError and does not cache a Hash JWKS body without a keys array (#{body})" do
+    it "does not remember a bad key list, so the next call fetches again" do
+      bodies = ['{"keys":123}', "{}", "123"]
+      results = bodies.to_h do |body|
+        WebMock.reset!
         stub_jwks_sequence(body, jwks_payload, url: jwks_url)
-
-        expect { verify_token!(build_id_token) }
-          .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Invalid Google JWKS/)
-
-        claims = verify_token!(build_id_token)
-        expect(claims["sub"]).to eq(AuthTestHelpers::TEST_SUB)
+        fresh = described_class.new(client_id: client_id, http_client: http_client)
+        first = refusal(build_id_token, with: fresh)
+        second = fresh.verify!(build_id_token, expected_nonce: valid_nonce)["sub"]
         expect(a_request(:get, jwks_url)).to have_been_made.twice
+        [body, [first, second]]
       end
+
+      expect(results).to match(bodies.to_h do |body|
+        [body, [a_string_including("Invalid Google JWKS"), AuthTestHelpers::TEST_SUB]]
+      end)
     end
 
-    it "does not cache a non-Hash JWKS body, so the next call refetches" do
-      stub_jwks_sequence("123", jwks_payload, url: jwks_url)
+    it "keeps Google's signing keys for an hour" do
+      start = Time.now
+      { 0 => 1, 3599 => 1, 3601 => 2 }.each do |seconds_later, fetches|
+        allow(Time).to receive(:now).and_return(start + seconds_later)
+        verify_token!(build_id_token)
 
-      expect { verify_token!(build_id_token) }
-        .to raise_error(SchoolBell::Auth::InvalidIdTokenError, /Invalid Google JWKS/)
-
-      claims = verify_token!(build_id_token)
-      expect(claims["sub"]).to eq(AuthTestHelpers::TEST_SUB)
-      expect(a_request(:get, jwks_url)).to have_been_made.twice
-    end
-
-    it "caches JWKS across calls within the TTL" do
-      verify_token!(build_id_token)
-      verify_token!(build_id_token)
-
-      expect(a_request(:get, jwks_url)).to have_been_made.once
+        expect(a_request(:get, jwks_url)).to have_been_made.times(fetches)
+      end
     end
 
     it "does not force a JWKS refresh for an expired token with a valid signature" do

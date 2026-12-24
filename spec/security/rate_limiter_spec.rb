@@ -103,8 +103,25 @@ RSpec.describe SchoolBell::Security::RateLimiter do
     end
 
     it "does not throttle /newsletters GET requests" do
-      get "/newsletters", {}, { "REMOTE_ADDR" => "203.0.113.6" }
-      expect(last_response.status).to eq(200)
+      statuses = Array.new(31) do
+        get "/newsletters", {}, { "REMOTE_ADDR" => "203.0.113.6" }
+        last_response.status
+      end
+
+      expect(statuses).to all(eq(200))
+    end
+
+    it "bans a scanner for 900 seconds" do
+      start = Time.utc(2026, 1, 1, 12, 0, 5)
+      3.times { get "/.env", {}, { "REMOTE_ADDR" => "203.0.113.45" } }
+
+      statuses = [899, 901].map do |seconds_later|
+        allow(Time).to receive(:now).and_return(start + seconds_later)
+        get "/", {}, { "REMOTE_ADDR" => "203.0.113.45" }
+        last_response.status
+      end
+
+      expect(statuses).to eq([403, 200])
     end
 
     it "throttles POST /demo/notices after 30 hits and POST /notices after 60 hits" do
@@ -291,7 +308,7 @@ RSpec.describe SchoolBell::Security::RateLimiter do
     end
 
     it "detects segment-aware scanner probe variants without flagging legit paths" do
-      ["/app/.env", "/shell.php/", "/.aws/credentials", "/config.json"].each do |path|
+      ["/app/.env", "/shell.php/", "/.aws/credentials", "/config.json", "/a%00b"].each do |path|
         req = instance_double(Rack::Request, path: path, env: { "QUERY_STRING" => "" })
         expect(described_class.scanner_probe?(req)).to be(true), "expected #{path} to be a probe"
       end

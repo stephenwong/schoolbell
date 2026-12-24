@@ -23,29 +23,35 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     Dir.glob(File.expand_path("../../terraform/*.{tf,tfvars}", __dir__)).map { |path| File.read(path) }.join("\n")
   end
 
-  let(:production_env) do
-    cloud_run = read_repo_file("terraform/cloud_run.tf")
-    cidr_lines = read_repo_file("config/trusted_proxy_cidrs.txt").each_line.map(&:strip)
-    cidrs_from_file = cidr_lines.reject { |line| line.empty? || line.start_with?("#") }.join(",")
-    derived_allowed_hosts = if cloud_run.match?(/ALLOWED_HOSTS\s+=\s+"\$\{var\.project_id\}\.web\.app"/)
-                              "#{tfvar_string("project_id")}.web.app"
-                            end
+  def secret_names
+    read_repo_file("terraform/locals.tf")[/secret_names = toset\(\[(.*?)\]\)/m, 1].scan(/"(\w+)"/).flatten
+  end
 
-    TEST_ENV.merge(
-      "RACK_ENV" => "production",
-      "FIRESTORE_PROJECT_ID" => tfvar_string("project_id"),
-      "FIRESTORE_PREFIX" => tfvar_string("firestore_prefix"),
-      "EXTRACTION_MODEL" => tfvar_string("extraction_model"),
-      "DECISION_MODEL" => tfvar_string("decision_model"),
-      "CALENDAR_TIMEZONE" => tfvar_string("calendar_timezone"),
-      "MAX_DAILY_AI_CALLS" => tfvar_string("max_daily_ai_calls"),
-      "OAUTH_REDIRECT_URI" => tfvar_string("oauth_redirect_uri"),
-      "TRUSTED_PROXY_HOPS" => tfvar_string("trusted_proxy_hops"),
-      "TRUSTED_PROXY_CIDRS" => prod_tfvars.fetch("trusted_proxy_cidrs", cidrs_from_file),
-      "SCANNER_BAN_ENABLED" => tfvar_string("scanner_ban_enabled"),
-      "ALLOWED_HOSTS" => derived_allowed_hosts,
-      "ALLOWED_NEWSLETTER_HOSTS" => "school.example.edu.au"
-    )
+  def default_proxy_cidrs
+    lines = read_repo_file("config/trusted_proxy_cidrs.txt").each_line.map(&:strip)
+    lines.reject { |line| line.empty? || line.start_with?("#") }.join(",")
+  end
+
+  # What one right-hand side in cloud_run.tf works out to with prod.tfvars.
+  def terraform_value(expression)
+    ternary = /\Avar\.(\w+) \? "true" : "false"\z/
+    case expression
+    when "local.trusted_proxy_cidrs" then prod_tfvars.fetch("trusted_proxy_cidrs", default_proxy_cidrs)
+    when /\A(?:tostring\()?var\.(\w+)\)?\z/, ternary then tfvar_string(Regexp.last_match(1))
+    when /\A"(.*)"\z/ then Regexp.last_match(1).gsub(/\$\{var\.(\w+)\}/) { tfvar_string(Regexp.last_match(1)) }
+    else raise "cloud_run.tf: can't read #{expression}"
+    end
+  end
+
+  def plain_env
+    block = read_repo_file("terraform/cloud_run.tf")[/plain_env = \{\n(.*?)\n  \}/m, 1]
+    block.scan(/^\s+([A-Z_]+)\s+= (.+)$/).to_h { |name, expression| [name, terraform_value(expression)] }
+  end
+
+  # Only what Terraform passes to the app, so a setting it forgets is missing here too.
+  let(:production_env) do
+    secrets = secret_names.to_h { |name| [name, TEST_ENV.fetch(name, "school.example.edu.au")] }
+    secrets.merge(plain_env)
   end
 
   it "keeps the production cloud configuration in the Terraform root module" do
@@ -56,33 +62,6 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
       expect(File).to exist(File.expand_path("../../terraform/#{file}", __dir__)), "missing terraform/#{file}"
     end
     expect(File).not_to exist(File.expand_path("../../terraform/imports.tf", __dir__))
-  end
-
-  it "preserves the production Cloud Run runtime contract and manages the image via image_tag" do
-    cloud_run = read_repo_file("terraform/cloud_run.tf")
-
-    %w[
-      RACK_ENV FIRESTORE_PROJECT_ID FIRESTORE_PREFIX EXTRACTION_MODEL DECISION_MODEL ALLOWED_HOSTS
-      CALENDAR_TIMEZONE MAX_DAILY_AI_CALLS OAUTH_REDIRECT_URI TRUSTED_PROXY_HOPS TRUSTED_PROXY_CIDRS
-      SCANNER_BAN_ENABLED
-    ].each do |env_key|
-      expect(cloud_run).to include(env_key)
-    end
-
-    expect(cloud_run).to match(/RACK_ENV\s+=\s+"production"/)
-    expect(cloud_run).to match(/DECISION_MODEL\s+=\s+var\.decision_model/)
-    expect(cloud_run).to match(/ALLOWED_HOSTS\s+=\s+"\$\{var\.project_id\}\.web\.app"/)
-    expect(cloud_run).to include("local.secret_names")
-    expect(cloud_run).to include("google_secret_manager_secret_iam_member.runtime_accessor")
-    expect(cloud_run).to match(/memory\s+=\s+"512Mi"/)
-    expect(cloud_run.scan(/max_instance_count\s+=\s+2/).size).to eq(2)
-    expect(cloud_run).to match(/max_instance_request_concurrency\s+=\s+10/)
-    expect(cloud_run).to match(/timeout\s+=\s+"90s"/)
-    expect(cloud_run).to match(/cpu_idle\s+=\s+true/)
-    expect(cloud_run).to include("google_service_account.runtime.email")
-    expect(cloud_run).to include("var.image_tag")
-    expect(cloud_run).to match(%r{role\s+=\s+"roles/run\.invoker"})
-    expect(cloud_run).to match(/member\s+=\s+"allUsers"/)
   end
 
   it "preserves deploy SA/WIF invariants and keeps secret values out of Terraform" do
@@ -152,31 +131,20 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     expect(names.reject { |name| setup.include?("`#{name}`") }).to eq([])
   end
 
-  it "manages Firestore TTL policies and Firebase Hosting/rules releases" do
-    firestore = read_repo_file("terraform/firestore.tf")
+  it "denies all direct access to Firestore, and publishes that with the hosting rewrite" do
+    rules = read_repo_file("firestore.rules")
     firebase = read_repo_file("terraform/firebase.tf")
-    locals = read_repo_file("terraform/locals.tf")
-    prod_tfvars_text = read_repo_file("terraform/prod.tfvars")
 
-    expect(prod_tfvars_text).to match(/firestore_prefix\s+=\s+"prod_"/)
-    expect(terraform_config).not_to match(/staging/i)
-
-    %w[notices routines newsletters usage_counters session_revocations rate_limits].each do |collection|
-      expect(locals).to include(collection)
-    end
-    expect(firestore).to match(/field\s+=\s+"expires_at"/)
-    expect(firestore).to include("ttl_config")
-    expect(firestore).to include("google_firestore_database")
-
-    expect(firebase).to include("google_firebase_hosting_version")
+    expect(rules).to include("match /{document=**}")
+    expect(rules.scan(/\ballow\b[^;]*/)).to eq(["allow read, write: if false"])
+    expect(firebase).to include('content = file("${path.module}/../firestore.rules")')
+    expect(firebase).to match(/"google_firebaserules_release".*?name\s+= "cloud\.firestore"\n\s+ruleset_name/m)
     expect(firebase).to include("google_firebase_hosting_release")
     expect(firebase).to match(/glob\s+=\s+"\*\*"/)
     expect(firebase).to match(/service_id\s+=\s+google_cloud_run_v2_service\.app\.name/)
     expect(firebase).to match(/region\s+=\s+var\.region/)
-    expect(firebase).to include("google_firebaserules_ruleset")
-    expect(firebase).to include("google_firebaserules_release")
-    expect(firebase).to include("cloud.firestore")
-    expect(firebase).to include("firestore.rules")
+    expect(read_repo_file("terraform/firestore.tf")).to match(/field\s+=\s+"expires_at".*?ttl_config/m)
+    expect(terraform_config).not_to match(/staging/i)
   end
 
   it "removes legacy cloud scripts and documents the Terraform workflow" do
@@ -208,15 +176,40 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
       .to include("anytrue([for cidr in split(\",\", var.trusted_proxy_cidrs) : length(trimspace(cidr)) > 0])")
   end
 
-  it "builds a real production Config from prod.tfvars (dummy secret values only)" do
+  it "builds a real production Config from the settings Terraform passes (dummy secret values only)" do
+    expect(plain_env.keys).to contain_exactly(
+      *%w[RACK_ENV FIRESTORE_PROJECT_ID FIRESTORE_PREFIX EXTRACTION_MODEL DECISION_MODEL ALLOWED_HOSTS
+          CALENDAR_TIMEZONE MAX_DAILY_AI_CALLS OAUTH_REDIRECT_URI TRUSTED_PROXY_HOPS TRUSTED_PROXY_CIDRS
+          SCANNER_BAN_ENABLED]
+    )
     config = SchoolBell::Config.new(production_env)
 
     expect(config.production?).to be(true)
+    expect(config.firestore_prefix).to eq("prod_")
+    expect(config.trusted_proxy_hops).to eq(2)
+    expect(config.scanner_ban_enabled).to be(true)
     expect(config.max_daily_ai_calls).to eq(tfvar_string("max_daily_ai_calls").to_i)
-    expect(config.trusted_proxy_hops).to eq(tfvar_string("trusted_proxy_hops").to_i)
     expect(config.calendar_timezone).to eq(tfvar_string("calendar_timezone"))
+    expect(config.extraction_model).to eq(tfvar_string("extraction_model"))
     expect(config.decision_model).to eq(tfvar_string("decision_model"))
     expect(config.allowed_hosts).to eq(["#{tfvar_string("project_id")}.web.app"])
+    expect(URI(tfvar_string("oauth_redirect_uri")).host).to eq(config.allowed_hosts.first)
+  end
+
+  it "keeps the cost limits, the public route to the app and old images to roll back to" do
+    cloud_run = read_repo_file("terraform/cloud_run.tf")
+    registry = read_repo_file("terraform/artifact_registry.tf")
+
+    expect(cloud_run.scan(/max_instance_count\s+=\s+(.+)$/).flatten).to eq(%w[2 2])
+    expect(cloud_run.scan(/min_instance_count\s+=\s+(.+)$/).flatten).to eq(%w[0 0])
+    [/memory\s+=\s+"512Mi"$/, /max_instance_request_concurrency\s+=\s+10$/, /timeout\s+=\s+"90s"$/,
+     /cpu_idle\s+=\s+true$/, /service_account\s+=\s+google_service_account\.runtime\.email$/,
+     /image\s+=\s+local\.image$/, /for_each = local\.plain_env$/, /for_each = local\.secret_names$/,
+     /google_secret_manager_secret_iam_member\.runtime_accessor/, %r{role\s+=\s+"roles/run\.invoker"$},
+     /member\s+=\s+"allUsers"$/].each { |setting| expect(cloud_run).to match(setting) }
+    expect(cloud_run).to include("app:${var.image_tag}")
+    expect(registry).to match(/older_than\s+=\s+"2592000s"/)
+    expect(registry).to match(/keep_count\s+=\s+10$/)
   end
 
   # The harness must catch the mutated bounds Terraform validate ignores.
@@ -236,14 +229,6 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
                                                                                                                  "http://")))
     end
       .to raise_error(SchoolBell::ConfigError, %r{https://})
-  end
-
-  it "keeps ALLOWED_HOSTS and the OAuth host coupled to project_id" do
-    oauth_host = tfvar_string("oauth_redirect_uri").sub(%r{\Ahttps://}, "").split("/").first
-
-    expect(oauth_host).to eq("#{tfvar_string("project_id")}.web.app")
-    expect(read_repo_file("terraform/cloud_run.tf"))
-      .to match(/ALLOWED_HOSTS\s+=\s+"\$\{var\.project_id\}\.web\.app"/)
   end
 
   it "keeps the state backend bucket literal equal to <project_id>-schoolbell-tfstate" do
@@ -290,16 +275,6 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     # Exact set equality: adding oauth_tokens/settings to the TF map, or a new
     # Ruby expires_at collection missing from the map, fails here.
     expect(keys).to match_array(ruby_collections)
-  end
-
-  it "retains tagged images for 30 days and keeps the 10 most recent" do
-    registry = read_repo_file("terraform/artifact_registry.tf")
-
-    expect(registry).to include('older_than = "2592000s"')
-    expect(registry).to include('"keep-recent-10"')
-    expect(registry).to match(/keep_count\s+=\s+10/)
-    expect(registry).not_to include("604800s")
-    expect(registry).not_to include("keep-recent-3")
   end
 
   it "sets the decision model explicitly in prod.tfvars through a Terraform variable like EXTRACTION_MODEL" do

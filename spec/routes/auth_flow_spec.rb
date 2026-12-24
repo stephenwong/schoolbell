@@ -58,6 +58,18 @@ RSpec.describe SchoolBell::App do
       expect(last_response.headers["location"]).to end_with("/auth/login")
     end
 
+    # A session planted in the browser beforehand must not survive into the signed-in one.
+    it "starts a new session at sign-in, keeping nothing from before it" do
+      get "/demo"
+      expect(last_request.env["rack.session"].to_h).not_to be_empty
+
+      sign_in_via_callback(mocks[:oauth])
+
+      expect(last_request.env["rack.session"].to_h.keys)
+        .to contain_exactly(SchoolBell::SessionKeys::SUB, SchoolBell::SessionKeys::EMAIL,
+                            SchoolBell::SessionKeys::VERSION)
+    end
+
     it "redirects to Google OAuth and exchanges code on callback" do
       sign_in_via_callback(mocks[:oauth], sub: "sub-123", refresh_token_present: true)
 

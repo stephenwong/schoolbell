@@ -22,62 +22,49 @@ RSpec.describe SchoolBell::Auth::AllowlistGate do
     it "raises ArgumentError when allowed_emails is empty" do
       expect { described_class.new([]) }.to raise_error(ArgumentError, /allowed_emails/i)
     end
-
-    it "normalizes allowed emails by stripping whitespace and downcasing" do
-      normalized_gate = described_class.new(["  Parent1@Household.Test  "])
-      expect(normalized_gate.allowed?(email: AuthTestHelpers::TEST_EMAIL, email_verified: true)).to be(true)
-    end
   end
 
-  describe "#allowed?" do
-    it "returns true for an allowlisted verified email" do
-      expect(gate.allowed?(email: AuthTestHelpers::TEST_EMAIL, email_verified: true)).to be(true)
-      expect(gate.allowed?(email: "PARENT2@HOUSEHOLD.TEST", email_verified: true)).to be(true)
+  describe "#authorize!" do
+    it "lets an allowlisted, verified address in, however it is typed" do
+      untidy = described_class.new(["  Parent1@Household.Test  "])
+      email = AuthTestHelpers::TEST_EMAIL
+      results = {
+        "exact" => gate.authorize!(email: email, email_verified: true),
+        "upper case" => gate.authorize!(email: "PARENT2@HOUSEHOLD.TEST", email_verified: true),
+        "spaces" => gate.authorize!(email: " Parent1@Household.Test ", email_verified: true),
+        "untidy allowlist entry" => untidy.authorize!(email: email, email_verified: true)
+      }
+
+      expect(results).to eq("exact" => email, "upper case" => "parent2@household.test", "spaces" => email,
+                            "untidy allowlist entry" => email)
     end
 
-    [false, nil, "true"].each do |bad_verified|
-      it "returns false when email_verified is #{bad_verified.inspect}" do
-        expect(gate.allowed?(email: AuthTestHelpers::TEST_EMAIL, email_verified: bad_verified)).to be(false)
+    it "refuses everyone else" do
+      email = AuthTestHelpers::TEST_EMAIL
+      cases = {
+        "verified false" => [email, false, "Email is not verified"],
+        "verified nil" => [email, nil, "Email is not verified"],
+        "verified as text" => [email, "true", "Email is not verified"],
+        "a stranger" => ["stranger@other.test", true, "Email is not allowlisted"],
+        "no address" => [nil, true, "Email is not allowlisted"],
+        "blank address" => ["   ", true, "Email is not allowlisted"]
+      }
+
+      results = cases.transform_values do |(address, verified, _)|
+        gate.authorize!(email: address, email_verified: verified)
+      rescue SchoolBell::Auth::UnauthorizedEmailError => e
+        e.message
       end
-    end
 
-    it "returns false for a non-allowlisted verified email" do
-      expect(gate.allowed?(email: "stranger@other.test", email_verified: true)).to be(false)
-    end
-
-    [nil, "   "].each do |bad_email|
-      it "returns false when email is #{bad_email.inspect}" do
-        expect(gate.allowed?(email: bad_email, email_verified: true)).to be(false)
-      end
+      expect(results).to eq(cases.transform_values(&:last))
     end
 
     it "evaluates Rack::Utils.secure_compare across EVERY entry without short-circuiting" do
       allow(Rack::Utils).to receive(:secure_compare).and_call_original
 
-      expect(gate.allowed?(email: AuthTestHelpers::TEST_EMAIL, email_verified: true)).to be(true)
+      gate.authorize!(email: AuthTestHelpers::TEST_EMAIL, email_verified: true)
+
       expect(Rack::Utils).to have_received(:secure_compare).twice
-    end
-  end
-
-  describe "#authorize!" do
-    it "returns normalized email when allowed" do
-      expect(gate.authorize!(email: " Parent1@Household.Test ", email_verified: true))
-        .to eq(AuthTestHelpers::TEST_EMAIL)
-    end
-
-    it "raises UnauthorizedEmailError when email is not verified" do
-      expect { gate.authorize!(email: AuthTestHelpers::TEST_EMAIL, email_verified: false) }
-        .to raise_error(SchoolBell::Auth::UnauthorizedEmailError, /not verified/i)
-    end
-
-    it "raises UnauthorizedEmailError when email is not on allowlist" do
-      expect { gate.authorize!(email: "stranger@other.test", email_verified: true) }
-        .to raise_error(SchoolBell::Auth::UnauthorizedEmailError, /not allowlisted/i)
-    end
-
-    it "raises UnauthorizedEmailError when email is blank" do
-      expect { gate.authorize!(email: "   ", email_verified: true) }
-        .to raise_error(SchoolBell::Auth::UnauthorizedEmailError, /not allowlisted/i)
     end
   end
 end

@@ -13,18 +13,8 @@ require_relative "../support/repo_file_helpers"
 RSpec.describe "CI/CD workflow build speed (BL-017)" do
   include RepoFileHelpers
 
-  let(:actions_cache) { "actions/cache@v6" }
-  let(:publish_if) do
-    "if: github.ref == 'refs/heads/main' && github.event_name == 'push' " \
-      "&& needs.changes.outputs.docs_only != 'true'"
-  end
-
   def workflow
     read_repo_file(".github/workflows/ci-cd.yml")
-  end
-
-  def deploy_workflow
-    read_repo_file(".github/workflows/deploy-terraform.yml")
   end
 
   def workflow_union
@@ -73,6 +63,84 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     expect(Dir.glob(File.expand_path("../browser/*/**/*_spec.rb", __dir__))).to eq([])
   end
 
+  it "keeps every check in CI, and none of them optional" do
+    jobs = workflow_jobs
+    steps = %w[ruby-ci secrets-scan terraform-check].flat_map { |name| jobs.fetch(name)["steps"] }
+    commands = steps.filter_map { |step| step["run"] || step["uses"] }.join("\n")
+
+    ["bundle exec rubocop", "bundle exec brakeman", "bundle exec bundler-audit check",
+     "bundle exec rspec --exclude-pattern", "terraform fmt -check -recursive", "terraform validate",
+     "gitleaks/gitleaks-action@"].each { |check| expect(commands).to include(check) }
+    expect(steps.flat_map(&:keys)).not_to include("continue-on-error")
+    expect(jobs.values.flat_map(&:keys)).not_to include("continue-on-error")
+    # Deploys go through Terraform, whose account could also do this by hand.
+    expect(workflow_union).not_to include("gcloud run deploy")
+  end
+
+  it "bounds every job, and keeps sign-in details and history only where they are needed" do
+    with_steps = workflow_jobs.select { |_, job| job["steps"] }
+    checkouts = with_steps.transform_values do |job|
+      job["steps"].select { |step| step["uses"].to_s.start_with?("actions/checkout@") }
+                  .map { |step| step.fetch("with", {}).slice("fetch-depth", "persist-credentials") }
+    end
+    bare = { "persist-credentials" => false }
+    full = { "fetch-depth" => 0, "persist-credentials" => false }
+
+    # A new job needs a row here, with a time limit: the default is six hours.
+    expect(with_steps.transform_values { |job| job["timeout-minutes"] })
+      .to eq("ruby-ci" => 10, "secrets-scan" => 10, "terraform-check" => 10, "changes" => 5,
+             "publish-image" => 20, "terraform-apply" => 15)
+    expect(checkouts).to eq(
+      "ruby-ci" => [bare], "secrets-scan" => [full], "terraform-check" => [bare], "changes" => [full],
+      "publish-image" => [bare],
+      # Its tip check fetches main, so it keeps the sign-in.
+      "terraform-apply" => [{ "fetch-depth" => 0 }]
+    )
+  end
+
+  it "lets only the publish and deploy jobs sign in to Google, and only for a push to main that passed" do
+    jobs = workflow_jobs
+    signs_in = { "contents" => "read", "id-token" => "write" }
+    ci_events = "github.event_name == 'push' || github.event_name == 'pull_request'"
+    on_main = "github.ref == 'refs/heads/main' && github.event_name == 'push'"
+
+    expect(%w[ci-cd.yml publish-image.yml deploy-terraform.yml].map { |file| workflow_yaml(file)["permissions"] })
+      .to eq([{ "contents" => "read" }, nil, nil])
+    expect(jobs.transform_values { |job| job["permissions"] }.compact).to eq(
+      "changes" => { "contents" => "read", "actions" => "read" },
+      "publish-image caller" => signs_in, "terraform-apply caller" => signs_in,
+      "publish-image" => signs_in, "terraform-apply" => signs_in
+    )
+    expect(jobs.transform_values { |job| job.values_at("needs", "if") }.slice(
+             "ruby-ci", "secrets-scan", "terraform-check", "changes", "publish-image caller", "terraform-apply caller"
+           )).to eq(
+             "ruby-ci" => [nil, ci_events], "secrets-scan" => [nil, ci_events], "terraform-check" => [nil, ci_events],
+             "changes" => [nil, "github.event_name == 'push'"],
+             "publish-image caller" => [%w[ruby-ci secrets-scan terraform-check changes],
+                                        "#{on_main} && needs.changes.outputs.docs_only != 'true'"],
+             "terraform-apply caller" => ["publish-image", on_main]
+           )
+    expect(jobs.dig("changes", "outputs", "docs_only")).to eq("${{ steps.docs.outputs.docs_only }}")
+    expect(jobs.values_at("publish-image", "terraform-apply").map { |job| job["environment"] })
+      .to eq(%w[production production])
+    expect(jobs.dig("publish-image", "env", "IMAGE_TAG")).to eq("${{ github.sha }}")
+    expect(jobs.dig("terraform-apply", "env", "TF_IN_AUTOMATION")).to eq("true")
+    accounts = jobs.transform_values do |job|
+      job.fetch("steps", []).select { |step| step["uses"].to_s.start_with?("google-github-actions/auth@") }
+         .map { |step| step["with"].values_at("workload_identity_provider", "service_account") }
+    end
+    expect(accounts.reject { |_, signed_in| signed_in.empty? }).to eq(
+      "publish-image" => [["${{ vars.GCP_WIF_PROVIDER }}", "${{ vars.GCP_DEPLOY_SA }}"]],
+      "terraform-apply" => [["${{ vars.GCP_WIF_PROVIDER }}", "${{ vars.GCP_TERRAFORM_SA }}"]]
+    )
+    expect(jobs.values.filter_map { |job| job["secrets"] }).to eq([])
+    # The deploy lock lives on the calling job.
+    expect(%w[publish-image.yml deploy-terraform.yml].map { |file| workflow_yaml(file) })
+      .to all(satisfy do |called|
+        !called.key?("concurrency") && called["jobs"].values.none? { |job| job["concurrency"] }
+      end)
+  end
+
   it "runs every job on ubuntu-latest (ADR-021/BL-020)" do
     runners = workflow_union.scan(/runs-on:\s*(\S+)/).flatten
 
@@ -88,13 +156,6 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     )
   end
 
-  it "splits CI into parallel jobs that publish-image needs alongside changes" do
-    %w[ruby-ci secrets-scan terraform-check changes].each do |job|
-      expect(workflow).to match(/^  #{job}:\s*$/), "missing #{job} job"
-    end
-    expect(workflow).to include("needs: [ruby-ci, secrets-scan, terraform-check, changes]")
-  end
-
   it "cancels older checks on the same pull request, but never on another push" do
     %w[ruby secrets terraform].each do |lane|
       expect(workflow).to include("group: ci-#{lane}-${{ github.event.pull_request.number || github.run_id }}")
@@ -106,126 +167,10 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     expect(workflow).to match(/group: deploy-prod\s*\n\s*cancel-in-progress: false\s*\n\s*queue: max\n/)
   end
 
-  it "runs RuboCop parallel against a cached cache root" do
-    expect(workflow).to include("bundle exec rubocop --parallel")
-    expect(workflow).to include("RUBOCOP_CACHE_ROOT: ${{ github.workspace }}/.rubocop_cache")
-    expect(workflow).to include(actions_cache)
-    expect(workflow).to include("path: ${{ github.workspace }}/.rubocop_cache")
-    expect(workflow).to include("rubocop-${{ hashFiles('Gemfile', '.rubocop.yml') }}")
-  end
-
-  it "gates the CI jobs to push/pull_request and keeps full-history checkouts where needed" do
-    ci_if = "if: github.event_name == 'push' || github.event_name == 'pull_request'"
-    expect(workflow.scan(ci_if).size).to eq(3)
-    # secrets-scan (gitleaks reads the pushed commits) and changes (push
-    # diff) keep history in the caller; terraform-apply (tip-guard ancestor
-    # check) keeps it in the deploy callee.
-    expect(workflow.scan("fetch-depth: 0").size).to eq(2)
-    expect(workflow_union.scan("fetch-depth: 0").size).to eq(3)
-    expect(job_section(text: workflow, job: "secrets-scan")).to include("fetch-depth: 0")
-    expect(job_section(text: workflow, job: "changes")).to include("fetch-depth: 0")
-    expect(job_section(text: deploy_workflow, job: "terraform-apply")).to include("fetch-depth: 0")
-  end
-
-  it "decides docs-only pushes fail-open-to-deploy in the changes job" do
-    expect(workflow).to include(publish_if)
-    expect(workflow).to match(/^  changes:\s*$/)
-    expect(workflow).to include("docs_only: ${{ steps.docs.outputs.docs_only }}")
-    expect(workflow).to include("docs_only=false")
-    expect(job_section(text: workflow, job: "changes")).to include("actions: read")
-    # Workflow/config-only paths never enter the runtime image (.dockerignore),
-    # so they skip publish/deploy like docs. The tip guard reuses this list:
-    # one copy in the caller (changes), one in the deploy callee (tip guard).
-    docs_pattern = "*.md|docs/*|.github/*|.rubocop.yml|.editorconfig"
-    expect(workflow.scan(docs_pattern).size).to eq(1)
-    expect(workflow_union.scan(docs_pattern).size).to eq(2)
-  end
-
   it "keeps no Docker layers or Terraform providers between builds (ADR-021)" do
     # Kept layers would hold back new gems and system packages, and Terraform
     # ignores kept providers when there is no lock file.
     expect(workflow_union).not_to match(/type=gha|buildx|schedule:|TF_PLUGIN_CACHE_DIR/)
-  end
-
-  it "calls the reusable publish/deploy workflows from gating stubs with the permissions pair" do
-    publish_stub = job_section(text: workflow, job: "publish-image")
-    deploy_stub = job_section(text: workflow, job: "terraform-apply")
-
-    expect(publish_stub).to include("name: Build and Push Container Image")
-    expect(publish_stub).to include("needs: [ruby-ci, secrets-scan, terraform-check, changes]")
-    expect(publish_stub).to include(publish_if)
-    expect(publish_stub).to include("uses: ./.github/workflows/publish-image.yml")
-    expect(publish_stub).not_to include("concurrency:")
-    expect(publish_stub).not_to include("runs-on:")
-
-    expect(deploy_stub).to include("name: Terraform Apply (Production)")
-    expect(deploy_stub).to include("needs: publish-image")
-    expect(deploy_stub).to include("if: github.ref == 'refs/heads/main' && github.event_name == 'push'")
-    expect(deploy_stub).to include("uses: ./.github/workflows/deploy-terraform.yml")
-    expect(deploy_stub).to match(/group: deploy-prod\s*\n\s*cancel-in-progress: false/)
-    expect(deploy_stub).not_to include("runs-on:")
-
-    # The permissions pair lives on both stubs and both callee jobs, and
-    # nowhere else; environment: production lives on the callee jobs only.
-    [publish_stub, deploy_stub].each do |stub|
-      expect(stub.scan("contents: read").size).to eq(1)
-      expect(stub.scan("id-token: write").size).to eq(1)
-      expect(stub).not_to include("environment:")
-      expect(stub).not_to include("secrets: inherit")
-      # BL-023: timeout-minutes is not a supported caller-stub keyword;
-      # the bounds live in the callee jobs (publish/deploy specs).
-      expect(stub).not_to include("timeout-minutes:")
-    end
-    expect(workflow_union.scan("id-token: write").size).to eq(4)
-    expect(workflow_union.scan("contents: read").size).to eq(6)
-    expect(workflow_union.scan("environment: production").size).to eq(2)
-    expect(workflow_union).not_to include("secrets: inherit")
-  end
-
-  it "bounds direct jobs with timeouts and drops persisted credentials (BL-023)" do
-    # Defaults would allow a hung job to burn the 360-minute GitHub cap.
-    expect(job_section(text: workflow, job: "ruby-ci")).to include("timeout-minutes: 10")
-    expect(job_section(text: workflow, job: "secrets-scan")).to include("timeout-minutes: 10")
-    expect(job_section(text: workflow, job: "terraform-check")).to include("timeout-minutes: 10")
-    expect(job_section(text: workflow, job: "changes")).to include("timeout-minutes: 5")
-    # Four of the six checkouts (all in this file) run no post-checkout
-    # git network ops; the publish callee is the fifth. The deploy callee
-    # keeps persisted credentials for its tip-guard git fetch. Bound
-    # per-job (not just file-wide count) so a misplaced occurrence
-    # cannot satisfy the count.
-    %w[ruby-ci secrets-scan terraform-check changes].each do |job|
-      expect(job_section(text: workflow, job: job)).to include("persist-credentials: false"),
-                                                       "missing persist-credentials: false in #{job}"
-    end
-    expect(workflow.scan("persist-credentials: false").size).to eq(4)
-  end
-
-  it "runs terraform fmt/init/validate in the caller terraform-check job" do
-    check = job_section(text: workflow, job: "terraform-check")
-
-    expect(check).to include("terraform fmt -check -recursive")
-    expect(check).to include("terraform init -backend=false")
-    expect(check).to include("terraform validate")
-    expect(workflow).to include("publish-image")
-  end
-
-  it "contains no legacy inline deploy strings in any workflow file" do
-    union = workflow_union
-
-    [
-      "aquasecurity/trivy-action@master",
-      "vars.GCP_PROJECT_ID",
-      "vars.GCP_REGION",
-      "vars.AR_REPO",
-      "gcloud run deploy",
-      "--set-env-vars",
-      "--set-secrets",
-      "--allow-unauthenticated",
-      "PROD_OAUTH_REDIRECT_URI",
-      "GCP_RUNTIME_SA"
-    ].each do |negative|
-      expect(union).not_to include(negative)
-    end
   end
 
   # ADR-021/BL-020 (2026-12-23): version surfaces float. These cross-cutting

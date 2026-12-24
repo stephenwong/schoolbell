@@ -16,12 +16,6 @@ module SchoolBell
         raise ArgumentError, "allowed_emails must contain at least one email" if @allowed_emails.empty?
       end
 
-      def allowed?(email:, email_verified:)
-        return false unless email_verified == true
-
-        matches_allowlist?(normalize_email(email))
-      end
-
       def authorize!(email:, email_verified:)
         raise UnauthorizedEmailError, "Email is not verified" unless email_verified == true
 

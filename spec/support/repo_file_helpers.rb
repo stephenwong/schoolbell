@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "yaml"
+
 # Shared repo-file readers for the infra specs. Memoization is per-example
 # (the cache lives on the example-group instance), so a mutated file during
 # an example cannot leak into the next one. Specs require this explicitly;
@@ -17,6 +19,18 @@ module RepoFileHelpers
 
   def workflow_texts
     WORKFLOW_PATHS.map { |path| read_repo_file(path) }
+  end
+
+  def workflow_yaml(name)
+    YAML.safe_load(read_repo_file(".github/workflows/#{name}"), aliases: true)
+  end
+
+  # Every job in the three workflows, by name. The two calling jobs in ci-cd.yml
+  # share names with the jobs they call, so theirs end in " caller".
+  def workflow_jobs
+    %w[ci-cd.yml publish-image.yml deploy-terraform.yml].each_with_object({}) do |file, jobs|
+      workflow_yaml(file).fetch("jobs").each { |name, job| jobs[job["uses"] ? "#{name} caller" : name] = job }
+    end
   end
 
   def job_section(text:, job:)
