@@ -33,24 +33,6 @@ module RepoFileHelpers
     end
   end
 
-  def job_section(text:, job:)
-    section = text[/^  #{Regexp.escape(job)}:\n(.*?)(?=^  \S|\z)/m, 1]
-    raise ArgumentError, "job_section: no job #{job.inspect} in workflow text" unless section
-
-    section
-  end
-
-  def step_slice(text, from:, to: nil)
-    from_at = text.index(from)
-    raise ArgumentError, "step_slice: missing step #{from.inspect} in workflow text" unless from_at
-    return text[from_at..] unless to
-
-    to_at = text.index(to, from_at)
-    raise ArgumentError, "step_slice: missing step #{to.inspect} after #{from.inspect} in workflow text" unless to_at
-
-    text[from_at...to_at]
-  end
-
   private
 
   def repo_file_cache

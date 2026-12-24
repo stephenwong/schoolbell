@@ -49,22 +49,27 @@ RSpec.describe SchoolBell::Security::BodySizeLimiter do
     end
   end
 
-  it "rejects CONTENT_LENGTH > max_bytes immediately with 413" do
-    env = body_env("POST", "a", content_length: (max_bytes + 1).to_s)
-    status, headers, body = middleware.call(env)
+  it "rejects CONTENT_LENGTH > max_bytes immediately with 413, and logs it" do
+    logger = instance_double(Logger, warn: nil)
+    logged = described_class.new(inner_app, max_bytes: max_bytes, logger: logger)
+    env = body_env("POST", "a", content_length: (max_bytes + 1).to_s).merge("PATH_INFO" => "/newsletters")
+
+    status, headers, body = logged.call(env)
 
     expect(status).to eq(413)
     expect(headers["content-type"]).to eq("text/plain")
     expect(body.join).to include("Payload Too Large")
+    expect(logger).to have_received(:warn)
+      .with(hash_including(event: "body_too_large", method: "POST", path: "/newsletters"))
   end
 
-  it "rejects chunked/streaming bodies exceeding max_bytes with 413" do
-    env = body_env("POST", "a" * (max_bytes + 1))
-    status, headers, body = middleware.call(env)
+  it "rejects chunked/streaming bodies exceeding max_bytes with 413, for every method that sends one" do
+    %w[POST PUT PATCH DELETE].each do |method|
+      status, headers, body = middleware.call(body_env(method, "a" * (max_bytes + 1)))
 
-    expect(status).to eq(413)
-    expect(headers["content-type"]).to eq("text/plain")
-    expect(body.join).to include("Payload Too Large")
+      expect([status, headers["content-type"], body.join])
+        .to match([413, "text/plain", a_string_including("Payload Too Large")]), method
+    end
   end
 
   it "allows bodies at or below max_bytes and replaces rack.input with a rewound StringIO" do
@@ -75,14 +80,6 @@ RSpec.describe SchoolBell::Security::BodySizeLimiter do
     expect(status).to eq(200)
     expect(body.join).to eq(payload)
     expect(env["rack.input"]).to be_a(StringIO)
-  end
-
-  it "enforces limits for PUT, PATCH, and DELETE methods" do
-    %w[PUT PATCH DELETE].each do |method|
-      env = body_env(method, "c" * (max_bytes + 1))
-      status, = middleware.call(env)
-      expect(status).to eq(413)
-    end
   end
 
   it "passes through POST requests without rack.input" do
@@ -134,16 +131,5 @@ RSpec.describe SchoolBell::Security::BodySizeLimiter do
     status, = logged_middleware.call(env)
 
     expect(status).to eq(413)
-  end
-
-  it "logs body_too_large when logger is provided" do
-    logger = instance_double(Logger, warn: nil)
-    logged_middleware = described_class.new(inner_app, max_bytes: max_bytes, logger: logger)
-    env = body_env("POST", "a", content_length: (max_bytes + 1).to_s).merge("PATH_INFO" => "/newsletters")
-    status, = logged_middleware.call(env)
-
-    expect(status).to eq(413)
-    expect(logger).to have_received(:warn)
-      .with(hash_including(event: "body_too_large", method: "POST", path: "/newsletters"))
   end
 end

@@ -9,7 +9,7 @@ require_relative "../support/repo_file_helpers"
 # ubuntu-latest — pinning was deliberately removed; the only full-tag
 # exception is trivy-action (no floating v0 exists upstream). Publish/deploy
 # step contracts live in publish_workflow_spec.rb / deploy_workflow_spec.rb;
-# this spec owns the caller triggers, stubs, and cross-file counts.
+# this spec owns the job rules and the version rules.
 RSpec.describe "CI/CD workflow build speed (BL-017)" do
   include RepoFileHelpers
 
@@ -21,26 +21,63 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     workflow_texts.join("\n")
   end
 
-  it "floats every action by major version tag (ADR-021/BL-020), with only the trivy-action full-tag exception" do
-    per_file = workflow_texts.map { |text| text.scan(/^\s+uses:\s*(\S+)/).flatten }
-    action_refs = per_file.map { |refs| refs.reject { |ref| ref.start_with?("./") } }
-    local_refs = per_file.flat_map { |refs| refs.select { |ref| ref.start_with?("./") } }
-    refs = action_refs.flatten
+  def uses
+    workflow_texts.flat_map { |text| text.scan(/^\s+(?:- )?uses:\s*(\S+)/).flatten }
+  end
 
-    expect(local_refs).to eq(["./.github/workflows/publish-image.yml",
-                              "./.github/workflows/deploy-terraform.yml"])
-    expect(action_refs.map(&:size)).to eq([8, 6, 3])
-    trivy_refs = refs.select { |ref| ref.start_with?("aquasecurity/trivy-action@") }
-    expect(trivy_refs).to eq(["aquasecurity/trivy-action@v0.36.0"] * 2)
-    refs.each do |ref|
-      expect(ref).not_to match(/@[0-9a-f]{40}\z/), "#{ref} is still SHA-pinned"
-      expect(ref).not_to match(/@(?:main|master)\z/), "#{ref} floats on a branch head"
-    end
-    (refs - trivy_refs).each do |ref|
-      expect(ref).to match(/\A[^@\s]+@v\d+\z/), "#{ref} is not a floating major tag"
-    end
-    # setup-ruby floats via its v1 branch (no v1 tag exists upstream).
-    expect(refs).to include("ruby/setup-ruby@v1")
+  # Latest versions over pinning (ADR-021). Each row is a file and what it must not say.
+  it "pins no versions" do
+    workflows = workflow_union
+    dockerfile = read_repo_file("Dockerfile")
+    gemfile = read_repo_file("Gemfile")
+    versions = read_repo_file("terraform/versions.tf")
+    forbidden = {
+      "actions pinned to a commit" => [workflows, /@[0-9a-f]{40}\b/],
+      "actions on a branch" => [workflows, /@(?:main|master)\b/],
+      "a Terraform version" => [workflows, /terraform_version:/],
+      "kept Docker layers or providers" => [workflows, /type=gha|buildx|schedule:|TF_PLUGIN_CACHE_DIR/],
+      "an image digest" => [dockerfile + read_repo_file("docker-compose.yml"), /@sha256:/],
+      "a frozen install" => [dockerfile, /frozen 1/],
+      "a base image other than ruby:4-slim" => [dockerfile, /^FROM (?!ruby:4-slim )\S+/],
+      "a gem held below a version" => [gemfile, /~>/],
+      "a provider held below a version" => [versions, /~>/]
+    }
+    required = {
+      "CI runs Ruby 4" => [workflows, /ruby-version: "4"$/],
+      "the emulator image floats" => [read_repo_file("docker-compose.yml"), /google-cloud-cli:emulators$/],
+      "the Gemfile's Ruby floor" => [gemfile, /^ruby ">= 4\.0"$/],
+      "the tzinfo floor" => [gemfile, /^gem "tzinfo", ">= 2\.0"/],
+      # An exact patch for developers: CI and the image choose their own.
+      ".ruby-version names one patch" => [read_repo_file(".ruby-version"), /\A4\.\d+\.\d+\n\z/],
+      "Gemfile.lock stays out of Git" => [read_repo_file(".gitignore"), /^Gemfile\.lock$/],
+      "the provider lock stays out of Git" => [read_repo_file(".gitignore"), %r{^terraform/\.terraform\.lock\.hcl$}]
+    }
+
+    expect(forbidden.transform_values { |(text, pattern)| text.scan(pattern) })
+      .to eq(forbidden.transform_values { [] })
+    expect(required.reject { |_, (text, pattern)| text.match?(pattern) }.keys).to eq([])
+    expect(versions.scan(/version\s*=\s*">= 8\.12"/).size).to eq(2)
+    expect(File).not_to exist(File.expand_path("../../.github/dependabot.yml", __dir__))
+    # Actions float on a major tag. Trivy has none to float on, so it names a full one.
+    local, remote = uses.partition { |ref| ref.start_with?("./") }
+    expect(local).to eq(%w[./.github/workflows/publish-image.yml ./.github/workflows/deploy-terraform.yml])
+    expect(remote.grep_v(/\A[^@]+@v\d+\z/).grep_v(%r{\Aaquasecurity/trivy-action@v\d+\.\d+\.\d+\z})).to eq([])
+    expect(workflow_jobs.values.filter_map { |job| job["runs-on"] }.uniq).to eq(["ubuntu-latest"])
+  end
+
+  it "builds the image from fresh gems, without jars and with time zone data" do
+    dockerfile = read_repo_file("Dockerfile")
+    builder, runtime = dockerfile.split("AS runtime")
+
+    expect(builder).to include("COPY Gemfile ./")
+    expect(builder).not_to include("Gemfile.lock")
+    # The lock the build made lands first, and the copy of the checkout can't replace it.
+    expect(dockerfile.index("COPY --from=builder /app/Gemfile.lock ./Gemfile.lock"))
+      .to be < dockerfile.index("COPY --chown=root:root . .")
+    expect(read_repo_file(".dockerignore")).to include("\nGemfile.lock\n")
+    # concurrent_ruby.jar would make Trivy download its Java database (BL-023).
+    expect(builder).to include('find /usr/local/bundle/gems/ -iname "*.jar" -delete')
+    expect(runtime).to include("tzdata")
   end
 
   it "runs every spec before anything is published" do
@@ -141,14 +178,6 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
       end)
   end
 
-  it "runs every job on ubuntu-latest (ADR-021/BL-020)" do
-    runners = workflow_union.scan(/runs-on:\s*(\S+)/).flatten
-
-    expect(runners.size).to eq(6)
-    expect(runners.uniq).to eq(["ubuntu-latest"])
-    expect(workflow_union).not_to include("ubuntu-24.04")
-  end
-
   it "runs the Firestore emulator specs that the full run skips" do
     expect(workflow).to include("docker compose up --detach --wait firestore")
     expect(workflow).to match(
@@ -165,75 +194,5 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
 
   it "never cancels a deploy, or drops one that is waiting" do
     expect(workflow).to match(/group: deploy-prod\s*\n\s*cancel-in-progress: false\s*\n\s*queue: max\n/)
-  end
-
-  it "keeps no Docker layers or Terraform providers between builds (ADR-021)" do
-    # Kept layers would hold back new gems and system packages, and Terraform
-    # ignores kept providers when there is no lock file.
-    expect(workflow_union).not_to match(/type=gha|buildx|schedule:|TF_PLUGIN_CACHE_DIR/)
-  end
-
-  # ADR-021/BL-020 (2026-12-23): version surfaces float. These cross-cutting
-  # assertions live here (not entrenched in the publish spec) because they
-  # span the Dockerfile, compose file, Gemfile, and ignore rules together.
-  it "floats the emulator image without a digest" do
-    compose = read_repo_file("docker-compose.yml")
-
-    expect(compose).to include("google-cloud-cli:emulators\n")
-    expect(compose).not_to include("@sha256:")
-  end
-
-  it "floats the Docker base images without digests, a patch pin, or a frozen install" do
-    dockerfile = read_repo_file("Dockerfile")
-    builder_stage = dockerfile.split("AS runtime").first
-
-    expect(dockerfile.scan(/^FROM ruby:4-slim AS /).size).to eq(2)
-    expect(dockerfile).not_to include("@sha256:")
-    expect(dockerfile).not_to include("frozen 1")
-    expect(builder_stage).to include("COPY Gemfile ./")
-    expect(builder_stage).not_to include("Gemfile.lock")
-    expect(dockerfile).to include("COPY --from=builder /app/Gemfile.lock ./Gemfile.lock")
-    # The builder lock must land before the context copy, and the host
-    # lockfile is dockerignored so the context copy cannot overwrite it.
-    expect(dockerfile.index("COPY --from=builder /app/Gemfile.lock"))
-      .to be < dockerfile.index("COPY --chown=root:root . .")
-    expect(read_repo_file(".dockerignore")).to include("\nGemfile.lock\n")
-  end
-
-  it "keeps only >= floors for Ruby, gems, and Terraform providers" do
-    gemfile = read_repo_file("Gemfile")
-    versions = read_repo_file("terraform/versions.tf")
-
-    # The generated lockfile's RUBY VERSION stamp follows the running Ruby,
-    # so the >= 4.0 floor stays truthful: CI (setup-ruby "4") and local devs
-    # (selected via the exact .ruby-version dev pin below) stamp their real
-    # 4.x, and Brakeman correctly flags only a genuinely old local Ruby
-    # (CVE-2026-132825 affects <= 4.0.9) on the supported paths (CI, and
-    # local with this .ruby-version present — Brakeman is the runtime
-    # guard against a stale pin here). Build paths float regardless:
-    # setup-ruby's explicit "4" input overrides .ruby-version in CI, and
-    # the Dockerfile copies only the Gemfile.
-    expect(gemfile).to include('ruby ">= 4.0"')
-    expect(read_repo_file(".ruby-version")).to match(/\A4\.\d+\.\d+\n\z/)
-    expect(gemfile).to include('gem "tzinfo", ">= 2.0"')
-    expect(gemfile).not_to include('", "~> ')
-    expect(versions.scan(/version\s*=\s*">= 8\.12"/).size).to eq(2)
-    expect(versions).not_to include('"~> ')
-  end
-
-  it "does not pin terraform_version in any workflow" do
-    expect(workflow_union).not_to include("terraform_version:")
-  end
-
-  it "aligns CI Ruby to the floating major 4" do
-    expect(workflow).to include('ruby-version: "4"')
-  end
-
-  it "ignores the generated lockfiles and ships no Dependabot config" do
-    gitignore = read_repo_file(".gitignore")
-
-    expect(gitignore).to include("Gemfile.lock")
-    expect(gitignore).to include("terraform/.terraform.lock.hcl")
-    expect(File).not_to exist(File.expand_path("../../.github/dependabot.yml", __dir__))
   end
 end

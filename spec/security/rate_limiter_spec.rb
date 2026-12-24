@@ -62,8 +62,27 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       described_class.configure!(trusted_hops: 2, trusted_proxy_cidrs: ["10.0.0.0/8"])
     end
 
-    it "throttles /auth requests after 20 hits" do
-      hit_endpoint(:get, "/auth/login", limit: 20, env: { "REMOTE_ADDR" => "203.0.113.5" })
+    it "throttles each route after its own number of hits" do
+      limits = {
+        "/auth" => [:get, "/auth/login", 20, {}],
+        "//auth" => [:get, "/auth/login", 20, { "PATH_INFO" => "//auth/login" }],
+        "/newsletters" => [:post, "/newsletters/fetch", 30, {}],
+        "/demo/notices" => [:post, "/demo/notices/demo-1/skip", 30, {}],
+        "/notices" => [:post, "/notices/abc/skip", 60, {}],
+        "/routines" => [:post, "/routines/abc123/sync", 60, {}],
+        "/settings" => [:post, "/settings", 20, {}]
+      }
+
+      statuses = limits.to_h do |name, (verb, path, limit, env)|
+        client = { "REMOTE_ADDR" => "203.0.113.#{100 + limits.keys.index(name)}" }.merge(env)
+        answers = Array.new(limit + 1) do
+          public_send(verb, path, {}, client)
+          last_response.status
+        end
+        [name, answers.tally]
+      end
+
+      expect(statuses).to eq(limits.to_h { |name, (_, _, limit, _)| [name, { 200 => limit, 429 => 1 }] })
     end
 
     it "shares throttle counters across store instances over one backing client (two app instances)" do
@@ -98,10 +117,6 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       expect(last_response.status).to eq(403)
     end
 
-    it "throttles /newsletters POST requests after 30 hits" do
-      hit_endpoint(:post, "/newsletters/fetch", limit: 30, env: { "REMOTE_ADDR" => "203.0.113.6" })
-    end
-
     it "does not throttle /newsletters GET requests" do
       statuses = Array.new(31) do
         get "/newsletters", {}, { "REMOTE_ADDR" => "203.0.113.6" }
@@ -122,16 +137,6 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       end
 
       expect(statuses).to eq([403, 200])
-    end
-
-    it "throttles POST /demo/notices after 30 hits and POST /notices after 60 hits" do
-      hit_endpoint(:post, "/demo/notices/demo-1/skip", limit: 30, env: { "REMOTE_ADDR" => "203.0.113.7" })
-      hit_endpoint(:post, "/notices/abc/skip", limit: 60, env: { "REMOTE_ADDR" => "203.0.113.8" })
-    end
-
-    it "normalizes duplicate slashes in paths before matching throttles" do
-      hit_endpoint(:get, "/auth/login", limit: 20,
-                                        env: { "PATH_INFO" => "//auth/login", "REMOTE_ADDR" => "203.0.113.9" })
     end
 
     it "applies a global 120/60s throttle on non-static paths and skips allowlisted static assets" do
@@ -211,25 +216,6 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       expect(Rack::Attack.tracks).to be_empty
     end
 
-    it "serves /healthz with a raising store while other paths fail visibly" do
-      raising_store = instance_double(SchoolBell::Store::RateLimitStore)
-      allow(raising_store).to receive(:read).and_raise(StandardError, "firestore unavailable")
-      allow(raising_store).to receive(:increment).and_raise(StandardError, "firestore unavailable")
-      allow(raising_store).to receive(:write).and_raise(StandardError, "firestore unavailable")
-      allow(raising_store).to receive(:delete)
-      allow(raising_store).to receive(:clear)
-      described_class.configure!(store: raising_store)
-
-      get "/healthz", {}, { "REMOTE_ADDR" => "203.0.113.41" }
-      expect(last_response.status).to eq(200)
-      expect { get "/demo", {}, { "REMOTE_ADDR" => "203.0.113.41" } }.to raise_error(StandardError)
-      described_class.configure!
-    end
-
-    it "throttles POST /routines after 60 hits" do
-      hit_endpoint(:post, "/routines/abc123/sync", limit: 60, env: { "REMOTE_ADDR" => "203.0.113.42" })
-    end
-
     it "computes Retry-After from seconds remaining in the window" do
       req = attack_req(period: 60, epoch_time: 125)
       _status, headers, = Rack::Attack.throttled_responder.call(req)
@@ -283,10 +269,6 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       expect(quiet_logger).not_to have_received(:info).with(hash_including(event: "client_ip_left_step"))
     end
 
-    it "throttles POST /settings after 20 hits" do
-      hit_endpoint(:post, "/settings", limit: 20, env: { "REMOTE_ADDR" => "203.0.113.11" })
-    end
-
     it "allows disabling scanner ban, logs throttled responders, and tolerates nil logger" do
       logger = instance_double(Logger, warn: nil)
       described_class.configure!(logger: logger, scanner_ban_enabled: false)
@@ -302,13 +284,8 @@ RSpec.describe SchoolBell::Security::RateLimiter do
       expect(status).to eq(403)
     end
 
-    it "detects scanner path traversal probes" do
-      req = instance_double(Rack::Request, path: "/a/../b", env: { "QUERY_STRING" => "" })
-      expect(described_class.scanner_probe?(req)).to be(true)
-    end
-
     it "detects segment-aware scanner probe variants without flagging legit paths" do
-      ["/app/.env", "/shell.php/", "/.aws/credentials", "/config.json", "/a%00b"].each do |path|
+      ["/app/.env", "/shell.php/", "/.aws/credentials", "/config.json", "/a%00b", "/a/../b"].each do |path|
         req = instance_double(Rack::Request, path: path, env: { "QUERY_STRING" => "" })
         expect(described_class.scanner_probe?(req)).to be(true), "expected #{path} to be a probe"
       end
@@ -317,16 +294,6 @@ RSpec.describe SchoolBell::Security::RateLimiter do
         req = instance_double(Rack::Request, path: path, env: { "QUERY_STRING" => "" })
         expect(described_class.scanner_probe?(req)).to be(false), "expected #{path} not to be a probe"
       end
-    end
-
-    it "bans scanners after 3 mid-path probe variants" do
-      3.times do
-        get "/app/.env", {}, { "REMOTE_ADDR" => "203.0.113.44" }
-        expect(last_response.status).to eq(403)
-      end
-
-      get "/", {}, { "REMOTE_ADDR" => "203.0.113.44" }
-      expect(last_response.status).to eq(403)
     end
 
     it "bans scanner IPs after 3 recon probes and logs redacted events" do

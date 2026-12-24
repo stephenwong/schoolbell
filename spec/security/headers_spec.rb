@@ -59,89 +59,44 @@ RSpec.describe SchoolBell::Security::Headers do
     expect(last_response.headers["pragma"]).to eq("no-cache")
   end
 
-  it "sets public cache headers on 200 responses for allowlisted static assets" do
-    get "/css/base.css"
-
-    expect(last_response.status).to eq(200)
-    expect(last_response.headers["cache-control"]).to eq("public, max-age=3600, s-maxage=86400")
-    expect(last_response.headers["pragma"]).to be_nil
-  end
-
-  it "sets public cache headers on 200 responses for duplicate-slash static asset paths" do
-    status, headers, = app.call({ "PATH_INFO" => "//css//base.css" })
-
-    expect(status).to eq(200)
-    expect(headers["cache-control"]).to eq("public, max-age=3600, s-maxage=86400")
-    expect(headers["pragma"]).to be_nil
-  end
-
-  it "serves immutable long cache when ?v= matches the asset's current digest" do
-    digest = SchoolBell::Security::StaticAssets::DIGESTS.fetch("/css/base.css")
-
-    get "/css/base.css?v=#{digest}&other=1"
-
-    expect(last_response.status).to eq(200)
-    expect(last_response.headers["cache-control"])
-      .to eq("public, max-age=31536000, immutable, s-maxage=86400")
-    expect(last_response.headers["pragma"]).to be_nil
-  end
-
-  it "sends the same cache headers for an unchanged file (304) and part of a file (206)" do
-    digest = SchoolBell::Security::StaticAssets::DIGESTS.fetch("/css/base.css")
-    expected = {
-      ["/css/base.css", ""] => "public, max-age=3600, s-maxage=86400",
-      ["/css/base.css", "v=#{digest}"] => "public, max-age=31536000, immutable, s-maxage=86400",
-      ["/events", ""] => "no-store, private"
-    }
-
-    [304, 206].product(expected.to_a).each do |status, ((path, query), cache_control)|
-      app = described_class.new(->(_env) { [status, {}, []] })
-      _status, headers, = app.call({ "PATH_INFO" => path, "QUERY_STRING" => query })
-      expect(headers["cache-control"]).to eq(cache_control)
-    end
-  end
-
-  it "serves immutable long cache for duplicate-slash paths with a matching ?v=" do
-    digest = SchoolBell::Security::StaticAssets::DIGESTS.fetch("/css/base.css")
-    status, headers, = app.call({ "PATH_INFO" => "//css//base.css", "QUERY_STRING" => "v=#{digest}" })
-
-    expect(status).to eq(200)
-    expect(headers["cache-control"]).to eq("public, max-age=31536000, immutable, s-maxage=86400")
-  end
-
   # During a deploy the old version still answers some requests. If it were asked
   # for a new page's stylesheet, a cached answer would leave the old styles in
-  # place for a day.
-  it "stops anything keeping a file under a version this instance doesn't have" do
-    ["/css/base.css?v=deadbeef0000", "/css/base.css?v=", "/?v=deadbeef0000"].each do |address|
-      get address
-      expect(last_response.headers["cache-control"]).to eq("no-store, private"), address
-      expect(last_response.headers["pragma"]).to eq("no-cache"), address
-    end
-  end
-
-  it "keeps the 1-hour cache for a query that names no version" do
-    get "/css/base.css?other=1"
-
-    expect(last_response.headers["cache-control"]).to eq("public, max-age=3600, s-maxage=86400")
-  end
-
-  it "serves the file (not a 500) when the version can't be read" do
-    status, headers, = app.call({ "PATH_INFO" => "/css/base.css", "QUERY_STRING" => "v=%zz" })
-
-    expect(status).to eq(200)
-    expect(headers["cache-control"]).to eq("no-store, private")
-  end
-
-  it "uses the first ?v= value when the parameter is repeated" do
+  # place for a day, so a version this instance doesn't have is never kept.
+  it "says how long each answer may be kept" do
     digest = SchoolBell::Security::StaticAssets::DIGESTS.fetch("/css/base.css")
+    hour = ["public, max-age=3600, s-maxage=86400", nil]
+    year = ["public, max-age=31536000, immutable, s-maxage=86400", nil]
+    never = ["no-store, private", "no-cache"]
+    css = "/css/base.css"
+    cases = {
+      "plain file" => [css, "", 200, hour],
+      "double slash" => ["//css//base.css", "", 200, hour],
+      "this version" => [css, "v=#{digest}&other=1", 200, year],
+      "double slash, this version" => ["//css//base.css", "v=#{digest}", 200, year],
+      "another version" => [css, "v=deadbeef0000", 200, never],
+      "empty version" => [css, "v=", 200, never],
+      "unreadable version" => [css, "v=%zz", 200, never],
+      "this version first" => [css, "v=#{digest}&v=wrong", 200, year],
+      "this version second" => [css, "v=wrong&v=#{digest}", 200, never],
+      "another query" => [css, "other=1", 200, hour],
+      "unchanged file" => [css, "", 304, hour],
+      "unchanged, this version" => [css, "v=#{digest}", 304, year],
+      "part of a file" => [css, "", 206, hour],
+      "part, this version" => [css, "v=#{digest}", 206, year],
+      "not found" => [css, "", 404, never],
+      "unknown file" => ["/css/does-not-exist.css", "", 200, never],
+      "a page" => ["/events", "", 200, never],
+      "a page, unchanged" => ["/events", "", 304, never],
+      "a page with a version" => ["/", "v=deadbeef0000", 200, never]
+    }
 
-    get "/css/base.css?v=#{digest}&v=wrong"
-    expect(last_response.headers["cache-control"])
-      .to eq("public, max-age=31536000, immutable, s-maxage=86400")
+    results = cases.transform_values do |(path, query, status, _)|
+      answering = described_class.new(->(_env) { [status, {}, []] })
+      _, headers, = answering.call({ "PATH_INFO" => path, "QUERY_STRING" => query })
+      headers.values_at("cache-control", "pragma")
+    end
 
-    get "/css/base.css?v=wrong&v=#{digest}"
-    expect(last_response.headers["cache-control"]).to eq("no-store, private")
+    expect(results).to eq(cases.transform_values(&:last))
   end
 
   it "decorates a fallback 500 with query strings present without touching cache matching" do
@@ -200,18 +155,5 @@ RSpec.describe SchoolBell::Security::Headers do
     raising_app = described_class.new(->(_env) { raise Interrupt })
 
     expect { raising_app.call({ "PATH_INFO" => "/" }) }.to raise_error(Interrupt)
-  end
-
-  it "forces no-store cache headers on non-200 or non-allowlisted responses under /css/" do
-    not_found_app = described_class.new(->(_env) { [404, { "content-type" => "text/plain" }, ["not found"]] })
-    status, headers, = not_found_app.call({ "PATH_INFO" => "/css/base.css" })
-    expect(status).to eq(404)
-    expect(headers["cache-control"]).to eq("no-store, private")
-    expect(headers["pragma"]).to eq("no-cache")
-
-    get "/css/does-not-exist.css"
-    expect(last_response.status).to eq(200)
-    expect(last_response.headers["cache-control"]).to eq("no-store, private")
-    expect(last_response.headers["pragma"]).to eq("no-cache")
   end
 end

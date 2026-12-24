@@ -49,42 +49,29 @@ RSpec.describe SchoolBell::Security::RequestGuard do
   end
 
   describe "URI length limits" do
-    it "rejects QUERY_STRING exceeding 4096 bytes with 414" do
-      get "/", nil, { "QUERY_STRING" => "a=#{"x" * 4096}" }
+    it "allows a query of 4096 bytes and a path of 1024, and nothing longer" do
+      lengths = { "query of 4096" => ["/", "x" * 4096], "query of 4097" => ["/", "x" * 4097],
+                  "path of 1024" => ["/#{"x" * 1023}", ""], "path of 1025" => ["/#{"x" * 1024}", ""] }
+      statuses = lengths.transform_values do |(path, query)|
+        app.call(rack_env("PATH_INFO" => path, "QUERY_STRING" => query)).first
+      end
 
-      expect(last_response.status).to eq(414)
-      expect_request_rejected("uri_too_long")
-    end
-
-    it "allows QUERY_STRING up to 4096 bytes" do
-      get "/", nil, { "QUERY_STRING" => "a=#{"x" * 4094}" }
-      expect(last_response.status).to eq(200)
-    end
-
-    it "rejects PATH_INFO exceeding 1024 bytes with 414" do
-      get "/#{"x" * 1024}"
-
-      expect(last_response.status).to eq(414)
-      expect_request_rejected("uri_too_long")
+      expect(statuses).to eq("query of 4096" => 200, "query of 4097" => 414,
+                             "path of 1024" => 200, "path of 1025" => 414)
+      expect_request_rejected("uri_too_long", times: 2)
     end
   end
 
   describe "null byte rejection" do
-    it "rejects literal null byte in PATH_INFO with 400" do
-      status, = app.call(rack_env("PATH_INFO" => "/foo\0bar"))
+    it "rejects a null byte in the path or query, literal or encoded, with 400" do
+      requests = { "literal in path" => { "PATH_INFO" => "/foo\0bar" },
+                   "encoded in path" => { "PATH_INFO" => "/foo%00bar" },
+                   "encoded at the end" => { "PATH_INFO" => "/foo%00" },
+                   "encoded in query" => { "QUERY_STRING" => "x=1%002" } }
+      statuses = requests.transform_values { |env| app.call(rack_env(env)).first }
 
-      expect(status).to eq(400)
-      expect_request_rejected("null_byte")
-    end
-
-    it "rejects encoded %00 in PATH_INFO or QUERY_STRING with 400" do
-      ["/foo%00bar", "/foo%00"].each do |path|
-        status, = app.call(rack_env("PATH_INFO" => path))
-        expect(status).to eq(400)
-      end
-
-      status, = app.call(rack_env("QUERY_STRING" => "x=1%002"))
-      expect(status).to eq(400)
+      expect(statuses).to eq(requests.transform_values { 400 })
+      expect_request_rejected("null_byte", times: 4)
     end
   end
 
@@ -121,83 +108,65 @@ RSpec.describe SchoolBell::Security::RequestGuard do
       env.compact
     end
 
-    it "allows matching Host (stripping port, downcasing) with a trusted chain" do
-      get "/", {}, { "HTTP_HOST" => "SchoolBell.Example.Com:443",
-                     "HTTP_X_FORWARDED_FOR" => trusted_xff }
-      expect(last_response.status).to eq(200)
+    def status_of(headers)
+      get "/", {}, headers
+      last_response.status
     end
 
-    it "rejects a direct allowlisted Host without a trusted chain when proxy networks are configured" do
-      get "/", {}, { "HTTP_HOST" => allowed_host,
-                     "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 192.0.2.9" }
-      expect(last_response.status).to eq(403)
+    it "allows these Hosts" do
+      chain = { "HTTP_X_FORWARDED_FOR" => trusted_xff }
+      allowed = {
+        "another case, with a port" => { "HTTP_HOST" => "SchoolBell.Example.Com:443" }.merge(chain),
+        "trailing dot" => { "HTTP_HOST" => "#{allowed_host}." }.merge(chain),
+        "trailing dot with a port" => { "HTTP_HOST" => "#{allowed_host}.:443" }.merge(chain),
+        "internal, forwarded host with a dot" => forwarded_host_env("HTTP_HOST" => "internal:8080",
+                                                                    "HTTP_X_FORWARDED_HOST" => "#{allowed_host}."),
+        "internal, last forwarded host" =>
+          forwarded_host_env("HTTP_HOST" => "internal:8080", "HTTP_X_FORWARDED_HOST" => "proxy.local, #{allowed_host}"),
+        "Cloud Run Host" => forwarded_host_env,
+        "chain proved by the peer alone" => forwarded_host_env("HTTP_X_FORWARDED_FOR" => nil,
+                                                               "REMOTE_ADDR" => "203.0.113.99"),
+        "IPv4-mapped last entry" => forwarded_host_env("HTTP_X_FORWARDED_FOR" => "198.51.100.1, ::ffff:203.0.113.99"),
+        "junk after a trusted entry" => forwarded_host_env("HTTP_X_FORWARDED_FOR" => "203.0.113.99, garbage"),
+        "only junk, trusted peer" => forwarded_host_env("HTTP_X_FORWARDED_FOR" => "garbage",
+                                                        "REMOTE_ADDR" => "203.0.113.99"),
+        "localhost" => forwarded_host_env("HTTP_HOST" => "localhost:8080", "HTTP_X_FORWARDED_FOR" => "203.0.113.99")
+      }
+
+      expect(allowed.transform_values { |headers| status_of(headers) }).to eq(allowed.transform_values { 200 })
+    end
+
+    it "refuses these Hosts with 403, and logs why" do
+      refused = {
+        "direct, untrusted chain" => { "HTTP_HOST" => allowed_host,
+                                       "HTTP_X_FORWARDED_FOR" => "198.51.100.1, 192.0.2.9" },
+        "two trailing dots" => { "HTTP_HOST" => "#{allowed_host}..", "HTTP_X_FORWARDED_FOR" => trusted_xff },
+        "internal, no chain" => forwarded_host_env("HTTP_HOST" => "localhost:8080", "HTTP_X_FORWARDED_FOR" => nil),
+        "stranger, allowed forwarded host" => forwarded_host_env("HTTP_HOST" => "evil.example.com"),
+        "bare word, allowed forwarded host" => forwarded_host_env("HTTP_HOST" => "evil"),
+        "Cloud Run Host, no chain" => forwarded_host_env("HTTP_X_FORWARDED_FOR" => nil),
+        "only an earlier entry trusted" => forwarded_host_env("HTTP_X_FORWARDED_FOR" => "203.0.113.99, 198.51.100.10"),
+        "last forwarded host a stranger" =>
+          forwarded_host_env("HTTP_X_FORWARDED_HOST" => "#{allowed_host}, evil.example.com"),
+        "stranger" => { "HTTP_HOST" => "evil.example.com" },
+        "malformed" => { "HTTP_HOST" => "bad host" }
+      }
+
+      results = refused.transform_values do |headers|
+        RSpec::Mocks.space.proxy_for(logger).reset
+        allow(logger).to receive(:warn)
+        status = status_of(headers)
+        expect(logger).to have_received(:warn).with(hash_including(reason: "invalid_host")).once
+        status
+      end
+
+      expect(results).to eq(refused.transform_values { 403 })
     end
 
     it "allows a direct allowlisted Host without a chain when no proxy networks are configured" do
       dev_app = described_class.new(inner_app, allowed_hosts: [allowed_host], logger: logger)
       status, = dev_app.call(rack_env("HTTP_HOST" => allowed_host))
       expect(status).to eq(200)
-    end
-
-    it "allows trailing-dot Hosts (with and without port) with a trusted chain" do
-      get "/", {}, { "HTTP_HOST" => "#{allowed_host}.",
-                     "HTTP_X_FORWARDED_FOR" => trusted_xff }
-      expect(last_response.status).to eq(200)
-
-      get "/", {}, { "HTTP_HOST" => "#{allowed_host}.:443",
-                     "HTTP_X_FORWARDED_FOR" => trusted_xff }
-      expect(last_response.status).to eq(200)
-    end
-
-    it "rejects double-trailing-dot Hosts" do
-      get "/", {}, { "HTTP_HOST" => "#{allowed_host}..",
-                     "HTTP_X_FORWARDED_FOR" => trusted_xff }
-      expect(last_response.status).to eq(403)
-    end
-
-    it "allows a trailing-dot forwarded Host for internal proxy hosts with a trusted chain" do
-      get "/", {}, forwarded_host_env("HTTP_HOST" => "internal:8080",
-                                      "HTTP_X_FORWARDED_HOST" => "#{allowed_host}.")
-      expect(last_response.status).to eq(200)
-    end
-
-    it "allows matching X-Forwarded-Host for internal proxy hosts with a trusted chain" do
-      get "/", {}, forwarded_host_env("HTTP_HOST" => "internal:8080",
-                                      "HTTP_X_FORWARDED_HOST" => "proxy.local, #{allowed_host}")
-      expect(last_response.status).to eq(200)
-    end
-
-    it "rejects X-Forwarded-Host fallback for internal hosts without a trusted chain" do
-      get "/", {}, forwarded_host_env("HTTP_HOST" => "localhost:8080", "HTTP_X_FORWARDED_FOR" => nil)
-      expect(last_response.status).to eq(403)
-    end
-
-    it "rejects disallowed Host even when X-Forwarded-Host is allowlisted" do
-      get "/", {}, forwarded_host_env("HTTP_HOST" => "evil.example.com")
-
-      expect(last_response.status).to eq(403)
-      expect_request_rejected("invalid_host")
-    end
-
-    it "rejects malformed Host even when X-Forwarded-Host is allowlisted" do
-      get "/", {}, forwarded_host_env("HTTP_HOST" => "evil")
-      expect(last_response.status).to eq(403)
-    end
-
-    it "allows production Cloud Run Host with allowlisted last X-Forwarded-Host and a trusted chain" do
-      get "/", {}, forwarded_host_env
-      expect(last_response.status).to eq(200)
-    end
-
-    it "allows the forwarded-host fallback when only REMOTE_ADDR proves the trusted chain" do
-      get "/", {}, forwarded_host_env("HTTP_X_FORWARDED_FOR" => nil, "REMOTE_ADDR" => "203.0.113.99")
-      expect(last_response.status).to eq(200)
-    end
-
-    it "rejects forged Cloud Run forwarded-host requests with no forwarded chain" do
-      get "/", {}, forwarded_host_env("HTTP_X_FORWARDED_FOR" => nil)
-      expect(last_response.status).to eq(403)
-      expect_request_rejected("invalid_host")
     end
 
     it "rejects a missing peer even when the trusted network is 0.0.0.0/0" do
@@ -209,26 +178,6 @@ RSpec.describe SchoolBell::Security::RequestGuard do
       expect(status).to eq(403)
     end
 
-    it "rejects forwarded-host requests whose last forwarded entry is untrusted even if an earlier entry is trusted" do
-      get "/", {}, forwarded_host_env("HTTP_X_FORWARDED_FOR" => "203.0.113.99, 198.51.100.10")
-      expect(last_response.status).to eq(403)
-    end
-
-    it "normalizes an IPv4-mapped IPv6 rightmost entry when validating the chain" do
-      get "/", {}, forwarded_host_env("HTTP_X_FORWARDED_FOR" => "198.51.100.1, ::ffff:203.0.113.99")
-      expect(last_response.status).to eq(200)
-    end
-
-    it "ignores an invalid trailing forwarded entry after a trusted one" do
-      get "/", {}, forwarded_host_env("HTTP_X_FORWARDED_FOR" => "203.0.113.99, garbage")
-      expect(last_response.status).to eq(200)
-    end
-
-    it "falls back to a trusted REMOTE_ADDR when no forwarded entry parses" do
-      get "/", {}, forwarded_host_env("HTTP_X_FORWARDED_FOR" => "garbage", "REMOTE_ADDR" => "203.0.113.99")
-      expect(last_response.status).to eq(200)
-    end
-
     context "with an IPv6 trusted proxy network" do
       let(:trusted_proxy_cidrs) { ["2001:db8::/32"] }
 
@@ -238,34 +187,11 @@ RSpec.describe SchoolBell::Security::RequestGuard do
       end
     end
 
-    it "rejects production Cloud Run Host with disallowed last X-Forwarded-Host" do
-      get "/", {}, forwarded_host_env("HTTP_X_FORWARDED_HOST" => "#{allowed_host}, evil.example.com")
-      expect(last_response.status).to eq(403)
-    end
-
     it "tolerates malformed programmatic allowlist entries without crashing" do
       silent = described_class.new(inner_app, allowed_hosts: ["bad host", allowed_host])
       status, = silent.call("REQUEST_METHOD" => "GET", "PATH_INFO" => "/", "QUERY_STRING" => "",
                             "HTTP_HOST" => allowed_host)
       expect(status).to eq(200)
-    end
-
-    it "rejects disallowed Host with 403" do
-      get "/", {}, { "HTTP_HOST" => "evil.example.com" }
-
-      expect(last_response.status).to eq(403)
-      expect_request_rejected("invalid_host")
-    end
-
-    it "rejects malformed Host syntax" do
-      status, = app.call(rack_env("HTTP_HOST" => "bad host"))
-      expect(status).to eq(403)
-    end
-
-    it "supports internal localhost with allowlisted X-Forwarded-Host and a trusted chain" do
-      get "/", {}, forwarded_host_env("HTTP_HOST" => "localhost:8080",
-                                      "HTTP_X_FORWARDED_FOR" => "203.0.113.99")
-      expect(last_response.status).to eq(200)
     end
 
     it "tolerates nil logger on rejection" do

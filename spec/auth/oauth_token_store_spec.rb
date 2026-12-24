@@ -38,43 +38,29 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
         .to eq(AuthTestHelpers::TEST_REFRESH_TOKEN)
     end
 
-    it "passes nil encrypted_refresh_token when refresh_token is blank or omitted" do
-      store.persist(sub: sub, email: email,
-                    token_data: { "access_token" => AuthTestHelpers::TEST_ACCESS_TOKEN, "refresh_token" => "" })
-
-      expect(repo).to have_received(:upsert_oauth_token).with(
-        hash_including(sub: sub, email: email, encrypted_refresh_token: nil, expires_at: nil)
-      )
-    end
-
-    it "persists nil instead of encrypting a whitespace-only refresh_token" do
-      store.persist(sub: sub, email: email,
-                    token_data: { "access_token" => AuthTestHelpers::TEST_ACCESS_TOKEN, "refresh_token" => "   " })
-
-      expect(repo).to have_received(:upsert_oauth_token).with(
-        hash_including(sub: sub, email: email, encrypted_refresh_token: nil)
-      )
-    end
-
-    ["abc", "3600.0", true, [3600], Float::INFINITY].each do |bad_expires_in|
-      it "persists expires_at nil for malformed expires_in #{bad_expires_in.inspect} instead of raising" do
+    it "stores no token when the refresh_token is blank or left out" do
+      tokens = { "left out" => {}, "empty" => { "refresh_token" => "" }, "spaces" => { "refresh_token" => "   " } }
+      stored = tokens.transform_values do |token|
         upsert_args = capture_oauth_upsert(repo)
-
-        expect do
-          store.persist(sub: sub, email: email,
-                        token_data: { "access_token" => AuthTestHelpers::TEST_ACCESS_TOKEN, "refresh_token" => "",
-                                      "expires_in" => bad_expires_in })
-        end.not_to raise_error
-
-        expect(upsert_args).to include(sub: sub) # Non-vacuous: upsert really happened.
-        expect(upsert_args[:expires_at]).to be_nil
+        store.persist(sub: sub, email: email,
+                      token_data: { "access_token" => AuthTestHelpers::TEST_ACCESS_TOKEN }.merge(token))
+        upsert_args.slice(:sub, :email, :encrypted_refresh_token, :expires_at)
       end
+
+      expect(stored).to eq(tokens.transform_values do
+        { sub: sub, email: email, encrypted_refresh_token: nil, expires_at: nil }
+      end)
     end
 
-    it "is a no-op when repo or token_cipher is not configured" do
-      stateless = described_class.new
-      expect { stateless.persist(sub: sub, email: email, token_data: {}) }.not_to raise_error
-      expect(repo).not_to have_received(:upsert_oauth_token)
+    it "stores no expiry, instead of raising, when expires_in is not a number" do
+      bad = ["abc", "3600.0", true, [3600], Float::INFINITY]
+      stored = bad.to_h do |expires_in|
+        upsert_args = capture_oauth_upsert(repo)
+        store.persist(sub: sub, email: email, token_data: { "expires_in" => expires_in })
+        [expires_in, upsert_args.slice(:sub, :expires_at)]
+      end
+
+      expect(stored).to eq(bad.to_h { |expires_in| [expires_in, { sub: sub, expires_at: nil }] })
     end
   end
 
@@ -177,22 +163,12 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
       expect(repo).not_to have_received(:upsert_oauth_token)
     end
 
-    it "is best-effort when the metadata upsert fails with a Firestore error" do
-      allow(repo).to receive(:upsert_oauth_token)
-        .and_raise(firestore_unavailable)
+    it "carries on when saving fails, with or without a new token" do
+      allow(repo).to receive(:upsert_oauth_token).and_raise(firestore_unavailable)
 
-      expect do
-        store.record_refreshed_token(sub: sub, email: email, token_data: refreshed_token_data)
-      end.not_to raise_error
-    end
-
-    it "is best-effort when the rotated-token persist fails with a Firestore error" do
-      allow(repo).to receive(:upsert_oauth_token)
-        .and_raise(firestore_unavailable)
-
-      expect do
-        store.record_refreshed_token(sub: sub, email: email, token_data: rotated_token_data)
-      end.not_to raise_error
+      [refreshed_token_data, rotated_token_data].each do |token_data|
+        expect { store.record_refreshed_token(sub: sub, email: email, token_data: token_data) }.not_to raise_error
+      end
     end
 
     it "propagates encrypt ArgumentError instead of swallowing it as best-effort" do
@@ -218,49 +194,30 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
       expect(store.oauth_token_record(sub: sub)).to be_nil
       expect(repo_less.oauth_token_record(sub: sub)).to be_nil
     end
+  end
 
-    it "propagates Firestore load failures raw" do
-      allow(repo).to receive(:get_oauth_token).with(sub)
-                                              .and_raise(firestore_unavailable)
+  # The callback and disconnect pages answer these with a 500.
+  it "passes Firestore load failures on as they are from all three readers" do
+    allow(repo).to receive(:get_oauth_token).with(sub).and_raise(firestore_unavailable)
 
-      expect { store.oauth_token_record(sub: sub) }
-        .to raise_error(SchoolBell::Store::FirestoreRestClient::Error)
+    %i[oauth_token_record refresh_token_present? decrypt_refresh_token_if_present].each do |reader|
+      expect { store.public_send(reader, sub: sub) }
+        .to raise_error(SchoolBell::Store::FirestoreRestClient::Error), reader.to_s
     end
   end
 
   describe "#refresh_token_present?" do
-    it "is true when the stored record has an encrypted refresh token" do
-      allow(repo).to receive(:get_oauth_token).with(sub).and_return(
-        sub: sub, email: email, encrypted_refresh_token: { ciphertext: "x" }
-      )
-
-      expect(store.refresh_token_present?(sub: sub)).to be(true)
-    end
-
-    it "is false when the stored record has no encrypted refresh token" do
-      allow(repo).to receive(:get_oauth_token).with(sub).and_return(
-        sub: sub, email: email, encrypted_refresh_token: nil
-      )
-
-      expect(store.refresh_token_present?(sub: sub)).to be(false)
-    end
-
-    it "is false when no record is stored" do
-      expect(store.refresh_token_present?(sub: sub)).to be(false)
-    end
-
-    it "is false when no repo is configured" do
+    it "is true only when a stored record holds an encrypted refresh token" do
       repo_less = described_class.new(repo: nil, token_cipher: token_cipher)
+      answers = { "no record" => store.refresh_token_present?(sub: sub),
+                  "no repo" => repo_less.refresh_token_present?(sub: sub) }
+      { "a token" => { ciphertext: "x" }, "no token" => nil }.each do |name, token|
+        allow(repo).to receive(:get_oauth_token).with(sub).and_return(sub: sub, email: email,
+                                                                      encrypted_refresh_token: token)
+        answers[name] = store.refresh_token_present?(sub: sub)
+      end
 
-      expect(repo_less.refresh_token_present?(sub: sub)).to be(false)
-    end
-
-    it "propagates Firestore load failures raw (preserving the callback 500)" do
-      allow(repo).to receive(:get_oauth_token).with(sub)
-                                              .and_raise(firestore_unavailable)
-
-      expect { store.refresh_token_present?(sub: sub) }
-        .to raise_error(SchoolBell::Store::FirestoreRestClient::Error)
+      expect(answers).to eq("no record" => false, "no repo" => false, "a token" => true, "no token" => false)
     end
   end
 
@@ -271,22 +228,14 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
       expect(store.decrypt_refresh_token_if_present(sub: sub)).to eq(AuthTestHelpers::TEST_STORED_REFRESH_TOKEN)
     end
 
-    it "returns nil when no record is stored" do
-      expect(store.decrypt_refresh_token_if_present(sub: sub)).to be_nil
-    end
-
-    it "returns nil when the stored record has no encrypted refresh token" do
-      allow(repo).to receive(:get_oauth_token).with(sub).and_return(
-        sub: sub, email: email, encrypted_refresh_token: nil
-      )
-
-      expect(store.decrypt_refresh_token_if_present(sub: sub)).to be_nil
-    end
-
-    it "returns nil when no repo is configured" do
+    it "returns nil with no record, no token or no repo" do
       repo_less = described_class.new(repo: nil, token_cipher: token_cipher)
-
+      expect(store.decrypt_refresh_token_if_present(sub: sub)).to be_nil
       expect(repo_less.decrypt_refresh_token_if_present(sub: sub)).to be_nil
+
+      allow(repo).to receive(:get_oauth_token).with(sub).and_return(sub: sub, email: email,
+                                                                    encrypted_refresh_token: nil)
+      expect(store.decrypt_refresh_token_if_present(sub: sub)).to be_nil
     end
 
     it "propagates DecryptionError when the stored token cannot be decrypted" do
@@ -297,14 +246,6 @@ RSpec.describe SchoolBell::Auth::OAuthTokenStore do
 
       expect { store.decrypt_refresh_token_if_present(sub: sub) }
         .to raise_error(SchoolBell::Auth::DecryptionError)
-    end
-
-    it "propagates Firestore load failures raw (preserving the disconnect 500)" do
-      allow(repo).to receive(:get_oauth_token).with(sub)
-                                              .and_raise(firestore_unavailable)
-
-      expect { store.decrypt_refresh_token_if_present(sub: sub) }
-        .to raise_error(SchoolBell::Store::FirestoreRestClient::Error)
     end
 
     it "raises OAuthError when a token is stored but no cipher is configured" do

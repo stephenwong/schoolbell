@@ -16,12 +16,10 @@ RSpec.describe SchoolBell::Auth::TokenCipher do
   end
 
   describe "#initialize" do
-    it "raises ArgumentError when key is not 32 bytes" do
-      expect { described_class.new(key: "too-short") }.to raise_error(ArgumentError, /32 bytes/)
-    end
-
-    it "raises ArgumentError when key is nil" do
-      expect { described_class.new(key: nil) }.to raise_error(ArgumentError, /32 bytes/)
+    it "raises ArgumentError when the key is not 32 bytes" do
+      ["too-short", nil].each do |bad|
+        expect { described_class.new(key: bad) }.to raise_error(ArgumentError, /32 bytes/)
+      end
     end
 
     it "supports a keyring of multiple versions for key rotation" do
@@ -66,70 +64,36 @@ RSpec.describe SchoolBell::Auth::TokenCipher do
       expect(cipher.decrypt(string_keyed, sub: sub)).to eq(plaintext)
     end
 
-    it "raises DecryptionError when sub (AAD) does not match" do
-      expect { cipher.decrypt(encrypted, sub: "different-sub") }
-        .to raise_error(SchoolBell::Auth::DecryptionError, /decryption failed/i)
-    end
+    it "raises DecryptionError for everything it must refuse" do
+      cut_tag = Base64.strict_encode64(Base64.strict_decode64(encrypted[:auth_tag]).byteslice(0, 4))
+      garbled = { ciphertext: "!!!", iv: "!!!", auth_tag: "!!!", key_version: 1 }
+      refused = {
+        "another person's sub" => [encrypted, /decryption failed/i, "different-sub"],
+        "changed ciphertext" => [tamper_field(encrypted, :ciphertext), /decryption failed/i],
+        "changed tag" => [tamper_field(encrypted, :auth_tag), /decryption failed/i],
+        "tag cut short" => [encrypted.merge(auth_tag: cut_tag), /auth_tag/i],
+        "short IV" => [encrypted.merge(iv: Base64.strict_encode64("short")), /iv/i],
+        "empty ciphertext" => [encrypted.merge(ciphertext: ""), /./],
+        "unknown key version" => [encrypted.merge(key_version: 99), /unknown key_version/i],
+        "key version that is not a number" => [encrypted.merge(key_version: "bad"), /invalid key_version/i],
+        "nothing" => [nil, /missing/i],
+        "missing parts" => [{ ciphertext: "abc" }, /missing/i],
+        "bad base64" => [garbled, /invalid/i]
+      }
 
-    it "raises DecryptionError when ciphertext is tampered" do
-      expect { cipher.decrypt(tamper_field(encrypted, :ciphertext), sub: sub) }
-        .to raise_error(SchoolBell::Auth::DecryptionError)
-    end
-
-    it "raises DecryptionError when auth_tag is tampered" do
-      expect { cipher.decrypt(tamper_field(encrypted, :auth_tag), sub: sub) }
-        .to raise_error(SchoolBell::Auth::DecryptionError)
-    end
-
-    it "raises DecryptionError when key_version is unknown or mismatched" do
-      wrong_version = encrypted.merge(key_version: 99)
-
-      expect { cipher.decrypt(wrong_version, sub: sub) }
-        .to raise_error(SchoolBell::Auth::DecryptionError, /unknown key_version/i)
-    end
-
-    [nil, { ciphertext: "abc" }].each do |bad_payload|
-      it "raises DecryptionError when payload is #{bad_payload.inspect}" do
-        expect { cipher.decrypt(bad_payload, sub: sub) }
-          .to raise_error(SchoolBell::Auth::DecryptionError, /missing/i)
+      results = refused.transform_values do |(payload, _, other_sub)|
+        cipher.decrypt(payload, sub: other_sub || sub)
+        :accepted
+      rescue SchoolBell::Auth::DecryptionError => e
+        e.message
       end
-    end
 
-    it "raises DecryptionError when key_version is non-numeric" do
-      bad_version = { ciphertext: "abc", iv: "abc", auth_tag: "abc", key_version: "bad" }
-
-      expect { cipher.decrypt(bad_version, sub: sub) }
-        .to raise_error(SchoolBell::Auth::DecryptionError, /invalid key_version/i)
-    end
-
-    it "raises DecryptionError when payload has invalid base64" do
-      bad_payload = { ciphertext: "!!!", iv: "!!!", auth_tag: "!!!", key_version: 1 }
-
-      expect { cipher.decrypt(bad_payload, sub: sub) }
-        .to raise_error(SchoolBell::Auth::DecryptionError, /invalid/i)
+      expect(results).to match(refused.transform_values { |(_, message)| a_string_matching(message) })
     end
 
     it "raises ArgumentError when sub is blank" do
       expect { cipher.encrypt(plaintext, sub: " ") }.to raise_error(ArgumentError, /sub/)
       expect { cipher.decrypt({}, sub: nil) }.to raise_error(ArgumentError, /sub/)
-    end
-
-    it "raises DecryptionError when auth_tag is truncated" do
-      truncated = Base64.strict_decode64(encrypted[:auth_tag]).byteslice(0, 4)
-      tampered = encrypted.merge(auth_tag: Base64.strict_encode64(truncated))
-
-      expect { cipher.decrypt(tampered, sub: sub) }
-        .to raise_error(SchoolBell::Auth::DecryptionError, /auth_tag/i)
-    end
-
-    it "raises DecryptionError on invalid IV length instead of ArgumentError" do
-      expect { cipher.decrypt(encrypted.merge(iv: Base64.strict_encode64("short")), sub: sub) }
-        .to raise_error(SchoolBell::Auth::DecryptionError, /iv/i)
-    end
-
-    it "raises DecryptionError on empty ciphertext instead of ArgumentError" do
-      expect { cipher.decrypt(encrypted.merge(ciphertext: ""), sub: sub) }
-        .to raise_error(SchoolBell::Auth::DecryptionError)
     end
 
     it "round-trips empty plaintext without raising ArgumentError" do

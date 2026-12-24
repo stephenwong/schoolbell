@@ -14,24 +14,26 @@ RSpec.describe SchoolBell::Security::ClientIp do
       instance_double(Rack::Request, env: env, ip: ip)
     end
 
-    it "trusts only the rightmost IP from X-Forwarded-For or falls back to req.ip" do
-      expect(described_class.client_ip(req_with_xff("1.2.3.4, 203.0.113.9", ip: "10.0.0.1"))).to eq("203.0.113.9")
-      expect(described_class.client_ip(req_with_xff(" , ", ip: "10.0.0.2"))).to eq("10.0.0.2")
-      expect(described_class.client_ip(req_with_xff(nil, ip: "10.0.0.1"))).to eq("10.0.0.1")
-      # Without a value to count by, the limits would stop counting this client.
-      expect(described_class.client_ip(req_with_xff("garbage", ip: "garbage"))).to eq("garbage")
-    end
+    it "uses the rightmost appended IP, or the connection's address" do
+      cases = {
+        "two entries" => ["1.2.3.4, 203.0.113.9", "10.0.0.1", 1, "203.0.113.9"],
+        "only separators" => [" , ", "10.0.0.2", 1, "10.0.0.2"],
+        "no header" => [nil, "10.0.0.1", 1, "10.0.0.1"],
+        # Without a value to count by, the limits would stop counting this client.
+        "nothing valid anywhere" => %w[garbage garbage] + [1, "garbage"],
+        "junk header" => ["garbage", "192.0.2.5", 1, "192.0.2.5"],
+        "junk first entry" => ["not-an-ip, 203.0.113.10", "203.0.113.10", 2, "203.0.113.10"],
+        "1 hop" => ["198.51.100.1, 203.0.113.9, 10.0.0.1", "127.0.0.1", 1, "10.0.0.1"],
+        "2 hops" => ["198.51.100.1, 203.0.113.9, 10.0.0.1", "127.0.0.1", 2, "10.0.0.1"],
+        "5 hops" => ["198.51.100.1, 203.0.113.9, 10.0.0.1", "127.0.0.1", 5, "10.0.0.1"],
+        "spoofed, direct to run.app" => ["198.51.100.77, 203.0.113.10", "203.0.113.10", 2, "203.0.113.10"]
+      }
 
-    it "ignores untrusted leftward hops and uses the rightmost appended IP" do
-      req = req_with_xff("198.51.100.1, 203.0.113.9, 10.0.0.1", ip: "127.0.0.1")
-      expect(described_class.client_ip(req, trusted_hops: 1)).to eq("10.0.0.1")
-      expect(described_class.client_ip(req, trusted_hops: 2)).to eq("10.0.0.1")
-      expect(described_class.client_ip(req, trusted_hops: 5)).to eq("10.0.0.1")
-    end
+      results = cases.transform_values do |(xff, ip, hops, _)|
+        described_class.client_ip(req_with_xff(xff, ip: ip), trusted_hops: hops)
+      end
 
-    it "returns the trustworthy rightmost IP for direct run.app requests with spoofed XFF" do
-      req = req_with_xff("198.51.100.77, 203.0.113.10", ip: "203.0.113.10")
-      expect(described_class.client_ip(req, trusted_hops: 2)).to eq("203.0.113.10")
+      expect(results).to eq(cases.transform_values(&:last))
     end
 
     it "steps back one hop only when the rightmost entry is in configured trusted proxy CIDRs" do
@@ -92,14 +94,6 @@ RSpec.describe SchoolBell::Security::ClientIp do
       expect(
         described_class.client_ip(req, trusted_hops: 2, trusted_proxy_cidrs: snapshot)
       ).to eq("8.8.8.8")
-    end
-
-    it "validates IP entries and falls back to req.ip when no valid XFF entries exist" do
-      req = req_with_xff("not-an-ip, 203.0.113.10", ip: "203.0.113.10")
-      expect(described_class.client_ip(req, trusted_hops: 2)).to eq("203.0.113.10")
-
-      bad = req_with_xff("garbage", ip: "192.0.2.5")
-      expect(described_class.client_ip(bad)).to eq("192.0.2.5")
     end
   end
 end

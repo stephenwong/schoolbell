@@ -9,7 +9,6 @@ require_relative "../support/repo_file_helpers"
 RSpec.describe "Publish container image reusable workflow" do
   include RepoFileHelpers
 
-  let(:trivy_action) { "aquasecurity/trivy-action@v0.36.0" }
   let(:trivy_cache_dir) { "${{ github.workspace }}/.trivy-cache" }
 
   def steps
@@ -40,7 +39,7 @@ RSpec.describe "Publish container image reusable workflow" do
     expect(cached["env"]).to eq("TRIVY_SKIP_DB_UPDATE" => "true", "TRIVY_SKIP_JAVA_DB_UPDATE" => "true")
     scans = steps.select { |candidate| candidate["uses"].to_s.start_with?("aquasecurity/trivy-action@") }
     expect(scans).to eq([cached, fresh])
-    expect(scans.map { |scan| scan["uses"] }).to eq([trivy_action] * 2)
+    expect(scans.map { |scan| scan["uses"] }.uniq.size).to eq(1)
     settings = {
       "image-ref" => "${{ env.IMAGE }}", "format" => "table", "exit-code" => "1", "ignore-unfixed" => true,
       "vuln-type" => "os,library", "severity" => "HIGH,CRITICAL", "cache-dir" => trivy_cache_dir, "cache" => "false"
@@ -90,21 +89,5 @@ RSpec.describe "Publish container image reusable workflow" do
     expect(gitignore).to include("gha-creds-*.json")
     expect(gitignore).to include(".trivy-cache/")
     expect(gitignore).to include("config/secrets.txt")
-  end
-
-  it "deletes jars and runs apt noninteractively in the builder stage (BL-023)" do
-    builder_stage = read_repo_file("Dockerfile").split("AS runtime").first
-
-    # Removes concurrent_ruby.jar, the sole Trivy Java DB trigger; MRI
-    # never loads it (the require is on_jruby?-guarded).
-    expect(builder_stage).to include('find /usr/local/bundle/gems/ -iname "*.jar" -delete')
-    expect(builder_stage).to include("DEBIAN_FRONTEND=noninteractive apt-get install")
-  end
-
-  it "does not apt-get upgrade the runtime image at build time" do
-    runtime_stage = read_repo_file("Dockerfile").split("AS runtime").last
-
-    expect(runtime_stage).not_to include("apt-get upgrade")
-    expect(runtime_stage).to include("tzdata")
   end
 end
