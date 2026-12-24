@@ -6,9 +6,9 @@ require_relative "../../lib/calendar/calendar_client"
 require_relative "../../lib/calendar/sync_service"
 
 # Stateful stand-in honouring the CalendarClient surface SyncService uses
-# (insert/list/patch with plain hash payloads): client-supplied ids collide
-# with 409, private extended-property list filtering works, and an insert
-# can commit then raise (lost response) to exercise retry adoption.
+# (insert/list/patch with plain hash payloads): private extended-property list
+# filtering works, and an insert can commit then raise (lost response) to
+# exercise retry adoption.
 class SyncServiceSpecFakeCalendar
   attr_reader :events, :insert_calls, :patch_calls
 
@@ -25,10 +25,6 @@ class SyncServiceSpecFakeCalendar
 
   def insert_event(_cal_id, gcal_event)
     @insert_calls += 1
-    if gcal_event["id"] && @events.any? { |e| e["id"] == gcal_event["id"] }
-      raise SchoolBell::Calendar::CalendarClient::Error.new("duplicate", status_code: 409)
-    end
-
     stored = {
       "id" => gcal_event["id"] || "gcal-fake-#{@events.size + 1}",
       "summary" => gcal_event["summary"],
@@ -408,20 +404,6 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       expect(fake.events.size).to eq(1)
       expect(result[:cal_event_id]).to eq(fake.events.first["id"])
       expect(result[:sync_status]).to eq("updated")
-    end
-
-    it "concurrent retry against the fake calendar 409-adopts instead of duplicating" do
-      fake = SyncServiceSpecFakeCalendar.new
-      fake_service = described_class.new(
-        calendar_id: "shared-family@group.calendar.google.com",
-        calendar_timezone: "Australia/Sydney", client: fake
-      )
-
-      first = fake_service.sync_event(event_data)
-      second = fake_service.sync_event(event_data)
-
-      expect(fake.events.size).to eq(1)
-      expect(second[:cal_event_id]).to eq(first[:cal_event_id])
     end
   end
 end

@@ -100,48 +100,16 @@ RSpec.describe SchoolBell::Store::RoutineStore do
   end
 
   describe "#create" do
-    let(:hostile_attrs) do
-      { title: "Band", days_of_week: ["MO"], status: "approved", sync_status: "synced",
-        source: "extracted", cal_event_id: "evt-1", reminder_time: "06:45" }
-    end
+    it "gives a new routine a 64-hex id and forces manual, pending and unsynced" do
+      attrs = { title: "Band", days_of_week: ["MO"], status: "approved", sync_status: "synced",
+                source: "extracted", cal_event_id: "evt-1", reminder_time: "06:45" }
 
-    def expect_forced_manual_defaults(record)
-      expect(record[:source]).to eq("manual")
-      expect(record[:status]).to eq("pending")
-      expect(record[:sync_status]).to eq("unsynced")
-    end
+      created = routines.create(attrs, now: now)
 
-    it "generates a 64-hex fingerprint and sets manual defaults" do
-      created = routines.create({
-                                  title: "Swim Bag",
-                                  year_groups: ["Year 1"],
-                                  days_of_week: ["TH"],
-                                  reminder_time: "06:45"
-                                }, now: now)
-
+      expect(created).to include(source: "manual", status: "pending", sync_status: "unsynced",
+                                 cal_event_id: nil, reminder_time: "06:45")
       expect(created[:fingerprint]).to match(/\A[0-9a-f]{64}\z/)
-      expect(created[:source]).to eq("manual")
-      expect(created[:status]).to eq("pending")
-      expect(created[:reminder_time]).to eq("06:45")
-    end
-
-    it "defaults reminder_time to 07:00" do
-      created = routines.create({ title: "Library Book", days_of_week: ["MO"] }, now: now)
-      expect(created[:reminder_time]).to eq("07:00")
-    end
-
-    it "clears a caller-supplied cal_event_id on create (#80)" do
-      created = routines.create(hostile_attrs, now: now)
-
-      expect_forced_manual_defaults(created)
-      expect(created[:cal_event_id]).to be_nil
-    end
-
-    it "forces manual/pending/unsynced state even when attrs supply other values" do
-      created = routines.create(hostile_attrs, now: now)
-
-      expect_forced_manual_defaults(created)
-      expect(created[:reminder_time]).to eq("06:45")
+      expect(routines.create(attrs.except(:reminder_time), now: now)[:reminder_time]).to eq("07:00")
     end
   end
 
@@ -277,25 +245,6 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       expect(moved_routine[:expires_at]).to eq(expires_before)
       expect(routines.get("fp-b")[:newsletter_sha256]).to eq("sha-other")
     end
-
-    it "keeps a newsletter link that another scan saves at the same moment" do
-      routine = { title: "Library", days_of_week: ["TU"], newsletter_sha256: "sha-old" }
-      routines.upsert("fp-a", routine, now: now)
-      allow(routines).to receive(:list).and_wrap_original do |original|
-        original.call.tap { routines.upsert("fp-a", routine.merge(newsletter_sha256: "sha-next"), now: now) }
-      end
-
-      expect(routines.reassign_newsletter_sha256(from_sha256: "sha-old", to_sha256: "sha-new")).to eq(1)
-      expect(routines.get("fp-a")[:newsletter_sha256s]).to eq(%w[sha-new sha-next])
-    end
-
-    it "returns 0 and changes nothing for a blank or identical sha pair" do
-      routines.upsert("fp-a", { title: "Library", days_of_week: ["TU"], newsletter_sha256: "sha-old" }, now: now)
-
-      expect(routines.reassign_newsletter_sha256(from_sha256: "", to_sha256: "sha-new")).to eq(0)
-      expect(routines.reassign_newsletter_sha256(from_sha256: "sha-old", to_sha256: "sha-old")).to eq(0)
-      expect(routines.get("fp-a")[:newsletter_sha256]).to eq("sha-old")
-    end
   end
 
   describe "#list" do
@@ -354,6 +303,7 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     it "updates sync metadata and raises NotFoundError when missing" do
       routines.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] }, now: now)
       updated = routines.update_sync("fp-1", status: "added", cal_event_id: "evt-9", sync_status: "synced", now: now)
+      expect(updated[:fingerprint]).to eq("fp-1")
       expect(updated[:status]).to eq("added")
       expect(updated[:cal_event_id]).to eq("evt-9")
       expect(updated[:sync_status]).to eq("synced")

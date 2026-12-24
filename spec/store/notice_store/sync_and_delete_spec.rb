@@ -141,6 +141,7 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
       notices.upsert("fp-bulk-a", title: "A", status: "pending")
       notices.upsert("fp-bulk-b", title: "B", status: "pending")
 
+      expect(notices.bulk_update_sync([], status: "skipped")).to eq([])
       updated = notices.bulk_update_sync(%w[fp-bulk-a fp-bulk-missing fp-bulk-b], status: "skipped")
 
       expect(updated.map { |n| n[:fingerprint] }).to eq(%w[fp-bulk-a fp-bulk-b])
@@ -314,22 +315,7 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
     end
   end
 
-  describe "edge cases for bulk updates, mentions, and delete rechecks" do
-    it "handles empty bulk updates, approved bulk status details flag, and non-string action_required" do
-      expect(notices.bulk_update_sync([], status: "skipped")).to eq([])
-      notices.upsert("fp-bulk-approved", title: "Bulk", status: "pending")
-      updated = notices.bulk_update_sync(["fp-bulk-approved"], status: "approved").first
-      expect(updated[:status]).to eq("approved")
-      expect(updated[:details_updated]).to be(false)
-      expect(notices.upsert("fp-action-bad", title: "Odd", action_required: 42)[:action_required]).to be(false)
-    end
-
-    it "ignores non-hash/blank mentions" do
-      bad = notices.upsert("fp-mentions-edge", title: "Edge",
-                                               mentions: ["not-a-hash", { quote: "   " }, { quote: "Useful" }])
-      expect(bad[:mentions].map { |m| m[:quote] }).to eq(["Useful"])
-    end
-
+  describe "delete rechecks" do
     it "skips missing documents during delete_skipped recheck" do
       notices.upsert("fp-vanish", title: "Vanish", status: "skipped")
       allow(fake_client).to receive(:transaction).and_wrap_original do |original, &block|

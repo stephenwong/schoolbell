@@ -47,4 +47,13 @@ RSpec.describe SchoolBell::Store::Notice::Normalizer do
     expect(mentions.first[:section_name]).to eq("Dates")
     expect(mentions.first[:newsletter_sha256]).to eq("sha-1")
   end
+
+  it "tidies and caps the mentions of a saved event" do
+    quotes = [" Book Fair ", "book fair", "Book   fair in hall", "book fair in hall",
+              "Quote 2", "Quote 3", "Quote 4", "Quote 5"]
+    saved = described_class.normalize("fp-1", { mentions: ["not-a-hash", *quotes.map { |quote| { quote: quote } }] })
+
+    expect(saved[:mentions].map { |m| m[:quote] })
+      .to eq(["Book Fair", "Book   fair in hall", "Quote 2", "Quote 3", "Quote 4"])
+  end
 end

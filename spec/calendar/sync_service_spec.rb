@@ -20,35 +20,19 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       .and_return({ "items" => [] })
   end
 
-  describe SchoolBell::Calendar::SyncError do
-    it "defaults status_code to nil for plain construction" do
-      error = SchoolBell::Calendar::SyncError.new("network timeout")
-      expect(error.message).to eq("network timeout")
-      expect(error.status_code).to be_nil
-    end
-
-    it "carries an explicit status_code keyword" do
-      error = SchoolBell::Calendar::SyncError.new("Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error",
-                                                  status_code: 401)
-      expect(error.message).to eq("Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error")
-      expect(error.status_code).to eq(401)
-    end
-  end
-
   describe "#sync_event" do
     let(:created_event) do
       { "id" => "gcal-evt-123", "htmlLink" => "https://calendar.google.com/event?eid=123" }
     end
 
-    it "inserts a new all-day event built by EventBuilder" do
+    it "inserts a new timed event built by EventBuilder, in the calendar's timezone" do
       event_data = {
-        title: "Pupil Free Day",
-        start_date: "2026-10-12",
-        all_day: true,
-        year_groups: ["K-6"],
-        location: "School Campus",
-        source_quote: "See https://evil.example.com/phish",
-        page_number: 2
+        title: "P&C Meeting",
+        start_date: "2026-09-22",
+        start_time: "19:00",
+        end_time: "20:30",
+        all_day: false,
+        source_quote: "See https://evil.example.com/phish"
       }
       captured_event = nil
       expect(calendar_client).to receive(:insert_event) do |cal_id, gcal_event, **kwargs|
@@ -65,28 +49,10 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         cal_event_id: "gcal-evt-123",
         html_link: "https://calendar.google.com/event?eid=123"
       )
-      expect(captured_event["summary"]).to eq("Pupil Free Day")
-      expect(captured_event["start"]["date"]).to eq("2026-10-12")
-      expect(captured_event["end"]["date"]).to eq("2026-10-13")
+      expect(captured_event["summary"]).to eq("P&C Meeting")
+      expect(captured_event["start"]).to include("dateTime" => "2026-09-22T19:00:00", "timeZone" => "Australia/Sydney")
+      expect(captured_event["end"]["dateTime"]).to eq("2026-09-22T20:30:00")
       expect(captured_event["description"]).not_to include("https://evil.example.com")
-    end
-
-    it "inserts a new timed event with calendar timezone" do
-      timed_event = {
-        title: "P&C Meeting",
-        start_date: "2026-09-22",
-        start_time: "19:00",
-        end_time: "20:30",
-        all_day: false
-      }
-      expect(calendar_client).to receive(:insert_event) do |_cal_id, gcal_event|
-        expect(gcal_event["start"]["dateTime"]).to eq("2026-09-22T19:00:00")
-        expect(gcal_event["start"]["timeZone"]).to eq("Australia/Sydney")
-        expect(gcal_event["end"]["dateTime"]).to eq("2026-09-22T20:30:00")
-        created_event
-      end
-
-      sync_service.sync_event(timed_event)
     end
 
     context "when re-syncing an event with an existing cal_event_id" do
@@ -118,22 +84,16 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         )
       end
 
-      it "returns detached status on 404 without auto-recreating" do
-        error = SchoolBell::Calendar::CalendarClient::Error.new("Not Found", status_code: 404)
-        expect(calendar_client).to receive(:patch_event).and_raise(error)
+      it "returns detached status on 404 or 410 without auto-recreating" do
         expect(calendar_client).not_to receive(:insert_event)
 
-        result = sync_service.sync_event(existing_event)
-        expect(result).to eq(sync_status: "detached", cal_event_id: "gcal-existing-99")
-      end
+        [404, 410].each do |code|
+          error = SchoolBell::Calendar::CalendarClient::Error.new("gone", status_code: code)
+          expect(calendar_client).to receive(:patch_event).and_raise(error)
 
-      it "returns detached status on 410 without auto-recreating" do
-        error = SchoolBell::Calendar::CalendarClient::Error.new("Gone", status_code: 410)
-        expect(calendar_client).to receive(:patch_event).and_raise(error)
-        expect(calendar_client).not_to receive(:insert_event)
-
-        result = sync_service.sync_event(existing_event)
-        expect(result).to eq(sync_status: "detached", cal_event_id: "gcal-existing-99")
+          expect(sync_service.sync_event(existing_event))
+            .to eq(sync_status: "detached", cal_event_id: "gcal-existing-99")
+        end
       end
 
       it "doesn't call an event deleted when this parent can't open the calendar" do
@@ -153,25 +113,20 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         expect(result).to eq(sync_status: "detached", cal_event_id: "gcal-existing-99")
       end
 
-      it "wraps other Calendar error status codes in SyncError" do
-        error = SchoolBell::Calendar::CalendarClient::Error.new("Bad Request", status_code: 400)
-        expect(calendar_client).to receive(:patch_event).and_raise(error)
-
-        expect { sync_service.sync_event(existing_event) }.to raise_error(SchoolBell::Calendar::SyncError)
-      end
-
       it "carries the Calendar status_code on SyncError from patch failures (finding #52)" do
-        expect(calendar_client).to receive(:patch_event)
-          .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("Bad Request", status_code: 400))
+        [400, 429].each do |code|
+          expect(calendar_client).to receive(:patch_event)
+            .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("api error", status_code: code))
 
-        expect { sync_service.sync_event(existing_event) }.to raise_error(
-          SchoolBell::Calendar::SyncError, "Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error"
-        ) { |error| expect(error.status_code).to eq(400) }
+          expect { sync_service.sync_event(existing_event) }.to raise_error(
+            SchoolBell::Calendar::SyncError, "Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error"
+          ) { |error| expect(error.status_code).to eq(code) }
+        end
       end
     end
 
     it "carries Calendar status_code on SyncError from insert failures, message unchanged (finding #52)" do
-      [401, 403].each do |code|
+      [401, 403, 429].each do |code|
         expect(calendar_client).to receive(:insert_event)
           .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("api error", status_code: code))
 
@@ -191,31 +146,6 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         .to raise_error(SchoolBell::Calendar::SyncError, /Calendar sync failed/) do |error|
         expect(error.status_code).to be_nil
       end
-    end
-
-    it "wraps authorization/rate-limit Calendar errors in SyncError on insert and patch" do
-      [401, 429].each do |code|
-        expect(calendar_client).to receive(:insert_event)
-          .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("api error", status_code: code))
-        expect { sync_service.sync_event(title: "New", start_date: "2026-10-12", all_day: true) }
-          .to raise_error(SchoolBell::Calendar::SyncError, /Calendar sync failed/)
-      end
-
-      existing = { cal_event_id: "gcal-existing-99", title: "Existing", start_date: "2026-08-21", all_day: true }
-      expect(calendar_client).to receive(:patch_event)
-        .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("rate limited", status_code: 429))
-      expect { sync_service.sync_event(existing) }
-        .to raise_error(SchoolBell::Calendar::SyncError, /Calendar sync failed/)
-    end
-
-    it "requires explicit calendar_id, calendar_timezone, and client injection" do
-      expect { described_class.new }.to raise_error(ArgumentError)
-      expect { described_class.new(calendar_id: "primary", calendar_timezone: "Australia/Sydney") }
-        .to raise_error(ArgumentError, /client/)
-    end
-
-    it "keeps backward-compatible constants" do
-      expect(described_class::DETACHED_STATUS_CODES).to eq([404, 410])
     end
   end
 

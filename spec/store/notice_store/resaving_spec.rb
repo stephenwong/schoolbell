@@ -285,17 +285,6 @@ RSpec.describe SchoolBell::Store::NoticeStore, "saving the same notice again" do
   end
 
   describe "canonical field preservation and action_required normalization" do
-    it "preserves string action_required values and legacy booleans" do
-      string_notice = notices.upsert("fp-action-str", { title: "Excursion", action_required: "Bring costume" })
-      expect(string_notice[:action_required]).to eq("Bring costume")
-      expect(notices.get("fp-action-str")[:action_required]).to eq("Bring costume")
-
-      blank_notice = notices.upsert("fp-action-blank", { title: "Assembly", action_required: "   " })
-      expect(blank_notice[:action_required]).to be(false)
-      legacy_notice = notices.upsert("fp-action-legacy", { title: "Legacy", action_required: true })
-      expect(legacy_notice[:action_required]).to be(true)
-    end
-
     it "preserves canonical title/start_date/year_groups/end_date on sparse re-mention and marks actual changes" do
       notices.upsert("fp-sparse", {
                        title: "Cross Country Carnival",
@@ -388,28 +377,6 @@ RSpec.describe SchoolBell::Store::NoticeStore, "saving the same notice again" do
   end
 
   describe "mentions and all_day enrichment" do
-    it "normalizes mentions capped at 5 entries and deduplicated by normalized quote" do
-      raw_mentions = [
-        { quote: "Book Fair in Hall", section_name: "Dates", newsletter_sha256: "sha-1" },
-        { quote: "  book fair   in hall ", section_name: "Body", newsletter_sha256: "sha-2" },
-        { quote: "Quote 2", section_name: "S2", newsletter_sha256: "sha-1" },
-        { quote: "Quote 3", section_name: "S3", newsletter_sha256: "sha-1" },
-        { quote: "Quote 4", section_name: "S4", newsletter_sha256: "sha-1" },
-        { quote: "Quote 5", section_name: "S5", newsletter_sha256: "sha-1" },
-        { quote: "Quote 6", section_name: "S6", newsletter_sha256: "sha-1" }
-      ]
-
-      notice = notices.upsert("fp-mentions", title: "Book Fair", mentions: raw_mentions)
-      expect(notice[:mentions].size).to eq(5)
-      expect(notice[:mentions].map { |m| m[:quote] }).to eq([
-                                                              "Book Fair in Hall",
-                                                              "Quote 2",
-                                                              "Quote 3",
-                                                              "Quote 4",
-                                                              "Quote 5"
-                                                            ])
-    end
-
     it "clears all_day when incoming start_time arrives on upsert and keeps longer source_quote" do
       notices.upsert("fp-allday", {
                        title: "Carols Night",

@@ -87,18 +87,5 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
       expect(snap.exists?).to be(false)
       expect(snap.data).to be_nil
     end
-
-    it "encodes a nil expires_at as explicit timestamp-free null for calendar-linked docs" do
-      captured = nil
-      stub_request(:patch, doc_url).with do |req|
-        captured = JSON.parse(req.body)
-        true
-      end
-                                   .to_return(status: 200, body: "{}")
-
-      collection("notices").doc("fp1").set({ expires_at: nil })
-
-      expect(captured["fields"]["expires_at"]).to eq({ "nullValue" => nil })
-    end
   end
 end

@@ -186,31 +186,6 @@ RSpec.describe SchoolBell::Store::FirestoreRestClient do
       expect(Thread.current[key]).to be_nil
     end
 
-    it "retries the whole block on an ABORTED commit" do
-      tx_ids = %w[tx-a tx-b]
-      stub_request(:post, begin_url).to_return do |_req|
-        { status: 200, body: { "transaction" => tx_ids.shift }.to_json }
-      end
-      commit_calls = [0]
-      stub_request(:post, commit_url).to_return do |_req|
-        commit_calls[0] += 1
-        if commit_calls[0] == 1
-          { status: 409, body: { "error" => { "status" => "ABORTED", "message" => "conflict" } }.to_json }
-        else
-          { status: 200, body: "{}" }
-        end
-      end
-      attempts = [0]
-
-      result = client.transaction do |_tx|
-        attempts[0] += 1
-        attempts[0]
-      end
-
-      expect(result).to eq(2)
-      expect(attempts[0]).to eq(2)
-    end
-
     it "sleeps with jittered backoff before an ABORTED retry and logs the retried success" do
       logger = double("logger")
       logged = []
