@@ -29,8 +29,11 @@ RSpec.describe "Pressing something else while a save is running" do
     page.find(event_card).click_button("Add to Calendar")
     %w[Skip Edit].each { |name| expect(page.find(event_card).has_button?(name, disabled: true)).to be(true) }
     expect(page.find("#notice-#{"2" * 64}").has_button?("Skip", disabled: false)).to be(true)
+    page.find("summary", text: "Actions").click
+    expect(page.has_button?("Skip remaining", disabled: true)).to be(true)
 
     held_replies << true
+    expect(page.has_button?("Skip remaining", disabled: false, visible: :all)).to be(true)
     expect(page.find(event_card).has_button?("Update Calendar", disabled: false)).to be(true)
     page.find(event_card).click_button("Skip")
     expect(page.find(event_card).has_button?("Undo")).to be(true)
@@ -42,27 +45,17 @@ RSpec.describe "Pressing something else while a save is running" do
     page.find(routine_card).click_button("Edit")
     page.find(routine_card).click_button("Add to Calendar")
     expect(page.find(routine_card).has_field?("Routine name", disabled: true)).to be(true)
+    %w[Skip Edit].each { |name| expect(page.find(routine_card).has_button?(name, disabled: true)).to be(true) }
 
     held_replies << true
     expect(page.find(routine_card).has_button?("Update Calendar", disabled: false)).to be(true)
-  end
-
-  it "holds back the list-wide buttons until Google has answered" do
-    page.visit "/events"
-    page.find(event_card).click_button("Add to Calendar")
-    page.find("summary", text: "Actions").click
-    expect(page.has_button?("Skip remaining", disabled: true)).to be(true)
-
-    held_replies << true
-    expect(page.has_button?("Skip remaining", disabled: false)).to be(true)
   end
 
   it "shows the event as added when the list was replaced from the merge dialog meanwhile" do
     %w[3 4].each { |digit| seed_notice(digit * 64, title: "Sale #{digit}", start_date: (Date.today + 9).iso8601) }
     page.visit "/events"
     page.find(event_card).click_button("Add to Calendar")
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
+    start_merging
     %w[3 4].each { |digit| page.find("#notice-#{digit * 64} [data-merge-select]").check }
     page.click_button("Compare & merge")
     page.find("#merge-dialog button[type=submit]").click
@@ -76,8 +69,7 @@ RSpec.describe "Pressing something else while a save is running" do
   def merge_into_zoo_trip_while_adding
     page.visit "/events"
     page.find(event_card).click_button("Add to Calendar")
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
+    start_merging
     page.all("[data-merge-select]").each(&:check)
     page.click_button("Compare & merge")
     page.find("#merge-dialog label", text: "Zoo Trip", match: :first).click
@@ -139,8 +131,7 @@ RSpec.describe "Pressing something else while a save is running" do
     end
     %w[3 4].each { |digit| seed_notice(digit * 64, title: "Sale #{digit}", start_date: (Date.today + 9).iso8601) }
     page.visit "/events"
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
+    start_merging
     %w[3 4].each { |digit| page.find("#notice-#{digit * 64} [data-merge-select]").check }
     page.click_button("Compare & merge")
     page.find("#merge-dialog button[type=submit]").click
@@ -193,15 +184,6 @@ RSpec.describe "Pressing something else while a save is running" do
       held_replies << true
       expect(page.has_css?(".notice-card", count: 3 - index)).to be(true), name
     end
-  end
-
-  it "holds back the routine's other buttons until Google has answered" do
-    page.visit "/routines"
-    page.find(routine_card).click_button("Add to Calendar")
-    %w[Skip Edit].each { |name| expect(page.find(routine_card).has_button?(name, disabled: true)).to be(true) }
-
-    held_replies << true
-    expect(page.find(routine_card).has_button?("Update Calendar", disabled: false)).to be(true)
   end
 
   it "keeps the parent in the form when the save is refused" do

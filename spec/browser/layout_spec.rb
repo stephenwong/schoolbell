@@ -65,8 +65,7 @@ RSpec.describe "Layout with unusual text and screen sizes" do
     end
 
     page.find(event).click_button("Edit")
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
+    start_merging
     page.all("[data-merge-select]", minimum: 2).each(&:check)
     page.click_button("Compare & merge")
     [320, 375].each do |width|
@@ -101,8 +100,7 @@ RSpec.describe "Layout with unusual text and screen sizes" do
     end
     page.visit "/events?tab=skipped"
     [320, 375].each(&whole_words)
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
+    start_merging
     page.find("[data-status-filter=skipped]").click
     [320, 375].each(&whole_words)
   end
@@ -233,8 +231,9 @@ RSpec.describe "Layout with unusual text and screen sizes" do
   it "dims a button that can't be pressed yet, with fewer than 2 or more than 10 ticked" do
     11.times { |day| seed_notice(format("%064x", day), title: "Event #{day}", start_date: (Date.today + day).iso8601) }
     page.visit "/events"
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
+    start_merging
+    expect(page.find("[data-merge-bar]").text).to include("0 selected (choose 2 to 10)")
+    expect(layout_problems).to eq([])
     boxes = page.all("[data-merge-select]", count: 11)
     opacities = boxes.first(2).map do |box|
       box.check
@@ -260,8 +259,7 @@ RSpec.describe "Layout with unusual text and screen sizes" do
     end
     resize(1206, 700)
     page.visit "/events"
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
+    start_merging
     covered = Array.new(60) do
       page.driver.browser.keyboard.type(:Tab)
       page.evaluate_script(<<~JS)
@@ -275,15 +273,6 @@ RSpec.describe "Layout with unusual text and screen sizes" do
       JS
     end
     expect(covered.max).to be < 0.5
-  end
-
-  it "says how many events can be merged at once" do
-    2.times { |index| seed_notice(index.to_s * 64, title: "Event #{index}", start_date: Date.today.iso8601) }
-    page.visit "/events"
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
-    expect(page.find("[data-merge-bar]").text).to include("0 selected (choose 2 to 10)")
-    expect(layout_problems).to eq([])
   end
 
   it "keeps skipped rows slim on a phone, and the dash of an undated event in the middle of its tile" do

@@ -72,8 +72,7 @@ RSpec.describe "Using a page after the other parent has changed something" do
     page.visit "/events"
     repo.update_notice_fields("1" * 64, start_date: later, title: "Parent Interviews (moved)")
 
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
+    start_merging
     %w[1 4].each { |digit| page.find("#notice-#{digit * 64} [data-merge-select]").check }
     page.click_button("Compare & merge")
     page.find("#merge-dialog fieldset", text: "Event to keep").find("label", text: "Parent Interviews").click

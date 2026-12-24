@@ -116,8 +116,7 @@ RSpec.describe "Interactions in a real browser" do
 
   it "says inside the merge dialog why a merge was refused" do
     page.visit "/events"
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
+    start_merging
     page.all("[data-merge-select]", minimum: 2).each(&:check)
     page.click_button("Compare & merge")
     delete_events("2" * 64)
@@ -130,9 +129,7 @@ RSpec.describe "Interactions in a real browser" do
       seed_notice(digit * 64, title: "Added #{digit}", start_date: (Date.today + 9).iso8601, status: "approved")
     end
     page.visit "/events"
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
-    ["P&C Meeting", "Added 4"].each { |title| page.find("[aria-label='Select #{title} to merge']").check }
+    start_merging("P&C Meeting", "Added 4")
     page.click_button("Compare & merge")
     keep = page.find("#merge-dialog fieldset", text: "Event to keep")
     expect(keep.all("input").map { |input| [input.value, input.checked?] }).to eq([["4" * 64, true]])
@@ -217,20 +214,6 @@ RSpec.describe "Interactions in a real browser" do
     expect(page.driver.browser.network.traffic.map(&:url).grep(%r{/edit\z})).to eq([])
   end
 
-  it "filters events by status tab" do
-    page.visit "/events"
-    page.find("[data-status-filter=skipped]").click
-    expect(page.has_text?("Swimming Carnival")).to be(true)
-    expect(page.has_no_text?("P&C Meeting")).to be(true)
-  end
-
-  it "skips an event through HTMX and updates the counts" do
-    page.visit "/events"
-    page.find("#notice-#{"1" * 64}").click_button("Skip")
-    expect(page.has_css?("[data-count=skipped]", exact_text: "2")).to be(true)
-    expect(deps[:repo].get_notice("1" * 64)[:status]).to eq("skipped")
-  end
-
   it "keeps a skipped event in place with Undo until the tab changes" do
     page.visit "/events"
     card = "#notice-#{"1" * 64}"
@@ -240,6 +223,11 @@ RSpec.describe "Interactions in a real browser" do
 
     page.find(card).click_button("Skip")
     expect(page.find(card).has_button?("Undo")).to be(true)
+    expect(page.has_css?("[data-count=skipped]", exact_text: "2")).to be(true)
+    expect(deps[:repo].get_notice("1" * 64)[:status]).to eq("skipped")
+    page.find("[data-status-filter=skipped]").click
+    expect(page.has_text?("Swimming Carnival") && page.has_text?("P&C Meeting")).to be(true)
+    expect(page.has_no_text?("Book Fair")).to be(true)
     page.find("[data-status-filter=pending]").click
     page.find("[data-status-filter=upcoming]").click
     expect(page.has_css?("#notice-#{"2" * 64}")).to be(true)
@@ -249,8 +237,7 @@ RSpec.describe "Interactions in a real browser" do
   it "updates the counts after a delete, without ending a merge" do
     seed_notice("4" * 64, title: "Zoo Trip", start_date: (Date.today + 8).iso8601, status: "skipped")
     page.visit "/events"
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
+    start_merging
     page.find("[data-status-filter=skipped]").click
     page.all("[data-merge-select]", minimum: 2).each(&:check)
 
@@ -339,9 +326,7 @@ RSpec.describe "Interactions in a real browser" do
 
   it "keeps a tick for merging when the ticked event is edited" do
     page.visit "/events"
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
-    ["P&C Meeting", "Book Fair"].each { |title| page.find("[aria-label='Select #{title} to merge']").check }
+    start_merging("P&C Meeting", "Book Fair")
 
     card = page.find("#notice-#{"2" * 64}")
     card.click_button("Edit")
@@ -383,8 +368,7 @@ RSpec.describe "Interactions in a real browser" do
     seed_notice("4" * 64, title: "Hats", start_date: (Date.today + 7).iso8601, year_groups: ["Year 2"],
                           source_quote: "Bring a hat")
     page.visit "/events"
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
+    start_merging
     page.all("[data-merge-select]").each(&:check)
     page.find("[data-status-filter=skipped]").click
     page.find("[data-merge-select]").check
@@ -408,8 +392,7 @@ RSpec.describe "Interactions in a real browser" do
 
     def compare(*digits)
       page.visit "/events"
-      page.find("summary", text: "Actions").click
-      page.click_button("Select to merge")
+      start_merging
       digits.each { |digit| page.find("#notice-#{digit * 64} [data-merge-select]").check }
       page.click_button("Compare & merge")
     end

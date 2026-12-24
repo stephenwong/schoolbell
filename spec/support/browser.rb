@@ -127,6 +127,13 @@ RSpec.shared_context "with a real browser" do
 
   def session_cookie(response) = Array(response["set-cookie"]).join("\n")[/__session=[^;]*/]
 
+  # Opens merge mode from the Actions menu, then ticks the events named.
+  def start_merging(*titles)
+    page.find("summary", text: "Actions").click
+    page.click_button("Select to merge")
+    titles.each { |title| page.find("[aria-label='Select #{title} to merge']").check }
+  end
+
   def viewport(name) = page.current_window.resize_to(*BrowserHarness::VIEWPORTS.fetch(name))
 
   # Opens menus, edit forms, and newsletter trays, which are closed or hidden at rest.

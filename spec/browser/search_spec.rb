@@ -23,12 +23,6 @@ RSpec.describe "Search in a real browser" do
     end
   end
 
-  def start_merging(*titles)
-    page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
-    titles.each { |title| merge_box(title).check }
-  end
-
   def merge_count?(number) = page.has_css?("[data-merge-count]", exact_text: number.to_s)
   def merge_box(title) = page.find("[aria-label='Select #{title} to merge']")
   def shown = page.all(".notice-card").map { |card| card.find(".notice-title, .skipped-title").text }
@@ -85,54 +79,41 @@ RSpec.describe "Search in a real browser" do
     before { page.visit "/demo" }
 
     it "finds what it should, and nothing it shouldn't" do
+      # é as one character, and as e plus an accent mark. Escaped, because they look the same.
+      composed = "\u00E9clair"
+      split = "e\u0301clair"
+      accented = [composed, split]
+      rows = {
+        "the card" => [card, matches, misses],
+        **accented.to_h do |stored|
+          ["accents stored as #{stored.dump}", ["Chocolate #{stored} stall", ["eclair", *accented], []]]
+        end,
+        **["P&C Meeting | Hall", "P & C Meeting | Hall", "P and C Meeting | Hall"].to_h do |text|
+          ["P&C spaced as #{text}", [text, ["P&C", "P & C", "P and C", "p&c meeting", "P & C meeting"], ["P&A"]]]
+        end,
+        "P is not P&C" => ["Pizza lunch | Meeting point: the Canteen", ["pizza"], ["P & C meeting"]],
+        "P&C's" => ["P&C\u2019s Trivia Night", ["pcs trivia", "P & C trivia"], []],
+        **["Class A & B photos", "Class A&B photos", "Class A and B photos", "Class A & Class B photos"].to_h do |text|
+          ["two classes in #{text}", [text, ["class a", "class b", "photos"], []]]
+        end,
+        "and between classes" => ["P and C Meeting for Class A and B", ["p and", "class a and class b"], []],
+        "month first" => ["RSVP by October 12 to the office | Friday 6 November 2026",
+                          ["October 12", "12 oct", "12th October", "oct 12 office"],
+                          ["2 oct", "october 1", "12 november", "6 oct"]],
+        "two dates month first" => ["Week 1 October 12, November 13", ["12 oct", "nov 13", "week 1"], []],
+        "time after a date" => ["Book Parade, Thursday 14 October 9:30am", ["14 oct", "October 14"],
+                                ["9 oct", "October 9"]],
+        "date after a date" => ["Heats: 5 November, 6 December", ["5 nov", "6 dec"], ["6 nov", "5 dec"]],
+        "number after a date" => ["Junior 5 a side, decorate 6 cupcakes", ["junior 5"], ["5 jun", "6 dec"]],
+        "JavaScript's own words" => ["Bridge constructor day | Library", %w[constructor library], ["swim"]]
+      }
       check = "SchoolBellSearch.textMatches(arguments[0], arguments[1])"
-      expect(matches.reject { |query| page.evaluate_script(check, card, query) }).to eq([])
-      expect(misses.select { |query| page.evaluate_script(check, card, query) }).to eq([])
-    end
-
-    it "finds accented words however the newsletter stored them" do
-      check = "SchoolBellSearch.textMatches(arguments[0], arguments[1])"
-      %w[éclair éclair].product(%w[eclair éclair éclair]).each do |stored, typed|
-        expect(page.evaluate_script(check, "Chocolate #{stored} stall", typed)).to be(true)
+      wrong = rows.flat_map do |row, (text, finds, passes_over)|
+        found = ->(query) { page.evaluate_script(check, text, query) }
+        finds.reject(&found).map { |query| "#{row}: missed #{query}" } +
+          passes_over.select(&found).map { |query| "#{row}: found #{query}" }
       end
-    end
-
-    # The searches that don't behave as expected on this card.
-    def wrong(card, finds:, misses: [])
-      check = "SchoolBellSearch.textMatches(arguments[0], arguments[1])"
-      finds.reject { |query| page.evaluate_script(check, card, query) } +
-        misses.select { |query| page.evaluate_script(check, card, query) }
-    end
-
-    it "finds P&C however it is spaced" do
-      ["P&C Meeting | Hall", "P & C Meeting | Hall", "P and C Meeting | Hall"].each do |card|
-        expect(wrong(card, finds: ["P&C", "P & C", "P and C", "p&c meeting", "P & C meeting"],
-                           misses: ["P&A"])).to eq([])
-      end
-      expect(wrong("Pizza lunch | Meeting point: the Canteen", finds: ["pizza"], misses: ["P & C meeting"])).to eq([])
-      expect(wrong("P&C’s Trivia Night", finds: ["pcs trivia", "P & C trivia"])).to eq([])
-      ["Class A & B photos", "Class A&B photos", "Class A and B photos", "Class A & Class B photos"].each do |card|
-        expect(wrong(card, finds: ["class a", "class b", "photos"])).to eq([])
-      end
-      expect(wrong("P and C Meeting for Class A and B", finds: ["p and", "class a and class b"])).to eq([])
-    end
-
-    it "finds a date printed month first" do
-      expect(wrong("RSVP by October 12 to the office | Friday 6 November 2026",
-                   finds: ["October 12", "12 oct", "12th October", "oct 12 office"],
-                   misses: ["2 oct", "october 1", "12 november", "6 oct"])).to eq([])
-      expect(wrong("Week 1 October 12, November 13", finds: ["12 oct", "nov 13", "week 1"])).to eq([])
-    end
-
-    it "doesn't take the time or number after a date for its day" do
-      expect(wrong("Book Parade, Thursday 14 October 9:30am", finds: ["14 oct", "October 14"],
-                                                              misses: ["9 oct", "October 9"])).to eq([])
-      expect(wrong("Heats: 5 November, 6 December", finds: ["5 nov", "6 dec"], misses: ["6 nov", "5 dec"])).to eq([])
-      expect(wrong("Junior 5 a side, decorate 6 cupcakes", finds: ["junior 5"], misses: ["5 jun", "6 dec"])).to eq([])
-    end
-
-    it "finds words that JavaScript itself uses" do
-      expect(wrong("Bridge constructor day | Library", finds: %w[constructor library], misses: ["swim"])).to eq([])
+      expect(wrong).to eq([]), wrong.join("\n")
     end
 
     it "treats a search with no letters or numbers as no search" do

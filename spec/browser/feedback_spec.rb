@@ -89,16 +89,10 @@ RSpec.describe "What the page says after a button is pressed" do
     look = page.evaluate_script("(({ opacity, cursor }) => [opacity, cursor])(getComputedStyle(" \
                                 "document.querySelector('.toolbar-menu-item.is-busy')))")
     expect(look).to eq(["0.9", "wait"])
-  end
 
-  it "takes no typing that Clean up duplicates would throw away when it finishes" do
-    page.visit "/events"
-    page.execute_script("document.addEventListener('submit', (event) => event.preventDefault())")
-    page.find("summary", text: "Actions").click
-    page.click_button("Clean up duplicates")
+    # Nothing can be typed that would be thrown away when it finishes.
     page.execute_script("document.querySelector('#{low_card} [data-edit-toggle]').focus()")
     expect(page.evaluate_script("document.activeElement.hasAttribute('data-edit-toggle')")).to be(false)
-
     page.execute_script("window.dispatchEvent(new Event('pageshow'))")
     page.find(low_card).click_button("Edit")
     expect(page.find(low_card).has_field?("title")).to be(true)
