@@ -100,18 +100,20 @@ RSpec.describe "Interactions in a real browser" do
     expect(page.has_no_css?("[data-htmx-error]", visible: :all)).to be(true)
   end
 
-  it "keeps the card, and says what happened, when an error comes back as a whole web page" do
-    app = BrowserHarness.current_app
-    BrowserHarness.current_app = lambda do |env|
-      next app.call(env) unless env["PATH_INFO"].end_with?("/skip")
+  ["<!DOCTYPE html><html>", "<html>"].each do |start|
+    it "keeps the card, and says what happened, when an error comes back as a whole web page starting #{start}" do
+      app = BrowserHarness.current_app
+      BrowserHarness.current_app = lambda do |env|
+        next app.call(env) unless env["PATH_INFO"].end_with?("/skip")
 
-      [503, { "content-type" => "text/html" }, ["<!DOCTYPE html><html><body>Service down</body></html>"]]
+        [503, { "content-type" => "text/html" }, ["#{start}<body>Service down</body></html>"]]
+      end
+      card = "#notice-#{"1" * 64}"
+      page.visit "/events"
+      page.find(card).click_button("Skip")
+      expect(page.has_css?("#{card} [data-htmx-error]", text: "Action failed (HTTP 503)")).to be(true)
+      expect(page.find(card).has_button?("Skip")).to be(true)
     end
-    card = "#notice-#{"1" * 64}"
-    page.visit "/events"
-    page.find(card).click_button("Skip")
-    expect(page.has_css?("#{card} [data-htmx-error]", text: "Action failed (HTTP 503)")).to be(true)
-    expect(page.find(card).has_button?("Skip")).to be(true)
   end
 
   it "says inside the merge dialog why a merge was refused" do
@@ -296,6 +298,13 @@ RSpec.describe "Interactions in a real browser" do
     page.find("[data-sort-toggle]").click
     expect(page.has_no_css?("[data-toolbar-actions][open]")).to be(true)
     expect(card_titles.first(3)).to eq(["P&C Meeting", "Art Show", "Book Fair"])
+
+    card = page.find("#notice-#{"4" * 64}")
+    card.click_button("Edit")
+    card.fill_in("title", with: "Zoo Show")
+    card.click_button("Save changes")
+    expect(page.has_css?(".notice-title", text: "Zoo Show")).to be(true)
+    expect(card_titles.first(3)).to eq(["P&C Meeting", "Book Fair", "Zoo Show"])
   end
 
   it "shows every year group when a link opens another year's event" do

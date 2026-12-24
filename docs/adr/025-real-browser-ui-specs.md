@@ -50,4 +50,7 @@ Options considered:
 > step. This replaces the "about 22 seconds" above: with many more browser specs,
 > the suite had grown to 3 minutes locally and 4 in CI. The old CSS and JS text
 > checks are also no longer kept for good. Each one goes once a browser spec
-> covers what it protected.
+> covers what it protected, and those checks have now been removed. The files are
+> still read as text only for rules a browser cannot show: no script writes
+> `innerHTML`, sizes come from the shared scale, and the banner link carries the
+> image's current version.
