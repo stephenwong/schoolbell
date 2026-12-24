@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "yaml"
-require_relative "../../lib/extraction/gemini_client"
 require_relative "../../lib/extraction/open_router_client"
 require_relative "../../lib/extraction/open_router_decisions_client"
 
@@ -49,7 +48,6 @@ module SchoolBell
         return Extraction::OpenRouterDecisionsClient.new(**common) unless @job == "readers"
 
         settings = @entry.slice(*READER_SETTINGS).transform_keys(&:to_sym)
-        settings[:prompt] = Extraction::GeminiClient::EXTRACTION_PROMPT if @entry["prompt"] == "gemini"
         Extraction::OpenRouterClient.new(**common, **settings)
       end
     end

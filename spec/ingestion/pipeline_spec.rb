@@ -450,7 +450,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
   it "leaves time to save the events when the duplicate check is slow" do
     now = 0.0
     clock = -> { now }
-    decisions = instance_double(SchoolBell::Extraction::DecisionsClient)
+    decisions = instance_double(SchoolBell::Extraction::OpenRouterDecisionsClient)
     allow(decisions).to receive(:decide) do |deadline:, **|
       now = deadline
       raise SchoolBell::Extraction::DecisionError, "timed out"

@@ -6,7 +6,7 @@
 # words only, so the token count after normalization is exactly the
 # requested count.
 RSpec.shared_context "duplicate matcher fixtures" do
-  let(:decisions_client) { instance_double(SchoolBell::Extraction::DecisionsClient) }
+  let(:decisions_client) { instance_double(SchoolBell::Extraction::OpenRouterDecisionsClient) }
   let(:matcher) { SchoolBell::Dedup::DuplicateMatcher.new(decisions_client: decisions_client, enabled: true) }
   let(:fallback_matcher) { SchoolBell::Dedup::DuplicateMatcher.new(decisions_client: nil, enabled: false) }
 

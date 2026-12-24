@@ -214,6 +214,16 @@ RSpec.describe SchoolBell::Extraction::OpenRouterClient do
       expect(limits).to eq([30, 30, 18.0])
     end
 
+    it "sends nothing when counting the call used up the time" do
+      now = 0.0
+      allow(quota_breaker).to receive(:consume!) { now = 20.0 }
+      reader = described_class.new(api_key: api_key, model: "m", quota_breaker: quota_breaker, clock: -> { now })
+
+      expect { reader.extract("text", deadline: 10.0) }
+        .to raise_error(SchoolBell::Extraction::ExtractionError, /timed out/)
+      expect(a_request(:post, endpoint)).not_to have_been_made
+    end
+
     it "sends nothing once the deadline has passed" do
       expect { extract(deadline: 100.0) }.to raise_error(SchoolBell::Extraction::ExtractionError, /timed out/)
       expect(quota_breaker).not_to have_received(:consume!)

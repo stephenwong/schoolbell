@@ -3,7 +3,7 @@
 require "date"
 require "digest"
 require_relative "../errors/quota_errors"
-require_relative "../extraction/decisions_client"
+require_relative "../extraction/errors"
 require_relative "../validation_constants"
 require_relative "decision_enricher"
 require_relative "deduper"

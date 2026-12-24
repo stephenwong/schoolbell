@@ -9,7 +9,7 @@ require_relative "../../lib/auth/google_oauth"
 require_relative "../../lib/dedup/duplicate_matcher"
 require_relative "../../lib/dedup/notice_deduplicator"
 require_relative "../../lib/calendar/sync_service"
-require_relative "../../lib/extraction/decisions_client"
+require_relative "../../lib/extraction/open_router_decisions_client"
 require_relative "../../lib/extraction/open_router_client"
 require_relative "../../lib/extraction/sanitizer"
 require_relative "../../lib/ingestion/html_extractor"
@@ -65,7 +65,7 @@ module FakeDepsHelper
       oauth: instance_double(SchoolBell::Auth::GoogleOAuth),
       url_fetcher: instance_double(SchoolBell::Ingestion::UrlFetcher),
       extraction_client: instance_double(SchoolBell::Extraction::OpenRouterClient),
-      decisions_client: instance_double(SchoolBell::Extraction::DecisionsClient),
+      decisions_client: instance_double(SchoolBell::Extraction::OpenRouterDecisionsClient),
       sync_service: instance_double(SchoolBell::Calendar::SyncService)
     }
   end

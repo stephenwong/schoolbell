@@ -76,7 +76,6 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
 - **`sanitizer.rb`** and its folder strip HTML and unknown links, check dates, limit lengths and mark low-confidence items for review.
 - **`open_router_decisions_client.rb`** asks a scoring model whether two items are the same.
 - **`open_router_transport.rb`** sends the requests for both, and refuses hosts that train on them (ADR-030, AI models through OpenRouter).
-- **`gemini_client.rb`** and **`decisions_client.rb`** called Google directly. The app no longer uses them. They stay until January 2027, so that going back is one revert.
 
 ## Testing AI models: `evals/`
 

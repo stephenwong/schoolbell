@@ -3,7 +3,7 @@
 require "digest"
 require "spec_helper"
 require_relative "../../lib/ingestion/quota_breaker"
-require_relative "../../lib/extraction/decisions_client"
+require_relative "../../lib/extraction/open_router_decisions_client"
 require_relative "../../lib/dedup/duplicate_matcher"
 require_relative "../../lib/security/log_redactor"
 require_relative "../support/duplicate_matcher_fixtures"

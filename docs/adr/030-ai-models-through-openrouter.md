@@ -56,3 +56,5 @@ Each model read eight rewritten newsletters three times, through OpenRouter:
 - **The count of calls is still saved as `gemini_calls`,** so the day's count carries on.
 - **The Gemini clients, key and Google AI service stay until January 2027,** unused, so that going back is one revert. They are then deleted.
 - **The test newsletters aren't in git,** because their dates could be matched to a school.
+
+> **Amendment note (2026-12-24):** The Gemini clients, the `GEMINI_API_KEY` secret and the Google AI service setting were removed the same day, not in January 2027, at the user's request. Going back to Google now means restoring that code and saving a new key, not one revert. The deploy that restores it fails until `GEMINI_API_KEY` has a value, and older copies of the app that read it can no longer start.

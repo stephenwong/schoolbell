@@ -105,13 +105,12 @@ gcloud storage buckets add-iam-policy-binding gs://<project-id>-schoolbell-tfsta
 
 ### 4. Give every secret a value
 
-The app can't start while any of the nine is empty. [Change a secret](../docs/runbooks/production-settings.md#change-a-secret) has the format of each one and the commands to save it.
+The app can't start while any of the eight is empty. [Change a secret](../docs/runbooks/production-settings.md#change-a-secret) has the format of each one and the commands to save it.
 
 | Secret | Where the value comes from |
 |---|---|
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | A sign-in client you make in the [Google Cloud console](https://console.cloud.google.com/auth/clients), of type *Web application*, with the redirect address from step 1 |
 | `OPENROUTER_API_KEY` | A key you make on [OpenRouter](https://openrouter.ai/settings/keys), with a monthly spending limit |
-| `GEMINI_API_KEY` | Not used any more, but it can't be empty. Any text will do. It goes away in January 2027 |
 | `SESSION_SECRET`, `TOKEN_ENCRYPTION_KEY` | New random values |
 | `ALLOWED_EMAILS`, `ALLOWED_NEWSLETTER_HOSTS`, `DEFAULT_CALENDAR_ID` | Your family's addresses, your school's website and the calendar to add events to |
 
@@ -158,8 +157,6 @@ Then push to `main`. The first push builds the app and creates everything else: 
 ## Secret values and the state file
 
 Terraform creates the Secret Manager entries and gives the app permission to read them. Cloud Run is told to always use the latest version of each secret (`version = "latest"`). The real secret values never pass through Terraform's settings, its files, or its state file. To add or change a secret, use `gcloud secrets versions add` as shown above.
-
-Terraform still enables `generativelanguage.googleapis.com`, which the app no longer uses. It goes away with `GEMINI_API_KEY` in January 2027.
 
 ```mermaid
 flowchart LR

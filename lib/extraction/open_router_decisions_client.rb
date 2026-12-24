@@ -1,14 +1,13 @@
 # frozen_string_literal: true
 
 require "json"
-require_relative "decisions_client"
+require_relative "errors"
 require_relative "open_router_transport"
 
 module SchoolBell
   module Extraction
-    # Asks OpenRouter's scoring model about duplicates. It takes the same questions as
-    # DecisionsClient and gives the same answers. It never tries twice, because the app
-    # has its own rules to fall back on.
+    # Asks a scoring model on OpenRouter about duplicates. It never tries twice, because
+    # the app has its own rules to fall back on.
     class OpenRouterDecisionsClient
       BASE_URL = OpenRouterTransport::BASE_URL
       PATH = "/api/v1/decisions"

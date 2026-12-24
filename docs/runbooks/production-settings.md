@@ -42,7 +42,6 @@ set -a && source .env.example && set +a && ALLOWED_EMAILS='parent1@example.com,p
 | `ALLOWED_EMAILS` | Google addresses separated by commas. No quotes: a stray quote passes the check but locks that person out | A removed person is signed out at the next restart. See [below](#remove-someone-completely) |
 | `ALLOWED_NEWSLETTER_HOSTS` | Full hostnames separated by commas. No `https://`, paths or wildcards. List `www.` separately if the link uses it | Nothing else |
 | `DEFAULT_CALENDAR_ID` | A calendar's ID. If two or more people sign in, it must be one calendar they share. `primary` means the main calendar of whoever presses the button, so it only works for one person | Events already added stay in the old calendar. Everyone who signs in needs permission to change the new one |
-| `GEMINI_API_KEY` | Not used since the move to OpenRouter. It must keep a value until it is removed in January 2027 | Nothing |
 | `OPENROUTER_API_KEY` | From OpenRouter, with a monthly spending limit. Keep it separate from any key used for testing | Nothing else |
 | `GOOGLE_CLIENT_SECRET` | From the Google sign-in client | Nothing else |
 | `GOOGLE_CLIENT_ID` | From the Google sign-in client, which must list the `oauth_redirect_uri` in `terraform/prod.tfvars` | Change the client secret too. After the restart, everyone must open `/auth/login?reconsent=1` on the live site to reconnect their calendar; the **Reconnect** button may not appear |
@@ -89,8 +88,6 @@ Verify: open the live site and try the thing you changed. If it won't load, [und
 ### 5. Cancel the old key
 
 For `OPENROUTER_API_KEY` and `GOOGLE_CLIENT_SECRET`, the old value **keeps working at OpenRouter or Google until you cancel it**. Once the new one works on the live site, go to where you created the old one. Delete the old API key, or disable and then delete the old client secret. After that, you can't undo the change by going back to the old version.
-
-The app no longer uses `GEMINI_API_KEY`, but the old key still works at Google until you delete it there. If it leaks before it is removed in January 2027, delete it at Google straight away.
 
 **If the key leaked**, don't wait for the app to shut down by itself: restart it now, check it, then cancel the old key straight away.
 

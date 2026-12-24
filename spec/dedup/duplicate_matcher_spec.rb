@@ -3,7 +3,7 @@
 require "digest"
 require "spec_helper"
 require_relative "../../lib/ingestion/quota_breaker"
-require_relative "../../lib/extraction/decisions_client"
+require_relative "../../lib/extraction/open_router_decisions_client"
 require_relative "../../lib/dedup/duplicate_matcher"
 require_relative "../../lib/security/log_redactor"
 require_relative "../support/duplicate_matcher_fixtures"
@@ -59,7 +59,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
   end
 
   describe "additional deadline edge cases" do
-    it "passes a future deadline through to DecisionsClient" do
+    it "passes a future deadline through to the decisions client" do
       timed = described_class.new(decisions_client: decisions_client, enabled: true, clock: -> { 1.0 })
       expect(decisions_client).to receive(:decide).once
                                                   .with(hash_including(deadline: 100.0))

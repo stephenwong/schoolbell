@@ -13,7 +13,7 @@ RSpec.shared_context "notice deduplicator" do
   let(:firestore) { FakeFirestore::Client.new({}) }
   let(:repo) { SchoolBell::Store::FirestoreRepo.new(client: firestore, prefix: "test_") }
   let(:logger) { instance_double(SchoolBell::Security::LogRedactor, info: nil, warn: nil) }
-  let(:decisions_client) { instance_double(SchoolBell::Extraction::DecisionsClient) }
+  let(:decisions_client) { instance_double(SchoolBell::Extraction::OpenRouterDecisionsClient) }
 
   def fp(char)
     char * 64

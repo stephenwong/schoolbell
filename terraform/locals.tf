@@ -9,8 +9,6 @@ locals {
     "ALLOWED_EMAILS",
     "ALLOWED_NEWSLETTER_HOSTS",
     "DEFAULT_CALENDAR_ID",
-    # Not read any more. Kept until the Gemini code is deleted, so that going back still works.
-    "GEMINI_API_KEY",
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_SECRET",
     "OPENROUTER_API_KEY",

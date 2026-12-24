@@ -13,10 +13,11 @@ RSpec.describe SchoolBell::Evals::Command do
   let(:env) { { "OPENROUTER_API_KEY" => "or-key" } }
   let(:open_router) { "https://openrouter.ai/api/v1/chat/completions" }
 
-  # Compares Muse Ember with the old model, whichever one is live.
+  # A second model to compare Muse Ember with, whichever one the app really uses.
   before do
     setups = YAML.safe_load_file(SchoolBell::Evals::Setup::FILE)
-    setups["readers"].each { |name, entry| entry["live"] = name == "gemini-flash-lite" }
+    setups["readers"].each_value { |entry| entry.delete("live") }
+    setups["readers"]["old-model"] = { "live" => true, "model" => "example/old-model", "estimate_usd" => 0.012 }
     file = File.join(folder, "models.yml")
     File.write(file, YAML.dump(setups))
     stub_const("SchoolBell::Evals::Setup::FILE", file)
@@ -65,7 +66,7 @@ RSpec.describe SchoolBell::Evals::Command do
 
   def muse = calls_to("meta/muse-ember-1.1")
 
-  def live = calls_to("google/gemini-3.5-flash-lite")
+  def live = calls_to("example/old-model")
 
   def muse_says(answer, **) = muse.to_return(reply(answer, **))
 
@@ -77,7 +78,7 @@ RSpec.describe SchoolBell::Evals::Command do
     live_says(right_answer)
 
     expect(run("muse-ember-high", "--all")).to eq(0)
-    expect(output.string).to include("6 calls to muse-ember-high and 6 calls to gemini-flash-lite", "$2",
+    expect(output.string).to include("6 calls to muse-ember-high and 6 calls to old-model", "$2",
                                      "muse-ember-high PASSES")
     expect(report).to include("| Cost | 0.30c | 0.80c |", "## held_back (held back)", "No mistakes.")
 
@@ -134,18 +135,6 @@ RSpec.describe SchoolBell::Evals::Command do
     expect(report).to include("Finishes every newsletter in time | No: 1 of 6")
   end
 
-  it "tests the old model with its own prompt and settings" do
-    add_newsletter("open")
-    live_says(right_answer)
-    run("gemini-flash-lite", "--runs", "1")
-
-    expect(live.with do |request|
-      sent = JSON.parse(request.body)
-      sent["messages"].first["content"] == SchoolBell::Extraction::GeminiClient::EXTRACTION_PROMPT &&
-        sent["temperature"] == SchoolBell::Extraction::GeminiClient::TEMPERATURE && !sent.key?("reasoning")
-    end).to have_been_made.once
-  end
-
   it "gives no verdict without the held-back newsletters, three runs and the live model" do
     %w[open held_back].each { |kind| add_newsletter(kind) }
     live_says(right_answer)
@@ -155,8 +144,8 @@ RSpec.describe SchoolBell::Evals::Command do
       expect(run("muse-ember-high", *options)).to eq(0)
       expect(report).to include("no verdict")
     end
-    expect(run("gemini-flash-lite")).to eq(0)
-    expect(report("gemini-flash-lite")).to include("nothing to be compared with")
+    expect(run("old-model")).to eq(0)
+    expect(report("old-model")).to include("nothing to be compared with")
   end
 
   it "keeps a failed answer until asked to try again, but never a refusal" do

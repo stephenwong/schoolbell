@@ -66,4 +66,14 @@ RSpec.describe SchoolBell::Extraction::OpenRouterDecisionsClient do
       .to raise_error(SchoolBell::Extraction::DecisionError, /serialization/)
     expect(quota_breaker).not_to have_received(:consume!)
   end
+
+  it "sends nothing when counting the call used up the time" do
+    now = 0.0
+    allow(quota_breaker).to receive(:consume!) { now = 20.0 }
+    scorer = described_class.new(api_key: "k", model: "m", quota_breaker: quota_breaker, clock: -> { now })
+
+    expect { scorer.decide(input: "text", questions: {}, deadline: 10.0) }
+      .to raise_error(SchoolBell::Extraction::DecisionError, /timed out/)
+    expect(a_request(:any, //)).not_to have_been_made
+  end
 end

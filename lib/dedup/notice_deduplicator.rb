@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../errors/quota_errors"
-require_relative "../extraction/decisions_client"
+require_relative "../extraction/errors"
 require_relative "decision_enricher"
 require_relative "deduper"
 require_relative "dedup_policy"

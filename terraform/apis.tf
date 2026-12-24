@@ -12,9 +12,6 @@ locals {
     "firebase.googleapis.com",
     "firebasehosting.googleapis.com",
     "firebaserules.googleapis.com",
-    # Not used any more. Kept until the Gemini code is deleted, so that going back
-    # still works.
-    "generativelanguage.googleapis.com",
   ])
 }
 

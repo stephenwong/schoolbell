@@ -29,26 +29,26 @@ RSpec.describe SchoolBell::Extraction::Schema do
       expect { JSON.generate(schema) }.not_to raise_error
     end
 
-    it "defines top-level OBJECT with newsletter_title, events, and optional routines and newsletter_date" do
-      expect(schema["type"]).to eq("OBJECT")
-      expect(schema["required"]).to contain_exactly("newsletter_title", "events")
+    it "defines top-level OBJECT with newsletter_title, events, routines and newsletter_date" do
+      expect(schema["type"]).to eq("object")
+      expect(schema["required"]).to eq(schema["properties"].keys)
       expect(schema["properties"].keys).to contain_exactly("newsletter_title", "newsletter_date", "events", "routines")
-      expect(schema["properties"]["newsletter_date"]).to eq("type" => "STRING", "nullable" => true)
-      expect(schema["properties"]["newsletter_title"]["type"]).to eq("STRING")
-      expect(schema["properties"]["events"]["type"]).to eq("ARRAY")
-      expect(schema["properties"]["routines"]["type"]).to eq("ARRAY")
+      expect(schema["properties"]["newsletter_date"]).to eq("type" => %w[string null])
+      expect(schema["properties"]["newsletter_title"]["type"]).to eq("string")
+      expect(schema["properties"]["events"]["type"]).to eq("array")
+      expect(schema["properties"]["routines"]["type"]).to eq("array")
     end
 
     it "defines all 13 event properties" do
       item = schema.dig("properties", "events", "items")
-      expect(item["type"]).to eq("OBJECT")
+      expect(item["type"]).to eq("object")
       expect(item["properties"].keys).to match_array(expected_event_fields)
     end
 
     {
-      "all_day" => "BOOLEAN",
-      "confidence" => "NUMBER",
-      "section_name" => "STRING"
+      "all_day" => "boolean",
+      "confidence" => "number",
+      "section_name" => %w[string null]
     }.each do |field, type|
       it "defines event property #{field} as #{type}" do
         props = schema.dig("properties", "events", "items", "properties")
@@ -60,34 +60,33 @@ RSpec.describe SchoolBell::Extraction::Schema do
     it "marks event section_name as nullable" do
       props = schema.dig("properties", "events", "items", "properties")
 
-      expect(props["section_name"]["nullable"]).to be(true)
+      expect(props["section_name"]["type"]).to eq(%w[string null])
     end
 
-    it "defines event year_groups as an ARRAY of STRING" do
+    it "defines event year_groups as an array of strings" do
       props = schema.dig("properties", "events", "items", "properties")
 
-      expect(props["year_groups"]).to include("type" => "ARRAY", "items" => { "type" => "STRING" })
+      expect(props["year_groups"]).to include("type" => "array", "items" => { "type" => "string" })
     end
 
-    it "marks required core fields on each event" do
-      required = schema.dig("properties", "events", "items", "required")
-      expect(required).to include("title", "start_date", "all_day", "confidence", "source_quote")
-      expect(required).not_to include("page_number")
+    it "requires every field and allows no others, as strict answers need" do
+      [schema, schema.dig("properties", "events", "items"), schema.dig("properties", "routines", "items")]
+        .each do |object|
+          expect(object["required"]).to eq(object["properties"].keys)
+          expect(object["additionalProperties"]).to be(false)
+        end
     end
 
-    it "defines all routine properties with expected required fields" do
+    it "defines all routine properties" do
       item = schema.dig("properties", "routines", "items")
-      expect(item["type"]).to eq("OBJECT")
+      expect(item["type"]).to eq("object")
       expect(item["properties"].keys).to match_array(expected_routine_fields)
-
-      required = item["required"]
-      expect(required).to contain_exactly("title", "year_groups", "days_of_week", "source_quote", "confidence")
     end
 
     {
-      "title" => "STRING",
-      "source_quote" => "STRING",
-      "confidence" => "NUMBER"
+      "title" => "string",
+      "source_quote" => "string",
+      "confidence" => "number"
     }.each do |field, type|
       it "defines routine property #{field} as #{type}" do
         props = schema.dig("properties", "routines", "items", "properties")
@@ -100,15 +99,15 @@ RSpec.describe SchoolBell::Extraction::Schema do
       it "defines routine #{field} as a nullable STRING" do
         props = schema.dig("properties", "routines", "items", "properties")
 
-        expect(props[field]).to include("type" => "STRING", "nullable" => true)
+        expect(props[field]).to eq("type" => %w[string null])
       end
     end
 
     %w[year_groups days_of_week].each do |field|
-      it "defines routine #{field} as an ARRAY of STRING" do
+      it "defines routine #{field} as an array of strings" do
         props = schema.dig("properties", "routines", "items", "properties")
 
-        expect(props[field]).to include("type" => "ARRAY", "items" => { "type" => "STRING" })
+        expect(props[field]).to include("type" => "array", "items" => { "type" => "string" })
       end
     end
 

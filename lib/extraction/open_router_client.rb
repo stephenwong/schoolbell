@@ -172,7 +172,7 @@ module SchoolBell
                      { role: "user", content: [{ type: "text", text: marked_text(newsletter_text, issue_date) },
                                                *Array(images).map { |image| image_part(image) }] }],
           response_format: { type: "json_schema",
-                             json_schema: { name: "newsletter", strict: true, schema: ANSWER_FORMAT } },
+                             json_schema: { name: "newsletter", strict: true, schema: Schema::RESPONSE_SCHEMA } },
           provider: { **OpenRouterTransport::HOST_RULES, require_parameters: true }
         }
       end
@@ -191,22 +191,6 @@ module SchoolBell
         { type: "image_url",
           image_url: { url: "data:#{image[:mime_type]};base64,#{Base64.strict_encode64(image[:data])}" } }
       end
-
-      # The strict form needs standard type names and every field listed as required. A
-      # field that can be blank says so in its type instead.
-      def self.strict(schema)
-        type = schema["type"].downcase
-        strict = { "type" => schema["nullable"] ? [type, "null"] : type }
-        strict["items"] = strict(schema["items"]) if schema["items"]
-        return strict unless type == "object"
-
-        strict.merge("properties" => schema["properties"].transform_values { |field| strict(field) },
-                     "required" => schema["properties"].keys, "additionalProperties" => false)
-      end
-      private_class_method :strict
-
-      ANSWER_FORMAT = strict(Schema::RESPONSE_SCHEMA).freeze
-      private_constant :ANSWER_FORMAT
     end
   end
 end

@@ -107,7 +107,7 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     secret_block = locals[/secret_names = toset\(\[(.*?)\]\)/m, 1].to_s
     secret_names = secret_block.scan(/"([^"]+)"/).flatten
     expected_secret_names = %w[
-      ALLOWED_EMAILS ALLOWED_NEWSLETTER_HOSTS DEFAULT_CALENDAR_ID GEMINI_API_KEY GOOGLE_CLIENT_ID
+      ALLOWED_EMAILS ALLOWED_NEWSLETTER_HOSTS DEFAULT_CALENDAR_ID GOOGLE_CLIENT_ID
       GOOGLE_CLIENT_SECRET OPENROUTER_API_KEY SESSION_SECRET TOKEN_ENCRYPTION_KEY
     ]
     expect(secret_names.sort).to eq(expected_secret_names.sort)
@@ -300,10 +300,6 @@ RSpec.describe "Terraform-managed Google Cloud infrastructure" do
     expect(registry).to match(/keep_count\s+=\s+10/)
     expect(registry).not_to include("604800s")
     expect(registry).not_to include("keep-recent-3")
-  end
-
-  it "enables the Generative Language API in Terraform" do
-    expect(read_repo_file("terraform/apis.tf")).to include('"generativelanguage.googleapis.com"')
   end
 
   it "sets the decision model explicitly in prod.tfvars through a Terraform variable like EXTRACTION_MODEL" do
