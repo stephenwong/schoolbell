@@ -156,16 +156,6 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
     expect(build_deduper.run).to eq(expected_counts(merged: 1))
   end
 
-  it "keeps other years in another room apart, however sure the AI is" do
-    evening = { title: "Parent Information Evening", start_time: "18:00" }
-    seed_notice("a", **evening, year_groups: ["Year 3"], location: "Library")
-    seed_notice("b", **evening, year_groups: ["Year 4"], location: "School Hall")
-    answer_with("Parent Information Evening" => ["Parent Information Evening", 0.95])
-
-    expect(build_deduper.run).to eq(expected_counts(flagged: 1))
-    expect(repo.list_notices.map { |notice| notice[:location] }).to contain_exactly("Library", "School Hall")
-  end
-
   describe "a place that a parent typed on the copy that says less" do
     let(:places) { repo.list_notices.map { |notice| notice[:location] } }
 

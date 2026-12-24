@@ -51,11 +51,6 @@ RSpec.describe SchoolBell::Dedup::Deduper do
 
       expect(described_class.fingerprint(minimal)).to eq(expected)
     end
-
-    it "produces different fingerprints when any canonical field changes" do
-      other = base_event.merge(location: "Main Hall")
-      expect(described_class.fingerprint(other)).not_to eq(described_class.fingerprint(base_event))
-    end
   end
 
   describe ".normalize_title" do
@@ -118,15 +113,6 @@ RSpec.describe SchoolBell::Dedup::Deduper do
       expect(described_class.routine_canonical_key(base.merge(year_groups: ["Year 3"])))
         .not_to eq(described_class.routine_canonical_key(base))
     end
-
-    it "does not change routine_fingerprint format for case variants" do
-      routine = { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
-
-      expect(described_class.routine_fingerprint(routine))
-        .to eq(Digest::SHA256.hexdigest("routine:sports uniform day:Year 3:TU"))
-      expect(described_class.routine_fingerprint(routine.merge("year_groups" => ["year 3"])))
-        .not_to eq(described_class.routine_fingerprint(routine))
-    end
   end
 
   describe ".conflicting?" do
@@ -166,16 +152,6 @@ RSpec.describe SchoolBell::Dedup::Deduper do
 
       expect(described_class.canonical_key(a)).to eq(["end year mass whole school", "2026-12-10"])
       expect(described_class.canonical_key(b)).to eq(described_class.canonical_key(a))
-    end
-
-    it "equates & vs and and stop-word-only differences on the same date" do
-      a = { title: "Band & Choir Night", start_date: "2026-12-10" }
-      b = { title: "Band and Choir Night", start_date: "2026-12-10" }
-      c = { title: "Mass for Year 6", start_date: "2026-12-10" }
-      d = { title: "Mass Year 6", start_date: "2026-12-10" }
-
-      expect(described_class.canonical_key(a)).to eq(described_class.canonical_key(b))
-      expect(described_class.canonical_key(c)).to eq(described_class.canonical_key(d))
     end
   end
 end

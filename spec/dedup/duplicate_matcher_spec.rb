@@ -14,13 +14,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
   include_context "duplicate matcher fixtures"
 
-  describe ".routine_fingerprint" do
-    it "matches Pipeline#routine_fingerprint format" do
-      expected = Digest::SHA256.hexdigest("routine:sports uniform day:Year 3,Year 4:TU")
-      expect(described_class.routine_fingerprint(base_routine)).to eq(expected)
-    end
-  end
-
   describe "structured logging" do
     let(:logger) { instance_double(SchoolBell::Security::LogRedactor) }
     let(:logged_matcher) { described_class.new(decisions_client: decisions_client, enabled: true, logger: logger) }

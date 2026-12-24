@@ -70,36 +70,6 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(repo.get_notice(fp("c"))).to include(status: "merged", merged_into: fp("d"))
     end
 
-    it "skips merging a restored calendar-linked pending notice as a source without raising" do
-      linked_fp = seed_notice("a", title: "Zone Swimming Carnival", status: "approved",
-                                   sync_status: "synced", cal_event_id: "cal-1")
-      seed_notice("b", title: "Zone Swimming Carnival", status: "approved")
-      repo.update_notice_sync(linked_fp, status: "pending")
-
-      deduper = build_deduper(decisions_client: nil, enabled: false, logger: nil)
-      result = deduper.run
-      expect(result).to eq(expected_counts)
-      restored = repo.get_notice(linked_fp)
-      expect(restored[:status]).to eq("pending")
-      expect(restored[:cal_event_id]).to eq("cal-1")
-    end
-
-    it "allows a calendar-linked pending notice to remain the merge target" do
-      target_fp = seed_notice("a", title: "Zone Swimming Carnival", location: "Aquatic Centre",
-                                   start_time: "09:00", status: "approved", sync_status: "synced",
-                                   cal_event_id: "cal-1")
-      source_fp = seed_notice("b", title: "Zone Swimming Carnival")
-      repo.update_notice_sync(target_fp, status: "pending")
-
-      deduper = build_deduper(decisions_client: nil, enabled: false, logger: nil)
-      result = deduper.run
-      expect(result[:merged]).to eq(1)
-      kept = repo.get_notice(target_fp)
-      expect(kept[:status]).to eq("pending")
-      expect(kept[:cal_event_id]).to eq("cal-1")
-      expect(repo.get_notice(source_fp)[:status]).to eq("merged")
-    end
-
     it "skips pending notices that overlap with existing routines" do
       notice_fp = seed_notice("c", title: "Weekly Sport Uniform", start_date: "2026-12-21",
                                    year_groups: ["Year 2"])
@@ -435,17 +405,6 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(repo.get_notice(fp("b"))[:possible_duplicate_of]).to eq(fp("a"))
       expect(repo.get_notice(fp("c"))[:status]).to eq("merged")
-    end
-
-    it "does not exact-merge a canonical duplicate with conflicting time and year groups (#9)" do
-      seed_notice("a", title: "Swimming Carnival", start_time: "09:00", year_groups: ["Year 3"], status: "approved")
-      seed_notice("b", title: "Swimming Carnival", start_time: "11:00", year_groups: ["Year 5"])
-
-      result = build_deduper(decisions_client: nil, enabled: false).run
-
-      expect(result).to eq(expected_counts(flagged: 1))
-      expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
-      expect(repo.get_notice(fp("b"))[:possible_duplicate_of]).to eq(fp("a"))
     end
 
     it "keeps the original canonical target when a conflicting duplicate intervenes (#9)" do

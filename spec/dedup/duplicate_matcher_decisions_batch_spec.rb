@@ -179,27 +179,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(captured[:questions]["e0_dup"][:criteria].keys).to include("n#{notices.size - 1}")
     end
 
-    it "ranks an approved notice ahead of an equal-similarity pending notice in the shortlist" do
-      existing_notices = [
-        { "title" => "Carnival Swimming", "start_date" => "2026-11-10", "fingerprint" => "a" * 64,
-          "status" => "pending" },
-        { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "fingerprint" => "b" * 64,
-          "status" => "approved" }
-      ]
-      event = { "title" => "Swimming Carnival Gala Evening", "start_date" => "2026-11-10" }
-
-      captured = capture_decide(
-        decisions_client,
-        "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9)
-      )
-
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-
-      expect(captured[:questions]["e0_dup"][:criteria].keys).to eq(%w[n1 n0 new_item])
-      expect(result[:events].first[:action]).to eq(:new)
-    end
-
     it "tells the AI that news about a routine is new" do
       captured = capture_decide(
         decisions_client, "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9)

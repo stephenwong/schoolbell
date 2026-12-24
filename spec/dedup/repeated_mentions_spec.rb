@@ -639,10 +639,50 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher, "when a newsletter repeats s
   describe "with other details in the same newsletter" do
     def combined(first, second) = match(first, second)[:events].map { |entry| entry[:event] }
 
-    it "takes the real last day over a single date" do
-      list, article = %w[2026-11-10 2026-11-12].map { |last_day| event("Year 6 Camp", end_date: last_day) }
-      expect(combined(list, article).map { |camp| camp["end_date"] }).to eq(["2026-11-12"])
-      expect(combined(article, list).map { |camp| camp["end_date"] }).to eq(["2026-11-12"])
+    it "fills in what one mention leaves out, and keeps the longer quote" do
+      table = event("End of Year Mass – Whole School", year_groups: ["Year 3"], all_day: true,
+                                                       source_quote: "End of Year Mass - 10 Dec")
+      quote = "Join us for the End of Year Mass on Thursday 10 November at 9:30am in the School Hall."
+      body = event("End of Year Mass: Whole School", year_groups: ["Whole School"], start_time: "09:30",
+                                                     end_time: "10:30", location: "School Hall", source_quote: quote)
+
+      expect(combined(table, body)).to contain_exactly(
+        include("start_time" => "09:30", "end_time" => "10:30", "all_day" => false, "location" => "School Hall",
+                "year_groups" => contain_exactly("Year 3", "Whole School"), "source_quote" => quote,
+                "mentions" => have_attributes(size: 2))
+      )
+    end
+
+    it "keeps the longer quote and the last day when a later mention has less" do
+      full = event("School Camp", end_date: "2026-11-12", source_quote: "Longer camp quote here", year_groups: [])
+
+      expect(combined(full, event("School Camp", source_quote: "Short")))
+        .to contain_exactly(include("end_date" => "2026-11-12", "source_quote" => "Longer camp quote here"))
+    end
+
+    it "keeps two sessions that differ only in time, or only in year group" do
+      junior = event(start_time: "09:00", year_groups: ["Year 3"])
+      seniors = { "time" => event(start_time: "11:00", year_groups: ["Year 3"]),
+                  "years" => event("Swimming Carnivals", start_time: "09:00", year_groups: ["Year 5"]) }
+
+      expect(seniors.transform_values { |senior| combined(junior, senior).size }).to eq("time" => 2, "years" => 2)
+    end
+
+    it "joins two names that share a long quote, and keeps at most 5 mentions" do
+      headings = ["Band Concert", "Evening Recital"].map { |title| event(title, source_quote: band_concert_quote) }
+      seven = (1..7).map { |number| event("School Camp", source_quote: "Quote #{number}") }
+
+      expect(combined(*headings).map { |item| item["title"] }).to eq(["Band Concert"])
+      expect(match(*seven)[:events].map { |entry| entry[:event]["mentions"].size }).to eq([5])
+    end
+
+    it "takes the real last day over a single date, and ignores one before the event starts" do
+      outcomes = { "later" => "2026-11-12", "earlier" => "2026-11-09" }.transform_values do |last_day|
+        list, article = [nil, last_day].map { |day| event("Year 6 Camp", end_date: day) }
+        orders = last_day == "2026-11-12" ? [[list, article], [article, list]] : [[list, article]]
+        orders.map { |first, second| combined(first, second).map { |camp| camp["end_date"] } }
+      end
+      expect(outcomes).to eq("later" => [["2026-11-12"]] * 2, "earlier" => [[nil]])
     end
 
     it "never ends before it starts" do

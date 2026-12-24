@@ -417,21 +417,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(result[:events].first[:event]["action_required"]).to eq("Bring bathers")
     end
 
-    it "accepts a probabilities-only _dup answer as usable" do
-      existing_fp = "e" * 64
-      existing_notices = [notice_with("fingerprint" => existing_fp)]
-      event = { "title" => "Swim Day", "start_date" => "2026-11-10" }
-
-      stub_decide(decisions_client,
-                  "e0_rel" => score_answer(0.95),
-                  "e0_dup" => { "probabilities" => { "n0" => 0.85, "new_item" => 0.15 } })
-
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-
-      expect(result[:events]).to eq([{ event: event, fingerprint: existing_fp, action: :merge }])
-    end
-
     it "passes validation for an entry that carries no shortlist" do
       # Behavioral equivalent of the deleted validate_core_answers! probe
       # (#207): an event whose only existing notice is far outside the

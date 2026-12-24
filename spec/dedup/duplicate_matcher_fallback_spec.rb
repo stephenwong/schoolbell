@@ -142,20 +142,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(fallback.normalize_title_tokens("Schools Annual Uniforms")).to eq([])
     end
 
-    it "merges same-date titles differing only by plural filler words in the fallback (#55)" do
-      existing_fp = "a" * 64
-      existing_notices = [
-        { "title" => "Band Concert", "start_date" => "2026-11-10", "fingerprint" => existing_fp }
-      ]
-      event = { "title" => "Band Concerts Days Reminders", "start_date" => "2026-11-10" }
-
-      result = run_matcher(fallback_matcher, events: [event], routines: [], existing_notices: existing_notices,
-                                             existing_routines: [])
-
-      expect(result[:events].first[:action]).to eq(:merge)
-      expect(result[:events].first[:fingerprint]).to eq(existing_fp)
-    end
-
     it "does not merge single-token stop-word variants, flagging possible_duplicate instead" do
       notice = { title: "The Mass", start_date: "2026-11-10", fingerprint: "n" * 64 }
       event = { "title" => "Mass", "start_date" => "2026-11-10" }

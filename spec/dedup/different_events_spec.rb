@@ -139,6 +139,7 @@ RSpec.describe "Keeping different events apart" do
 
     [
       [event("Zone Swimming Carnival Trial"), event("Zone Swimming Carnival")],
+      [event("Band Concert Semester 2"), event("Semester 2 Band Concert")],
       [event("Years 5 & 6 Camp Information Night"), event("Yr 5/6 Camp Information Night")],
       [event("家长会", location: "Hall"), event("家长会", location: "Library")],
       [event("Year 6 Farewell", source_quote: quote), event("Year 6 Farewell Dinner", source_quote: quote)],

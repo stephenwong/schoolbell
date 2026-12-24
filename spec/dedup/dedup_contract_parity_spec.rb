@@ -8,53 +8,25 @@ require_relative "../../lib/dedup/duplicate_matcher"
 require_relative "../../lib/dedup/notice_deduplicator"
 
 RSpec.describe "Deduplication contract parity" do
-  it "locks shared thresholds, window, and choice-option limits" do
-    expect(SchoolBell::Dedup::DuplicateMatcher::AUTO_MERGE_THRESHOLD).to eq(0.75)
-    expect(SchoolBell::Dedup::DuplicateMatcher::POSSIBLE_DUP_THRESHOLD).to eq(0.45)
-    expect(SchoolBell::Dedup::DuplicateMatcher::DROP_RELEVANCE_THRESHOLD).to eq(0.35)
-    expect(SchoolBell::Dedup::DuplicateMatcher::REVIEW_RELEVANCE_THRESHOLD).to eq(0.70)
-    expect(SchoolBell::Dedup::NoticeDeduplicator::AUTO_MERGE_THRESHOLD).to eq(0.75)
-    expect(SchoolBell::Dedup::NoticeDeduplicator::POSSIBLE_DUP_THRESHOLD).to eq(0.45)
-    expect(SchoolBell::Dedup::DuplicateMatcher::CANDIDATE_WINDOW_DAYS).to eq(30)
-    expect(SchoolBell::Dedup::NoticeDeduplicator::CANDIDATE_WINDOW_DAYS).to eq(30)
-    expect(SchoolBell::Dedup::DuplicateMatcher::MAX_CHOICE_OPTIONS).to eq(250)
-    expect(SchoolBell::Dedup::NoticeDeduplicator::MAX_CHOICE_OPTIONS).to eq(250)
-  end
-
-  it "locks the fallback and matcher threshold constants" do
-    expect(SchoolBell::Dedup::DuplicateMatcherFallback::HIGH_OVERLAP).to eq(0.8)
-    expect(SchoolBell::Dedup::DuplicateMatcherFallback::MED_OVERLAP).to eq(0.5)
-  end
-
-  # #71: the coupled mention caps must stay equal — the store's read-time
-  # truncation is the effective system cap, so either side changing alone
-  # silently changes behaviour. Literal locks (not alias-vs-alias) so a
-  # retune on one side fails here instead of drifting silently.
-  it "locks both MAX_MENTIONS caps at the literal 5 and keeps them equal" do
-    expect(SchoolBell::Dedup::DuplicateMatcher::MAX_MENTIONS).to eq(5)
-    expect(SchoolBell::Store::NoticeStore::MAX_MENTIONS).to eq(5)
-    expect(SchoolBell::Dedup::DuplicateMatcher::MAX_MENTIONS)
-      .to eq(SchoolBell::Store::NoticeStore::MAX_MENTIONS)
-  end
-
-  # #72: pairwise alias equality plus the exact 250 boundary (a smaller
-  # reservation, e.g. MAX_CHOICE_OPTIONS - 10, must fail here). The
-  # DROP/REVIEW relevance bands are matcher-only by design — the deduper
-  # sweep has no relevance-drop/review band (see
-  # NoticeDeduplicator::Resolution), so there is deliberately no
-  # NoticeDeduplicator alias for them.
-  it "keeps every shared alias pairwise equal at the literal boundary values" do
-    matcher = SchoolBell::Dedup::DuplicateMatcher
-    deduper = SchoolBell::Dedup::NoticeDeduplicator
+  # Literal numbers, read where the code reads them, so that a changed limit fails here.
+  it "locks the limits both engines share" do
+    policy = SchoolBell::Dedup::DedupPolicy
     fallback = SchoolBell::Dedup::DuplicateMatcherFallback
+    limits = {
+      "high and medium overlap" => [fallback::HIGH_OVERLAP, fallback::MED_OVERLAP],
+      "window in days" => fallback::CANDIDATE_WINDOW_DAYS,
+      "choice options and shortlist" => [policy::MAX_CHOICE_OPTIONS, policy::SHORTLIST_LIMIT],
+      "mentions kept and read" => [SchoolBell::Dedup::DuplicateMatcher::MAX_MENTIONS,
+                                   SchoolBell::Store::NoticeStore::MAX_MENTIONS],
+      "merge and possible duplicate" => [policy::AUTO_MERGE_THRESHOLD, policy::POSSIBLE_DUP_THRESHOLD],
+      "drop and review relevance" => [policy::DROP_RELEVANCE_THRESHOLD, policy::REVIEW_RELEVANCE_THRESHOLD]
+    }
 
-    expect(matcher::AUTO_MERGE_THRESHOLD).to eq(deduper::AUTO_MERGE_THRESHOLD)
-    expect(matcher::POSSIBLE_DUP_THRESHOLD).to eq(deduper::POSSIBLE_DUP_THRESHOLD)
-    expect(matcher::CANDIDATE_WINDOW_DAYS).to eq(deduper::CANDIDATE_WINDOW_DAYS)
-    expect(matcher::CANDIDATE_WINDOW_DAYS).to eq(fallback::CANDIDATE_WINDOW_DAYS)
-    expect(matcher::MAX_CHOICE_OPTIONS).to eq(250)
-    expect(deduper::MAX_CHOICE_OPTIONS).to eq(250)
-    expect(matcher::MAX_CHOICE_OPTIONS).to eq(deduper::MAX_CHOICE_OPTIONS)
+    expect(limits).to eq(
+      "high and medium overlap" => [0.8, 0.5], "window in days" => 30, "choice options and shortlist" => [250, 249],
+      "mentions kept and read" => [5, 5], "merge and possible duplicate" => [0.75, 0.45],
+      "drop and review relevance" => [0.35, 0.70]
+    )
   end
 
   # #217: behavioral parity through both public entry points. The same

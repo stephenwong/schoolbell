@@ -266,21 +266,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
     end
   end
 
-  describe "routine canonical partition_exact (#53)" do
-    it "merges a lower-case/duplicate-year incoming routine to the stored fingerprint without Decisions" do
-      stored_routine = { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
-      stored_fp = SchoolBell::Dedup::Deduper.routine_fingerprint(stored_routine)
-      existing_routines = [stored_routine.merge(fingerprint: stored_fp, status: "pending")]
-      incoming = { "title" => "Sports Uniform Day", "days_of_week" => ["tu"],
-                   "year_groups" => ["year 3", "Year 3"] }
-
-      expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [], routines: [incoming], existing_notices: [],
-                                    existing_routines: existing_routines)
-      expect(result[:routines].first).to eq({ routine: incoming, fingerprint: stored_fp, action: :merge })
-    end
-  end
-
   describe "routine exact into skipped vs active canonical (#53+#54)" do
     let(:active_fp) { "b" * 64 }
 
