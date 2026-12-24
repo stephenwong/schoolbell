@@ -53,6 +53,26 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
     expect(refs).to include("ruby/setup-ruby@v1")
   end
 
+  it "runs every spec before anything is published" do
+    parsed = YAML.safe_load(workflow, aliases: true)
+    job = parsed.dig("jobs", "ruby-ci")
+    # The browser step runs this file too, so CI notices if either step is removed.
+    commands = ["bundle exec rspec --exclude-pattern 'spec/browser/**/*_spec.rb'",
+                "ls -S spec/browser/*_spec.rb spec/infra/ci_workflow_spec.rb | " \
+                "xargs -P 4 -n 1 bundle exec rspec --profile 3"]
+    steps = job["steps"].select { |step| commands.include?(step["run"]) }
+
+    expect(steps.map { |step| step["run"] }).to eq(commands)
+    # Otherwise a deploy could go ahead after a failed or skipped step.
+    expect(job.keys).not_to include("continue-on-error")
+    expect(steps.flat_map(&:keys)).not_to include("continue-on-error", "if")
+    # The first step is the only one that checks coverage, so nothing may switch that off.
+    settings = [parsed, job, steps.first].filter_map { |level| level["env"] }
+    expect(settings.flat_map(&:keys)).not_to include("SKIP_COVERAGE_MINIMUM")
+    # The browser command does not look in subfolders, and the other one leaves them out.
+    expect(Dir.glob(File.expand_path("../browser/*/**/*_spec.rb", __dir__))).to eq([])
+  end
+
   it "runs every job on ubuntu-latest (ADR-021/BL-020)" do
     runners = workflow_union.scan(/runs-on:\s*(\S+)/).flatten
 

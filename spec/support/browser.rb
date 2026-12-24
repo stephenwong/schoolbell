@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+# How long Ferrum waits after each click for a page load to begin. Its default is 0.1s.
+ENV["FERRUM_NAVIGATION_WAIT"] ||= "0.02"
+
 require "capybara"
 require "capybara/cuprite"
 require "fileutils"
@@ -111,7 +114,7 @@ RSpec.shared_context "with a real browser" do
 
   # Requests that errored, or never got a response (for example, blocked by the CSP).
   def failed_requests
-    failed = page.driver.browser.network.traffic.reject { |r| r.response && r.response.status < 400 }
+    failed = page.driver.browser.network.traffic.reject { |r| r.unknown || (r.response && r.response.status < 400) }
     failed.map { |r| "#{r.response&.status || "blocked"} #{r.url}" }
   end
 
@@ -122,7 +125,7 @@ RSpec.shared_context "with a real browser" do
   # The page's dotted background is hidden meanwhile, because axe skips the contrast of any
   # text in front of a pattern.
   def axe_violations
-    page.driver.browser.execute(File.read(BrowserHarness::AXE_JS))
+    page.driver.browser.page.command("Runtime.evaluate", expression: File.read(BrowserHarness::AXE_JS))
     page.execute_script("document.body.style.backgroundImage = 'none'")
     page.evaluate_async_script(<<~JS)
       const done = arguments[arguments.length - 1];

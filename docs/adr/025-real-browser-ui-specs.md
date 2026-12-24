@@ -43,3 +43,11 @@ Options considered:
 - Clipped or overlapping content is detected automatically only on date and newsletter tiles. Screenshots are the guard for everything else, including inline styles the CSP blocks.
 - Only Chrome is tested. Revisit Playwright if Safari's engine must be covered.
 - Gems and Chrome float to the latest versions (ADR-021), so a new release, including new axe rules, can fail CI on an unrelated push.
+
+> **Amended (2026-12-24):** CI now runs the browser specs in their own step, four
+> files at a time, after a step with all the other specs. A failure in either
+> still blocks the deploy, and the 95% coverage minimum is checked in the first
+> step. This replaces the "about 22 seconds" above: with many more browser specs,
+> the suite had grown to 3 minutes locally and 4 in CI. The old CSS and JS text
+> checks are also no longer kept for good. Each one goes once a browser spec
+> covers what it protected.

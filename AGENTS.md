@@ -43,6 +43,14 @@ Follow Red → Green → Refactor for all feature and bug-fix work:
 6. **Pre-commit rubber-duck review**: Before committing, load the `rubber-duck-review` skill and run it in single-reviewer mode over the change; do not launch `rubber-duck-reviewer` directly, because that skips validation. Each round is one fresh reviewer, then `finding-validator` on every blocking finding. Without skill support, follow those same steps by hand. Present the validated findings to the user before fixing anything and loop (address → re-review) until the reviewer APPROVEs and the user approves (or record a user waiver); commit only after both. For backlog items, record each round and the dual approval in the detail file §7 (Code review).
 7. **Keep Documentation Up to Date**: Update `README.md`, `AGENTS.md`, `docs/architecture.md`, and relevant ADRs in `docs/adr/` whenever architecture, ingestion/extraction behavior, routes, security invariants, or workflows change.
 
+## Keeping the Test Suite Small and Fast
+
+- **Extend before adding**: Look for an example or table that already covers the behaviour, and add a row or an assertion to it. Test each rule once, at the lowest level that can prove it.
+- **Tables**: When several examples differ only in their input, compare one hash of `{ name => result }` with another, so a failure shows which row broke and both values. Don't fold examples together only to lower the count.
+- **Browser specs only for what needs a browser**: layout, JavaScript, focus and accessibility. Test everything else through a route or a plain object.
+- **No fixed waits**: Never `sleep` to let a page catch up, and never expect `has_css?` to be false, which waits the full 5 seconds. Use `has_no_css?` or `count:`.
+- **Prove it can fail**: Break the code and see the example fail before relying on it.
+
 ## ADR Policy (Mandatory)
 
 - **Index & template**: `docs/adr/README.md` (canonical index and rules) and `docs/adr/000-template.md`.
@@ -77,6 +85,13 @@ Follow Red → Green → Refactor for all feature and bug-fix work:
 ## Useful Commands
 
 - Run tests: `bundle exec rspec` (browser specs only: `bundle exec rspec spec/browser`)
+- The same tests faster, as CI runs them. Both must pass:
+  ```bash
+  bundle exec rspec --exclude-pattern 'spec/browser/**/*_spec.rb'
+  ```
+  ```bash
+  ls -S spec/browser/*_spec.rb | SKIP_COVERAGE_MINIMUM=1 xargs -P 4 -n 1 bundle exec rspec
+  ```
 - Lint: `bundle exec rubocop`
 - Security scan: `bundle exec brakeman --force --no-pager`
 - Dependency audit: `bundle exec bundler-audit check --update`

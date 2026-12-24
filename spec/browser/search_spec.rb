@@ -218,7 +218,8 @@ RSpec.describe "Search in a real browser" do
       search("chess")
       page.click_link("Search routines")
 
-      expect(address).to eq(["/routines", { "q" => "chess" }, nil])
+      expect(page).to have_current_path("/routines?q=chess")
+      expect(address.last).to be_nil
       expect(page.has_css?("[data-search-message]", exact_text: "No routines for your year groups match “chess”."))
         .to be(true)
       expect(page.has_no_text?("No routines yet")).to be(true)
@@ -227,7 +228,8 @@ RSpec.describe "Search in a real browser" do
 
       search("swim")
       page.click_link("Search events")
-      expect(address).to eq(["/events", { "all" => "1", "q" => "swim" }, nil])
+      expect(page).to have_current_path("/events?all=1&q=swim")
+      expect(address.last).to be_nil
       expect(shows?("Swimming Carnival", "Swim Trials")).to be(true)
     end
 
@@ -433,6 +435,7 @@ RSpec.describe "Search in a real browser" do
       expect(page.find("[data-search-link]")["href"]).to eq(year_link)
 
       page.click_link("Newsletters")
+      expect(page).to have_current_path("/newsletters")
       page.go_back
       expect(tab?("pending")).to be(true)
       expect(shows?("Swimming Carnival")).to be(true)
@@ -517,7 +520,7 @@ RSpec.describe "Search in a real browser" do
           { "match" => found, "none" => "no such thing anywhere at all" }.each do |state, query|
             page.visit "#{path}?#{URI.encode_www_form(q: query)}"
             expect(page.has_css?("[data-search-status]", visible: :all, text: /match/)).to be(true)
-            expect(page.has_css?("[data-search-message]")).to be(state == "none")
+            expect(page.has_css?("[data-search-message]", count: state == "none" ? 1 : 0)).to be(true)
             screenshot("search-#{path.delete_prefix("/").tr("/", "-")}-#{state}-#{name}")
             expect(layout_problems).to eq([])
             expect(axe_violations).to eq([]) if size.first <= 375

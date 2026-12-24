@@ -91,7 +91,7 @@ RSpec.describe "Using a page after the other parent has changed something" do
     page.find("#child-year-0").select("Year 3")
     page.click_button("Save Children")
 
-    expect(page.has_css?("#child-name-1[value]")).to be(true)
+    expect(page.has_css?("#child-name-1[value=Mia]")).to be(true)
     expect(repo.family_settings.children)
       .to contain_exactly({ name: "Jack", year_group: "Year 5" }, { name: "Mia", year_group: "Year 3" })
   end

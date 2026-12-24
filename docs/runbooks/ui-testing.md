@@ -26,13 +26,23 @@ Verify: the summary says `0 failures` and does **not** mention `pending`. Pendin
 
 | To run | Command |
 |---|---|
-| All browser specs (about 2 minutes) | `bundle exec rspec spec/browser` |
+| All browser specs, one at a time (about 1½ minutes) | `bundle exec rspec spec/browser` |
+| All browser specs, four files at a time (about 45 seconds) | See below |
 | One file | `bundle exec rspec spec/browser/search_spec.rb` |
 | One example, by line number | `bundle exec rspec spec/browser/interactions_spec.rb:19` |
 | All browser specs, saving screenshots | `SCREENSHOTS=1 bundle exec rspec spec/browser` |
-| Everything, as CI does | `bundle exec rspec` |
+| Everything but the browser specs (about 15 seconds) | `bundle exec rspec --exclude-pattern 'spec/browser/**/*_spec.rb'` |
+| Everything | `bundle exec rspec` |
 
-Running only some specs always ends with a coverage warning and a failing exit code. That is expected: the 95% minimum only makes sense for the whole suite. Go by the `examples, failures, pending` line.
+To run the browser specs four files at a time, as CI does:
+
+```bash
+ls -S spec/browser/*_spec.rb | SKIP_COVERAGE_MINIMUM=1 xargs -P 4 -n 1 bundle exec rspec
+```
+
+There is one summary per file, so look for failures in each. If the reports are mixed together, run the file that failed on its own.
+
+Running only a few specs ends with a coverage warning and a failing exit code. That is expected: the 95% minimum only makes sense for the whole suite, with or without the browser specs. Go by the `examples, failures, pending` line.
 
 ## Every time you change the UI
 
@@ -111,7 +121,7 @@ The helpers come from `spec/support/browser.rb` and `spec/support/fake_deps.rb`:
 To keep specs reliable:
 
 - **Let the page catch up.** `find`, `has_css?` and `has_text?` wait up to 5 seconds. Use them instead of `sleep` or retries.
-- **Use `has_no_css?` to check something has gone.** It waits for that to happen; `!has_css?` doesn't.
+- **Use `has_no_css?` to check something has gone.** It waits for that to happen. `has_css?` waits 5 seconds for the thing to appear, so checking that it is false is slow as well.
 - **Check the page before the database.** A click returns before the server has replied, so wait for the visible change first.
 - **Say how many you expect** when you need several: `page.all("[data-merge-select]", minimum: 2)`.
 - **Use dates relative to today**, such as `Date.today + 5`. A fixed date ends up in the Past tab.
@@ -183,6 +193,12 @@ JS
 
 ## In CI
 
-Browser specs run with all the others on every pull request and every push to `main`, using the Chrome already on GitHub's machine. If Chrome is missing there, the run fails instead of skipping.
+Browser specs run on every pull request and every push to `main`, using the Chrome already on GitHub's machine. If Chrome is missing there, the run fails instead of skipping.
+
+They have their own step, after all the other specs, and run four files at a time. A failure in either step blocks the deploy.
+
+- **To find a failure,** search the log for `rspec ./spec`. Output from the four files can mix, so run the named file on its own to see it clearly.
+- **To find what is slow,** look for `Top 3 slowest examples`, printed for each file.
+- **If browser specs start failing at random,** set `FERRUM_NAVIGATION_WAIT: "0.1"` on that step. It is how long Chrome's driver waits after each click for a page to start loading. We use 0.02 seconds to save time; 0.1 is its normal setting.
 
 Chrome, Cuprite and axe always use their latest versions ([ADR-021](../adr/021-latest-versions-over-pinning.md)), so a new release can break a spec with no change on our side.

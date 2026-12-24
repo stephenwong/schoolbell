@@ -149,6 +149,7 @@ Open `http://localhost:8080` 👀
 | Check | Command |
 |---|---|
 | 🧫 **All Specs** | `bundle exec rspec` |
+| ⚡ **All but Browser Specs** | `bundle exec rspec --exclude-pattern 'spec/browser/**/*_spec.rb'` (about 15 seconds) |
 | 🖥️ **Browser Specs** | `bundle exec rspec spec/browser` |
 | 📸 **Page Screenshots** | `SCREENSHOTS=1 bundle exec rspec spec/browser` (saved to `tmp/screenshots/`) |
 | 🧹 **Linter** | `bundle exec rubocop` |
@@ -162,7 +163,7 @@ The browser specs need a headless Chrome. Install it once per machine (needs Nod
 npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/schoolbell-chrome
 ```
 
-Without Chrome, the browser specs are skipped and check nothing. Running only some specs ends with a coverage error, so go by the `examples` line. [Testing the UI](docs/runbooks/ui-testing.md) covers writing specs, screenshots and fixing failures.
+Without Chrome, the browser specs are skipped and check nothing. Running only a few specs ends with a coverage error, so go by the `examples` line. [Testing the UI](docs/runbooks/ui-testing.md) covers writing specs, running them four files at a time, screenshots and fixing failures.
 
 ---
 

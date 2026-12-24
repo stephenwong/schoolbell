@@ -50,11 +50,18 @@ jobs:
       - name: Bundler Audit
         run: bundle exec bundler-audit check --update
 
-      - name: RSpec
-        run: bundle exec rspec
+      - name: RSpec (all but the browser specs)
+        run: bundle exec rspec --exclude-pattern 'spec/browser/**/*_spec.rb'
+
+      # Biggest files first, four at a time. The step above checks coverage.
+      # The workflow spec runs here too, so removing the step above fails this one.
+      - name: RSpec (browser specs)
+        env:
+          SKIP_COVERAGE_MINIMUM: "1"
+        run: ls -S spec/browser/*_spec.rb spec/infra/ci_workflow_spec.rb | xargs -P 4 -n 1 bundle exec rspec --profile 3
 
       # The only specs that check our Firestore client against real Firestore
-      # behaviour. They skip themselves in the full run above.
+      # behaviour. They skip themselves in the first RSpec step above.
       - name: Start Firestore emulator
         run: docker compose up --detach --wait firestore
 
