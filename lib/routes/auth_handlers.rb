@@ -2,11 +2,15 @@
 
 require_relative "../auth/errors"
 require_relative "../session_keys"
+require_relative "route_params"
 
 module SchoolBell
   module AuthHandlers
+    include RouteParams
+
     OAUTH_CALLBACK_MAX_AGE_SECONDS = 300
     OAUTH_SESSION_KEYS = SessionKeys::OAUTH
+    SIGNED_OUT_MESSAGE = "Your sign-in has expired, so nothing was changed."
 
     private
 
@@ -52,7 +56,13 @@ module SchoolBell
 
       clear_session
       deps[:logger].warn(event: "session_revoked_rejected", message: message)
-      req.halt 401, "Unauthorized"
+      halt_signed_out(req)
+    end
+
+    # For a button pressed on a page that was open when the sign-in expired. The
+    # page's script adds the link when only part of the page is being replaced.
+    def halt_signed_out(req)
+      req.halt 401, htmx_request? ? SIGNED_OUT_MESSAGE : view("signed_out", locals: { message: SIGNED_OUT_MESSAGE })
     end
 
     # Single-flow semantics (accepted): the cookie session holds only one
@@ -91,8 +101,12 @@ module SchoolBell
     end
 
     def invalid_oauth_callback?(req, started_at)
-      req.params["error"] || req.params["code"].to_s.strip.empty? ||
+      req.params["error"] || oauth_code(req).empty? ||
         started_at.nil? || (Time.now.to_i - started_at.to_i) > OAUTH_CALLBACK_MAX_AGE_SECONDS
+    end
+
+    def oauth_code(req)
+      safe_utf8(req.params["code"]).strip
     end
 
     def establish_session(result)
@@ -112,7 +126,7 @@ module SchoolBell
 
     def exchange_oauth_code(req)
       deps[:oauth].exchange_code(
-        code: req.params["code"],
+        code: oauth_code(req),
         state: req.params["state"],
         expected_state: session.delete(SessionKeys::OAUTH_STATE),
         expected_nonce: session.delete(SessionKeys::OAUTH_NONCE),

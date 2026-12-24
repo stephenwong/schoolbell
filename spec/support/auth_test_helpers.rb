@@ -3,6 +3,8 @@
 require "json"
 require "jwt"
 require "openssl"
+require_relative "fake_firestore"
+require_relative "../../lib/store/firestore_repo"
 
 module AuthTestHelpers
   JSON_HEADERS = { "Content-Type" => "application/json" }.freeze
@@ -121,8 +123,11 @@ module AuthTestHelpers
     SchoolBell::Auth::TokenCipher.new(key: key, key_version: key_version)
   end
 
+  # A real store in memory: a double would accept fields that the store refuses.
   def build_oauth_repo_double
-    instance_double("FirestoreRepo", upsert_oauth_token: {}, get_oauth_token: nil)
+    repo = SchoolBell::Store::FirestoreRepo.new(client: FakeFirestore::Client.new({}), prefix: "test_")
+    allow(repo).to receive(:upsert_oauth_token).and_call_original
+    repo
   end
 
   private

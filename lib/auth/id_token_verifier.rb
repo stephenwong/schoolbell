@@ -80,12 +80,12 @@ module SchoolBell
           end
 
           response = @http.get(JWKS_ENDPOINT)
-          raise InvalidIdTokenError, "Failed to fetch Google JWKS" unless response.status == 200
+          raise JwksUnavailableError, "Failed to fetch Google JWKS" unless response.status == 200
 
           parsed = JSON.parse(response.body.to_s)
           keys = parsed["keys"] if parsed.is_a?(Hash)
           unless keys.is_a?(Array) && !keys.empty? && keys.all?(Hash)
-            raise InvalidIdTokenError, "Invalid Google JWKS response"
+            raise JwksUnavailableError, "Invalid Google JWKS response"
           end
 
           @jwks_cache = parsed
@@ -93,9 +93,9 @@ module SchoolBell
           parsed
         end
       rescue Faraday::Error => e
-        raise InvalidIdTokenError, "Failed to fetch Google JWKS: #{e.class}"
+        raise JwksUnavailableError, "Failed to fetch Google JWKS: #{e.class}"
       rescue JSON::ParserError
-        raise InvalidIdTokenError, "Invalid Google JWKS JSON"
+        raise JwksUnavailableError, "Invalid Google JWKS JSON"
       end
     end
   end

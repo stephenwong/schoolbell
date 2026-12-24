@@ -38,9 +38,30 @@ RSpec.describe SchoolBell::Container do
       expect(built_deps[:url_fetcher].instance_variable_get(:@logger)).to eq(built_deps[:logger])
       expect(built_deps[:gemini_client].instance_variable_get(:@quota_breaker))
         .to equal(built_deps[:decisions_client].instance_variable_get(:@quota_breaker))
+      expect(built_deps[:gemini_client].instance_variable_get(:@quota_breaker).instance_variable_get(:@logger))
+        .to equal(built_deps[:logger])
       cal_sync = built_deps[:sync_service_factory].call("ya29.tok")
       expect(cal_sync).to be_a(SchoolBell::Calendar::SyncService)
+      stub_request(:any, %r{googleapis\.com/calendar/v3})
+        .with(headers: { "Authorization" => "Bearer ya29.tok" }).to_return(body: { id: "gcal-1", items: [] }.to_json)
+      expect(cal_sync.sync_event(title: "Sports Day", start_date: "2027-03-10", all_day: true))
+        .to include(cal_event_id: "gcal-1")
       expect(built_deps.keys).to match_array(SchoolBell::Container::DEP_KEYS)
+    end
+
+    it "connects the newsletter address list, the stored sign-in and the AI duplicate check" do
+      allow(SchoolBell::Store::FirestoreRepo).to receive(:build_default_client).and_return(FakeFirestore::Client.new({}))
+      config = SchoolBell::Config.new(ENV.to_h.merge("ALLOWED_NEWSLETTER_HOSTS" => "school.example.edu.au"))
+      built_deps = SchoolBell::Container.build_default_deps(config)
+      encrypted = built_deps[:token_cipher].encrypt("1//refresh", sub: "sub-1")
+      built_deps[:repo].upsert_oauth_token(sub: "sub-1", email: "parent1@household.test",
+                                           encrypted_refresh_token: encrypted)
+
+      expect { built_deps[:url_fetcher].fetch("https://another-site.example/enews") }
+        .to raise_error(SchoolBell::Ingestion::UrlFetchError, /allowed hosts/)
+      expect(built_deps[:oauth].decrypt_refresh_token_if_present(sub: "sub-1")).to eq("1//refresh")
+      expect(built_deps[:duplicate_matcher].instance_variable_get(:@decisions_client))
+        .to equal(built_deps[:decisions_client])
     end
 
     it "builds every production dependency through its real constructor" do

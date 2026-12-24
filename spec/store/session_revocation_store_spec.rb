@@ -28,12 +28,12 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
     end
 
     it "caches the result for CACHE_TTL_SECONDS" do
-      revocations.bump!("sub-1", now: now)
-      expect(revocations.min_version("sub-1", now: now)).to eq(1)
+      bumped = revocations.bump!("sub-1", now: now)
+      expect(revocations.min_version("sub-1", now: now)).to eq(bumped)
 
       # Mutate backing store directly; cached value should still be returned within the TTL
       store["test_session_revocations"]["sub-1"][:min_version] = 9
-      expect(revocations.min_version("sub-1", now: now)).to eq(1)
+      expect(revocations.min_version("sub-1", now: now)).to eq(bumped)
 
       # After TTL expires, fresh value is read from Firestore
       expect(revocations.min_version("sub-1", now: future)).to eq(9)
@@ -45,37 +45,44 @@ RSpec.describe SchoolBell::Store::SessionRevocationStore do
       other = described_class.new(client: fake_client, prefix: "test_")
       expect(revocations.min_version("sub-1", now: now)).to eq(0)
 
-      other.bump!("sub-1", now: now)
+      bumped = other.bump!("sub-1", now: now)
       expect(revocations.min_version("sub-1", now: now)).to eq(0)
-      expect(revocations.min_version("sub-1", now: now, fresh: true)).to eq(1)
+      expect(revocations.min_version("sub-1", now: now, fresh: true)).to eq(bumped)
     end
   end
 
   describe "#bump!" do
-    it "atomically increments min_version, sets updated_at and expires_at, and invalidates cache" do
+    it "atomically raises min_version, sets updated_at and expires_at, and invalidates cache" do
       expect(revocations.min_version("sub-1", now: now)).to eq(0)
 
       first = revocations.bump!("sub-1", now: now)
-      expect(first).to eq(1)
-      expect(revocations.min_version("sub-1", now: now)).to eq(1)
+      expect(first).to eq(now.to_i)
+      expect(revocations.min_version("sub-1", now: now)).to eq(first)
 
       doc = store.dig("test_session_revocations", "sub-1")
-      expect(doc[:min_version]).to eq(1)
+      expect(doc[:min_version]).to eq(first)
       expect(doc[:updated_at]).to eq(now)
       expect(doc[:expires_at]).to eq(now + described_class::TTL_SECONDS)
 
-      second = revocations.bump!("sub-1", now: now + 10)
-      expect(second).to eq(2)
-      expect(revocations.min_version("sub-1", now: now + 10)).to eq(2)
+      second = revocations.bump!("sub-1", now: now)
+      expect(second).to eq(first + 1)
+      expect(revocations.min_version("sub-1", now: now)).to eq(second)
+    end
+
+    it "stays above every earlier version after Firestore has deleted the last record" do
+      earlier = revocations.bump!("sub-1", now: now)
+      store["test_session_revocations"].delete("sub-1")
+
+      expect(revocations.bump!("sub-1", now: now + described_class::TTL_SECONDS + 1)).to be > earlier
     end
 
     it "re-reads once when bump! runs during a cache-miss read and returns the bumped version" do
       counter = { fetches: 0 }
       stub_race_on_fetch(counter, mode: :first)
 
-      expect(revocations.min_version("sub-race", now: now)).to eq(1)
+      expect(revocations.min_version("sub-race", now: now)).to eq(now.to_i)
       allow(revocations).to receive(:fetch_record).and_call_original
-      expect(revocations.min_version("sub-race", now: now)).to eq(1)
+      expect(revocations.min_version("sub-race", now: now)).to eq(now.to_i)
     end
 
     it "bounds re-reads when the epoch changes on every fetch and returns the last fetched version" do

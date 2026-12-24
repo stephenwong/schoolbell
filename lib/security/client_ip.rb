@@ -13,7 +13,7 @@ module SchoolBell
       def self.client_ip_from_networks(req, trusted_hops, networks, logger: nil)
         hops = [trusted_hops.to_i, 1].max
         ips = rightmost_ips(req, hops)
-        return req.ip if ips.empty?
+        return client_key(parse_ip(req.ip)) || req.ip if ips.empty?
 
         steps = left_steps(ips, hops, networks)
         if steps.positive?
@@ -22,10 +22,18 @@ module SchoolBell
             event: "client_ip_left_step",
             message: "Trusted proxy left-step applied to client IP",
             rightmost_ip: ips.first.to_s,
-            resolved_ip: ips[steps].to_s
+            resolved_ip: client_key(ips[steps])
           )
         end
-        ips[steps].to_s
+        client_key(ips[steps])
+      end
+
+      # One home connection has a whole IPv6 /64, and can use a new address in it
+      # for every request, so all of them count as one client.
+      def self.client_key(address)
+        return if address.nil?
+
+        (address.ipv6? ? address.mask(64) : address).to_s
       end
 
       def self.rightmost_ips(req, hops)

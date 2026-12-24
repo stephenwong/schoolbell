@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "logger"
+
 module RackMiddlewareHelpers
   def pass_through_app
     ->(_env) { [200, { "content-type" => "text/plain" }, ["ok"]] }

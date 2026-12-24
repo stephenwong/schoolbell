@@ -2,6 +2,8 @@
 
 require "spec_helper"
 require "stringio"
+require "puma"
+require "puma/server"
 
 RSpec.describe "config/puma.rb lowlevel_error_handler" do
   def build_puma_handler
@@ -31,11 +33,43 @@ RSpec.describe "config/puma.rb lowlevel_error_handler" do
     $stderr = StringIO.new
     begin
       allow(SchoolBell::Security::LogRedactor).to receive(:new).and_raise(NoMemoryError.new("boom"))
-      expect { built.fetch(:handler).call(RuntimeError.new("boom")) }.to raise_error(NoMemoryError)
+      expect { built.fetch(:handler).call(RuntimeError.new("boom"), {}, 500) }.to raise_error(NoMemoryError)
     ensure
       $stderr = original_stderr
     end
     expect($stderr).to eq(original_stderr)
+  end
+
+  it "answers a malformed request with Puma's own status, logged as a warning" do
+    handler = build_puma_handler.fetch(:handler)
+    # Puma only passes the status to a handler that requires all three.
+    expect(handler.arity).to eq(3)
+
+    status = body = nil
+    expect { status, _headers, body = handler.call(Puma::HttpParserError.new("bad"), {}, 400) }
+      .to output(/"severity":"WARNING".*puma_lowlevel_error/).to_stderr
+    expect(status).to eq(400)
+    expect(body).to eq(["Bad Request"])
+  end
+
+  # Puma's message repeats every header, and Puma logs it again itself after the handler.
+  it "keeps the headers of a malformed request out of the app's log line and Puma's own" do
+    puma_log = Puma::LogWriter.strings
+    server = Puma::Server.new(->(_env) { [200, {}, []] }, nil,
+                              log_writer: puma_log, lowlevel_error_handler: build_puma_handler.fetch(:handler))
+    port = server.add_tcp_listener("127.0.0.1", 0).addr[1]
+    server.run
+    reply = nil
+    expect do
+      TCPSocket.open("127.0.0.1", port) do |socket|
+        socket.write("GET /events HTTP/1.1\r\nCookie: __session=SECRET\r\nBad Name: x\r\n\r\n")
+        reply = socket.read
+      end
+      server.stop(true)
+    end.to output(include("Bad headers").and(satisfy { |log| !log.include?("SECRET") })).to_stderr
+    expect(reply).to start_with("HTTP/1.1 400")
+    expect(puma_log.stderr.string).to include("Bad headers")
+    expect(puma_log.stderr.string).not_to include("SECRET")
   end
 
   it "logs low-level errors through LogRedactor with redaction and keeps the 500 response" do
@@ -51,7 +85,7 @@ RSpec.describe "config/puma.rb lowlevel_error_handler" do
     original_stderr = $stderr
     begin
       $stderr = StringIO.new
-      status, headers, body = handler.call(RuntimeError.new("parent1@household.test Bearer ya29.secret"))
+      status, headers, body = handler.call(RuntimeError.new("parent1@household.test Bearer ya29.secret"), {}, 500)
       logged = $stderr.string
     ensure
       $stderr = original_stderr

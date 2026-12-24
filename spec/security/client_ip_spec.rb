@@ -18,6 +18,8 @@ RSpec.describe SchoolBell::Security::ClientIp do
       expect(described_class.client_ip(req_with_xff("1.2.3.4, 203.0.113.9", ip: "10.0.0.1"))).to eq("203.0.113.9")
       expect(described_class.client_ip(req_with_xff(" , ", ip: "10.0.0.2"))).to eq("10.0.0.2")
       expect(described_class.client_ip(req_with_xff(nil, ip: "10.0.0.1"))).to eq("10.0.0.1")
+      # Without a value to count by, the limits would stop counting this client.
+      expect(described_class.client_ip(req_with_xff("garbage", ip: "garbage"))).to eq("garbage")
     end
 
     it "ignores untrusted leftward hops and uses the rightmost appended IP" do
@@ -51,6 +53,17 @@ RSpec.describe SchoolBell::Security::ClientIp do
         described_class.client_ip(req, trusted_hops: 2,
                                        trusted_proxy_cidrs: ["", "not-a-cidr", "10.0.0.0/8"])
       ).to eq("198.51.100.1")
+    end
+
+    # One home connection has a whole /64, and can use a new address for every request.
+    it "counts every address of one IPv6 connection as the same client" do
+      clients = %w[2001:db8:77:2::1 2001:db8:77:2:ffff::2 2001:db8:77:3::1].map do |address|
+        req = req_with_xff("#{address}, 10.0.0.5", ip: "10.0.0.5")
+        described_class.client_ip(req, trusted_hops: 2, trusted_proxy_cidrs: ["10.0.0.0/8"])
+      end
+
+      expect(clients).to eq(%w[2001:db8:77:2:: 2001:db8:77:2:: 2001:db8:77:3::])
+      expect(described_class.client_ip(req_with_xff(nil, ip: "2001:db8:77:2::9"))).to eq("2001:db8:77:2::")
     end
 
     it "resolves the correct hop from a crafted 2000-entry XFF without parsing every entry" do

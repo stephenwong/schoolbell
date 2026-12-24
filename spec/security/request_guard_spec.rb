@@ -173,14 +173,14 @@ RSpec.describe SchoolBell::Security::RequestGuard do
     end
 
     it "rejects disallowed Host even when X-Forwarded-Host is allowlisted" do
-      get "/", {}, forwarded_host_env("HTTP_HOST" => "evil.example.com", "HTTP_X_FORWARDED_FOR" => nil)
+      get "/", {}, forwarded_host_env("HTTP_HOST" => "evil.example.com")
 
       expect(last_response.status).to eq(403)
       expect_request_rejected("invalid_host")
     end
 
     it "rejects malformed Host even when X-Forwarded-Host is allowlisted" do
-      get "/", {}, forwarded_host_env("HTTP_HOST" => "evil", "HTTP_X_FORWARDED_FOR" => nil)
+      get "/", {}, forwarded_host_env("HTTP_HOST" => "evil")
       expect(last_response.status).to eq(403)
     end
 
@@ -239,8 +239,7 @@ RSpec.describe SchoolBell::Security::RequestGuard do
     end
 
     it "rejects production Cloud Run Host with disallowed last X-Forwarded-Host" do
-      get "/", {}, forwarded_host_env("HTTP_X_FORWARDED_HOST" => "other.example.com, evil.example.com",
-                                      "HTTP_X_FORWARDED_FOR" => nil)
+      get "/", {}, forwarded_host_env("HTTP_X_FORWARDED_HOST" => "#{allowed_host}, evil.example.com")
       expect(last_response.status).to eq(403)
     end
 

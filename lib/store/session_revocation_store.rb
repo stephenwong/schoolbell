@@ -38,7 +38,9 @@ module SchoolBell
         next_version = @client.transaction do |tx|
           existing = tx.get(doc_ref)
           current = existing.exists? ? symbolize_keys(existing.data)[:min_version].to_i : 0
-          updated = current + 1
+          # At least the clock time: Firestore deletes the record after a week,
+          # and counting from 1 again would leave earlier sessions signed in.
+          updated = [current + 1, now.to_i].max
           tx.set(doc_ref, { min_version: updated, updated_at: now, expires_at: now + TTL_SECONDS }, merge: true)
           updated
         end

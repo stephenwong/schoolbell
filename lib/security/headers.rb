@@ -33,12 +33,16 @@ module SchoolBell
         "cross-origin-opener-policy" => "same-origin",
         "cross-origin-resource-policy" => "same-origin"
       }.freeze
+      # A 304 replaces the headers a cache stored, and a 206 is part of the same
+      # file, so both need the headers of a 200.
+      CACHEABLE_STATUSES = [200, 206, 304].freeze
       STATIC_CACHE_CONTROL = "public, max-age=3600, s-maxage=86400"
       # Digest-versioned URLs (?v=<sha12>, see StaticAssets.versioned_path)
       # pin immutable content: any content change yields a new URL, and
       # HTML is no-store, so clients always reference the current digest.
       # Only requests whose ?v= matches the serving instance's digest for
-      # the path get this header; everything else keeps the 1-hour cache.
+      # the path get this header. Any other ?v= is not stored: during a deploy
+      # the old version could be asked for the new one's file.
       VERSIONED_CACHE_CONTROL = "public, max-age=31536000, immutable, s-maxage=86400"
       NO_STORE_CACHE_CONTROL = "no-store, private"
       NO_CACHE_PRAGMA = "no-cache"
@@ -63,35 +67,28 @@ module SchoolBell
         SECURITY_HEADERS.each do |key, value|
           headers[key] = value
         end
-        if status == 200 && StaticAssets.serve_path?(path)
-          headers["cache-control"] =
-            if versioned_match?(path, query_string)
-              VERSIONED_CACHE_CONTROL
-            else
-              STATIC_CACHE_CONTROL
-            end
-        else
-          headers["cache-control"] = NO_STORE_CACHE_CONTROL
-          headers["pragma"] = NO_CACHE_PRAGMA
-        end
+        cache_control = cache_control_for(status, path, query_string)
+        headers["cache-control"] = cache_control
+        headers["pragma"] = NO_CACHE_PRAGMA if cache_control == NO_STORE_CACHE_CONTROL
         [status, headers, body]
       end
 
-      def versioned_match?(path, query_string)
-        canonical = StaticAssets.canonical_path(path)
-        return false if canonical.nil? || query_string.empty?
+      def cache_control_for(status, path, query_string)
+        return NO_STORE_CACHE_CONTROL unless CACHEABLE_STATUSES.include?(status) && StaticAssets.serve_path?(path)
 
-        digest = StaticAssets::DIGESTS[canonical]
-        return false if digest.nil?
+        version = requested_version(query_string)
+        return STATIC_CACHE_CONTROL if version.nil?
+        return VERSIONED_CACHE_CONTROL if version == StaticAssets::DIGESTS[StaticAssets.canonical_path(path)]
 
-        supplied = Rack::Utils.parse_query(query_string)["v"]
-        supplied = supplied.first if supplied.is_a?(Array)
-        supplied == digest
+        NO_STORE_CACHE_CONTROL
+      end
+
+      def requested_version(query_string)
+        Array(Rack::Utils.parse_query(query_string)["v"]).first
       rescue Rack::BadRequest
-        # Malformed %-encoding (e.g. ?v=%zz): RequestGuard only caps query
-        # length/%00 upstream, so a bad encoding must fall through to the
-        # 1-hour cache here, never 500 a valid static response.
-        false
+        # RequestGuard lets malformed %-encoding (?v=%zz) through, and it must
+        # not turn a valid file into a 500. It is no version we know.
+        ""
       end
     end
   end

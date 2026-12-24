@@ -75,8 +75,9 @@ module SchoolBell
           claims = @id_token_verifier.verify!(token_data["id_token"], expected_nonce: expected_nonce)
           email = @allowlist_gate.authorize!(email: claims["email"], email_verified: claims["email_verified"])
           verify_scope!(token_data["scope"])
-        rescue UnauthorizedEmailError, InsufficientScopeError, InvalidIdTokenError
-          revoke(token_data["refresh_token"] || token_data["access_token"])
+        rescue UnauthorizedEmailError, InsufficientScopeError, InvalidIdTokenError => e
+          # Revoking also cuts off the parent's other devices, so a failed key download doesn't do it.
+          revoke(token_data["refresh_token"] || token_data["access_token"]) unless e.is_a?(JwksUnavailableError)
           raise
         end
         sub = claims.fetch("sub")

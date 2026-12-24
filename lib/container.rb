@@ -62,7 +62,7 @@ module SchoolBell
           require_relative "ingestion/quota_breaker"
           Ingestion::QuotaBreaker.new(
             usage_counter_store: deps[:repo].usage_counters, max_daily_calls: cfg.max_daily_gemini_calls,
-            timezone: cfg.calendar_timezone
+            timezone: cfg.calendar_timezone, logger: deps[:logger]
           )
         end
       end

@@ -5,6 +5,8 @@ module SchoolBell
     class OAuthError < StandardError; end
     class StateMismatchError < OAuthError; end
     class InvalidIdTokenError < OAuthError; end
+    # Google's signing keys couldn't be read, so the token was never checked.
+    class JwksUnavailableError < InvalidIdTokenError; end
     class InsufficientScopeError < OAuthError; end
     class InvalidGrantError < OAuthError; end
     class UnauthorizedEmailError < StandardError; end

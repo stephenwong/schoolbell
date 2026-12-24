@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "puma/const"
 require_relative "../lib/security/log_redactor"
 require_relative "../lib/security/body_size_limiter"
 
@@ -17,15 +18,22 @@ persistent_timeout 15
 # derived from the Rack limiter's constant so the two cannot drift (#58).
 http_content_length_limit SchoolBell::Security::BodySizeLimiter::MAX_BYTES
 
-lowlevel_error_handler do |error|
+# Puma passes the status only when all three parameters are required. 500 and 503
+# are faults here. The others (400, 501, 505) are requests Puma could not read,
+# whose message goes on to list every header, including the session cookie. Puma
+# writes its own line from error.inspect after this, so that is shortened too.
+lowlevel_error_handler do |error, _env, status|
   begin
-    SchoolBell::Security::LogRedactor.new(io: $stderr).error(
+    summary = error.message.to_s.lines(chomp: true).first.to_s
+    SchoolBell::Security::LogRedactor.new(io: $stderr).public_send(
+      [500, 503].include?(status) ? :error : :warn,
       event: "puma_lowlevel_error",
-      message: error.message.to_s,
+      message: summary,
       error_class: error.class.name.to_s
     )
+    error.define_singleton_method(:inspect) { "#<#{self.class}: #{summary}>" }
   rescue StandardError
     warn("puma_lowlevel_error class=#{error.class}")
   end
-  [500, { "content-type" => "text/plain" }, ["Internal Server Error"]]
+  [status, { "content-type" => "text/plain" }, [Puma::HTTP_STATUS_CODES[status].to_s]]
 end

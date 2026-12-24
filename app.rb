@@ -104,10 +104,9 @@ module SchoolBell
         deps[:logger].warn(event: "csrf_rejected", message: "CSRF token verification failed",
                            method: request.request_method, path: request.path)
         response.status = 403
-        ""
-      elsif e.is_a?(Rack::QueryParser::ParameterTypeError) ||
-            e.is_a?(Rack::QueryParser::InvalidParameterError) ||
-            e.is_a?(Rack::QueryParser::QueryLimitError)
+        # A plain form has left its page. A button on a card hasn't.
+        "This page is out of date. #{htmx_request? ? "Refresh" : "Go back, refresh"} it and try again."
+      elsif e.is_a?(Rack::BadRequest)
         deps[:logger].warn(event: "invalid_request_params", message: e.message, error_class: e.class.name)
         response.status = 400
         "Bad Request"
@@ -160,7 +159,7 @@ module SchoolBell
         unless r.get? || r.head?
           deps[:logger].warn(event: "unauthorized_mutation", message: "Unauthenticated mutation rejected",
                              method: r.request_method, path: r.path)
-          r.halt 401, "Unauthorized"
+          halt_signed_out(r)
         end
         r.redirect "/auth/login"
       end

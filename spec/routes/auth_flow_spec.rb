@@ -289,6 +289,20 @@ RSpec.describe SchoolBell::App do
       expect(last_response.status).to eq(200)
     end
 
+    it "signs out the account's other devices after the last sign-out record has expired" do
+      mocks[:store]["test_session_revocations"] = {
+        "sub-parent-1" => { min_version: (Time.now - (9 * 86_400)).to_i }
+      }
+      other_device = signed_in_csrf_and_cookie(path: "/settings")[:cookie]
+      mocks[:store]["test_session_revocations"].clear
+
+      post_with_csrf("/auth/logout", csrf: signed_in_csrf_and_cookie(path: "/settings")[:csrf])
+
+      get "/events", {}, "HTTP_COOKIE" => other_device
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers["location"]).to end_with("/auth/login")
+    end
+
     it "rejects replayed session cookie after disconnect" do
       signed_in = signed_in_csrf_and_cookie(path: "/settings")
       old_cookie = signed_in[:cookie]
@@ -305,10 +319,16 @@ RSpec.describe SchoolBell::App do
     end
 
     it "returns 401 for unauthenticated POST requests instead of redirecting" do
-      expect(deps[:logger]).to receive(:warn).with(hash_including(event: "unauthorized_mutation"))
+      expect(deps[:logger]).to receive(:warn).with(hash_including(event: "unauthorized_mutation")).twice
 
       post "/notices/skip_remaining"
       expect(last_response.status).to eq(401)
+      expect(last_response.body).to include("Your sign-in has expired", 'href="/auth/login"')
+
+      # Part of a page is being replaced, so the page's own script adds the link.
+      post "/notices/skip_remaining", {}, "HTTP_HX_REQUEST" => "true"
+      expect(last_response.status).to eq(401)
+      expect(last_response.body).to eq("Your sign-in has expired, so nothing was changed.")
     end
 
     it "serves GET /favicon.ico and /favicon.svg with 200 without redirecting" do
@@ -391,13 +411,21 @@ RSpec.describe SchoolBell::App do
       expect(last_response.status).to eq(403)
     end
 
-    it "logs csrf_rejected and returns empty 403 on CSRF failure" do
+    it "logs csrf_rejected and says that the page is out of date on CSRF failure" do
       sign_in_via_callback(mocks[:oauth])
       expect(deps[:logger]).to receive(:warn).with(hash_including(event: "csrf_rejected"))
 
       post "/notices/skip_remaining"
       expect(last_response.status).to eq(403)
-      expect(last_response.body).to eq("")
+      expect(last_response.body).to eq("This page is out of date. Go back, refresh it and try again.")
+    end
+
+    it "doesn't say to go back after a button on a card, which stays on its page" do
+      sign_in_via_callback(mocks[:oauth])
+
+      post "/notices/skip_remaining", {}, "HTTP_HX_REQUEST" => "true"
+      expect(last_response.status).to eq(403)
+      expect(last_response.body).to eq("This page is out of date. Refresh it and try again.")
     end
 
     it "redirects / to /demo when session is revoked" do
@@ -414,6 +442,25 @@ RSpec.describe SchoolBell::App do
 
       get "/auth/callback?a[]=1&a[b]=2"
       expect(last_response.status).to eq(400)
+    end
+
+    it "returns 400 for a form that was cut off or is malformed" do
+      expect(deps[:logger]).to receive(:warn).with(hash_including(event: "invalid_request_params"))
+
+      post "/demo/notices/skip_remaining", "--x\r\nfoo", "CONTENT_TYPE" => "multipart/form-data; boundary=x"
+      expect(last_response.status).to eq(400)
+    end
+
+    it "rejects a sign-in code that is not valid UTF-8 like any other bad code" do
+      get "/auth/callback?code=%FF&state=s1"
+      expect(last_response.status).to eq(403)
+
+      stub_oauth_authorization_url(mocks[:oauth])
+      expect(mocks[:oauth]).to receive(:exchange_code).with(hash_including(code: "a"))
+                                                      .and_raise(SchoolBell::Auth::OAuthError, "bad code")
+      get "/auth/login"
+      get "/auth/callback?code=a%FF&state=s1"
+      expect(last_response.status).to eq(403)
     end
 
     it "returns 400 and logs invalid_request_params for invalid UTF-8 query parameter names" do

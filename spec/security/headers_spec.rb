@@ -85,6 +85,21 @@ RSpec.describe SchoolBell::Security::Headers do
     expect(last_response.headers["pragma"]).to be_nil
   end
 
+  it "sends the same cache headers for an unchanged file (304) and part of a file (206)" do
+    digest = SchoolBell::Security::StaticAssets::DIGESTS.fetch("/css/base.css")
+    expected = {
+      ["/css/base.css", ""] => "public, max-age=3600, s-maxage=86400",
+      ["/css/base.css", "v=#{digest}"] => "public, max-age=31536000, immutable, s-maxage=86400",
+      ["/events", ""] => "no-store, private"
+    }
+
+    [304, 206].product(expected.to_a).each do |status, ((path, query), cache_control)|
+      app = described_class.new(->(_env) { [status, {}, []] })
+      _status, headers, = app.call({ "PATH_INFO" => path, "QUERY_STRING" => query })
+      expect(headers["cache-control"]).to eq(cache_control)
+    end
+  end
+
   it "serves immutable long cache for duplicate-slash paths with a matching ?v=" do
     digest = SchoolBell::Security::StaticAssets::DIGESTS.fetch("/css/base.css")
     status, headers, = app.call({ "PATH_INFO" => "//css//base.css", "QUERY_STRING" => "v=#{digest}" })
@@ -93,22 +108,28 @@ RSpec.describe SchoolBell::Security::Headers do
     expect(headers["cache-control"]).to eq("public, max-age=31536000, immutable, s-maxage=86400")
   end
 
-  it "keeps the 1-hour cache when ?v= is stale, and no-store on non-static paths" do
-    get "/css/base.css?v=deadbeef0000"
-
-    expect(last_response.status).to eq(200)
-    expect(last_response.headers["cache-control"]).to eq("public, max-age=3600, s-maxage=86400")
-
-    get "/?v=deadbeef0000"
-
-    expect(last_response.headers["cache-control"]).to eq("no-store, private")
+  # During a deploy the old version still answers some requests. If it were asked
+  # for a new page's stylesheet, a cached answer would leave the old styles in
+  # place for a day.
+  it "stops anything keeping a file under a version this instance doesn't have" do
+    ["/css/base.css?v=deadbeef0000", "/css/base.css?v=", "/?v=deadbeef0000"].each do |address|
+      get address
+      expect(last_response.headers["cache-control"]).to eq("no-store, private"), address
+      expect(last_response.headers["pragma"]).to eq("no-cache"), address
+    end
   end
 
-  it "keeps the 1-hour cache (not a 500) for malformed query strings on static assets" do
+  it "keeps the 1-hour cache for a query that names no version" do
+    get "/css/base.css?other=1"
+
+    expect(last_response.headers["cache-control"]).to eq("public, max-age=3600, s-maxage=86400")
+  end
+
+  it "serves the file (not a 500) when the version can't be read" do
     status, headers, = app.call({ "PATH_INFO" => "/css/base.css", "QUERY_STRING" => "v=%zz" })
 
     expect(status).to eq(200)
-    expect(headers["cache-control"]).to eq("public, max-age=3600, s-maxage=86400")
+    expect(headers["cache-control"]).to eq("no-store, private")
   end
 
   it "uses the first ?v= value when the parameter is repeated" do
@@ -119,7 +140,7 @@ RSpec.describe SchoolBell::Security::Headers do
       .to eq("public, max-age=31536000, immutable, s-maxage=86400")
 
     get "/css/base.css?v=wrong&v=#{digest}"
-    expect(last_response.headers["cache-control"]).to eq("public, max-age=3600, s-maxage=86400")
+    expect(last_response.headers["cache-control"]).to eq("no-store, private")
   end
 
   it "decorates a fallback 500 with query strings present without touching cache matching" do

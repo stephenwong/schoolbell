@@ -173,6 +173,18 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
                            error: SchoolBell::Auth::InvalidIdTokenError, message: /sub/)
     end
 
+    { "answers with an error" => { status: 503 }, "sends something else" => { body: "not-json" },
+      "can't be reached" => { raise_error: Faraday::ConnectionFailed.new("offline") } }.each do |problem, answer|
+      it "doesn't cut off the parent's other devices when Google's key server #{problem}" do
+        stub_token_response(body: token_response)
+        stub_jwks(**answer)
+        revoke = stub_revoke
+
+        expect { exchange_code_with }.to raise_error(SchoolBell::Auth::InvalidIdTokenError)
+        expect(revoke).not_to have_been_requested
+      end
+    end
+
     ["null", "[]", "123"].each do |body|
       it "raises OAuthError when the token endpoint returns a non-Hash JSON body (#{body})" do
         stub_token_response(body: body)

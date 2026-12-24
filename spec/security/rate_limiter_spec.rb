@@ -27,6 +27,8 @@ RSpec.describe SchoolBell::Security::RateLimiter do
 
     before do
       described_class.configure!
+      # A new minute starts a new count, so the real clock could fail these.
+      allow(Time).to receive(:now).and_return(Time.utc(2026, 1, 1, 12, 0, 5))
     end
 
     def hit_endpoint(verb, path, limit:, env:)
@@ -132,8 +134,6 @@ RSpec.describe SchoolBell::Security::RateLimiter do
     end
 
     it "throttles static assets after 300 hits per IP" do
-      allow(Time).to receive(:now).and_return(Time.utc(2026, 1, 1, 12, 0, 5))
-
       hit_endpoint(:get, "/css/base.css", limit: 300, env: { "REMOTE_ADDR" => "203.0.113.50" }) do |response|
         expect(response.headers["retry-after"]).to eq("55")
       end
