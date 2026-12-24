@@ -1,13 +1,16 @@
 # frozen_string_literal: true
 
+require_relative "../../lib/extraction/open_router_decisions_client"
+require_relative "quote_fixtures"
+
 # Shared fixtures and the match_all harness for the DuplicateMatcher specs
 # (#121, #122, #209). Lets are lazy, so specs that do not use a given
 # fixture pay nothing for it. Quote helpers build quotes from non-stop
 # words only, so the token count after normalization is exactly the
 # requested count.
-require_relative "../../lib/extraction/open_router_decisions_client"
-
 RSpec.shared_context "duplicate matcher fixtures" do
+  include QuoteFixtures
+
   let(:decisions_client) { instance_double(SchoolBell::Extraction::OpenRouterDecisionsClient) }
   let(:matcher) { SchoolBell::Dedup::DuplicateMatcher.new(decisions_client: decisions_client, enabled: true) }
   let(:fallback_matcher) { SchoolBell::Dedup::DuplicateMatcher.new(decisions_client: nil, enabled: false) }
@@ -37,17 +40,5 @@ RSpec.shared_context "duplicate matcher fixtures" do
       existing_notices: existing_notices, existing_routines: existing_routines,
       deadline: deadline
     )
-  end
-
-  # Exactly `count` normalized tokens: every word here survives
-  # Deduper.normalize_title (none are stop words), so no filler words
-  # need to be accounted for.
-  def quote_with_tokens(count)
-    %w[band concert semester friday hall evening recital choir students families welcome join]
-      .first(count).join(" ")
-  end
-
-  def band_concert_quote
-    quote_with_tokens(SchoolBell::Dedup::DuplicateMatcherFallback::MIN_QUOTE_TOKENS)
   end
 end

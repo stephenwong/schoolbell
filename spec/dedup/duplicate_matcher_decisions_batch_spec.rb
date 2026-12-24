@@ -1,11 +1,7 @@
 # frozen_string_literal: true
 
-require "digest"
 require "spec_helper"
-require_relative "../../lib/ingestion/quota_breaker"
-require_relative "../../lib/extraction/open_router_decisions_client"
 require_relative "../../lib/dedup/duplicate_matcher"
-require_relative "../../lib/security/log_redactor"
 require_relative "../support/duplicate_matcher_fixtures"
 require_relative "../support/decide_capture_helper"
 
@@ -13,8 +9,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
   include DecideCaptureHelper
 
   include_context "duplicate matcher fixtures"
-
-  max_choice_options = SchoolBell::Dedup::DuplicateMatcher::MAX_CHOICE_OPTIONS
 
   # Ranking fixture generator (#206): counts derive from the choice cap
   # (the default exceeds it by a small excess), and the tail title sits
@@ -64,35 +58,21 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       [captured, result]
     end
 
-    it "batches unmatched items into one call and never exposes raw fingerprints (opacity)" do
-      captured, = run_batch
+    it "asks about unmatched items in one call, by made-up ids, and merges what the AI picks" do
+      captured, result = run_batch
+      questions = captured[:questions]
 
-      serialized = [captured[:input], captured[:questions]].inspect
-      expect(serialized).not_to include(existing_ev_fp)
-      expect(serialized).not_to include(existing_rt_fp)
-      expect(serialized).not_to include(far_ev_fp)
-    end
-
-    it "asks noul/choice questions with opaque criteria ids, excluding the far notice (shape)" do
-      captured, = run_batch
-      captured_questions = captured[:questions]
-
-      expect(captured_questions["e0_rel"][:type]).to eq("noul")
-      expect(captured_questions["e0_dup"][:type]).to eq("choice")
-      expect(captured_questions["e0_dup"][:criteria].keys).to include("n0", "x0", "new_item")
-      expect(captured_questions["e0_dup"][:criteria].keys).not_to include("n1")
-
-      expect(captured_questions["r0_rel"][:type]).to eq("noul")
-      expect(captured_questions["r0_dup"][:type]).to eq("choice")
-      expect(captured_questions["r0_dup"][:criteria].keys).to include("x0", "new_item")
-    end
-
-    it "merges the event and routine Decisions picks (outcome)" do
-      _, result = run_batch
-
-      expect(result[:events]).to eq([{ event: new_ev, fingerprint: existing_ev_fp, action: :merge }])
-      expect(result[:routines]).to eq([{ routine: new_rt, fingerprint: existing_rt_fp, action: :merge }])
-      expect(result[:dropped]).to eq([])
+      serialized = [captured[:input], questions].inspect
+      [existing_ev_fp, existing_rt_fp, far_ev_fp].each { |fingerprint| expect(serialized).not_to include(fingerprint) }
+      expect(questions.values_at("e0_rel", "e0_dup", "r0_rel", "r0_dup").map { |question| question[:type] })
+        .to eq(%w[noul choice noul choice])
+      expect(questions["e0_dup"][:criteria].keys).to include("n0", "x0", "new_item")
+      expect(questions["e0_dup"][:criteria].keys).not_to include("n1")
+      expect(questions["r0_dup"][:criteria].keys).to include("x0", "new_item")
+      expect(questions["e0_dup"][:instructions]).to include("cancels, moves or changes a weekly routine is new")
+      expect(result).to eq(events: [{ event: new_ev, fingerprint: existing_ev_fp, action: :merge }],
+                           routines: [{ routine: new_rt, fingerprint: existing_rt_fp, action: :merge }],
+                           dropped: [])
     end
 
     it "sends only shortlisted candidate summaries in the Decisions input" do
@@ -106,8 +86,8 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       )
 
       run_matcher(matcher,
-                  events: [base_event], routines: [],
-                  existing_notices: existing_notices, existing_routines: [])
+                  events: [base_event],
+                  existing_notices: existing_notices)
 
       expect(captured[:input][:candidates].map { |c| c[:title] }).to eq(["Swimming Carnival"])
     end
@@ -140,8 +120,8 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(captured[:input][:candidates].map { |c| c[:title] }).to eq(["Swimming 2"])
     end
 
-    it "ranks a relevant routine into the shortlist before truncating at #{max_choice_options + 10} notices (#33)" do
-      notices = ranking_notices
+    it "ranks a routine and the last saved event into the 250 choices before cutting the list (#33)" do
+      notices = ranking_notices(tail_title: "Sports Uniform Gala Evening")
       rt_fp = "d" * 64
       existing_routines = [
         { "title" => "Sports Uniform", "days_of_week" => ["TU"], "year_groups" => ["Year 5"],
@@ -154,55 +134,13 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
         "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("x0", 0.91)
       )
 
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: notices,
-                                    existing_routines: existing_routines)
+      result = run_matcher(matcher, events: [event], existing_notices: notices, existing_routines: existing_routines)
 
       criteria_keys = captured[:questions]["e0_dup"][:criteria].keys
-      expect(criteria_keys).to include("x0")
-      expect(criteria_keys.size).to be <= described_class::MAX_CHOICE_OPTIONS
+      expect(criteria_keys).to include("x0", "n#{notices.size - 1}")
+      expect(criteria_keys.size).to eq(250)
       expect(result[:events]).to eq([])
-      expect(result[:dropped].first[:reason]).to eq("routine_overlap")
-      expect(result[:dropped].first[:matched_fingerprint]).to eq(rt_fp)
-    end
-
-    it "ranks a tail matching notice into the shortlist before truncating (#33)" do
-      notices = ranking_notices(tail_title: "Sports Uniform Gala Evening")
-      event = { "title" => "Sports Uniform Reminder", "start_date" => "2026-11-10", "year_groups" => ["Year 3"] }
-
-      captured = capture_decide(
-        decisions_client,
-        "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9)
-      )
-
-      run_matcher(matcher, events: [event], routines: [], existing_notices: notices, existing_routines: [])
-
-      expect(captured[:questions]["e0_dup"][:criteria].keys).to include("n#{notices.size - 1}")
-    end
-
-    it "tells the AI that news about a routine is new" do
-      captured = capture_decide(
-        decisions_client, "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9)
-      )
-      carnival = { "title" => "Swimming Carnival", "start_date" => "2026-11-10" }
-      saved = carnival.merge("title" => "Athletics Carnival", "fingerprint" => "a" * 64, "status" => "pending")
-      run_matcher(matcher, events: [carnival], routines: [], existing_notices: [saved], existing_routines: [])
-
-      expect(captured[:questions]["e0_dup"][:instructions])
-        .to include("cancels, moves or changes a weekly routine is new")
-    end
-
-    it "caps choice options at MAX_CHOICE_OPTIONS" do
-      notices = ranking_notices
-
-      captured = capture_decide(
-        decisions_client,
-        "e0_rel" => score_answer(0.9), "e0_dup" => choice_answer("new_item", 0.9)
-      )
-
-      run_matcher(matcher, events: [base_event], routines: [], existing_notices: notices, existing_routines: [])
-
-      captured_questions = captured[:questions]
-      expect(captured_questions["e0_dup"][:criteria].size).to eq(250)
+      expect(result[:dropped].first.values_at(:reason, :matched_fingerprint)).to eq(["routine_overlap", rt_fp])
     end
   end
 end

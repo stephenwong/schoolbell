@@ -1,11 +1,7 @@
 # frozen_string_literal: true
 
-require "digest"
 require "spec_helper"
-require_relative "../../lib/ingestion/quota_breaker"
-require_relative "../../lib/extraction/open_router_decisions_client"
 require_relative "../../lib/dedup/duplicate_matcher"
-require_relative "../../lib/security/log_redactor"
 require_relative "../support/duplicate_matcher_fixtures"
 require_relative "../support/decide_capture_helper"
 
@@ -13,9 +9,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
   include DecideCaptureHelper
 
   include_context "duplicate matcher fixtures"
-
-  high_overlap = SchoolBell::Dedup::DuplicateMatcherFallback::HIGH_OVERLAP
-  min_quote_tokens = SchoolBell::Dedup::DuplicateMatcherFallback::MIN_QUOTE_TOKENS
 
   describe "Step 1: exact fast path" do
     it "merges exact fingerprint matches for events and routines with 0 API calls" do
@@ -56,9 +49,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
       result = run_matcher(matcher,
                            events: [base_event, new_ev],
-                           routines: [],
-                           existing_notices: existing_notices,
-                           existing_routines: [])
+                           existing_notices: existing_notices)
 
       captured_questions = captured[:questions]
       expect(result[:events].first)
@@ -70,25 +61,24 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
     end
   end
 
-  describe "merged notice exact-match resolution" do
-    it "follows merged_into chain to the active root fingerprint" do
-      merged_fp = SchoolBell::Dedup::Deduper.fingerprint(base_event)
-      mid_fp = "c" * 64
-      root_fp = "d" * 64
-      existing_notices = [
-        base_event.merge(fingerprint: merged_fp, status: "merged", merged_into: mid_fp),
-        { "title" => "Mid", "fingerprint" => mid_fp, "status" => "merged", "merged_into" => root_fp },
-        { "title" => "Root", "fingerprint" => root_fp, "status" => "pending" }
-      ]
+  it "follows merged_into from an exact match to the event that was kept, stopping at a gap or a loop" do
+    fp = SchoolBell::Dedup::Deduper.fingerprint(base_event)
+    merged = ->(id, into) { { "title" => "Mid", "fingerprint" => id, "status" => "merged", "merged_into" => into } }
+    copy = ->(into) { base_event.merge(fingerprint: fp, status: "merged", merged_into: into) }
+    saved = {
+      "a chain" => [copy.call("c" * 64), merged.call("c" * 64, "d" * 64),
+                    { "title" => "Root", "fingerprint" => "d" * 64, "status" => "pending" }],
+      "a loop" => [copy.call("b" * 64), merged.call("b" * 64, fp)],
+      "a missing target" => [copy.call("c" * 64)],
+      "no target" => [copy.call(nil)]
+    }
+    expect(decisions_client).not_to receive(:decide)
 
-      expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher,
-                           events: [base_event], routines: [],
-                           existing_notices: existing_notices, existing_routines: [])
-
-      expect(result[:events])
-        .to eq([{ event: base_event, fingerprint: root_fp, action: :merge, merged_id: merged_fp }])
+    kept = saved.transform_values do |notices|
+      run_matcher(matcher, events: [base_event], existing_notices: notices)[:events].first[:fingerprint]
     end
+
+    expect(kept).to eq("a chain" => "d" * 64, "a loop" => fp, "a missing target" => "c" * 64, "no target" => fp)
   end
 
   describe "canonical_key partition_exact" do
@@ -114,9 +104,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
       result = run_matcher(matcher,
                            events: [incoming],
-                           routines: [],
-                           existing_notices: existing_notices,
-                           existing_routines: [])
+                           existing_notices: existing_notices)
 
       expect(result[:events]).to eq([{ event: incoming, fingerprint: existing_fp, action: :merge }])
     end
@@ -129,39 +117,16 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
         "year_groups" => ["Year 3"], "fingerprint" => "a" * 64, "status" => "pending" }.merge(overrides)
     end
 
-    it "does not canonical-merge same-title/date sessions with conflicting time and disjoint years" do
-      existing_fp = "a" * 64
-      existing_notices = [notice_with("fingerprint" => existing_fp)]
-      incoming = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "11:00",
-                   "year_groups" => ["Year 5"] }
+    it "does not canonical-merge on a time conflict, or a year conflict, alone" do
+      outcomes = { "time" => { "start_time" => "11:00" }, "years" => { "year_groups" => ["Year 5"] } }
+                 .transform_values do |change|
+        incoming = notice_with(change).except("fingerprint", "status")
+        entry = run_matcher(fallback_matcher, events: [incoming], existing_notices: [notice_with])[:events].first
+        [entry[:action], entry[:event]["possible_duplicate_of"]]
+      end
 
-      result = run_matcher(fallback_matcher, events: [incoming], routines: [], existing_notices: existing_notices,
-                                             existing_routines: [])
-
-      expect(result[:events].first[:action]).to eq(:possible_duplicate)
-      expect(result[:events].first[:event]["possible_duplicate_of"]).to eq(existing_fp)
-    end
-
-    it "does not canonical-merge on time conflict alone" do
-      existing_fp = "a" * 64
-      existing_notices = [notice_with("fingerprint" => existing_fp)]
-
-      by_time = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "11:00",
-                  "year_groups" => ["Year 3"] }
-      result = run_matcher(fallback_matcher, events: [by_time], routines: [], existing_notices: existing_notices,
-                                             existing_routines: [])
-      expect(result[:events].first[:action]).to eq(:possible_duplicate)
-    end
-
-    it "does not canonical-merge on year conflict alone" do
-      existing_fp = "a" * 64
-      existing_notices = [notice_with("fingerprint" => existing_fp)]
-
-      by_years = { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
-                   "year_groups" => ["Year 5"] }
-      result = run_matcher(fallback_matcher, events: [by_years], routines: [], existing_notices: existing_notices,
-                                             existing_routines: [])
-      expect(result[:events].first[:action]).to eq(:possible_duplicate)
+      flagged = [:possible_duplicate, "a" * 64]
+      expect(outcomes).to eq("time" => flagged, "years" => flagged)
     end
 
     it "still canonical-merges a Year 3 existing notice with a Whole School incoming (superset wildcard)" do
@@ -174,8 +139,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
                    "year_groups" => ["Whole School"], "location" => "School Pool" }
 
       expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
+      result = run_matcher(matcher, events: [incoming], existing_notices: existing_notices)
       expect(result[:events].first).to eq({ event: incoming, fingerprint: existing_fp, action: :merge })
     end
   end
@@ -220,102 +184,48 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       .to eq([{ action: :merge, fingerprint: "a" * 64 }, { action: :merge, fingerprint: "b" * 64 }])
   end
 
-  describe "exact into skipped vs active canonical (#54)" do
-    let(:active_fp) { "b" * 64 }
-
-    def active_twin
-      { "title" => "Swimming Carnival", "start_date" => "2026-11-10", "start_time" => "09:00",
-        "location" => "School Pool", "year_groups" => ["Year 3", "Year 4"],
-        "fingerprint" => "b" * 64, "status" => "pending" }
+  describe "an exact match that a parent skipped, beside an active twin (#53, #54)" do
+    let(:routine) { { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] } }
+    let(:twin) { { "fingerprint" => "b" * 64, "status" => "pending" } }
+    let(:kinds) do
+      { events: [base_event, SchoolBell::Dedup::Deduper.fingerprint(base_event),
+                 base_event.merge("location" => "School Pool")],
+        routines: [routine, SchoolBell::Dedup::Deduper.routine_fingerprint(routine),
+                   routine.merge("year_groups" => ["year 3"])] }
     end
 
-    it "merges to the active canonical twin instead of a skipped exact fingerprint" do
-      exact_fp = SchoolBell::Dedup::Deduper.fingerprint(base_event)
-      existing_notices = [base_event.merge(fingerprint: exact_fp, status: "skipped"), active_twin]
-
+    # The block gives the saved copies, from the incoming item's ID and its active twin.
+    def matched
       expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [base_event], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-      expect(result[:events].first[:fingerprint]).to eq(active_fp)
-      expect(result[:events].first[:action]).to eq(:merge)
+      kinds.to_h do |kind, (item, id, active)|
+        existing = yield(item, id, active.merge(twin))
+        key = kind == :events ? :existing_notices : :existing_routines
+        entry = run_matcher(matcher, kind => [item], key => existing)[kind].first
+        [kind, entry.values_at(:action, :fingerprint)]
+      end
     end
 
-    it "merges to the active canonical twin when the exact fingerprint merges into a skipped root" do
-      exact_fp = SchoolBell::Dedup::Deduper.fingerprint(base_event)
-      skipped_fp = "9" * 64
-      existing_notices = [
-        base_event.merge(fingerprint: exact_fp, status: "merged", merged_into: skipped_fp),
-        { "title" => "Skipped Root", "fingerprint" => skipped_fp, "status" => "skipped" },
-        active_twin
-      ]
+    def all_matched(fingerprints) = fingerprints.transform_values { |fingerprint| [:merge, fingerprint] }
 
-      expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [base_event], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-      expect(result[:events].first[:fingerprint]).to eq(active_fp)
+    it "merges into the active twin, not the skipped copy" do
+      result = matched { |item, id, active| [item.merge(fingerprint: id, status: "skipped"), active] }
+
+      expect(result).to eq(all_matched(events: "b" * 64, routines: "b" * 64))
     end
 
-    it "still merges to a lone skipped exact fingerprint when no active canonical twin exists" do
-      exact_fp = SchoolBell::Dedup::Deduper.fingerprint(base_event)
-      existing_notices = [base_event.merge(fingerprint: exact_fp, status: "skipped")]
+    it "merges into the active twin when the copy was merged into a skipped one" do
+      result = matched do |item, id, active|
+        [item.merge(fingerprint: id, status: "merged", merged_into: "9" * 64),
+         { "title" => "Skipped Root", "fingerprint" => "9" * 64, "status" => "skipped" }, active]
+      end
 
-      expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [base_event], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-      expect(result[:events].first[:fingerprint]).to eq(exact_fp)
-    end
-  end
-
-  describe "routine exact into skipped vs active canonical (#53+#54)" do
-    let(:active_fp) { "b" * 64 }
-
-    def active_routine_twin
-      { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["year 3"],
-        "fingerprint" => "b" * 64, "status" => "pending" }
+      expect(result).to eq(all_matched(events: "b" * 64, routines: "b" * 64))
     end
 
-    it "merges to the active canonical twin instead of a skipped exact routine fingerprint" do
-      skipped_routine = { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
-      exact_fp = SchoolBell::Dedup::Deduper.routine_fingerprint(skipped_routine)
-      existing_routines = [skipped_routine.merge(fingerprint: exact_fp, status: "skipped"), active_routine_twin]
-      incoming = skipped_routine.dup
+    it "still matches a skipped copy that has no active twin" do
+      result = matched { |item, id, _| [item.merge(fingerprint: id, status: "skipped")] }
 
-      expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [], routines: [incoming], existing_notices: [],
-                                    existing_routines: existing_routines)
-      expect(result[:routines].first[:fingerprint]).to eq(active_fp)
-      expect(result[:routines].first[:action]).to eq(:merge)
-    end
-
-    it "merges to the active canonical twin when the exact routine fingerprint merges into a skipped root" do
-      skipped_routine = { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
-      exact_fp = SchoolBell::Dedup::Deduper.routine_fingerprint(skipped_routine)
-      skipped_fp = "9" * 64
-      existing_routines = [
-        skipped_routine.merge(fingerprint: exact_fp, status: "merged", merged_into: skipped_fp),
-        { "title" => "Skipped Root", "fingerprint" => skipped_fp, "status" => "skipped" },
-        active_routine_twin
-      ]
-      incoming = skipped_routine.dup
-
-      expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [], routines: [incoming], existing_notices: [],
-                                    existing_routines: existing_routines)
-      expect(result[:routines].first[:fingerprint]).to eq(active_fp)
-      expect(result[:routines].first[:action]).to eq(:merge)
-    end
-
-    it "still merges to a lone skipped exact routine fingerprint when no active canonical twin exists" do
-      skipped_routine = { "title" => "Sports Uniform Day", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
-      exact_fp = SchoolBell::Dedup::Deduper.routine_fingerprint(skipped_routine)
-      existing_routines = [skipped_routine.merge(fingerprint: exact_fp, status: "skipped")]
-      incoming = skipped_routine.dup
-
-      expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [], routines: [incoming], existing_notices: [],
-                                    existing_routines: existing_routines)
-      expect(result[:routines].first[:fingerprint]).to eq(exact_fp)
-      expect(result[:routines].first[:action]).to eq(:merge)
+      expect(result).to eq(all_matched(kinds.transform_values { |_, id, _| id }))
     end
   end
 
@@ -335,13 +245,12 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       b_fp = "b" * 64
 
       expect(decisions_client).not_to receive(:decide)
-      result_ab = run_matcher(matcher, events: [incoming], routines: [],
-                                       existing_notices: canonical_candidates(a_fp, b_fp), existing_routines: [])
+      result_ab = run_matcher(matcher, events: [incoming],
+                                       existing_notices: canonical_candidates(a_fp, b_fp))
       expect(result_ab[:events].first[:fingerprint]).to eq(a_fp)
 
-      result_ba = run_matcher(matcher, events: [incoming], routines: [],
-                                       existing_notices: canonical_candidates(a_fp, b_fp).reverse,
-                                       existing_routines: [])
+      result_ba = run_matcher(matcher, events: [incoming],
+                                       existing_notices: canonical_candidates(a_fp, b_fp).reverse)
       expect(result_ba[:events].first[:fingerprint]).to eq(b_fp)
     end
   end
@@ -356,52 +265,55 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
         "fingerprint" => "a" * 64, "status" => "pending" }.merge(overrides)
     end
 
-    def stub_new_item
-      stub_decide(decisions_client,
-                  "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9))
+    it "merges a reordered title, an ampersand or a shared long quote without calling Decisions" do
+      pairs = {
+        "reordered" => [{ "title" => "School Band Semester 2 Concert" },
+                        { "title" => "Semester 2 School Band Concert" }],
+        "ampersand" => [{ "title" => "Band & Choir Night" }, { "title" => "Band and Choir Night" }],
+        "shared quote" => [notice_with, { "title" => "Band Evening Recital", "source_quote" => quote }]
+      }
+      expect(decisions_client).not_to receive(:decide)
+
+      outcomes = pairs.transform_values do |existing, incoming|
+        event = { "start_date" => "2026-11-10" }.merge(incoming)
+        saved = notice_with("source_quote" => nil).merge(existing)
+        result = run_matcher(matcher, events: [event], existing_notices: [saved])
+        result[:events].map { |entry| [entry[:action], entry[:fingerprint], entry[:event]["title"]] }
+      end
+
+      expect(outcomes).to eq(pairs.transform_values { |_, incoming| [[:merge, "a" * 64, incoming["title"]]] })
     end
 
-    it "merges reordered titles with token overlap >= #{high_overlap} without calling Decisions" do
-      existing_fp = "a" * 64
-      existing_notices = [
-        { "title" => "School Band Semester 2 Concert", "start_date" => "2026-11-10",
-          "fingerprint" => existing_fp, "status" => "pending" }
-      ]
-      incoming = { "title" => "Semester 2 School Band Concert", "start_date" => "2026-11-10" }
+    it "leaves these to the AI, which says that each is new" do
+      recital = { "title" => "Band Evening Recital", "start_date" => "2026-11-10", "source_quote" => quote }
+      band = { "title" => "School Band Semester 2 Concert", "source_quote" => nil }
+      short = quote_with_tokens(SchoolBell::Dedup::DuplicateMatcherFallback::MIN_QUOTE_TOKENS - 1)
+      choir = "Choir members should arrive at the hall by four thirty for warm up exercises"
+      at_nine = notice_with("start_time" => "09:00", "year_groups" => ["Year 3"])
+      cases = {
+        "another date" => [{ "title" => "Semester 2 School Band Concert", "start_date" => "2026-11-12" },
+                           notice_with(band)],
+        "a skipped event" => [recital, notice_with("status" => "skipped")],
+        "a merged event" => [recital, notice_with("status" => "merged", "merged_into" => "c" * 64)],
+        "other years" => [recital.merge("year_groups" => ["Year 5"]), at_nine],
+        "another time" => [recital.merge("year_groups" => ["Year 3"], "start_time" => "10:00"), at_nine],
+        "a short quote" => [recital.merge("source_quote" => short), notice_with("source_quote" => short)],
+        "two claimants" => [recital, notice_with, notice_with("title" => "Evening Concert", "fingerprint" => "b" * 64)],
+        "two mentions" => [recital.except("source_quote").merge("mentions" => [{ "quote" => quote },
+                                                                               { "quote" => choir }]),
+                           notice_with,
+                           notice_with("title" => "Choir Evening", "source_quote" => choir, "fingerprint" => "b" * 64)],
+        "a one-word title" => [{ "title" => "Mass", "start_date" => "2026-11-10" },
+                               notice_with("title" => "School Mass", "source_quote" => nil)]
+      }
+      allow(decisions_client).to receive(:decide)
+        .and_return("e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9))
 
-      expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-      expect(result[:events]).to eq([{ event: incoming, fingerprint: existing_fp, action: :merge }])
-    end
+      outcomes = cases.transform_values do |incoming, *existing|
+        run_matcher(matcher, events: [incoming], existing_notices: existing)[:events].map { |entry| entry[:action] }
+      end
 
-    it "merges & vs and title variants without calling Decisions" do
-      existing_fp = "b" * 64
-      existing_notices = [
-        { "title" => "Band & Choir Night", "start_date" => "2026-11-10",
-          "fingerprint" => existing_fp, "status" => "pending" }
-      ]
-      incoming = { "title" => "Band and Choir Night", "start_date" => "2026-11-10" }
-
-      expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-      expect(result[:events].first[:action]).to eq(:merge)
-      expect(result[:events].first[:fingerprint]).to eq(existing_fp)
-    end
-
-    it "merges events sharing an identical >= #{min_quote_tokens}-token source_quote without calling Decisions" do
-      existing_fp = "c" * 64
-      existing_notices = [notice_with("fingerprint" => existing_fp)]
-      incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10", "source_quote" => quote }
-
-      expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-      expect(result[:events].size).to eq(1)
-      expect(result[:events].first[:action]).to eq(:merge)
-      expect(result[:events].first[:fingerprint]).to eq(existing_fp)
-      expect(result[:events].first[:event]["title"]).to eq("Band Evening Recital")
+      expect(outcomes).to eq(cases.transform_values { [:new] })
     end
 
     it "prefers the approved candidate on an equal token-score tie regardless of notice order" do
@@ -416,8 +328,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       incoming = { "title" => "Semester 2 Band Concert", "start_date" => "2026-11-10" }
 
       expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
+      result = run_matcher(matcher, events: [incoming], existing_notices: existing_notices)
       expect(result[:events].first[:fingerprint]).to eq(approved_fp)
     end
 
@@ -432,138 +343,9 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
                    "source_quote" => quote, "year_groups" => ["Year 3"] }
 
       expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
+      result = run_matcher(matcher, events: [incoming], existing_notices: existing_notices)
       expect(result[:events].first[:fingerprint]).to eq(kept_fp)
       expect(result[:events].first[:action]).to eq(:merge)
-    end
-
-    it "does not deterministically merge reordered titles on a different date" do
-      existing_notices = [
-        { "title" => "School Band Semester 2 Concert", "start_date" => "2026-11-10",
-          "fingerprint" => "a" * 64, "status" => "pending" }
-      ]
-      incoming = { "title" => "Semester 2 School Band Concert", "start_date" => "2026-11-12" }
-
-      stub_new_item
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-      expect(result[:events].first[:action]).to eq(:new)
-    end
-
-    [{ "status" => "skipped" }, { "status" => "merged", "merged_into" => "c" * 64 }].each do |state|
-      it "does not deterministically merge into a #{state["status"]} notice sharing the quote" do
-        incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10", "source_quote" => quote }
-
-        stub_new_item
-        result = run_matcher(matcher, events: [incoming], existing_notices: [notice_with(state)])
-        expect(result[:events].first[:action]).to eq(:new)
-      end
-    end
-
-    it "rejects quote merges on disjoint year_groups" do
-      existing = notice_with("start_time" => "09:00", "year_groups" => ["Year 3"])
-
-      stub_new_item
-      by_years = { "title" => "Band Evening Recital", "start_date" => "2026-11-10",
-                   "source_quote" => quote, "year_groups" => ["Year 5"] }
-      result = run_matcher(matcher, events: [by_years], routines: [], existing_notices: [existing],
-                                    existing_routines: [])
-      expect(result[:events].first[:action]).to eq(:new)
-    end
-
-    it "rejects quote merges on conflicting start_times" do
-      existing = notice_with("start_time" => "09:00", "year_groups" => ["Year 3"])
-
-      stub_new_item
-      by_time = { "title" => "Band Evening Recital", "start_date" => "2026-11-10",
-                  "source_quote" => quote, "start_time" => "10:00", "year_groups" => ["Year 3"] }
-      result = run_matcher(matcher, events: [by_time], routines: [], existing_notices: [existing],
-                                    existing_routines: [])
-      expect(result[:events].first[:action]).to eq(:new)
-    end
-
-    it "rejects quotes under #{min_quote_tokens} tokens" do
-      short_quote = quote_with_tokens(SchoolBell::Dedup::DuplicateMatcherFallback::MIN_QUOTE_TOKENS - 1)
-      short_existing = [notice_with("source_quote" => short_quote)]
-      incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10", "source_quote" => short_quote }
-
-      stub_new_item
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: short_existing,
-                                    existing_routines: [])
-      expect(result[:events].first[:action]).to eq(:new)
-    end
-
-    it "rejects ambiguous multi-claimant quotes" do
-      ambiguous_existing = [
-        notice_with,
-        notice_with("title" => "Evening Concert", "fingerprint" => "b" * 64)
-      ]
-      incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10", "source_quote" => quote }
-
-      stub_new_item
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: ambiguous_existing,
-                                    existing_routines: [])
-      expect(result[:events].first[:action]).to eq(:new)
-    end
-
-    it "rejects quote merges when different mentions match different candidates" do
-      other_quote = "Choir members should arrive at the hall by four thirty for warm up exercises"
-      existing_notices = [
-        notice_with,
-        notice_with("title" => "Choir Evening", "source_quote" => other_quote, "fingerprint" => "b" * 64)
-      ]
-      incoming = { "title" => "Band Evening Recital", "start_date" => "2026-11-10",
-                   "mentions" => [{ "quote" => quote }, { "quote" => other_quote }] }
-
-      stub_new_item
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-      expect(result[:events].first[:action]).to eq(:new)
-    end
-
-    it "rejects single-token token-only matches deterministically" do
-      existing_notices = [
-        { "title" => "School Mass", "start_date" => "2026-11-10",
-          "fingerprint" => "a" * 64, "status" => "pending" }
-      ]
-      incoming = { "title" => "Mass", "start_date" => "2026-11-10" }
-
-      stub_new_item
-      result = run_matcher(matcher, events: [incoming], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-      expect(result[:events].first[:action]).to eq(:new)
-    end
-  end
-
-  describe "merged cycle resolution" do
-    it "resolves merged cycles safely" do
-      fp = SchoolBell::Dedup::Deduper.fingerprint(base_event)
-      cycle = [
-        base_event.merge(fingerprint: fp, status: "merged", merged_into: "b" * 64),
-        base_event.merge(fingerprint: "b" * 64, status: "merged", merged_into: fp)
-      ]
-      result = run_matcher(matcher, events: [base_event], routines: [], existing_notices: cycle, existing_routines: [])
-      expect(result[:events].first[:fingerprint]).to eq(fp)
-    end
-
-    it "resolves a missing merged_into target safely" do
-      fp = SchoolBell::Dedup::Deduper.fingerprint(base_event)
-      dangling = [base_event.merge(fingerprint: fp, status: "merged", merged_into: "c" * 64)]
-      result = run_matcher(matcher, events: [base_event], routines: [],
-                                    existing_notices: dangling, existing_routines: [])
-      expect(result[:events].first[:fingerprint]).to eq("c" * 64)
-    end
-
-    it "resolves a merged notice with no merged_into target to itself" do
-      merged_fp = SchoolBell::Dedup::Deduper.fingerprint(base_event)
-      existing_notices = [base_event.merge(fingerprint: merged_fp, status: "merged")]
-
-      expect(decisions_client).not_to receive(:decide)
-      result = run_matcher(matcher, events: [base_event], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-
-      expect(result[:events]).to eq([{ event: base_event, fingerprint: merged_fp, action: :merge }])
     end
   end
 
@@ -579,7 +361,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       ]
       incoming = routine_fields.merge("title" => "And")
 
-      result = run_matcher(fallback_matcher, events: [], routines: [incoming], existing_notices: [],
+      result = run_matcher(fallback_matcher, routines: [incoming],
                                              existing_routines: existing_routines)
 
       expect(result[:routines].first[:action]).to eq(:new)
@@ -595,7 +377,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       ]
       incoming = routine_fields.merge("days_of_week" => ["tu"])
 
-      result = run_matcher(fallback_matcher, events: [], routines: [incoming], existing_notices: [],
+      result = run_matcher(fallback_matcher, routines: [incoming],
                                              existing_routines: existing_routines)
 
       expect(result[:routines].first).to eq({ routine: incoming, fingerprint: root_fp, action: :merge })
@@ -616,7 +398,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
       stub_decide(decisions_client,
                   "r0_rel" => score_answer(0.95), "r0_dup" => choice_answer("new_item", 0.9))
-      result = run_matcher(matcher, events: [], routines: [incoming], existing_notices: [],
+      result = run_matcher(matcher, routines: [incoming],
                                     existing_routines: existing_routines)
 
       expect(result[:routines].first[:action]).to eq(:new)

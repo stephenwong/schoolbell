@@ -1,11 +1,7 @@
 # frozen_string_literal: true
 
-require "digest"
 require "spec_helper"
-require_relative "../../lib/ingestion/quota_breaker"
-require_relative "../../lib/extraction/open_router_decisions_client"
 require_relative "../../lib/dedup/duplicate_matcher"
-require_relative "../../lib/security/log_redactor"
 require_relative "../support/duplicate_matcher_fixtures"
 require_relative "../support/decide_capture_helper"
 
@@ -14,8 +10,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
   include_context "duplicate matcher fixtures"
 
-  min_quote_tokens = SchoolBell::Dedup::DuplicateMatcherFallback::MIN_QUOTE_TOKENS
-
   describe "DuplicateMatcherFallback#decide_event" do
     let(:fallback) { SchoolBell::Dedup::DuplicateMatcherFallback.new }
     let(:notice) { { title: "Swimming Carnival", start_date: "2026-11-10", fingerprint: "n" * 64 } }
@@ -23,11 +17,36 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       { title: "Sports", days_of_week: ["TU"], year_groups: [], fingerprint: "r" * 64 }
     end
 
-    it "returns merge action, matched fingerprint, and score for an exact title/date match" do
-      merge = fallback.decide_event(
-        { "title" => "Swimming Carnival", "start_date" => "2026-11-10" }, [notice], []
+    it "decides between merging, flagging, leaving out a routine's reminder and keeping as new" do
+      day = { "start_date" => "2026-11-10" }
+      carnival = day.merge("title" => "Swimming Carnival")
+      plural = day.merge("title" => "Swimming Carnivals")
+      quoted = notice.merge(title: "Concert Evening", source_quote: band_concert_quote)
+      cases = {
+        "same title and date" => [carnival, [notice]],
+        "part of the title" => [carnival, [notice.merge(title: "Swimming Carnival Gala Extra")]],
+        "a routine's reminder" => [day.merge("title" => "Sports"), [], [routine]],
+        "nothing alike" => [day.merge("title" => "Art Show"), []],
+        "a shared quote" => [day.merge("title" => "Band Recital", "source_quote" => band_concert_quote), [quoted]],
+        "only a stop word differs" => [day.merge("title" => "Mass Year 6"), [notice.merge(title: "Mass for Year 6")]],
+        "other years" => [plural.merge("year_groups" => ["Year 5"]), [notice.merge(year_groups: ["Year 3"])]],
+        "another time" => [plural.merge("start_time" => "10:00"), [notice.merge(start_time: "09:00")]],
+        "a one-word title" => [day.merge("title" => "Mass"), [notice.merge(title: "The Mass")]]
+      }
+
+      outcomes = cases.transform_values do |event, notices, routines|
+        outcome = fallback.decide_event(event, notices, routines || [])
+        [outcome[:action], outcome[:matched_fingerprint], outcome[:score].round(2)]
+      end
+
+      saved = "n" * 64
+      expect(outcomes).to eq(
+        "same title and date" => [:merge, saved, 1.0], "part of the title" => [:possible_duplicate, saved, 0.67],
+        "a routine's reminder" => [:routine_overlap, "r" * 64, 1.0], "nothing alike" => [:new, nil, 0.0],
+        "a shared quote" => [:merge, saved, 1.0], "only a stop word differs" => [:merge, saved, 1.0],
+        "other years" => [:possible_duplicate, saved, 1.0], "another time" => [:possible_duplicate, saved, 1.0],
+        "a one-word title" => [:possible_duplicate, saved, 1.0]
       )
-      expect(merge).to eq(action: :merge, matched_fingerprint: "n" * 64, score: 1.0)
     end
 
     it "matches a string-keyed candidate via FieldLookup title access (#48)" do
@@ -40,23 +59,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(merge).to eq(action: :merge, matched_fingerprint: "n" * 64, score: 1.0)
     end
 
-    it "returns possible_duplicate for a partial title overlap on the same date" do
-      possible = fallback.decide_event(
-        { "title" => "Swimming Carnival", "start_date" => "2026-11-10" },
-        [notice.merge(title: "Swimming Carnival Gala Extra")], []
-      )
-      expect(possible[:action]).to eq(:possible_duplicate)
-      expect(possible[:matched_fingerprint]).to eq("n" * 64)
-      expect(possible[:score]).to be_within(0.01).of(2.0 / 3.0)
-    end
-
-    it "returns routine_overlap for an event matching an existing routine" do
-      overlap = fallback.decide_event(
-        { "title" => "Sports", "start_date" => "2026-11-10" }, [], [routine]
-      )
-      expect(overlap).to eq(action: :routine_overlap, matched_fingerprint: "r" * 64, score: 1.0)
-    end
-
     it "compares an event only with routines that run on its date" do
       event = { "title" => "Sports", "start_date" => "2026-11-10" }
       term = ->(from, to) { [routine.merge(start_date: from, end_date: to)] }
@@ -64,11 +66,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(fallback.decide_event(event, [], term.call("2026-10-12", "2026-12-18"))[:action]).to eq(:routine_overlap)
       expect(fallback.decide_event(event, [], term.call("2026-07-21", "2026-09-25"))[:action]).to eq(:new)
       expect(fallback.decide_event(event, [], term.call("2027-02-02", nil))[:action]).to eq(:new)
-    end
-
-    it "returns new with a zero score when nothing matches" do
-      fresh = fallback.decide_event({ "title" => "Art Show", "start_date" => "2026-11-10" }, [], [])
-      expect(fresh).to eq(action: :new, matched_fingerprint: nil, score: 0.0)
     end
 
     it "returns zero similarity when either token list is empty" do
@@ -98,57 +95,9 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(result[:dropped]).to eq([])
     end
 
-    it "merges on identical >= #{min_quote_tokens}-token source_quote with score 1.0 under different titles" do
-      quote = band_concert_quote
-      notice = { title: "Concert Evening", start_date: "2026-11-10", source_quote: quote,
-                 fingerprint: "n" * 64 }
-      event = { "title" => "Band Recital", "start_date" => "2026-11-10", "source_quote" => quote }
-
-      expect(fallback.decide_event(event, [notice], []))
-        .to eq(action: :merge, matched_fingerprint: "n" * 64, score: 1.0)
-    end
-
-    it "merges stop-word-only title differences keeping the token score" do
-      notice = { title: "Mass for Year 6", start_date: "2026-11-10", fingerprint: "n" * 64 }
-      event = { "title" => "Mass Year 6", "start_date" => "2026-11-10" }
-
-      expect(fallback.decide_event(event, [notice], []))
-        .to eq(action: :merge, matched_fingerprint: "n" * 64, score: 1.0)
-    end
-
-    it "does not merge on disjoint year_groups, flagging possible_duplicate instead" do
-      base_notice = { title: "Swimming Carnival", start_date: "2026-11-10", fingerprint: "n" * 64 }
-
-      by_years = fallback.decide_event(
-        { "title" => "Swimming Carnivals", "start_date" => "2026-11-10", "year_groups" => ["Year 5"] },
-        [base_notice.merge(year_groups: ["Year 3"])], []
-      )
-      expect(by_years[:action]).to eq(:possible_duplicate)
-      expect(by_years[:matched_fingerprint]).to eq("n" * 64)
-    end
-
-    it "does not merge on conflicting start_times, flagging possible_duplicate instead" do
-      base_notice = { title: "Swimming Carnival", start_date: "2026-11-10", fingerprint: "n" * 64 }
-
-      by_time = fallback.decide_event(
-        { "title" => "Swimming Carnivals", "start_date" => "2026-11-10", "start_time" => "10:00" },
-        [base_notice.merge(start_time: "09:00")], []
-      )
-      expect(by_time[:action]).to eq(:possible_duplicate)
-    end
-
     it "singularizes before rejecting filler words so plural fillers do not survive (#55)" do
       expect(fallback.normalize_title_tokens("Band Concerts Days Reminders")).to eq(%w[band concert])
       expect(fallback.normalize_title_tokens("Schools Annual Uniforms")).to eq([])
-    end
-
-    it "does not merge single-token stop-word variants, flagging possible_duplicate instead" do
-      notice = { title: "The Mass", start_date: "2026-11-10", fingerprint: "n" * 64 }
-      event = { "title" => "Mass", "start_date" => "2026-11-10" }
-
-      outcome = fallback.decide_event(event, [notice], [])
-      expect(outcome[:action]).to eq(:possible_duplicate)
-      expect(outcome[:score]).to eq(1.0)
     end
   end
 
@@ -177,9 +126,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(decisions_client).not_to receive(:decide)
       result = run_matcher(matcher,
                            events: [event],
-                           routines: [],
-                           existing_notices: existing_notices,
-                           existing_routines: [])
+                           existing_notices: existing_notices)
       expect(result[:events]).to eq([{ event: event, fingerprint: existing_fp, action: :merge }])
     end
 
@@ -192,9 +139,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
       result = run_matcher(fallback_matcher,
                            events: [event],
-                           routines: [],
-                           existing_notices: existing_notices,
-                           existing_routines: [])
+                           existing_notices: existing_notices)
 
       expect(result[:events].size).to eq(1)
       expect(result[:events].first[:action]).to eq(:possible_duplicate)
@@ -223,7 +168,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       ]
 
       result = run_matcher(fallback_matcher,
-                           events: [event], routines: [], existing_notices: [], existing_routines: existing_routines)
+                           events: [event], existing_routines: existing_routines)
 
       expect(result[:dropped]).to eq([])
       expect(result[:events].first[:action]).to eq(:new)
@@ -238,9 +183,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       ]
 
       result = run_matcher(fallback_matcher,
-                           events: [],
                            routines: [routine],
-                           existing_notices: [],
                            existing_routines: existing_routines)
 
       expect(result[:routines]).to eq([{ routine: routine, fingerprint: rt_fp, action: :merge }])
@@ -249,9 +192,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
     it "keeps unmatched items as :new with canonical fingerprint" do
       result = run_matcher(fallback_matcher,
                            events: [base_event],
-                           routines: [base_routine],
-                           existing_notices: [],
-                           existing_routines: [])
+                           routines: [base_routine])
 
       expect(result[:events]).to eq(
         [

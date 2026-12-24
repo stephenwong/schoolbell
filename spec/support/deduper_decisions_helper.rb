@@ -1,11 +1,15 @@
 # frozen_string_literal: true
 
+require_relative "quote_fixtures"
+
 # Stub/seed helpers for the NoticeDeduplicator specs (#125, #126, #127,
 # #216). Host groups must provide `repo`, `decisions_client`, and `fp`
 # (see notice_deduplicator_context). Probabilities-shaped, transitive,
 # bogus-choice, and new_item blocks stay inline in the specs — only the
 # single-question choice-pick family goes through stub_decisions_pick.
 module DeduperDecisionsHelper
+  include QuoteFixtures
+
   # Single-question family: answers the first questions key with a
   # choice/confidence pick. With `prefix:`, the first criteria key
   # starting with that prefix is picked (criteria order puts candidate
@@ -40,7 +44,7 @@ module DeduperDecisionsHelper
   # Per-item repo failure (#126): wraps the real method and raises only
   # for `failing_fp`, delegating otherwise. Handles both the positional
   # `(src, tgt)` and keyword `(src, **kwargs)` originals. `error:` is a
-  # String (raised as RuntimeError), an exception instance/class, or a
+  # String (raised as RuntimeError), an exception instance, or a
   # callable building the exception from the failing fingerprint. Three
   # typed examples (merge/skip/flag) stay separate in the spec — this
   # helper only shares the stubbing mechanics.
@@ -64,17 +68,6 @@ module DeduperDecisionsHelper
     repo.upsert_routine(fp(char), attrs)
   end
 
-  # Quote fixtures (#209): exactly `count` normalized tokens from
-  # non-stop words, mirroring DuplicateMatcherFixtures#quote_with_tokens.
-  def quote_with_tokens(count)
-    %w[band concert semester friday hall evening recital choir students families welcome join]
-      .first(count).join(" ")
-  end
-
-  def band_concert_quote
-    quote_with_tokens(SchoolBell::Dedup::DuplicateMatcherFallback::MIN_QUOTE_TOKENS)
-  end
-
   # Movable clock for the #13 in-flight deadline pair (#216 only — the
   # counting_clock threshold examples keep their own mechanism).
   # Returns [clock, base, advance], where advance.call(t) moves the
@@ -92,7 +85,6 @@ module DeduperDecisionsHelper
   def repo_failure_error(error, src)
     case error
     when Proc then error.call(src)
-    when Class then error.new("Source notice #{src} already merged into another event")
     else error
     end
   end

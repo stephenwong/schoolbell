@@ -1,11 +1,7 @@
 # frozen_string_literal: true
 
-require "digest"
 require "spec_helper"
-require_relative "../../lib/ingestion/quota_breaker"
-require_relative "../../lib/extraction/open_router_decisions_client"
 require_relative "../../lib/dedup/duplicate_matcher"
-require_relative "../../lib/security/log_redactor"
 require_relative "../support/duplicate_matcher_fixtures"
 require_relative "../support/decide_capture_helper"
 
@@ -33,18 +29,14 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       run_matcher(matcher, events: [event], existing_notices: [notice_with(saved)])[:events].first
     end
 
-    it "is kept as a possible duplicate, so a new date is never thrown away" do
-      moved = { "title" => "Swimming Carnival", "start_date" => "2026-11-17" }
-
-      expect(match(moved, {})).to include(action: :possible_duplicate,
-                                          fingerprint: SchoolBell::Dedup::Deduper.fingerprint(moved))
-    end
-
-    it "is kept as a possible duplicate when it moved to an earlier day, or to a later start in a longer event" do
+    it "is kept as a possible duplicate, whether it moved later, earlier or to a later start in a longer event" do
       camp = { "end_date" => "2026-11-12" }
-      earlier = { "title" => "Swimming Carnival", "start_date" => "2026-11-09" }
-      starts_later = { "title" => "Swimming Carnival", "start_date" => "2026-11-11", "end_date" => "2026-11-12" }
+      later = { "title" => "Swimming Carnival", "start_date" => "2026-11-17" }
+      earlier = later.merge("start_date" => "2026-11-09")
+      starts_later = later.merge("start_date" => "2026-11-11", "end_date" => "2026-11-12")
 
+      expect(match(later, {})).to include(action: :possible_duplicate,
+                                          fingerprint: SchoolBell::Dedup::Deduper.fingerprint(later))
       expect([match(earlier, {}), match(earlier, camp), match(starts_later, camp)].map { |entry| entry[:action] })
         .to all(eq(:possible_duplicate))
     end
@@ -84,7 +76,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
       stub_decide(decisions_client, "e0_rel" => score_answer(0.12))
 
-      result = run_matcher(matcher, events: [ad_event], routines: [], existing_notices: [], existing_routines: [])
+      result = run_matcher(matcher, events: [ad_event])
 
       expect(result[:events]).to eq([])
       expect(result[:dropped]).to eq(
@@ -105,8 +97,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
       result = run_matcher(matcher,
                            events: [event],
-                           routines: [],
-                           existing_notices: [],
                            existing_routines: existing_routines)
 
       expect(result[:events]).to eq([])
@@ -133,9 +123,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
       result = run_matcher(matcher,
                            events: [event],
-                           routines: [],
-                           existing_notices: existing_notices,
-                           existing_routines: [])
+                           existing_notices: existing_notices)
 
       expect(result[:events].size).to eq(1)
       entry = result[:events].first
@@ -202,10 +190,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       )
 
       result = run_matcher(matcher,
-                           events: [soft_event, deadline_event, real_event],
-                           routines: [],
-                           existing_notices: [],
-                           existing_routines: [])
+                           events: [soft_event, deadline_event, real_event])
 
       captured_questions = captured[:questions]
       expect(captured_questions).to have_key("e0_act")
@@ -229,10 +214,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       )
 
       result = run_matcher(matcher,
-                           events: [whole_school_event, missing_yg_event, known_yg_event],
-                           routines: [],
-                           existing_notices: [],
-                           existing_routines: [])
+                           events: [whole_school_event, missing_yg_event, known_yg_event])
 
       captured_questions = captured[:questions]
       expect(captured_questions).to have_key("e0_all")
@@ -248,7 +230,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       stub_decide(decisions_client,
                   "e0_rel" => score_answer(0.95), "e0_rtn" => score_answer(0.88))
 
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: [], existing_routines: [])
+      result = run_matcher(matcher, events: [event])
       expect(result[:events].first[:event]["likely_routine"]).to be(true)
       expect(result[:events].first[:event]["needs_review"]).to be(true)
     end
@@ -264,10 +246,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
                   "e2_rel" => score_answer(0.95), "e2_cat" => choice_answer("community", 0.40))
 
       result = run_matcher(matcher,
-                           events: [good_event, bad_cat_event, low_conf_event],
-                           routines: [],
-                           existing_notices: [],
-                           existing_routines: [])
+                           events: [good_event, bad_cat_event, low_conf_event])
 
       expect(result[:events][0][:event]["category"]).to eq("sport")
       expect(result[:events][1][:event]["category"]).to be_nil
@@ -295,9 +274,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
       result = run_matcher(matcher,
                            events: [incoming],
-                           routines: [],
-                           existing_notices: existing_notices,
-                           existing_routines: [])
+                           existing_notices: existing_notices)
 
       entry = result[:events].first
       expect(entry[:action]).to eq(:possible_duplicate)
@@ -312,7 +289,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
                   "e0_dup" => { "probabilities" => { "n0" => 0.80, "n1" => 0.10, "n2" => 0.05, "new_item" => 0.05 } })
 
       result = run_matcher(matcher,
-                           events: [incoming], routines: [], existing_notices: existing_notices, existing_routines: [])
+                           events: [incoming], existing_notices: existing_notices)
 
       expect(result[:events]).to eq([{ event: incoming, fingerprint: "1" * 64, action: :merge }])
     end
@@ -325,7 +302,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
                   "e0_rel" => score_answer(0.90),
                   "e0_dup" => { "probabilities" => { "x0" => 0.40, "new_item" => 0.20 } })
 
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: [],
+      result = run_matcher(matcher, events: [event],
                                     existing_routines: existing_routines)
       expect(result[:dropped]).to eq([])
       expect(result[:events].first[:action]).to eq(:new)
@@ -340,7 +317,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       stub_decide(decisions_client,
                   "r0_rel" => score_answer(0.95), "r0_dup" => choice_answer("new_item", 0.9))
 
-      result = run_matcher(matcher, events: [], routines: [incoming], existing_notices: [],
+      result = run_matcher(matcher, routines: [incoming],
                                     existing_routines: existing_routines)
 
       expect(result[:events]).to eq([])
@@ -395,8 +372,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
                   "e0_dup" => choice_answer("n0", 0.90),
                   "e1_dup" => choice_answer("n0", 0.90))
 
-      result = run_matcher(matcher, events: events, routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
+      result = run_matcher(matcher, events: events, existing_notices: existing_notices)
 
       expect(result[:events].map { |entry| entry[:action] }).to eq(%i[possible_duplicate possible_duplicate])
     end
@@ -409,8 +385,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       stub_decide(decisions_client,
                   "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("n0", 0.90))
 
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
+      result = run_matcher(matcher, events: [event], existing_notices: existing_notices)
 
       expect(result[:events].first[:action]).to eq(:merge)
       expect(result[:events].first[:fingerprint]).to eq(existing_fp)
@@ -429,8 +404,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
       stub_decide(decisions_client, "e0_rel" => score_answer(0.9))
 
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
+      result = run_matcher(matcher, events: [event], existing_notices: existing_notices)
 
       expect(result[:events].first[:action]).to eq(:new)
     end

@@ -10,8 +10,6 @@ require_relative "../../lib/dedup/notice_deduplicator"
 RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
   include_context "notice deduplicator"
 
-  high_overlap = SchoolBell::Dedup::DedupPolicy::HIGH_OVERLAP
-
   describe "#run" do
     it "returns zero counts without calling Decisions API when fewer than 2 items exist" do
       seed_notice("a", title: "Swimming Carnival")
@@ -93,25 +91,15 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(build_deduper(decisions_client: nil, enabled: false).run).to eq(expected_counts)
     end
 
-    it "tells the AI that news about a routine is new" do
-      seed_notice("a", title: "Athletics Carnival", status: "approved")
-      seed_notice("b", title: "Track Exhibition Gala")
-      stub_decisions_pick(decisions_client, prefix: "n", confidence: 0.1)
-      build_deduper.run
-
-      expect(decisions_client).to have_received(:decide) do |questions:, **|
-        expect(questions.values.first[:instructions]).to include("cancels, moves or changes a weekly routine is new")
-      end
-    end
-
-    it "tells the AI each event's date and start time, and each routine's days and years" do
+    it "tells the AI each date, start time and routine, and that news about a routine is new" do
       seed_notice("a", title: "Athletics Carnival", status: "approved")
       seed_notice("b", title: "Track Exhibition Gala", start_time: "17:00", year_groups: ["Year 2"])
       upsert_sport_routine
       stub_decisions_pick(decisions_client, prefix: "n", confidence: 0.1)
       build_deduper.run
 
-      expect(decisions_client).to have_received(:decide) do |input:, **|
+      expect(decisions_client).to have_received(:decide) do |input:, questions:|
+        expect(questions.values.first[:instructions]).to include("cancels, moves or changes a weekly routine is new")
         carnival = { id: "n0", kind: "event", title: "Athletics Carnival", start_date: "2026-12-20", year_groups: [] }
         routine = { id: "x0", kind: "routine", title: "Sport Uniform", days_of_week: ["MO"], year_groups: ["year 2"] }
         expect(input[:pending_events]).to eq([{ id: "p1", kind: "event", title: "Track Exhibition Gala",
@@ -175,15 +163,26 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(repo.get_notice(fp("b"))[:status]).to eq("approved")
     end
 
-    it "merges token-identical duplicates deterministically without calling Decisions API" do
-      seed_notice("a", title: "Book Week Parade", status: "approved")
-      seed_notice("b", title: "Book Week Parade Reminder")
-
+    it "merges duplicates the plain rules are sure of, without calling Decisions API" do
+      quote = { source_quote: band_concert_quote }
+      pairs = {
+        "a filler word" => ["Book Week Parade", "Book Week Parade Reminder", {}],
+        "0.8 alike" => ["Cross Country", "Cross Country Run", {}],
+        "punctuation" => ["End of Year Mass – Whole School", "End of Year Mass: Whole School", {}],
+        "word order" => ["School Band Semester 2 Concert", "Semester 2 School Band Concert", {}],
+        "a shared quote" => ["Semester 2 Concert", "Band Evening Recital", quote]
+      }
       expect(decisions_client).not_to receive(:decide)
-      result = build_deduper.run
 
-      expect(result).to eq(expected_counts(merged: 1))
-      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
+      outcomes = pairs.transform_values do |kept_title, copy_title, shared|
+        fresh_repo!
+        seed_notice("a", title: kept_title, status: "approved", **shared)
+        seed_notice("b", title: copy_title, location: "Hall", **shared)
+        counts = build_deduper.run
+        [counts, repo.get_notice(fp("a"))[:location], repo.get_notice(fp("b"))[:status]]
+      end
+
+      expect(outcomes).to eq(pairs.transform_values { [expected_counts(merged: 1), "Hall", "merged"] })
     end
 
     it "handles routine overlap, possible duplicate, distinct event, and disabled mode in fallback" do
@@ -242,15 +241,6 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(deduper.run).to eq(expected_counts)
     end
 
-    it "merges token-overlap duplicates at exactly #{high_overlap} deterministically without calling Decisions API" do
-      seed_notice("a", title: "Cross Country")
-      seed_notice("b", title: "Cross Country Run")
-      expect(decisions_client).not_to receive(:decide)
-      expect(build_deduper.run)
-        .to eq(expected_counts(merged: 1))
-      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
-    end
-
     it "prefers pending notices with more populated fields as the canonical copy" do
       seed_notice("a", title: "School Disco")
       seed_notice("b", title: "School Disco Night", location: "Main Hall", start_time: "18:00", action_required: true)
@@ -261,42 +251,6 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(result).to eq(expected_counts(merged: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
       expect(repo.get_notice(fp("a"))[:status]).to eq("merged")
-    end
-
-    it "merges exact [start_date, normalized_title] duplicates deterministically without calling Decisions API" do
-      seed_notice("a", title: "End of Year Mass – Whole School", start_date: "2026-12-10", status: "approved")
-      seed_notice("b", title: "End of Year Mass: Whole School", start_date: "2026-12-10", location: "School Hall")
-
-      expect(decisions_client).not_to receive(:decide)
-      result = build_deduper.run
-
-      expect(result).to eq(expected_counts(merged: 1))
-      expect(repo.get_notice(fp("a"))[:location]).to eq("School Hall")
-      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
-    end
-
-    it "merges reordered-title duplicates deterministically without calling Decisions API" do
-      seed_notice("a", title: "School Band Semester 2 Concert", status: "approved")
-      seed_notice("b", title: "Semester 2 School Band Concert", location: "Main Hall")
-
-      expect(decisions_client).not_to receive(:decide)
-      result = build_deduper.run
-
-      expect(result).to eq(expected_counts(merged: 1))
-      expect(repo.get_notice(fp("a"))[:location]).to eq("Main Hall")
-      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
-    end
-
-    it "merges identical-quote duplicates deterministically without calling Decisions API" do
-      quote = band_concert_quote
-      seed_notice("a", title: "Semester 2 Concert", source_quote: quote, status: "approved")
-      seed_notice("b", title: "Band Evening Recital", source_quote: quote)
-
-      expect(decisions_client).not_to receive(:decide)
-      result = build_deduper.run
-
-      expect(result).to eq(expected_counts(merged: 1))
-      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
     end
 
     it "never merges away a calendar-linked pending source matching a reordered title variant" do

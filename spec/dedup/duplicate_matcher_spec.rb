@@ -1,9 +1,6 @@
 # frozen_string_literal: true
 
-require "digest"
 require "spec_helper"
-require_relative "../../lib/ingestion/quota_breaker"
-require_relative "../../lib/extraction/open_router_decisions_client"
 require_relative "../../lib/dedup/duplicate_matcher"
 require_relative "../../lib/security/log_redactor"
 require_relative "../support/duplicate_matcher_fixtures"
@@ -29,7 +26,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
         )
       )
 
-      run_matcher(logged_matcher, events: [base_event], routines: [], existing_notices: [], existing_routines: [])
+      run_matcher(logged_matcher, events: [base_event])
     end
 
     it "logs decisions_fallback warning with error details when Decisions API fails" do
@@ -46,7 +43,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       )
 
       result = run_matcher(logged_matcher,
-                           events: [base_event], routines: [], existing_notices: [], existing_routines: [])
+                           events: [base_event])
       expect(result[:events].size).to eq(1)
     end
   end
@@ -61,7 +58,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
                                                                 "choice" => "new_item", "confidence" => 0.9
                                                               })
       result = run_matcher(timed,
-                           events: [base_event], routines: [], existing_notices: [], existing_routines: [],
+                           events: [base_event],
                            deadline: 100.0)
       expect(result[:events].first[:action]).to eq(:new)
     end
@@ -73,8 +70,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(decisions_client).not_to receive(:decide)
 
       result = run_matcher(timed,
-                           events: [base_event], routines: [],
-                           existing_notices: [], existing_routines: [], deadline: 50.0)
+                           events: [base_event], deadline: 50.0)
 
       expect(result[:events]).to eq([{ event: base_event, fingerprint: SchoolBell::Dedup::Deduper.fingerprint(base_event),
                                        action: :new }])

@@ -35,13 +35,9 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       answer_with("Track and Field" => ["Athletics Carnival", 0.95], "House Races" => ["Track and Field", 0.95])
     end
 
-    it "keeps an event at another time than the event at the end of the chain" do
+    it "keeps an event at another time than the one at the end of the chain, and names that one in its warning" do
       expect(build_deduper.run).to eq(expected_counts(merged: 1, flagged: 1))
       expect(statuses("a", "b", "c")).to eq(%w[approved merged pending])
-    end
-
-    it "names the kept event in the warning, not the copy that has gone" do
-      build_deduper.run
       expect(repo.get_notice(fp("c"))).to include(
         possible_duplicate_of: fp("a"), possible_duplicate_title: "Athletics Carnival"
       )
