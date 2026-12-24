@@ -75,6 +75,11 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
 - **`gemini_client.rb`** makes one call with the text and images, and gets JSON back in the shape set by `Schema`.
 - **`sanitizer.rb`** and its folder strip HTML and unknown links, check dates, limit lengths and mark low-confidence items for review.
 - **`decisions_client.rb`** asks Gemini whether two items are the same.
+- **`open_router_client.rb`** and **`open_router_decisions_client.rb`** do the same two jobs through OpenRouter, which offers many companies' models. The live app doesn't use them yet; only the evals do. `prompt.rb` holds the prompt they use.
+
+## Testing AI models: `evals/`
+
+`evals/run.rb` scores a model against newsletters whose right answers are known. It is only run by hand, never in CI, and isn't part of the live app. It uses the app's own page reader, clients, sanitizer and duplicate matcher, but not its database. [Comparing AI models](runbooks/compare-models.md) explains how to use it.
 
 ## Duplicates: `lib/dedup/`
 

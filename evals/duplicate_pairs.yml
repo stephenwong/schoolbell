@@ -1,0 +1,84 @@
+# Made-up events for testing the duplicate check. `saved` is already in the app and `new`
+# has just been read. The app can't settle any of these without asking the model.
+#
+# wanted: same       they are one event, so the app should merge them
+#         different  they are two events, so it must not
+#         keep       a real event, so it must not be dropped as irrelevant
+#         drop       an advertisement, roster or thank you, so it should be
+- name: "track and field day is the athletics carnival"
+  wanted: same
+  new: { title: "Track and Field Day", start_date: "2030-08-14", start_time: "09:00", description: "Races and jumps at the oval" }
+  saved: { title: "Athletics Carnival", start_date: "2030-08-14", start_time: "09:00" }
+- name: "graduation dinner is the farewell evening"
+  wanted: same
+  new: { title: "Year 6 Graduation Dinner", start_date: "2030-12-10", start_time: "18:00", description: "Farewell for our leavers", year_groups: ["Year 6"] }
+  saved: { title: "Farewell Evening for Leavers", start_date: "2030-12-10", start_time: "18:00", year_groups: ["Year 6"] }
+- name: "three-way conferences are the interviews"
+  wanted: same
+  new: { title: "Three-Way Conferences", start_date: "2030-06-25", start_time: "15:30", description: "Parents, teacher and child meet" }
+  saved: { title: "Parent Teacher Interviews", start_date: "2030-06-25", start_time: "15:30" }
+- name: "no school is the pupil free day"
+  wanted: same
+  new: { title: "No School for Students", start_date: "2030-04-29", description: "Staff development day" }
+  saved: { title: "Pupil Free Day", start_date: "2030-04-29" }
+- name: "wear what you like is mufti day"
+  wanted: same
+  new: { title: "Wear What You Like Day", start_date: "2030-05-17", description: "Gold coin donation" }
+  saved: { title: "Mufti Day", start_date: "2030-05-17" }
+- name: "christmas play is the nativity"
+  wanted: same
+  new: { title: "Christmas Play", start_date: "2030-12-05", start_time: "18:00", description: "Students act out the nativity" }
+  saved: { title: "Nativity Performance", start_date: "2030-12-05", start_time: "18:00" }
+- name: "picture day is school photos"
+  wanted: same
+  new: { title: "Picture Day", start_date: "2030-03-07", description: "Class and portrait photos" }
+  saved: { title: "School Photos", start_date: "2030-03-07" }
+- name: "5pm Masses at two churches"
+  wanted: different
+  new: { title: "Christmas Eve Mass at St Aidan's", start_date: "2030-12-24", start_time: "17:00" }
+  saved: { title: "Christmas Eve Vigil, Holy Family Church", start_date: "2030-12-24", start_time: "17:00" }
+- name: "parents' group and school council"
+  wanted: different
+  new: { title: "P&F Meeting", start_date: "2030-05-14", start_time: "19:00" }
+  saved: { title: "School Advisory Council", start_date: "2030-05-14", start_time: "19:00" }
+- name: "camp payment and the camp"
+  wanted: different
+  new: { title: "Final camp balance due", start_date: "2030-08-28", year_groups: ["Year 5"] }
+  saved: { title: "Year 5 Camp", start_date: "2030-09-11", year_groups: ["Year 5"] }
+- name: "rehearsal and concert"
+  wanted: different
+  new: { title: "Dress Rehearsal", start_date: "2030-11-20", start_time: "09:30", description: "For the Christmas concert" }
+  saved: { title: "Christmas Concert", start_date: "2030-11-21", start_time: "18:00" }
+- name: "leavers' Mass and dinner"
+  wanted: different
+  new: { title: "Leavers' Mass", start_date: "2030-12-10", start_time: "10:00", year_groups: ["Year 6"] }
+  saved: { title: "Year 6 Farewell Dinner", start_date: "2030-12-10", start_time: "18:00", year_groups: ["Year 6"] }
+- name: "two carnivals for different grades"
+  wanted: different
+  new: { title: "Infants Sports Morning", start_date: "2030-08-14", start_time: "09:00", year_groups: ["Kindergarten", "Year 1", "Year 2"] }
+  saved: { title: "Primary Athletics Carnival", start_date: "2030-08-14", start_time: "09:00", year_groups: ["Year 3", "Year 4", "Year 5", "Year 6"] }
+- name: "feast day Mass and activities"
+  wanted: different
+  new: { title: "Feast Day Fun Activities", start_date: "2030-10-04", start_time: "11:30" }
+  saved: { title: "Feast Day Mass", start_date: "2030-10-04", start_time: "09:30" }
+- name: "Christmas Day Mass"
+  wanted: keep
+  new: { title: "Christmas Day Mass", start_date: "2030-12-25", start_time: "09:00", description: "At the parish church" }
+- name: "end of year Mass"
+  wanted: keep
+  new: { title: "End of Year Thanksgiving Mass", start_date: "2030-12-12", start_time: "10:00" }
+- name: "excursion form due"
+  wanted: keep
+  new: { title: "Excursion forms and payment due", start_date: "2030-05-03", description: "Return to the office" }
+- name: "raffle tickets due"
+  wanted: keep
+  new: { title: "Raffle tickets due back", start_date: "2030-06-14", description: "Return sold and unsold tickets to the office" }
+- name: "sponsor's open home"
+  wanted: drop
+  new: { title: "Sample Realty open home", start_date: "2030-05-11", start_time: "11:00", description: "Our sponsor invites you to inspect" }
+- name: "canteen roster"
+  wanted: drop
+  new: { title: "Canteen volunteers: Robin Sample, Kit Example", start_date: "2030-05-06" }
+- name: "thanks for the fete"
+  wanted: drop
+  new: { title: "Thank you for a wonderful fete", start_date: "2030-05-04", description: "What a great day we had last Saturday" }

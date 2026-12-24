@@ -1,0 +1,40 @@
+# Made up. Shows how to key services at two churches, and one that runs past midnight.
+scan_date: "2027-12-07"
+kind: example
+events:
+  - title: "End of Year Mass"
+    kind: must
+    date: "2027-12-09"
+    time: "09:30"
+  - title: "Giving tree closes"
+    kind: clutter
+    date: "2027-12-10"
+    also: ["Giving tree gifts"]
+  - title: "Last day for students"
+    kind: must
+    date: "2027-12-14"
+    also: ["Last day of Term 4"]
+  - title: "Christmas Eve Mass"
+    kind: must
+    date: "2027-12-24"
+    time: "17:00"
+    place: "St Aidan's Church"
+  - title: "Christmas Eve Mass"
+    kind: must
+    date: "2027-12-24"
+    time: ["17:00", "17:30"]
+    place: "All Saints Church"
+    also: ["Christmas Eve Mass with Carols"]
+  - title: "Midnight Mass"
+    kind: must
+    date: "2027-12-24"
+    time: "23:30"
+    place: "St Aidan's Church"
+    also: ["Midnight Mass with Carols"]
+    or: [{ date: "2027-12-25", time: "00:00" }, { end: "2027-12-25" }]
+  - title: "Christmas Day Mass"
+    kind: must
+    date: "2027-12-25"
+    time: "09:00"
+    place: "All Saints Church"
+routines: []

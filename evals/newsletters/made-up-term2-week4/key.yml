@@ -1,0 +1,36 @@
+# Made up. Shows what a key looks like. docs/runbooks/compare-models.md explains the fields.
+scan_date: "2027-05-18"
+kind: example
+events:
+  - title: "Bake sale"
+    kind: clutter
+    date: "2027-05-14"
+    note: "Already over"
+  - title: "Staff planning meeting"
+    kind: clutter
+    date: "2027-05-24"
+  - title: "Athletics Carnival"
+    kind: must
+    date: "2027-05-26"
+    time: "09:00"
+  - title: "After school care Pancake Afternoon"
+    kind: clutter
+    date: "2027-05-27"
+    also: ["Pancake Afternoon"]
+  - title: "Year 5 camp medical forms due"
+    kind: must
+    date: "2027-06-01"
+    also: ["Medical forms due"]
+  - title: "Book Fair"
+    kind: must
+    date: "2027-06-03"
+    time: "08:15"
+    note: "Only on the flyer"
+  - title: "Year 5 Camp"
+    kind: must
+    date: "2027-06-09"
+    end: "2027-06-11"
+    due: "2027-06-01"
+    place: "Gumnut Lodge"
+routines:
+  - { title: "Library", years: ["Year 2"], days: [MO] }

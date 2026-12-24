@@ -2,6 +2,7 @@
 **/.env*
 .claude/
 spec/
+evals/
 docs/
 coverage/
 *.log

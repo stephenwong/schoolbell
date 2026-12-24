@@ -153,6 +153,7 @@ Open `http://localhost:8080` 👀
 | 📸 **Page Screenshots** | `SCREENSHOTS=1 bundle exec rspec spec/browser` (saved to `tmp/screenshots/`) |
 | 🧹 **Linter** | `bundle exec rubocop` |
 | 🔒 **Security Scan** | `bundle exec brakeman --force --no-pager` |
+| 🎯 **AI Model Test** | `bundle exec ruby evals/run.rb muse-ember-high` (costs money, see [Comparing AI models](docs/runbooks/compare-models.md)) |
 | 📦 **Gem Audit** | `bundle exec bundler-audit check --update` |
 
 The browser specs need a headless Chrome. Install it once per machine (needs Node's `npx`, about 280 MB):
