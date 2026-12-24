@@ -486,7 +486,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     end
 
     Timeout.timeout(5) { entered.pop }
-    sleep 0.3
+    wait_for_both(race_pipeline)
     release << true
     release << true
     results = threads.map(&:value)
@@ -582,7 +582,7 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     winner = ingest_in_thread.call
     Timeout.timeout(5) { entered.pop }
     waiter = ingest_in_thread.call
-    sleep 0.3
+    wait_for_both(waiter_pipeline)
     now = 40.0
     release << true
     winner_result = winner.value
