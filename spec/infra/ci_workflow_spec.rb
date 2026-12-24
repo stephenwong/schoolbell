@@ -193,6 +193,9 @@ RSpec.describe "CI/CD workflow build speed (BL-017)" do
   end
 
   it "never cancels a deploy, or drops one that is waiting" do
-    expect(workflow).to match(/group: deploy-prod\s*\n\s*cancel-in-progress: false\s*\n\s*queue: max\n/)
+    jobs = workflow_jobs
+    expect(jobs.dig("terraform-apply caller", "concurrency"))
+      .to eq("group" => "deploy-prod", "cancel-in-progress" => false, "queue" => "max")
+    expect(jobs.fetch("publish-image caller")).not_to include("concurrency")
   end
 end

@@ -225,6 +225,8 @@ RSpec.describe SchoolBell::Security::LogRedactor do
       cases["#{name} = pair"] = ["#{name} = #{secret} ok=1", "#{name}=[REDACTED] ok=1"]
     end
     cases["two in one message"] = ["password=#{secret} token=#{secret}", "password=[REDACTED] token=[REDACTED]"]
+    cases["two in one address"] = ["https://app.test/cb?token=#{secret}&code=#{secret}",
+                                   "https://app.test/cb?token=[REDACTED]&code=[REDACTED]"]
 
     expect(cases.transform_values { |(message, _)| redacted(message) })
       .to eq(cases.transform_values { |(_, expected)| expected })
