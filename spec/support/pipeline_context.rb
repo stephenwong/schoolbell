@@ -4,6 +4,7 @@ require_relative "fake_firestore"
 require_relative "schoolzine_fixture"
 require_relative "../../lib/security/log_redactor"
 require_relative "../../lib/dedup/duplicate_matcher"
+require_relative "../../lib/extraction/open_router_decisions_client"
 require_relative "../../lib/ingestion/pipeline"
 require_relative "../../lib/store/firestore_repo"
 
