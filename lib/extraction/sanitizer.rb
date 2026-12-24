@@ -94,10 +94,6 @@ module SchoolBell
         TextScrub.scrub_string(value)
       end
 
-      def self.strip_html_tags(text)
-        TextScrub.strip_html_tags(text)
-      end
-
       private
 
       def scrub_strings(value)

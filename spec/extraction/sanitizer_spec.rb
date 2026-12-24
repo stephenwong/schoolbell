@@ -27,27 +27,19 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(event["section_name"]).to eq("Important Dates")
     end
 
-    newsletter_date_today = Date.new(2026, 6, 15)
-    [
-      ["keeps newsletter_date equal to today", newsletter_date_today.iso8601, newsletter_date_today.iso8601],
-      ["keeps newsletter_date exactly 12 months before today",
-       (newsletter_date_today << 12).iso8601, (newsletter_date_today << 12).iso8601],
-      ["keeps newsletter_date exactly 12 months after today",
-       (newsletter_date_today >> 12).iso8601, (newsletter_date_today >> 12).iso8601],
-      ["nils newsletter_date one day beyond 12 months before today", (newsletter_date_today << 12) - 1, nil],
-      ["nils newsletter_date one day beyond 12 months after today", (newsletter_date_today >> 12) + 1, nil],
-      ["nils malformed newsletter_date 12/05/2026", "12/05/2026", nil],
-      ["nils invalid newsletter_date 2026-13-01", "2026-13-01", nil],
-      ["nils explicit nil newsletter_date", nil, nil],
-      ["nils absent newsletter_date", :absent, nil]
-    ].each do |label, value, expected|
-      it label do
-        allow(Date).to receive(:today).and_return(newsletter_date_today)
-        payload = { "newsletter_title" => "News", "events" => [] }
-        payload["newsletter_date"] = value unless value.equal?(:absent)
+    it "keeps a newsletter_date only when it is a real date within 12 months of today" do
+      today = Date.today
+      kept = [today, today << 12, today >> 12].map(&:iso8601)
+      dropped = [((today << 12) - 1).iso8601, ((today >> 12) + 1).iso8601, "12/05/2026", "2026-13-01", nil, :absent]
+      dates = kept.to_h { |date| [date, date] }.merge(dropped.to_h { |date| [date, nil] })
 
-        expect(sanitizer.sanitize(payload)["newsletter_date"]).to eq(expected)
+      seen = dates.to_h do |value, _|
+        payload = { "newsletter_title" => "News", "events" => [] }
+        payload["newsletter_date"] = value unless value == :absent
+        [value, sanitizer.sanitize(payload)["newsletter_date"]]
       end
+
+      expect(seen).to eq(dates)
     end
 
     it "strips HTML tags and unallowlisted URLs from text fields" do
@@ -66,24 +58,19 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(event["source_quote"]).not_to include("https://tracker.test")
     end
 
-    it "preserves allowlisted URLs when configured" do
-      ev = valid_event.merge("action_required" => "Pay at https://school.edu.au/pay not https://evil.test/pay")
+    it "keeps only the links on allowed hosts" do
+      texts = {
+        "Pay at https://school.edu.au/pay not https://evil.test/pay" => "Pay at https://school.edu.au/pay not",
+        "Pay at //school.edu.au/pay today" => "Pay at //school.edu.au/pay today",
+        "Pay at school.edu.au/pay or evil.test/pay" => "Pay at school.edu.au/pay or",
+        "Pay at https://school.edu.au/pay or http://school.edu.au/plain" => "Pay at https://school.edu.au/pay or",
+        "Pay at https:pay today" => "Pay at today",
+        "See https://[bad-url and https:///nohost" => "See and"
+      }
 
-      action = sanitized_action_required(ev)
-      expect(action).to include("https://school.edu.au/pay")
-      expect(action).not_to include("https://evil.test")
-    end
+      seen = texts.to_h { |text, _| [text, sanitized_action_required(valid_event.merge("action_required" => text))] }
 
-    it "preserves protocol-relative URLs on allowlisted hosts" do
-      ev = valid_event.merge("action_required" => "Pay at //school.edu.au/pay today")
-
-      expect(sanitized_action_required(ev)).to include("//school.edu.au/pay")
-    end
-
-    it "strips hostless HTTPS URLs even when an allowlist is configured" do
-      ev = valid_event.merge("action_required" => "Pay at https:pay today")
-
-      expect(sanitized_action_required(ev)).to eq("Pay at today")
+      expect(seen).to eq(texts)
     end
 
     it "enforces YYYY-MM-DD and HH:MM regexes and drops invalid dates/times" do
@@ -125,19 +112,16 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(result["events"].first["source_quote"].length).to eq(500)
     end
 
-    [
-      ["keeps confidence 0.69 and sets needs_review when < 0.7", 0.69, 0.69, true],
-      ["keeps confidence 0.7 without needs_review", 0.7, 0.7, false],
-      ["clamps negative confidence to 0.0 and sets needs_review", -0.5, 0.0, true],
-      ["clamps confidence above 1.0 to 1.0 without needs_review", 1.8, 1.0, false],
-      ["clamps non-numeric confidence to 0.0 and sets needs_review", "high", 0.0, true]
-    ].each do |label, input, expected_confidence, expected_review|
-      it label do
-        event = sanitize_events([valid_event.merge("confidence" => input)])["events"].first
+    it "keeps confidence between 0 and 1, and asks for a check below 0.7" do
+      rows = { 0.69 => [0.69, true], 0.7 => [0.7, false], -0.5 => [0.0, true], 1.8 => [1.0, false],
+               "high" => [0.0, true], Float::NAN => [0.0, true], Float::INFINITY => [0.0, true] }
 
-        expect(event["confidence"]).to eq(expected_confidence)
-        expect(event["needs_review"]).to be(expected_review)
+      seen = rows.to_h do |input, _|
+        event = sanitize_events([valid_event.merge("confidence" => input)])["events"].first
+        [input, event.values_at("confidence", "needs_review")]
       end
+
+      expect(seen).to eq(rows)
     end
 
     it "sanitizes section_name and drops blank values" do
@@ -149,27 +133,6 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(result["events"][0]["section_name"]).to eq("Important Dates")
       expect(result["events"][1]["section_name"]).to be_nil
       expect(result["events"][2]["section_name"].length).to eq(100)
-    end
-
-    it "scrubs binary-encoded markup and strips non-HTTPS allowlisted-host URLs" do
-      expect(SchoolBell::Extraction::Sanitizer.strip_html_tags("<b>Hi</b>".b)).to eq("Hi")
-      ev = valid_event.merge("action_required" => "Pay at https://school.edu.au/pay or http://school.edu.au/plain")
-      result = sanitize_events([ev], client: allowlist_sanitizer)
-      action = result["events"].first["action_required"]
-      expect(action).to include("https://school.edu.au/pay")
-      expect(action).not_to include("http://school.edu.au/plain")
-    end
-
-    it "strips malformed or hostless URLs even when allowlist is configured" do
-      ev = valid_event.merge(
-        "action_required" => "See https://[bad-url and https:///nohost",
-        "location" => "   "
-      )
-
-      result = sanitize_events([ev], client: allowlist_sanitizer)
-      event = result["events"].first
-      expect(event["action_required"]).to eq("See and")
-      expect(event["location"]).to be_nil
     end
 
     it "scrubs invalid UTF-8 bytes in nested payload strings and keys without raising" do
@@ -187,15 +150,6 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(result["events"].first["location"]).to eq("HallBad")
       expect(result["events"].first["start_time"]).to eq("09:15")
       expect(result["routines"].first["title"]).to eq("LibraryBad")
-    end
-
-    it "handles non-finite confidence values safely" do
-      nan_ev = valid_event.merge("confidence" => Float::NAN)
-      inf_ev = valid_event.merge("confidence" => Float::INFINITY)
-
-      result = sanitize_events([nan_ev, inf_ev])
-      expect(result["events"][0]["confidence"]).to eq(0.0)
-      expect(result["events"][1]["confidence"]).to eq(0.0)
     end
 
     it "raises SanitizationError when top-level payload is not a Hash" do
@@ -501,14 +455,6 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
       expect(result["events"].first["action_required"])
         .to eq("Bring form.pdf for Year 6. Version 2026.08 e.g. guides on a 3.5km walk")
-    end
-
-    it "preserves an allowlisted bare host while stripping non-allowlisted bare hosts (#87)" do
-      ev = valid_event.merge("action_required" => "Pay at school.edu.au/pay or evil.test/pay")
-      action = sanitized_action_required(ev)
-
-      expect(action).to include("school.edu.au/pay")
-      expect(action).not_to include("evil.test")
     end
   end
 end

@@ -8,18 +8,42 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
   describe "#sanitize" do
     describe "year-drift guard" do
-      it "shifts a past-year start_date to the newsletter anchor year when source_quote omits the year" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "End of Year Mass on 10 December."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)")
-        event = result["events"].first
+      it "moves last year's date to the newsletter's year, unless the quote shows otherwise" do
+        term_four = "Term 4 Week 8 (2026)"
+        term_one = "Term 1 Week 5 (2026)"
+        rows = [
+          ["2025-12-10", term_four, "End of Year Mass on 10 December.", "2026-12-10", false],
+          ["2025-12-10", term_four, "End of Year Mass on Thursday 10 December.", "2026-12-10", false],
+          ["2025-12-10", term_four, "End of Year Mass on Thursday 10 December", "2026-12-10", false],
+          # The weekday fits the year after.
+          ["2025-12-10", term_four, "End of Year Mass on Friday 10 December.", "2027-12-10", false],
+          # The weekday fits neither year.
+          ["2025-12-10", term_four, "End of Year Mass on Monday 10 December.", "2026-12-10", true],
+          # 29 February has no place in 2026.
+          ["2024-02-29", term_one, "Leap Day fun on 29 February.", "2024-02-29", true],
+          ["2024-02-29", term_one, "Leap Day fun on Monday 29 February.", "2024-02-29", true],
+          # A weekday or year that belongs to something else (#32).
+          ["2025-12-10", term_four, "On Friday we farewelled Year 6. End of Year Mass on 10 December.",
+           "2026-12-10", true],
+          ["2025-12-10", term_four,
+           "On Friday we farewelled Year 6 at the assembly and thanked everyone " \
+           "before the End of Year Mass on 10 December.", "2026-12-10", true],
+          ["2025-12-10", term_four, "Congratulations to the class of 2025. End of Year Mass on 10 December.",
+           "2025-12-10", true],
+          ["2025-12-10", term_four,
+           "Families of the class of 2025 are warmly invited to the End of Year Mass on 10 December.",
+           "2025-12-10", true],
+          # The year is printed with the date.
+          ["2025-12-10", term_four, "End of Year Mass on 10 December 2025.", "2025-12-10", false],
+          ["2025-12-10", term_four, "End of Year Mass on 2025-12-10.", "2025-12-10", false]
+        ]
 
-        expect(event["start_date"]).to eq("2026-12-10")
-        expect(event["needs_review"]).to be(false)
+        seen = rows.to_h do |date, title, quote, *|
+          ev = valid_event.merge("start_date" => date, "end_date" => nil, "deadline" => nil, "source_quote" => quote)
+          [quote, sanitize_events([ev], title: title)["events"].first.values_at("start_date", "needs_review")]
+        end
+
+        expect(seen).to eq(rows.to_h { |_date, _title, quote, *expected| [quote, expected] })
       end
 
       it "asks for a check when the year was further out than last year, as a placeholder is" do
@@ -45,21 +69,33 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
           .to eq([["2026-01-01", nil, true], ["2026-12-17", "2026-01-01", true]])
       end
 
-      it "preserves a past-year date when source_quote explicitly mentions that year" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => "2025-12-11",
-          "deadline" => "2025-12-05",
-          "source_quote" => "Photos from the 2025 Presentation Night."
-        )
-        result = sanitize_events([ev], title: "Term 1 Week 2 (2026)")
-        event = result["events"].first
+      it "moves the end and the reply date with the start only when they share its wrong year" do
+        week_five = "Term 4 Week 5 (2026)"
+        rows = [
+          # A year printed outside a date is kept, but checked (#32).
+          ["Term 1 Week 2 (2026)", "Photos from the 2025 Presentation Night.",
+           %w[2025-12-10 2025-12-11 2025-12-05], ["2025-12-10", "2025-12-11", "2025-12-05", true]],
+          [week_five, "School Camp from 10 to 12 December.",
+           %w[2025-12-10 2025-12-12 2025-12-03], ["2026-12-10", "2026-12-12", "2026-12-03", false]],
+          [week_five, "Summer Program from 10 December.",
+           ["2025-12-10", "2027-01-05", nil], ["2026-12-10", "2027-01-05", nil, false]],
+          # The length is kept across New Year (#6).
+          [week_five, "Summer Program from 30 December to 2 January.",
+           ["2025-12-30", "2026-01-02", nil], ["2026-12-30", "2027-01-02", nil, false]],
+          ["Term 1 Week 5 (2026)", "Leap Program on 28 February.",
+           ["2024-02-28", "2024-02-29", nil], ["2026-02-28", nil, nil, true]],
+          [week_five, "School Camp from 10 December.",
+           ["2025-12-10", "2025-12-05", nil], ["2026-12-10", nil, nil, false]]
+        ]
 
-        expect(event["start_date"]).to eq("2025-12-10")
-        expect(event["end_date"]).to eq("2025-12-11")
-        expect(event["deadline"]).to eq("2025-12-05")
-        # Year mention is not inside a textual date phrase, so it is preserved but flagged (#32).
-        expect(event["needs_review"]).to be(true)
+        seen = rows.to_h do |title, quote, (first, last, deadline), _|
+          ev = valid_event.merge("start_date" => first, "end_date" => last, "deadline" => deadline,
+                                 "source_quote" => quote)
+          event = sanitize_events([ev], title: title)["events"].first
+          [quote, event.values_at("start_date", "end_date", "deadline", "needs_review")]
+        end
+
+        expect(seen).to eq(rows.to_h { |_title, quote, _dates, expected| [quote, expected] })
       end
 
       it "ignores the weekday of another date in the same quote" do
@@ -172,294 +208,25 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         end
       end
 
-      it "verifies a weekday named in source_quote against anchor_year" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "End of Year Mass on Thursday 10 December."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)")
-        event = result["events"].first
+      it "moves a routine's dates by the same rules" do
+        term_four = %w[2025-11-09 2025-12-18]
+        rows = [
+          ["Term 4", term_four, "Library Day is in Term 4.", ["2026-11-09", "2026-12-18", false]],
+          ["Term 4", term_four, "Photos from the 2025 Library Day.", ["2025-11-09", "2025-12-18", true]],
+          ["Term 4", term_four, "Library Day is every Friday in Term 4.", ["2026-11-09", "2026-12-18", true]],
+          # The length is kept across New Year (#6).
+          ["Custom", %w[2025-12-30 2026-01-02], "Summer routines from 30 December.",
+           ["2026-12-30", "2027-01-02", false]]
+        ]
 
-        expect(event["start_date"]).to eq("2026-12-10")
-        expect(event["needs_review"]).to be(false)
-      end
+        seen = rows.to_h do |label, (first, last), quote, _|
+          routine = valid_routine.merge("effective_label" => label, "start_date" => first, "end_date" => last,
+                                        "source_quote" => quote)
+          saved = sanitize_routines([routine], title: "Term 4 Week 5 (2026)")["routines"].first
+          [quote, saved.values_at("start_date", "end_date", "needs_review")]
+        end
 
-      it "shifts to anchor_year + 1 when the quoted weekday matches the following year instead" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "End of Year Mass on Friday 10 December."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2027-12-10")
-        expect(event["needs_review"]).to be(false)
-      end
-
-      it "shifts to anchor_year and marks needs_review when the quoted weekday matches neither year" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "End of Year Mass on Monday 10 December."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2026-12-10")
-        expect(event["needs_review"]).to be(true)
-      end
-
-      it "applies the same year shift to end_date and deadline when they share the drifted past year" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => "2025-12-12",
-          "deadline" => "2025-12-03",
-          "source_quote" => "School Camp from 10 to 12 December."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 5 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2026-12-10")
-        expect(event["end_date"]).to eq("2026-12-12")
-        expect(event["deadline"]).to eq("2026-12-03")
-        expect(event["needs_review"]).to be(false)
-      end
-
-      it "leaves Feb 29 unshifted and marks needs_review when the target year is not a leap year" do
-        ev = valid_event.merge(
-          "start_date" => "2024-02-29",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "Leap Day fun on 29 February."
-        )
-        result = sanitize_events([ev], title: "Term 1 Week 5 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2024-02-29")
-        expect(event["needs_review"]).to be(true)
-      end
-
-      it "leaves Feb 29 with a weekday unshifted and marks needs_review when anchor year is not a leap year" do
-        ev = valid_event.merge(
-          "start_date" => "2024-02-29",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "Leap Day fun on Monday 29 February."
-        )
-        result = sanitize_events([ev], title: "Term 1 Week 5 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2024-02-29")
-        expect(event["needs_review"]).to be(true)
-      end
-
-      it "keeps end_date unchanged when it is in a different year than the drifted start_date" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => "2027-01-05",
-          "deadline" => nil,
-          "source_quote" => "Summer Program from 10 December."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 5 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2026-12-10")
-        expect(event["end_date"]).to eq("2027-01-05")
-      end
-
-      it "shifts a past-year routine start_date and end_date to the newsletter anchor year" do
-        routine = valid_routine.merge(
-          "effective_label" => "Term 4", "start_date" => "2025-11-09", "end_date" => "2025-12-18",
-          "source_quote" => "Library Day is in Term 4."
-        )
-        result = sanitize_routines([routine], title: "Term 4 Week 5 (2026)")
-        r = result["routines"].first
-        expect(r["start_date"]).to eq("2026-11-09")
-        expect(r["end_date"]).to eq("2026-12-18")
-        expect(r["needs_review"]).to be(false)
-      end
-
-      it "preserves a past-year routine date when the source_quote explicitly mentions that year" do
-        routine = valid_routine.merge(
-          "effective_label" => "Term 4", "start_date" => "2025-11-09", "end_date" => "2025-12-18",
-          "source_quote" => "Photos from the 2025 Library Day."
-        )
-        result = sanitize_routines([routine], title: "Term 4 Week 5 (2026)")
-        r = result["routines"].first
-        expect(r["start_date"]).to eq("2025-11-09")
-        expect(r["end_date"]).to eq("2025-12-18")
-        # Year mention is not inside a textual date phrase, so it is preserved but flagged (#32).
-        expect(r["needs_review"]).to be(true)
-      end
-
-      it "marks a drifted routine needs_review when the quoted weekday matches neither year" do
-        routine = valid_routine.merge(
-          "effective_label" => "Term 4", "start_date" => "2025-11-09", "end_date" => "2025-12-18",
-          "source_quote" => "Library Day is every Friday in Term 4."
-        )
-        result = sanitize_routines([routine], title: "Term 4 Week 5 (2026)")
-        r = result["routines"].first
-        expect(r["start_date"]).to eq("2026-11-09")
-        expect(r["end_date"]).to eq("2026-12-18")
-        expect(r["needs_review"]).to be(true)
-      end
-
-      it "ignores an incidental weekday in a preceding sentence and flags the anchor shift (#32)" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "On Friday we farewelled Year 6. End of Year Mass on 10 December."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2026-12-10")
-        expect(event["needs_review"]).to be(true)
-      end
-
-      it "ignores an incidental weekday far from the date mention in the same sentence (#32)" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "On Friday we farewelled Year 6 at the assembly and thanked everyone " \
-                            "before the End of Year Mass on 10 December."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2026-12-10")
-        expect(event["needs_review"]).to be(true)
-      end
-
-      it "preserves but flags a past year mentioned outside the textual date phrase (#32)" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "Congratulations to the class of 2025. End of Year Mass on 10 December."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2025-12-10")
-        expect(event["needs_review"]).to be(true)
-      end
-
-      it "asks for a check when the printed year is just too far from the date to be its year" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10", "end_date" => nil, "deadline" => nil,
-          "source_quote" => "Families of the class of 2025 are warmly invited to the End of Year Mass on 10 December."
-        )
-        event = sanitize_events([ev], title: "Term 4 Week 8 (2026)")["events"].first
-
-        expect(event.values_at("start_date", "needs_review")).to eq(["2025-12-10", true])
-      end
-
-      it "preserves a past year unflagged when it sits inside the textual date phrase (#32)" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "End of Year Mass on 10 December 2025."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2025-12-10")
-        expect(event["needs_review"]).to be(false)
-      end
-
-      it "delta-shifts a cross-year end_date only when it would fall before the corrected start (#6)" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-30",
-          "end_date" => "2026-01-02",
-          "deadline" => nil,
-          "source_quote" => "Summer Program from 30 December to 2 January."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 5 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2026-12-30")
-        expect(event["end_date"]).to eq("2027-01-02")
-        expect(event["needs_review"]).to be(false)
-      end
-
-      it "delta-shifts a cross-year routine end_date when it would fall before the corrected start (#6)" do
-        routine = valid_routine.merge(
-          "effective_label" => "Custom", "start_date" => "2025-12-30", "end_date" => "2026-01-02",
-          "source_quote" => "Summer routines from 30 December."
-        )
-        result = sanitize_routines([routine], title: "Term 4 Week 5 (2026)")
-        r = result["routines"].first
-
-        expect(r["start_date"]).to eq("2026-12-30")
-        expect(r["end_date"]).to eq("2027-01-02")
-        expect(r["needs_review"]).to be(false)
-      end
-
-      it "flags and nils a Feb 29 end_date that cannot be delta-shifted to a non-leap year (#6)" do
-        ev = valid_event.merge(
-          "start_date" => "2024-02-28",
-          "end_date" => "2024-02-29",
-          "deadline" => nil,
-          "source_quote" => "Leap Program on 28 February."
-        )
-        result = sanitize_events([ev], title: "Term 1 Week 5 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2026-02-28")
-        expect(event["end_date"]).to be_nil
-        expect(event["needs_review"]).to be(true)
-      end
-
-      it "preserves a past-year date unflagged when the quote prints that year as an ISO date" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "End of Year Mass on 2025-12-10."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2025-12-10")
-        expect(event["needs_review"]).to be(false)
-      end
-
-      it "verifies a quoted weekday near the date mention even when the quote has no sentence terminator" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => nil,
-          "deadline" => nil,
-          "source_quote" => "End of Year Mass on Thursday 10 December"
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 8 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2026-12-10")
-        expect(event["needs_review"]).to be(false)
-      end
-
-      it "drops an end_date that was already before the drifted start_date in the original year" do
-        ev = valid_event.merge(
-          "start_date" => "2025-12-10",
-          "end_date" => "2025-12-05",
-          "deadline" => nil,
-          "source_quote" => "School Camp from 10 December."
-        )
-        result = sanitize_events([ev], title: "Term 4 Week 5 (2026)")
-        event = result["events"].first
-
-        expect(event["start_date"]).to eq("2026-12-10")
-        expect(event["end_date"]).to be_nil
-        expect(event["needs_review"]).to be(false)
+        expect(seen).to eq(rows.to_h { |_label, _dates, quote, expected| [quote, expected] })
       end
     end
 
@@ -522,12 +289,6 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         expect(saved["routines"].first).to include("start_date" => "2027-02-03", "end_date" => "2027-04-09")
       end
 
-      it "gives a routine the term dates of the newsletter's year" do
-        routine = sanitize_issue(routines: [term_routine], issue_date: "2026-12-08")["routines"].first
-
-        expect(routine).to include("start_date" => "2026-10-12", "end_date" => "2026-12-18")
-      end
-
       it "gives a routine the term of the past year in the title when that is all there is" do
         [nil, "2026-10-13"].each do |start_date|
           routine = sanitize_issue(routines: [term_routine.merge("start_date" => start_date)],
@@ -567,18 +328,20 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         end
       end
 
-      it "gives a December mention of Term 1 next year's dates" do
-        routine = sanitize_issue(routines: [term_routine.merge("effective_label" => "Term 1")],
-                                 issue_date: "2026-12-08")["routines"].first
+      it "gives a routine the dates of the term the newsletter means" do
+        rows = {
+          "Term 4, in its own year" => ["Term 4", "2026-12-08", %w[2026-10-12 2026-12-18]],
+          "Term 1, mentioned in December" => ["Term 1", "2026-12-08", %w[2027-02-03 2027-04-09]],
+          "Term 3, just ended, in the holidays" => ["Term 3", "2026-09-28", %w[2026-07-20 2026-09-25]]
+        }
 
-        expect(routine).to include("start_date" => "2027-02-03", "end_date" => "2027-04-09")
-      end
+        seen = rows.transform_values do |label, issue_date, _|
+          routine = term_routine.merge("effective_label" => label)
+          saved = sanitize_issue(routines: [routine], issue_date: issue_date)["routines"].first
+          saved.values_at("start_date", "end_date")
+        end
 
-      it "keeps the term that has just ended for an issue printed in the holidays" do
-        third_term = term_routine.merge("effective_label" => "Term 3")
-        routine = sanitize_issue(routines: [third_term], issue_date: "2026-09-28")["routines"].first
-
-        expect(routine).to include("start_date" => "2026-07-20", "end_date" => "2026-09-25")
+        expect(seen).to eq(rows.transform_values(&:last))
       end
 
       it "gives 'Next term' the dates of the term after the newsletter's" do
