@@ -152,8 +152,12 @@ RSpec.describe SchoolBell::Store::NewsletterStore do
     expect(newsletters.get("sha-clear-heading")[:newsletter_heading]).to be_nil
   end
 
-  it "locks the 365-day TTL independently of other stores" do
-    expect(described_class::TTL_DAYS).to eq(365)
+  it "saves a newsletter to expire 365 days on" do
+    now = Time.utc(2026, 5, 1, 12, 0, 0)
+    allow(Time).to receive(:now).and_return(now)
+    newsletters.save("sha-ttl", status: "ok")
+
+    expect(store.dig("custom_newsletters", "sha-ttl", :expires_at)).to eq(now + (365 * 86_400))
   end
 
   it "wraps save in a Firestore transaction" do

@@ -14,6 +14,57 @@ module FakeFirestore
     end
   end
 
+  # Like Firestore, refuses a read or write that goes around an open
+  # transaction, and any use of a transaction after it has closed.
+  class Store
+    def initialize(mem)
+      @mem = mem
+      # Per thread, so requests served side by side don't see each other's.
+      @key = :"fake_firestore_open_#{object_id}"
+    end
+
+    def data
+      raise "FakeFirestore: read or write outside the open transaction" if Thread.current[@key]
+
+      @mem
+    end
+
+    def inside
+      was_open = Thread.current[@key]
+      Thread.current[@key] = false
+      yield
+    ensure
+      Thread.current[@key] = was_open
+    end
+
+    def transaction
+      tx = Tx.new(self)
+      snapshot = deep_dup(data)
+      committed = false
+      Thread.current[@key] = true
+      result = yield tx
+      committed = true
+      result
+    ensure
+      if snapshot
+        Thread.current[@key] = false
+        tx.close
+        @mem.replace(snapshot) unless committed
+      end
+    end
+
+    private
+
+    def deep_dup(value)
+      case value
+      when Hash then value.each_with_object({}) { |(key, val), copy| copy[deep_dup(key)] = deep_dup(val) }
+      when Array then value.map { |entry| deep_dup(entry) }
+      when String then value.dup
+      else value
+      end
+    end
+  end
+
   class Doc
     attr_reader :col_name, :doc_id
 
@@ -24,25 +75,25 @@ module FakeFirestore
     end
 
     def get
-      data = @store.dig(@col_name, @doc_id)
+      data = @store.data.dig(@col_name, @doc_id)
       Snapshot.new(data&.dup, @doc_id)
     end
 
     def set(attrs, merge: false)
-      @store[@col_name] ||= {}
+      docs = (@store.data[@col_name] ||= {})
       normalized = FakeFirestore.as_stored(attrs)
-      existing = @store[@col_name][@doc_id]
-      @store[@col_name][@doc_id] = merge && existing ? existing.merge(normalized) : normalized
+      existing = docs[@doc_id]
+      docs[@doc_id] = merge && existing ? existing.merge(normalized) : normalized
     end
 
     def update(attrs)
-      raise "Not found" unless @store.dig(@col_name, @doc_id)
+      raise "Not found" unless @store.data.dig(@col_name, @doc_id)
 
-      @store[@col_name][@doc_id] = @store[@col_name][@doc_id].merge(FakeFirestore.as_stored(attrs))
+      @store.data[@col_name][@doc_id] = @store.data[@col_name][@doc_id].merge(FakeFirestore.as_stored(attrs))
     end
 
     def delete
-      @store[@col_name]&.delete(@doc_id)
+      @store.data[@col_name]&.delete(@doc_id)
     end
   end
 
@@ -52,7 +103,7 @@ module FakeFirestore
       @name = name
       @filters = state.fetch(:filters, [])
       @limit_count = state[:limit_count]
-      @order_field = state[:order_field]
+      @ordered = state.fetch(:ordered, false)
       @start_after_id = state[:start_after_id]
     end
 
@@ -72,82 +123,67 @@ module FakeFirestore
       spawn(limit_count: count)
     end
 
-    def order_by(field, direction = nil)
-      unless direction.nil? || direction.to_s.downcase.start_with?("a")
-        raise ArgumentError, "Unsupported FakeFirestore order_by direction: #{direction.inspect}"
-      end
+    # The app only orders, and pages, by document id.
+    def order_by(field)
+      raise ArgumentError, "FakeFirestore only orders by __name__ (got #{field.inspect})" unless field == :__name__
 
-      spawn(order_field: field.to_sym)
+      spawn(ordered: true)
     end
 
-    # Cursor pagination support: accepts a document id or a snapshot and
-    # resumes strictly after it in ascending document-id order (the only
-    # ordering the fake needs to model for __name__ cursors).
+    # Resumes strictly after a document id or snapshot.
     def start_after(value)
-      if @order_field && @order_field != :__name__
-        raise ArgumentError, "FakeFirestore start_after requires __name__ ordering (got #{@order_field.inspect})"
-      end
+      raise ArgumentError, "FakeFirestore start_after requires order_by(:__name__)" unless @ordered
 
       cursor_id = value.respond_to?(:document_id) ? value.document_id : value.to_s
       spawn(start_after_id: cursor_id)
     end
 
     def get
-      docs = (@store[@name] || {}).select do |_id, data|
+      docs = (@store.data[@name] || {}).select do |_id, data|
         @filters.all? { |field, val| data[field] == val }
       end
 
       snaps = docs.map { |id, data| Snapshot.new(data.dup, id) }
-      snaps = sort_snaps(snaps) if @order_field
+      snaps = snaps.sort_by(&:document_id) if @ordered
       snaps = snaps.reject { |snap| snap.document_id <= @start_after_id } if @start_after_id
       @limit_count ? snaps.first(@limit_count) : snaps
     end
 
     private
 
-    def spawn(filters: @filters, limit_count: @limit_count, order_field: @order_field,
+    def spawn(filters: @filters, limit_count: @limit_count, ordered: @ordered,
               start_after_id: @start_after_id)
       self.class.new(@store, @name, { filters: filters, limit_count: limit_count,
-                                      order_field: order_field, start_after_id: start_after_id })
-    end
-
-    def sort_snaps(snaps)
-      return snaps.sort_by(&:document_id) if @order_field == :__name__
-
-      snaps.sort_by { |snap| snap.data[@order_field].to_s }
+                                      ordered: ordered, start_after_id: start_after_id })
     end
   end
 
   class Tx
-    def get(doc_ref) = doc_ref.get
-    def set(doc_ref, payload, merge: false) = doc_ref.set(payload, merge: merge)
-    def update(doc_ref, payload) = doc_ref.update(payload)
-    def delete(doc_ref) = doc_ref.delete
-  end
-
-  class Client
-    def initialize(mem) = @mem = mem
-    def col(name) = Col.new(@mem, name)
-
-    def transaction
-      snapshot = deep_dup(@mem)
-      committed = false
-      result = yield Tx.new
-      committed = true
-      result
-    ensure
-      @mem.replace(snapshot) if snapshot && !committed
+    # A Tx built without a store stands for an attempt that is thrown away.
+    def initialize(store = nil)
+      @store = store
+      @closed = false
     end
+
+    def close = @closed = true
+
+    def get(doc_ref) = through { doc_ref.get }
+    def set(doc_ref, payload, merge: false) = through { doc_ref.set(payload, merge: merge) }
+    def update(doc_ref, payload) = through { doc_ref.update(payload) }
+    def delete(doc_ref) = through { doc_ref.delete }
 
     private
 
-    def deep_dup(value)
-      case value
-      when Hash then value.each_with_object({}) { |(key, val), copy| copy[deep_dup(key)] = deep_dup(val) }
-      when Array then value.map { |entry| deep_dup(entry) }
-      when String then value.dup
-      else value
-      end
+    def through(&)
+      raise "FakeFirestore: transaction used after it closed" if @closed
+
+      @store ? @store.inside(&) : yield
     end
+  end
+
+  class Client
+    def initialize(mem) = @store = Store.new(mem)
+    def col(name) = Col.new(@store, name)
+    def transaction(&) = @store.transaction(&)
   end
 end

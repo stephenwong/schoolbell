@@ -76,11 +76,13 @@ RSpec.describe SchoolBell::Store::NoticeStore do
   end
 
   it "preserves created_at and canonical title when upserting an existing notice" do
+    created = Time.utc(2026, 5, 1, 12, 0, 0)
+    allow(Time).to receive(:now).and_return(created, created + 60)
     seed_immutable_notice
-    first = notices.get("fp-immutable-1")
     updated = notices.upsert("fp-immutable-1", { title: "Book Week Updated" })
 
-    expect(updated[:created_at]).to eq(first[:created_at])
+    expect(updated[:created_at]).to eq(created)
+    expect(notices.get("fp-immutable-1")[:created_at]).to eq(created)
     expect(updated[:title]).to eq("Book Week")
   end
 

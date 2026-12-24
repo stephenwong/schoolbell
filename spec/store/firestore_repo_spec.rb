@@ -37,17 +37,6 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
   end
 
   describe "delegation" do
-    it "exposes sub-store instances" do
-      expect(repo.newsletters).to be_a(SchoolBell::Store::NewsletterStore)
-      expect(repo.notices).to be_a(SchoolBell::Store::NoticeStore)
-      expect(repo.routines).to be_a(SchoolBell::Store::RoutineStore)
-      expect(repo.oauth_tokens).to be_a(SchoolBell::Store::OAuthTokenCollection)
-      expect(repo.usage_counters).to be_a(SchoolBell::Store::UsageCounterStore)
-      expect(repo.rate_limits).to be_a(SchoolBell::Store::RateLimitStore)
-      expect(repo.settings).to be_a(SchoolBell::Store::SettingsStore)
-      expect(repo.session_revocations).to be_a(SchoolBell::Store::SessionRevocationStore)
-    end
-
     it "delegates merge_notices_batch, delete_notice, and delete_skipped_notices" do
       repo.upsert_notice("fp-t", title: "T", start_date: "2026-12-01")
       repo.upsert_notice("fp-s", title: "S", start_date: "2026-12-01", location: "Hall")

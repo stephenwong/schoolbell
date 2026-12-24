@@ -119,15 +119,13 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
   end
 
   describe "#bulk_update_sync" do
-    it "updates in chunked transactions with a per-chunk existence recheck" do
-      20.times do |i|
-        notices.upsert("fp-skipmany-#{i}", title: "Pending #{i}", status: "pending")
-      end
-      ids = (0...20).map { |i| "fp-skipmany-#{i}" }
-      expect(fake_client).to receive(:transaction).once.and_call_original
+    it "updates more than 500 events in transactions of at most 500" do
+      ids = (0..500).map { |i| "fp-skipmany-#{i}" }
+      store["custom_notices"] = ids.to_h { |id| [id, { title: id, status: "pending" }] }
+      expect(fake_client).to receive(:transaction).twice.and_call_original
 
       updated = notices.bulk_update_sync(ids, status: "skipped")
-      expect(updated.size).to eq(20)
+      expect(updated.size).to eq(501)
       expect(updated.map { |n| n[:status] }.uniq).to eq(["skipped"])
     end
 
@@ -254,6 +252,14 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
 
       expect(notices.delete_skipped).to eq(5)
       5.times { |i| expect(notices.get("fp-bulk-#{i}")).to be_nil }
+    end
+
+    it "deletes more than 500 events in transactions of at most 500" do
+      ids = (0..500).map { |i| "fp-many-#{i}" }
+      store["custom_notices"] = ids.to_h { |id| [id, { title: id, status: "skipped" }] }
+      expect(fake_client).to receive(:transaction).twice.and_call_original
+
+      expect(notices.delete_skipped(fingerprints: ids)).to eq(501)
     end
 
     it "does not double-count deleted docs when the transaction block is retried" do

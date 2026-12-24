@@ -17,23 +17,23 @@ RSpec.describe FakeFirestore do
       .to raise_error(ArgumentError, /Unsupported FakeFirestore where operator/)
   end
 
-  describe "start_after cursors" do
-    it "rejects start_after when a non-__name__ order_by field was set" do
-      expect { client.col("items").order_by(:status).start_after("a") }
-        .to raise_error(ArgumentError, /start_after.*__name__/)
-    end
-
-    it "allows start_after with __name__ ordering and with no ordering" do
-      expect(client.col("items").order_by(:__name__).start_after("a").get.map(&:document_id)).to eq(["b"])
-      expect(client.col("items").start_after("a").get.map(&:document_id)).to include("b")
-    end
+  it "pages after the given id only when ordered by __name__" do
+    expect(client.col("items").order_by(:__name__).start_after("a").get.map(&:document_id)).to eq(["b"])
+    expect { client.col("items").start_after("a") }.to raise_error(ArgumentError, /order_by/)
   end
 
-  it "rejects descending order_by direction" do
-    expect { client.col("items").order_by(:status, :desc) }
-      .to raise_error(ArgumentError, /Unsupported FakeFirestore order_by direction/)
-    expect { client.col("items").order_by(:status, "descending") }
-      .to raise_error(ArgumentError, /Unsupported FakeFirestore order_by direction/)
+  it "refuses any ordering but __name__" do
+    expect { client.col("items").order_by(:status) }.to raise_error(ArgumentError, /only orders by __name__/)
+  end
+
+  it "refuses reads and writes around an open transaction, and a closed transaction" do
+    doc = client.col("items").doc("a")
+    expect { client.transaction { doc.get } }.to raise_error(/outside the open transaction/)
+    expect { client.transaction { doc.set({ status: "x" }) } }.to raise_error(/outside the open transaction/)
+    expect { client.transaction { client.col("items").get } }.to raise_error(/outside the open transaction/)
+
+    closed = client.transaction { |tx| tx }
+    expect { closed.get(doc) }.to raise_error(/after it closed/)
   end
 
   describe "transaction rollback" do
