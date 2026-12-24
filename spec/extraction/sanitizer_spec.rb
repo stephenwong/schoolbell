@@ -121,7 +121,8 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       blank_title = valid_event.merge("title" => "   ")
       non_hash = "not-a-hash"
 
-      result = sanitize_events([bad_date, blank_title, non_hash], title: "")
+      no_date = valid_event.except("start_date")
+      result = sanitize_events([bad_date, no_date, blank_title, non_hash], title: "")
       expect(result["newsletter_title"]).to eq("Untitled Newsletter")
       expect(result["events"]).to be_empty
     end

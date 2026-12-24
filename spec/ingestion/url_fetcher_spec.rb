@@ -242,6 +242,9 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       stub_html_get("https://c.example/enews", body: "<html><body>Hi</body></html>")
 
       expect(fetcher.fetch("https://a.example/1")).to eq("<html><body>Hi</body></html>")
+      { "a.example" => 1, "b.example" => 2, "c.example" => 1 }.each do |host, lookups|
+        expect(resolver).to have_received(:getaddresses).with(host).exactly(lookups).times
+      end
     end
 
     it "raises when exceeding 3 redirect hops" do
@@ -558,10 +561,12 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
         https://2130706433/enews
         https://0x7f000001/enews
         https://[::1]/enews
+        https://metadata.google.internal/enews
       ].each do |bad_url|
         expect { strict.fetch(bad_url) }.to raise_error(SchoolBell::Ingestion::UrlFetchError)
       end
-      expect(logger).to have_received(:warn).with(hash_including(message: "ssrf_blocked")).at_least(1).times
+      expect(logger).to have_received(:warn).with(hash_including(message: "ssrf_blocked")).exactly(8).times
+      expect(resolver).not_to have_received(:getaddresses)
     end
 
     it "enforces allowed_hosts for exact matches only" do

@@ -129,7 +129,7 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
         .to raise_error(SchoolBell::Ingestion::HtmlExtractionError, /no readable text/i)
     end
 
-    it "extracts same-origin flyer image URLs while skipping galleries, footers, tiny icons, and external hosts" do
+    it "extracts same-origin flyer image URLs while skipping galleries and footers" do
       result = extractor.extract!(schoolzine_html, source_url: "https://school.example.edu.au/enews?nid=1")
 
       expect(result[:image_urls]).to include("https://school.example.edu.au/_rimage/media/2/800x0/webp/term4-dates-flyer.webp")
