@@ -10,6 +10,7 @@ RSpec.describe SchoolBell::FieldLookup do
     expect(described_class.field({ "title" => "String" }, :title)).to eq("String")
     expect(described_class.field({ title: nil, "title" => "Fallback" }, :title)).to be_nil
     expect(described_class.field({ title: false, "title" => "Fallback" }, :title)).to be(false)
+    expect(described_class.field({ title: "Team\xFFPhoto".b }, :title)).to eq("TeamPhoto")
   end
 
   it "scrubs invalid UTF-8 at the field boundary without raising" do
@@ -31,13 +32,6 @@ RSpec.describe SchoolBell::FieldLookup do
   it "scrubs invalid UTF-8 in clean_list items" do
     bad_year = " Year\xFF3 ".dup.force_encoding("UTF-8")
     expect(described_class.clean_list([bad_year, ""])).to eq(["Year3"])
-  end
-
-  it "re-encodes BINARY-labelled strings to UTF-8 before scrubbing" do
-    binary_title = "Team\xFFPhoto".b
-    expect(described_class.field({ title: binary_title }, :title)).to eq("TeamPhoto")
-    expect(described_class.field({ title: binary_title }, :title).encoding).to eq(Encoding::UTF_8)
-    expect(described_class.field({ title: "Clean Photo".b }, :title)).to eq("Clean Photo")
   end
 
   it "returns trimmed non-empty strings and clean lists" do

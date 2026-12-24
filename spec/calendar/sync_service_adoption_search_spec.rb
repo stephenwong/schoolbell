@@ -124,6 +124,11 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         .and_return({ "items" => items })
     end
 
+    def allow_insert_and_patch
+      allow(calendar_client).to receive_messages(insert_event: { "id" => "gcal-new" },
+                                                 patch_event: { "id" => "gcal-old" })
+    end
+
     it "adopts a fingerprint-stamped existing event via patch instead of inserting" do
       existing = stamped_event(id: "gcal-pre-existing", fingerprint: fingerprint, kind: "event")
       stub_fingerprint_list([existing], expect_call: true)
@@ -136,26 +141,6 @@ RSpec.describe SchoolBell::Calendar::SyncService do
 
       expect(result).to eq(sync_status: "updated", cal_event_id: "gcal-pre-existing",
                            html_link: "https://calendar.google.com/event?eid=gcal-pre-existing")
-    end
-
-    it "leaves another record's calendar entry alone, even with the same title and start" do
-      stub_fingerprint_list([])
-      stub_window_list([stamped_event(id: "gcal-other", fingerprint: "b" * 64, kind: "event")])
-      expect(calendar_client).not_to receive(:patch_event)
-      expect(calendar_client).to receive(:insert_event).and_return({ "id" => deterministic_id })
-
-      expect(sync_service.sync_event(event_data)).to include(sync_status: "synced", cal_event_id: deterministic_id)
-    end
-
-    it "does not adopt a stamped event of the other kind" do
-      other_kind = stamped_event(id: "gcal-other-kind", fingerprint: fingerprint, kind: "routine")
-      stub_fingerprint_list([other_kind])
-      expect(calendar_client).to receive(:insert_event)
-        .and_return({ "id" => deterministic_id, "htmlLink" => "x" })
-
-      result = sync_service.sync_event(event_data)
-
-      expect(result[:cal_event_id]).to eq(deterministic_id)
     end
 
     it "fails closed with SyncError and does not insert when the adoption list fails" do
@@ -200,64 +185,6 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       expect(result[:cal_event_id]).to eq("gcal-legacy-timed")
     end
 
-    it "inserts when the window holds only a different-summary event" do
-      other = legacy_event(id: "gcal-other", summary: "Book Week Parade", date: "2026-10-12")
-      stub_window_list([other])
-      expect(calendar_client).to receive(:insert_event)
-        .and_return({ "id" => "gcal-new", "htmlLink" => "x" })
-
-      result = sync_service.sync_event(title: "Pupil Free Day", start_date: "2026-10-12", all_day: true)
-
-      expect(result[:cal_event_id]).to eq("gcal-new")
-    end
-
-    it "adopts a legacy routine matching summary+start+recurrence" do
-      routine_fp = "c" * 64
-      routine = { fingerprint: routine_fp, title: "Sport Uniform", year_groups: ["Year 3"],
-                  days_of_week: %w[TU FR], start_date: "2026-05-04", reminder_time: "07:00" }
-      legacy = legacy_event(id: "gcal-legacy-routine", summary: "Sport Uniform (Year 3)",
-                            date_time: "2026-05-05T07:00:00+10:00",
-                            recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=TU,FR"], html_link: "x")
-      stub_window_list([legacy])
-      expect(calendar_client).not_to receive(:insert_event)
-      expect(calendar_client).to receive(:patch_event)
-        .with("shared-family@group.calendar.google.com", "gcal-legacy-routine", anything)
-        .and_return(legacy)
-
-      result = sync_service.sync_routine(routine)
-
-      expect(result[:cal_event_id]).to eq("gcal-legacy-routine")
-    end
-
-    it "inserts a routine when the window event's recurrence differs" do
-      routine_fp = "c" * 64
-      routine = { fingerprint: routine_fp, title: "Sport Uniform", year_groups: ["Year 3"],
-                  days_of_week: %w[MO], start_date: "2026-05-04", reminder_time: "07:00" }
-      legacy = legacy_event(id: "gcal-legacy-routine", summary: "Sport Uniform (Year 3)",
-                            date_time: "2026-05-04T07:00:00+10:00",
-                            recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=TU,FR"], html_link: "x")
-      stub_window_list([legacy])
-      expect(calendar_client).to receive(:insert_event)
-        .and_return({ "id" => "gcal-new-routine", "htmlLink" => "x" })
-
-      result = sync_service.sync_routine(routine)
-
-      expect(result[:cal_event_id]).to eq("gcal-new-routine")
-    end
-
-    it "does not adopt a cancelled stamped event" do
-      cancelled = stamped_event(id: "gcal-cancelled", fingerprint: fingerprint, kind: "event")
-      cancelled["status"] = "cancelled"
-      stub_fingerprint_list([cancelled])
-      expect(calendar_client).not_to receive(:patch_event)
-      expect(calendar_client).to receive(:insert_event)
-        .and_return({ "id" => deterministic_id, "htmlLink" => "x" })
-
-      result = sync_service.sync_event(event_data)
-
-      expect(result[:cal_event_id]).to eq(deterministic_id)
-    end
-
     it "follows list pagination when searching by fingerprint" do
       existing = stamped_event(id: "gcal-page-2", fingerprint: fingerprint, kind: "event")
       allow(calendar_client).to receive(:list_events)
@@ -277,113 +204,63 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       expect(result[:cal_event_id]).to eq("gcal-page-2")
     end
 
-    it "adopts a legacy routine whose BYDAY order differs only cosmetically" do
-      routine = { fingerprint: "c" * 64, title: "Sport Uniform", year_groups: ["Year 3"],
-                  days_of_week: %w[TU FR], start_date: "2026-05-04", reminder_time: "07:00" }
-      legacy = legacy_event(id: "gcal-legacy-routine", summary: "Sport Uniform (Year 3)",
-                            date_time: "2026-05-05T07:00:00+10:00",
-                            recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=FR,TU"], html_link: "x")
-      stub_window_list([legacy])
-      expect(calendar_client).not_to receive(:insert_event)
-      expect(calendar_client).to receive(:patch_event)
-        .with("shared-family@group.calendar.google.com", "gcal-legacy-routine", anything)
-        .and_return(legacy)
+    it "ignores stamped entries that are not this record's live event" do
+      allow_insert_and_patch
+      stamped = ->(**over) { stamped_event(id: "gcal-old", fingerprint: fingerprint, kind: "event", **over) }
+      entries = {
+        "other kind" => stamped.call(kind: "routine"),
+        "cancelled" => stamped.call.merge("status" => "cancelled"),
+        "no stamp" => legacy_event(id: "gcal-old", summary: "Something Else"),
+        "blank id" => stamped.call(id: " "),
+        "other fingerprint" => stamped.call(fingerprint: "b" * 64)
+      }
 
-      result = sync_service.sync_routine(routine)
+      statuses = entries.transform_values do |entry|
+        stub_fingerprint_list([entry])
+        sync_service.sync_event(event_data)[:sync_status]
+      end
 
-      expect(result[:cal_event_id]).to eq("gcal-legacy-routine")
+      expect(statuses).to eq(entries.transform_values { "synced" })
     end
 
-    it "inserts when the window event is all-day but the built event is timed" do
-      other = legacy_event(id: "gcal-all-day", summary: "P&C Meeting", date: "2026-09-22")
-      stub_window_list([other])
-      expect(calendar_client).to receive(:insert_event)
-        .and_return({ "id" => "gcal-new-timed", "htmlLink" => "x" })
+    it "ignores entries found by title and date that are not the same event" do
+      allow_insert_and_patch
+      same = { id: "gcal-old", summary: "Pupil Free Day", date: "2026-10-12" }
+      timed = { title: "P&C Meeting", start_date: "2026-09-22", start_time: "19:00", end_time: "20:30",
+                all_day: false }
+      rows = {
+        "another record's stamp" => [event_data, stamped_event(id: "gcal-old", fingerprint: "b" * 64, kind: "event")],
+        "other title" => [event_data, legacy_event(**same, summary: "Book Week Parade")],
+        "cancelled" => [event_data, legacy_event(**same, status: "cancelled")],
+        "no start" => [event_data, legacy_event(**same, date: nil)],
+        "all-day against timed" => [timed, legacy_event(**same, summary: "P&C Meeting", date: "2026-09-22")]
+      }
 
-      result = sync_service.sync_event(
-        title: "P&C Meeting", start_date: "2026-09-22", start_time: "19:00", end_time: "20:30", all_day: false
-      )
+      statuses = rows.transform_values do |(record, entry)|
+        stub_window_list([entry])
+        sync_service.sync_event(record)[:sync_status]
+      end
 
-      expect(result[:cal_event_id]).to eq("gcal-new-timed")
+      expect(statuses).to eq(rows.transform_values { "synced" })
     end
 
-    it "ignores an unstamped item returned by the fingerprint list" do
-      unstamped = legacy_event(id: "gcal-unstamped", summary: "Something Else")
-      stub_fingerprint_list([unstamped])
-      expect(calendar_client).not_to receive(:patch_event)
-      expect(calendar_client).to receive(:insert_event)
-        .and_return({ "id" => deterministic_id, "htmlLink" => "x" })
+    it "adopts a legacy routine only when its repeat rule matches" do
+      allow_insert_and_patch
+      rows = {
+        "same days" => [%w[TU FR], "05", "RRULE:FREQ=WEEKLY;BYDAY=TU,FR", "updated"],
+        "same days in another order" => [%w[TU FR], "05", "RRULE:FREQ=WEEKLY;BYDAY=FR,TU", "updated"],
+        "different days" => [%w[MO], "04", "RRULE:FREQ=WEEKLY;BYDAY=TU,FR", "synced"],
+        "rule with a missing value" => [%w[MO], "04", "WEEKLY", "synced"]
+      }
 
-      result = sync_service.sync_event(event_data)
+      statuses = rows.transform_values do |(days, day, rule, _)|
+        stub_window_list([legacy_event(id: "gcal-old", summary: "Sport Uniform (Year 3)",
+                                       date_time: "2026-05-#{day}T07:00:00+10:00", recurrence: [rule])])
+        sync_service.sync_routine(fingerprint: "c" * 64, title: "Sport Uniform", year_groups: ["Year 3"],
+                                  days_of_week: days, start_date: "2026-05-04", reminder_time: "07:00")[:sync_status]
+      end
 
-      expect(result[:cal_event_id]).to eq(deterministic_id)
-    end
-
-    it "ignores a stamped match whose id is blank" do
-      blank_id = stamped_event(id: " ", fingerprint: fingerprint, kind: "event")
-      stub_fingerprint_list([blank_id])
-      expect(calendar_client).not_to receive(:patch_event)
-      expect(calendar_client).to receive(:insert_event)
-        .and_return({ "id" => deterministic_id, "htmlLink" => "x" })
-
-      result = sync_service.sync_event(event_data)
-
-      expect(result[:cal_event_id]).to eq(deterministic_id)
-    end
-
-    it "ignores a stamped event whose fingerprint stamp does not match the record" do
-      other_fp = stamped_event(id: "gcal-other-fp", fingerprint: "b" * 64, kind: "event")
-      stub_fingerprint_list([other_fp])
-      expect(calendar_client).not_to receive(:patch_event)
-      expect(calendar_client).to receive(:insert_event)
-        .and_return({ "id" => deterministic_id, "htmlLink" => "x" })
-
-      result = sync_service.sync_event(event_data)
-
-      expect(result[:cal_event_id]).to eq(deterministic_id)
-      expect(result[:sync_status]).to eq("synced")
-    end
-
-    it "does not adopt a cancelled legacy event from the summary-and-start window" do
-      cancelled = legacy_event(id: "gcal-cancelled-legacy", summary: "Pupil Free Day",
-                               status: "cancelled", date: "2026-10-12")
-      stub_window_list([cancelled])
-      expect(calendar_client).not_to receive(:patch_event)
-      expect(calendar_client).to receive(:insert_event)
-        .and_return({ "id" => deterministic_id, "htmlLink" => "x" })
-
-      result = sync_service.sync_event(event_data)
-
-      expect(result[:cal_event_id]).to eq(deterministic_id)
-      expect(result[:sync_status]).to eq("synced")
-    end
-
-    it "does not adopt a window event with the same summary but no start" do
-      no_start = legacy_event(id: "gcal-no-start", summary: "Pupil Free Day")
-      stub_window_list([no_start])
-      expect(calendar_client).not_to receive(:patch_event)
-      expect(calendar_client).to receive(:insert_event)
-        .and_return({ "id" => deterministic_id, "htmlLink" => "x" })
-
-      result = sync_service.sync_event(event_data)
-
-      expect(result[:cal_event_id]).to eq(deterministic_id)
-      expect(result[:sync_status]).to eq("synced")
-    end
-
-    it "inserts a routine when the window event's recurrence has a part without a value" do
-      routine = { fingerprint: "c" * 64, title: "Sport Uniform", year_groups: ["Year 3"],
-                  days_of_week: %w[MO], start_date: "2026-05-04", reminder_time: "07:00" }
-      legacy = legacy_event(id: "gcal-legacy-routine", summary: "Sport Uniform (Year 3)",
-                            date_time: "2026-05-04T07:00:00+10:00",
-                            recurrence: ["WEEKLY"], html_link: "x")
-      stub_window_list([legacy])
-      expect(calendar_client).to receive(:insert_event)
-        .and_return({ "id" => "gcal-new-routine", "htmlLink" => "x" })
-
-      result = sync_service.sync_routine(routine)
-
-      expect(result[:cal_event_id]).to eq("gcal-new-routine")
+      expect(statuses).to eq(rows.transform_values(&:last))
     end
 
     it "retry after a lost insert response adopts the committed event (no second insert)" do

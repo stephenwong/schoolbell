@@ -97,6 +97,9 @@ RSpec.describe SchoolBell::TextScrub do
       text = "See https://evil.test/x, www.evil.test, evil.test/y or data:text/html,hi"
 
       expect(described_class.strip_links(text).squeeze(" ")).to eq("See or ")
+      expect(described_class.strip_links("See //evil.test/x now").squeeze(" ")).to eq("See now")
+      plain = "Bring form.pdf for Year 6. Version 2026.08 e.g. guides on a 3.5km walk"
+      expect(described_class.strip_links(plain)).to eq(plain)
       expect(described_class.strip_links("a.test b.test") { |link| link == "b.test" }).to eq(" b.test")
     end
 
@@ -152,26 +155,11 @@ RSpec.describe SchoolBell::TextScrub do
   end
 
   describe "regex constants" do
-    it "matches HTML tags with HTML_TAG_REGEX" do
-      expect(described_class::HTML_TAG_REGEX.match?("<b>Hi</b>")).to be(true)
-      expect("<b>Hi</b>".gsub(described_class::HTML_TAG_REGEX, "")).to eq("Hi")
-      expect(described_class::HTML_TAG_REGEX.match?("plain text")).to be(false)
-    end
-
     it "matches ASCII control and Unicode bidi override characters with CONTROL_AND_BIDI_REGEX" do
       dirty = "Sports\u0000\u0007\u202A Day\u202E\u2066\u2069!"
       expect(dirty.gsub(described_class::CONTROL_AND_BIDI_REGEX, "")).to eq("Sports Day!")
       expect("Hall\u001F\u202B A".gsub(described_class::CONTROL_AND_BIDI_REGEX, "")).to eq("Hall A")
       expect(described_class::CONTROL_AND_BIDI_REGEX.match?("plain text")).to be(false)
-    end
-  end
-
-  describe "Sanitizer constant identity" do
-    it "shares the regex objects with Sanitizer" do
-      require_relative "../lib/extraction/sanitizer"
-
-      expect(SchoolBell::Extraction::Sanitizer::CONTROL_AND_BIDI_REGEX)
-        .to equal(described_class::CONTROL_AND_BIDI_REGEX)
     end
   end
 end

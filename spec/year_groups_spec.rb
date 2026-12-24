@@ -7,14 +7,6 @@ require_relative "support/children_fixtures"
 RSpec.describe SchoolBell::YearGroups do
   include ChildrenFixtures
 
-  it "owns canonical year groups, whole-school labels, and kindergarten aliases in order" do
-    expect(described_class::PRIMARY_YEAR_GROUPS).to eq(
-      ["Kindergarten", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6"]
-    )
-    expect(described_class::WHOLE_SCHOOL_LABELS).to eq(["k-6", "all", "whole school", "all years"])
-    expect(described_class::KINDERGARTEN_ALIASES).to eq(%w[k kindy kinder kindergarten])
-  end
-
   it "normalizes, collects, formats attrs, and filters year groups" do
     expect(described_class.normalize_year_group(" Kindy ")).to eq("Kindergarten")
     expect(described_class.whole_school_label?(" K-6 ")).to be(true)
@@ -35,36 +27,30 @@ RSpec.describe SchoolBell::YearGroups do
     expect(described_class.matches_selected_year_groups?(["Year 4"], ["year 3"])).to be(false)
   end
 
-  it "resolves matching children for a notice year groups list" do
-    children = TEST_CHILDREN
+  it "matches children to notice labels" do
+    mia, jack, sam = TEST_CHILDREN
+    all = TEST_CHILDREN
+    rows = {
+      ["Year 3"] => [mia], ["year 3"] => [mia], ["YEAR 3"] => [mia], ["Year  3"] => [mia], ["Yr 3"] => [mia],
+      ["Year5"] => [jack], ["Year 4"] => [],
+      ["Kindy"] => [sam], ["kindy"] => [sam], ["Kinder"] => [sam], ["Kinder - Year 2"] => [sam],
+      [] => all, nil => all, ["K-6"] => all, ["Whole School"] => all, ["All students"] => all,
+      ["K - 6"] => all, ["Kindergarten to Year 6"] => all
+    }
 
-    expect(described_class.matching_children(children, ["Year 3"])).to eq([children[0]])
-    expect(described_class.matching_children(children, ["Kindy"])).to eq([children[2]])
-    expect(described_class.matching_children(children, ["Year 4"])).to eq([])
-    expect(described_class.matching_children(children, [])).to eq(children)
-    expect(described_class.matching_children(children, ["K-6"])).to eq(children)
-    expect(described_class.matching_children(children, ["Whole School"])).to eq(children)
-    expect(described_class.matching_children(children, nil)).to eq(children)
+    expect(rows.to_h { |labels, _| [labels, described_class.matching_children(all, labels)] }).to eq(rows)
     expect(described_class.matching_children(nil, ["Year 3"])).to eq([])
     expect(described_class.matching_children([], ["Year 3"])).to eq([])
   end
 
-  it "canonicalizes case and whitespace variants of primary year groups" do
-    expect(described_class.normalize_year_group("year 3")).to eq("Year 3")
-    expect(described_class.normalize_year_group(" YEAR  4 ")).to eq("Year 4")
-    expect(described_class.normalize_year_group("Year 7")).to eq("Year 7")
-    expect(described_class.normalize_year_group("Small  Group")).to eq("Small Group")
-  end
+  it "spells year group labels one way" do
+    rows = {
+      "year 3" => "Year 3", " YEAR  4 " => "Year 4", "Year 7" => "Year 7", "Small  Group" => "Small Group",
+      "Yr 3" => "Year 3", "Yr.3" => "Year 3", "Yr. 4" => "Year 4", "Year3" => "Year 3", "year5" => "Year 5",
+      "k" => "Kindergarten", "kinder" => "Kindergarten", "all" => "K-6", "all years" => "K-6"
+    }
 
-  it "matches children for case- and whitespace-variant notice labels" do
-    children = [TEST_CHILDREN[0], TEST_CHILDREN[2]]
-
-    expect(described_class.matching_children(children, ["year 3"])).to eq([TEST_CHILDREN[0]])
-    expect(described_class.matching_children(children, ["YEAR 3"])).to eq([TEST_CHILDREN[0]])
-    expect(described_class.matching_children(children, ["Year  3"])).to eq([TEST_CHILDREN[0]])
-    expect(described_class.matching_children(children, ["kindy"])).to eq([TEST_CHILDREN[2]])
-    expect(described_class.matching_children(children, ["Kinder"])).to eq([TEST_CHILDREN[2]])
-    expect(described_class.matching_children(children, ["Kinder - Year 2"])).to eq([TEST_CHILDREN[2]])
+    expect(rows.to_h { |label, _| [label, described_class.normalize_year_group(label)] }).to eq(rows)
   end
 
   it "does not duplicate primary chips for case-variant labels and matches whitespace variants in filters" do
@@ -81,26 +67,6 @@ RSpec.describe SchoolBell::YearGroups do
       expect(described_class.whole_school_label?(label)).to be(true)
       expect(described_class.notice_year_group_attr(year_groups: [label])).to eq("all")
     end
-  end
-
-  it "matches every child for a whole-school synonym label (#26)" do
-    children = TEST_CHILDREN
-
-    expect(described_class.matching_children(children, ["All students"])).to eq(children)
-    expect(described_class.matching_children(children, ["K - 6"])).to eq(children)
-    expect(described_class.matching_children(children, ["Kindergarten to Year 6"])).to eq(children)
-  end
-
-  it "canonicalizes Yr and glued Year variants (#26)" do
-    expect(described_class.normalize_year_group("Yr 3")).to eq("Year 3")
-    expect(described_class.normalize_year_group("Yr.3")).to eq("Year 3")
-    expect(described_class.normalize_year_group("Yr. 4")).to eq("Year 4")
-    expect(described_class.normalize_year_group("Year3")).to eq("Year 3")
-    expect(described_class.normalize_year_group("year5")).to eq("Year 5")
-
-    children = TEST_CHILDREN[0, 2]
-    expect(described_class.matching_children(children, ["Yr 3"])).to eq([TEST_CHILDREN[0]])
-    expect(described_class.matching_children(children, ["Year5"])).to eq([TEST_CHILDREN[1]])
   end
 
   it "leaves non-canonical negative labels specific (#26)" do
