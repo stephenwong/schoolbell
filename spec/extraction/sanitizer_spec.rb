@@ -298,6 +298,27 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(routine["needs_review"]).to be(false)
     end
 
+    it "gives a routine that names its weeks only those weeks, not the whole term" do
+      allow(Date).to receive(:today).and_return(Date.new(2026, 11, 10))
+      { "Term 4 Weeks 5 to 10" => nil, "Weeks 5 to 10" => nil, "Term 4, Weeks 5-10" => "2026-11-10" }
+        .each do |label, start_date|
+          sport = valid_routine.merge("effective_label" => label, "start_date" => start_date, "end_date" => nil)
+          saved = sanitize_routines([sport], title: "Newsletter 10th November, Term 4 Week 5")["routines"].first
+
+          expect(saved.values_at("effective_label", "start_date", "end_date", "needs_review"))
+            .to eq([label, start_date || "2026-11-09", "2026-12-18", false]), label
+        end
+    end
+
+    it "ends a routine that starts after its named weeks with the term, not never" do
+      allow(Date).to receive(:today).and_return(Date.new(2026, 11, 10))
+      sport = valid_routine.merge("effective_label" => "Term 4 Weeks 5 to 8", "start_date" => "2026-12-07",
+                                  "end_date" => nil)
+      saved = sanitize_routines([sport], title: "Newsletter 10th November, Term 4 Week 5")["routines"].first
+
+      expect(saved.values_at("start_date", "end_date")).to eq(%w[2026-12-07 2026-12-18])
+    end
+
     it "uses the terms a routine names, and asks for a check when they have no dates" do
       allow(Date).to receive(:today).and_return(Date.new(2027, 4, 6))
       labels = { "Terms 2 and 3" => ["2027-04-29", "2027-09-24", false], "Terms 1 and 4" => [nil, nil, true] }

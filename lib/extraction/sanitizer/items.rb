@@ -152,7 +152,7 @@ module SchoolBell
           term_info = TermCalendar.resolve_term_dates(
             effective_label: label, newsletter_title: newsletter_title, starts_on: start_date, on: term_on
           ) || {}
-          end_date = term_info[:end_date] unless end_given
+          end_date = last_routine_day(start_date, term_info[:end_date]) unless end_given
           start_date, end_date, unsure = check_routine_dates(
             start_date || term_info[:start_date], end_date, term_info, days: days, issued_on: issued_on
           )
@@ -160,6 +160,11 @@ module SchoolBell
           label = nil if term_info[:effective_label] && TermCalendar::Labels.next_term?(label)
           { "effective_label" => label || term_info[:effective_label], "start_date" => start_date,
             "end_date" => end_date, "needs_review" => year_needs_review || unsure || (end_given && end_date.nil?) }
+        end
+
+        # A start after the weeks in the label can still be in their term.
+        def last_routine_day(start_date, last_day)
+          last_day && start_date.to_s > last_day ? TermCalendar.term_end(last_day) : last_day
         end
 
         # False too when the weekday printed beside the date shows that its year is wrong.

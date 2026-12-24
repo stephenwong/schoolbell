@@ -13,7 +13,15 @@ module SchoolBell
       # names terms with a gap between them.
       # `starts_on` is the routine's own first day: with no term in its label, a
       # routine that starts after the newsletter's term belongs to the one it starts in.
+      # A label that names weeks too ("Term 4 Weeks 5 to 10") gives only those weeks.
       def resolve_term_dates(effective_label: nil, newsletter_title: nil, starts_on: nil, on: Date.today)
+        named = named_term_dates(effective_label, newsletter_title, starts_on, on)
+        named && within_weeks(named, Labels.week_range(effective_label))
+      end
+
+      private
+
+      def named_term_dates(effective_label, newsletter_title, starts_on, on)
         numbers = Labels.terms(effective_label)
         if numbers.empty?
           return following_term_dates(newsletter_title, on) if Labels.next_term?(effective_label)
@@ -25,7 +33,30 @@ module SchoolBell
         term_dates(numbers, *(years.empty? ? next_term_run(numbers, on) : printed_term_run(years, numbers, on)))
       end
 
-      private
+      # Week 1 is the week the term starts in. Week numbers start again each term, so
+      # they say nothing about several terms.
+      def within_weeks(dates, weeks)
+        term = derive_term(parse_iso_date(dates[:start_date])) if weeks
+        return dates unless term && term == derive_term(parse_iso_date(dates[:end_date]))
+
+        term = find_term(term[:year], term[:term])
+        first, last = weeks_of_term(term, *weeks)
+        first ? dates.merge(start_date: first.iso8601, end_date: last.iso8601) : dates
+      end
+
+      # From the Monday of the first week to the Friday of the last, or nil when the
+      # term doesn't have those weeks.
+      def weeks_of_term(term, first_week, last_week)
+        week_one = monday_of(term[:start])
+        week_count = ((term[:finish] - week_one).to_i / 7) + 1
+        first_week ||= 1
+        last_week ||= week_count
+        return nil unless first_week.between?(1, last_week) && last_week <= week_count
+
+        first = [week_one + ((first_week - 1) * 7), term[:children_start]].max
+        last = [week_one + ((last_week - 1) * 7) + 4, term[:finish]].min
+        [first, last] if first <= last
+      end
 
       # "Next term": the one after the newsletter's. Blank when its title names none.
       def following_term_dates(title, date)

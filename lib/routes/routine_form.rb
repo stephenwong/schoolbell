@@ -55,7 +55,9 @@ module SchoolBell
       return [start_date, end_date] unless term&.fetch(:start_date)
 
       first, last = term.values_at(:start_date, :end_date)
-      return if (start_date && start_date > last) || (end_date && end_date < first)
+      # A start after the weeks in the label can still be in their term.
+      last = TermCalendar.term_end(last) if end_date.nil? && start_date.to_s > last
+      return if start_date.to_s > last || (end_date && end_date < first)
 
       [start_date || first, end_date || last]
     end

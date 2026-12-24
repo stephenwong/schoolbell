@@ -112,6 +112,13 @@ RSpec.describe SchoolBell::Store::RoutineStore, "saving the same routine again" 
     end
   end
 
+  it "moves on to later weeks of the same term" do
+    routines.upsert("fp-1", term_four.merge(effective_label: "Weeks 1 to 4", end_date: "2026-11-06"))
+    later = { effective_label: "Weeks 5 to 10", start_date: "2026-11-09", end_date: "2026-12-18" }
+
+    expect(routines.upsert("fp-1", term_four.merge(later))).to include(later)
+  end
+
   describe "in a later term" do
     it "moves to the new dates and goes back to To review, so its calendar copy gets updated" do
       add_to_calendar

@@ -125,7 +125,7 @@ The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `Re
 ## Shared modules: `lib/*.rb`
 
 - **`ItemCounts`:** year filtering, past dates, and tab and newsletter counts.
-- **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2".
+- **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2", and its weeks, such as "Weeks 5 to 10".
 - **`YearGroups`:** the list of year groups, and matching children to items.
 - **`GettingStarted`:** which step the guide is on.
 - **`FieldLookup`:** reads a field whether its key is a string or a symbol.

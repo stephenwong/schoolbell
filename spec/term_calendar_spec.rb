@@ -276,9 +276,10 @@ RSpec.describe SchoolBell::TermCalendar do
     end
 
     it "does not read a date or a week as another term" do
-      ["Term 2 - 4 May", "Term 2, Weeks 3 to 4", "Term 2 - 2027"].each do |label|
+      ["Term 2 - 4 May", "Term 2 - 2027"].each do |label|
         expect(dates_for(label)).to eq(%w[2027-04-29 2027-07-02]), label
       end
+      expect(dates_for("Term 2, Weeks 3 to 4")).to eq(%w[2027-05-10 2027-05-21])
     end
   end
 

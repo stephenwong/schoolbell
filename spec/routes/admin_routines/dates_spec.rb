@@ -69,6 +69,15 @@ RSpec.describe "Routine dates" do
     expect(dates(add_routine("effective_label" => "Term 3"))).to eq(%w[2027-07-20 2027-09-24])
   end
 
+  it "uses only the weeks in the label when it names them" do
+    expect(dates(add_routine("effective_label" => "Term 4 Weeks 5 to 10"))).to eq(%w[2026-11-09 2026-12-18])
+    start_only = add_routine("effective_label" => "Term 4 Weeks 5 to 8", "start_date" => "2026-11-17")
+    expect(dates(start_only)).to eq(%w[2026-11-17 2026-12-04])
+    # Without an end it would repeat for ever.
+    after_its_weeks = add_routine("effective_label" => "Term 4 Weeks 5 to 8", "start_date" => "2026-12-07")
+    expect(dates(after_its_weeks)).to eq(%w[2026-12-07 2026-12-18])
+  end
+
   it "takes only the missing date from the term when one is typed" do
     start_only = add_routine("effective_label" => "Term 4", "start_date" => "2026-11-03")
     expect(dates(start_only)).to eq(%w[2026-11-03 2026-12-18])

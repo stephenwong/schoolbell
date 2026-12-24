@@ -28,6 +28,18 @@ module SchoolBell
         |\bTerm\s*[1-4](?:#{JOINER}[1-4]\b)+(?=\s*(?:\z|[,;)]|20\d{2}))
       /xi
       RANGE_REGEX = /[-–—]|\bto\b/i
+      # "Weeks 5 to 10" or "Week 5 until Week 8". After a single "Week 5", a bare
+      # number can be a date or a time ("Week 5 - 10 November").
+      WEEK_JOINER = /\s*(?<joiner>[-–—&]|\b(?:to|until|till|and)\b)\s*/i
+      WEEK_RANGE_REGEX = /
+        \b(?:Weeks\s*(?<first>\d{1,2})#{WEEK_JOINER}(?:Weeks?\s*)?|Week\s*(?<first>\d{1,2})#{WEEK_JOINER}Week\s*)
+        (?<last>\d{1,2})\b
+      /xi
+      WEEK_ONWARDS_REGEX = /\b(?:from|starting|starts|since)\s+Week\s*(\d{1,2})\b|\bWeek\s*(\d{1,2})\s+onwards?\b/i
+      UNTIL_WEEK_REGEX = /\b(?:until|till|up\s+to)\s+(?:the\s+end\s+of\s+)?Week\s*(\d{1,2})\b/i
+      # The only other words, besides a term or a year, that a label can have and still be
+      # read as its weeks. "Closed until Week 3" or "Weeks 2-4 plus 6-8" mean something else.
+      WORDS_BESIDE_WEEKS = %w[during for from in inclusive of only starting the this].freeze
 
       ORDINALS = { "first" => "1", "second" => "2", "third" => "3", "fourth" => "4" }.freeze
       ORDINAL_REGEX = /\b(#{ORDINALS.keys.join("|")})\s+(term|semester)\b/i
@@ -90,6 +102,39 @@ module SchoolBell
         match = WEEK_REGEX.match(text.to_s)
         match ? match[1].to_i : nil
       end
+
+      # The first and last week that the text names. "Week 5 onwards" has no last
+      # week and "until Week 8" no first. Nil when it names no run of weeks, because
+      # "Week 6" alone can be the week a routine starts, changes or is only on. Nil too
+      # when it says anything else, so that the caller keeps the whole term.
+      def week_range(text)
+        text = in_digits(text)
+        run = [WEEK_RANGE_REGEX, WEEK_ONWARDS_REGEX, UNTIL_WEEK_REGEX].filter_map { |regex| regex.match(text) }.first
+        return unless run && only_weeks?("#{run.pre_match} , #{run.post_match}")
+        return listed_weeks(run) if run.regexp == WEEK_RANGE_REGEX
+
+        week = run.captures.compact.first.to_i
+        run.regexp == UNTIL_WEEK_REGEX ? [nil, week] : [week, nil]
+      end
+
+      def only_weeks?(rest)
+        # The comma stands for the weeks: "Weeks 9-10 & next term", "From Week 9 - Term 1".
+        return false if rest.match?(%r{[&+/]|,\s*[-–—]})
+
+        # With two terms, the weeks can belong to either: "Term 3 until Week 5, Term 4".
+        return false if [NEXT_TERM_REGEX, TERM_REGEX].sum { |regex| rest.scan(regex).size } > 1
+
+        rest = [NEXT_TERM_REGEX, TERM_REGEX, YEAR_REGEX].reduce(rest) { |left, regex| left.gsub(regex, " ") }
+        (rest.downcase.scan(/[[:alnum:]]+/) - WORDS_BESIDE_WEEKS).empty?
+      end
+      private_class_method :only_weeks?
+
+      # "Weeks 5 and 6" is a run of weeks, but "Weeks 5 and 9" leaves a gap.
+      def listed_weeks(range)
+        first, last = range.values_at(:first, :last).map(&:to_i)
+        [first, last] unless range[:joiner].match?(/and|&/i) && last != first + 1
+      end
+      private_class_method :listed_weeks
 
       def listed_terms(text)
         numbers = text.scan(/(?<!\d)[1-4]\b/).map(&:to_i).uniq
