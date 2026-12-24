@@ -44,6 +44,8 @@ RSpec.describe SchoolBell::TextScrub do
 
     it "repeatedly strips nested HTML tags" do
       expect(described_class.strip_html_tags("<scr<script>ipt>Sports Day")).to eq("iptSports Day")
+      # One round would leave the word "script" behind.
+      expect(described_class.strip_html_tags("<<b>script>Sports Day")).to eq("Sports Day")
     end
 
     it "scrubs invalid UTF-8 and handles nil" do

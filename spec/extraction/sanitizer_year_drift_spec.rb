@@ -352,6 +352,16 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
         expect(event["needs_review"]).to be(true)
       end
 
+      it "asks for a check when the printed year is just too far from the date to be its year" do
+        ev = valid_event.merge(
+          "start_date" => "2025-12-10", "end_date" => nil, "deadline" => nil,
+          "source_quote" => "Families of the class of 2025 are warmly invited to the End of Year Mass on 10 December."
+        )
+        event = sanitize_events([ev], title: "Term 4 Week 8 (2026)")["events"].first
+
+        expect(event.values_at("start_date", "needs_review")).to eq(["2025-12-10", true])
+      end
+
       it "preserves a past year unflagged when it sits inside the textual date phrase (#32)" do
         ev = valid_event.merge(
           "start_date" => "2025-12-10",

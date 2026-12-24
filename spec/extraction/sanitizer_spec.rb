@@ -141,6 +141,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
     [
       ["keeps confidence 0.69 and sets needs_review when < 0.7", 0.69, 0.69, true],
+      ["keeps confidence 0.7 without needs_review", 0.7, 0.7, false],
       ["clamps negative confidence to 0.0 and sets needs_review", -0.5, 0.0, true],
       ["clamps confidence above 1.0 to 1.0 without needs_review", 1.8, 1.0, false],
       ["clamps non-numeric confidence to 0.0 and sets needs_review", "high", 0.0, true]
