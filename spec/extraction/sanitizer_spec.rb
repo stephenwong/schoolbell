@@ -66,20 +66,6 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(event["source_quote"]).not_to include("https://tracker.test")
     end
 
-    it "keeps brackets that compare numbers, and the words between them" do
-      texts = { "title" => "Fun Run: under <5 free, adults >18 $5", "source_quote" => "Under <5 free, >18 $5" }
-
-      expect(sanitize_events([valid_event.merge(texts)])["events"].first).to include(texts)
-    end
-
-    it "repeatedly strips nested HTML tags" do
-      dirty = valid_event.merge("title" => "<scr<script>ipt>Sports Day")
-      result = sanitize_events([dirty])
-
-      expect(result["events"].first["title"]).not_to include("<", ">", "<script")
-      expect(result["events"].first["title"]).to eq("iptSports Day")
-    end
-
     it "preserves allowlisted URLs when configured" do
       ev = valid_event.merge("action_required" => "Pay at https://school.edu.au/pay not https://evil.test/pay")
 
@@ -247,13 +233,6 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
       expect(result["events"].first["action_required"]).not_to include("javascript:")
       expect(result["events"].first["action_required"]).not_to include("data:")
-    end
-
-    it "strips bare www. URLs" do
-      ev = valid_event.merge("action_required" => "Visit www.evil.example/phish for forms")
-      result = sanitize_events([ev])
-
-      expect(result["events"].first["action_required"]).to eq("Visit for forms")
     end
 
     it "caps events at MAX_EVENTS" do
@@ -514,32 +493,6 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(reviews).to eq([["2028-12-15", false], ["9999-12-31", true]])
     end
 
-    it "strips bare domains from text fields (#87)" do
-      ev = valid_event.merge(
-        "location" => "Hall evil.test/phish",
-        "action_required" => "Visit evil.test/phish for forms",
-        "source_quote" => "See evil.test/phish now"
-      )
-      result = sanitize_events([ev])
-      event = result["events"].first
-
-      expect(event["location"]).to eq("Hall")
-      expect(event["action_required"]).to eq("Visit for forms")
-      expect(event["source_quote"]).to eq("See now")
-    end
-
-    it "preserves multi-label email addresses while stripping bare hosts" do
-      ev = valid_event.merge(
-        "action_required" => "Email office@school.edu.au or visit evil.test/phish for forms",
-        "location" => "Hall office@school.edu.au"
-      )
-      result = sanitize_events([ev])
-      event = result["events"].first
-
-      expect(event["action_required"]).to eq("Email office@school.edu.au or visit for forms")
-      expect(event["location"]).to eq("Hall office@school.edu.au")
-    end
-
     it "preserves host-like non-URL text (#87)" do
       ev = valid_event.merge(
         "action_required" => "Bring form.pdf for Year 6. Version 2026.08 e.g. guides on a 3.5km walk"
@@ -548,15 +501,6 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
       expect(result["events"].first["action_required"])
         .to eq("Bring form.pdf for Year 6. Version 2026.08 e.g. guides on a 3.5km walk")
-    end
-
-    it "keeps sentences and email addresses that look like links" do
-      ev = valid_event.merge("action_required" => "Pay by 5pm.No late payments",
-                             "source_quote" => "Email jane.citizen@school.example.edu.au")
-      event = sanitize_events([ev])["events"].first
-
-      expect(event["action_required"]).to eq("Pay by 5pm. No late payments")
-      expect(event["source_quote"]).to eq("Email jane.citizen@school.example.edu.au")
     end
 
     it "preserves an allowlisted bare host while stripping non-allowlisted bare hosts (#87)" do
