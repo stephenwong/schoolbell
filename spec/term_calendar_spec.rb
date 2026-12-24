@@ -398,6 +398,9 @@ RSpec.describe SchoolBell::TermCalendar do
         { effective_label: "Term 1 2026" }
       ]
 
+      # The page carries these too: undated terms are one bucket, ahead of custom labels.
+      expect(group_for({ effective_label: "Term 2" })[:sort_key]).to eq([1, "", 2])
+
       sorted_keys = routines.sort_by { |r| group_for(r)[:sort_key] }
                             .map { |r| group_for(r)[:key] }
 
