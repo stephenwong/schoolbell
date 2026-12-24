@@ -20,6 +20,203 @@ RSpec.describe "Interactions in a real browser" do
     fingerprints.each { |fingerprint| deps[:repo].delete_notice(fingerprint) }
   end
 
+  def dividers(attribute) = page.all("[#{attribute}] .week-divider-label").map { |label| label.text(:all).downcase }
+
+  def card_titles = page.all(".notice-card .notice-title, .notice-card .skipped-title").map(&:text)
+
+  def expect_opened(tab, selector)
+    expect(page.has_css?("[data-status-filter=#{tab}][aria-pressed=true], " \
+                         "[data-routine-status-filter=#{tab}][aria-pressed=true]")).to be(true), "#{tab} tab"
+    expect(page.has_css?("#{selector}.is-target-highlight")).to be(true), "#{selector} highlighted"
+  end
+
+  it "opens the tab holding the event that a link points to, whatever tab the link names" do
+    seed_notice("5" * 64, title: "Athletics Day", start_date: (Date.today - 20).iso8601)
+
+    page.visit "/events?tab=pending#notice-#{"3" * 64}"
+    expect_opened("skipped", "#notice-#{"3" * 64}")
+    page.visit "/events?tab=upcoming#notice-#{"5" * 64}"
+    expect_opened("past", "#notice-#{"5" * 64}")
+  end
+
+  it "opens the tab and year group holding the routine that a link points to" do
+    deps[:repo].save_children([{ name: "Mia", year_group: "Year 3" }])
+    seed_routine("a" * 64, title: "Library Day", year_groups: [], status: "skipped")
+    seed_routine("b" * 64, title: "Year 6 Band", year_groups: ["Year 6"])
+
+    page.visit "/routines?tab=active#routine-#{"a" * 64}"
+    expect_opened("skipped", "#routine-#{"a" * 64}")
+    page.visit "/routines?tab=synced#routine-#{"b" * 64}"
+    expect_opened("pending", "#routine-#{"b" * 64}")
+    expect(page.has_text?("Showing all year groups")).to be(true)
+  end
+
+  it "shows every year group, on the default tab, when clearing the routine filters finds nothing" do
+    deps[:repo].save_children([{ name: "Mia", year_group: "Year 3" }])
+    seed_routine("a" * 64, title: "Library Day", year_groups: [], status: "skipped")
+    page.visit "/routines?tab=pending"
+    page.click_button("Show upcoming routines")
+    expect(page).to have_current_path("/routines?all=1")
+  end
+
+  it "opens a linked newsletter, which its header closes and its list of items does not" do
+    sha = "c" * 64
+    deps[:repo].save_newsletter(sha, status: "ok", source_url: "https://school.example.edu.au/enews?nid=1",
+                                     newsletter_heading: "Newsletter 8th February, Term 1 Week 2")
+    seed_notice("4" * 64, title: "Zoo Trip", start_date: (Date.today + 8).iso8601, newsletter_sha256: sha)
+    page.visit "/newsletters#nl-#{sha}"
+    card = "#nl-#{sha}"
+    expect(page.has_css?("#{card}.is-target-highlight.is-open")).to be(true)
+    expect(page.evaluate_script("getComputedStyle(document.querySelector('#{card}')).outlineStyle")).to eq("solid")
+
+    page.find("#{card} .nl-sub-heading").click
+    expect(page.has_css?("#{card} .nl-tray", visible: true)).to be(true)
+    page.find("#{card} .nl-title").click
+    expect(page.has_css?("#{card} .nl-tray", visible: :hidden)).to be(true)
+  end
+
+  it "shows only the newest error, and none once a button or a delete works" do
+    allow(deps[:repo]).to receive(:get_notice).and_call_original
+    %w[1 2].each { |digit| allow(deps[:repo]).to receive(:get_notice).with(digit * 64).and_return(nil) }
+    first, second = %w[1 2].map { |digit| "#notice-#{digit * 64}" }
+    page.visit "/events"
+    page.find(first).click_button("Skip")
+    expect(page.has_css?("#{first} [data-htmx-error]")).to be(true)
+    page.find(second).click_button("Skip")
+    expect(page.has_css?("#{second} [data-htmx-error]")).to be(true)
+    expect(page.has_css?("[data-htmx-error]", count: 1)).to be(true)
+
+    allow(deps[:repo]).to receive(:get_notice).with("2" * 64).and_call_original
+    page.find(first).click_button("Skip")
+    expect(page.has_css?("#{first} [data-htmx-error]")).to be(true)
+    page.find(second).click_button("Skip")
+    expect(page.has_css?("#{second}.status-skipped")).to be(true)
+    expect(page.has_no_css?("[data-htmx-error]", visible: :all)).to be(true)
+
+    page.find(first).click_button("Skip")
+    expect(page.has_css?("[data-htmx-error]")).to be(true)
+    page.find("[data-status-filter=skipped]").click
+    page.accept_confirm { page.find("[aria-label='Delete Swimming Carnival']").click }
+    expect(page.has_no_css?("[data-htmx-error]", visible: :all)).to be(true)
+  end
+
+  it "keeps the card, and says what happened, when an error comes back as a whole web page" do
+    app = BrowserHarness.current_app
+    BrowserHarness.current_app = lambda do |env|
+      next app.call(env) unless env["PATH_INFO"].end_with?("/skip")
+
+      [503, { "content-type" => "text/html" }, ["<!DOCTYPE html><html><body>Service down</body></html>"]]
+    end
+    card = "#notice-#{"1" * 64}"
+    page.visit "/events"
+    page.find(card).click_button("Skip")
+    expect(page.has_css?("#{card} [data-htmx-error]", text: "Action failed (HTTP 503)")).to be(true)
+    expect(page.find(card).has_button?("Skip")).to be(true)
+  end
+
+  it "says inside the merge dialog why a merge was refused" do
+    page.visit "/events"
+    page.find("summary", text: "Actions").click
+    page.click_button("Select to merge")
+    page.all("[data-merge-select]", minimum: 2).each(&:check)
+    page.click_button("Compare & merge")
+    delete_events("2" * 64)
+    page.find("#merge-dialog button[type=submit]").click
+    expect(page.has_css?("#merge-dialog[open] [data-merge-dialog-body] [data-htmx-error]")).to be(true)
+  end
+
+  it "offers only an added event to keep, ticked, and blocks merging two added ones" do
+    %w[4 5].each do |digit|
+      seed_notice(digit * 64, title: "Added #{digit}", start_date: (Date.today + 9).iso8601, status: "approved")
+    end
+    page.visit "/events"
+    page.find("summary", text: "Actions").click
+    page.click_button("Select to merge")
+    ["P&C Meeting", "Added 4"].each { |title| page.find("[aria-label='Select #{title} to merge']").check }
+    page.click_button("Compare & merge")
+    keep = page.find("#merge-dialog fieldset", text: "Event to keep")
+    expect(keep.all("input").map { |input| [input.value, input.checked?] }).to eq([["4" * 64, true]])
+    expect(page.has_css?("#merge-dialog button[type=submit]:not([disabled])")).to be(true)
+
+    page.find("#merge-dialog").click_button("Cancel")
+    page.find("[aria-label='Select Added 5 to merge']").check
+    page.click_button("Compare & merge")
+    expect(page.has_css?("#merge-dialog .alert-warn", text: "Select only one added event")).to be(true)
+    expect(page.has_css?("#merge-dialog button[type=submit][disabled]")).to be(true)
+  end
+
+  it "keeps one heading for each week, and marks today only when the list crosses it" do
+    seed_notice("4" * 64, title: "Art Show", start_date: nil)
+    page.visit "/events"
+    expect(dividers("data-week-divider")).to include("date tbc")
+    expect(page.has_no_css?(".today-marker")).to be(true)
+
+    seed_notice("5" * 64, title: "Assembly", start_date: Date.today.iso8601)
+    page.visit "/events"
+    once = lambda do
+      weeks = page.all(".notice-card", minimum: 1).map { |card| card["data-week-key"] || "tbd" }.uniq
+      expect(page.all(".week-divider").map { |heading| heading["data-week-divider"] }).to eq(weeks)
+      expect(page.has_css?(".today-marker", count: 1)).to be(true)
+      expect(page.has_css?(".week-divider.is-current-week", count: 1)).to be(true)
+    end
+    once.call
+    page.find("[data-status-filter=skipped]").click
+    page.find("[data-status-filter=upcoming]").click
+    once.call
+  end
+
+  it "keeps one heading for each term, marks the current one, and sorts by name within it" do
+    current = { effective_label: "This term", start_date: (Date.today - 7).iso8601,
+                end_date: (Date.today + 30).iso8601, year_groups: [] }
+    seed_routine("a" * 64, title: "Art", **current)
+    seed_routine("b" * 64, title: "Band", **current)
+    seed_routine("c" * 64, title: "Chess", year_groups: [], effective_label: nil, start_date: nil, end_date: nil)
+    # No term is current in the school holidays, so say that each dated one is.
+    allow(SchoolBell::TermCalendar).to receive(:term_group_for).and_wrap_original do |original, *args, **options|
+      original.call(*args, **options).then { |group| group.merge(current: group[:key] != "no-term") }
+    end
+    page.visit "/routines"
+    headings = dividers("data-term-divider")
+    expect(headings.size).to eq(2)
+    expect(headings).to include("no term set")
+    expect(page.has_css?(".week-divider.is-current-week", count: 1)).to be(true)
+    page.find("[data-routine-status-filter=pending]").click
+    page.find("[data-routine-status-filter=active]").click
+    expect(dividers("data-term-divider")).to eq(headings)
+
+    expect(card_titles).to eq(%w[Art Band Chess])
+    card = page.find("#routine-#{"a" * 64}")
+    card.click_button("Edit")
+    card.fill_in("Routine name", with: "Zumba")
+    card.click_button("Save changes")
+    expect(page.has_css?("#routine-#{"a" * 64} .notice-title", text: "Zumba")).to be(true)
+    expect(card_titles).to eq(%w[Band Zumba Chess])
+  end
+
+  it "takes a routine moved to another year group off the list and the counts" do
+    deps[:repo].save_children([{ name: "Mia", year_group: "Year 3" }])
+    seed_routine("a" * 64, title: "Library Day", year_groups: ["Year 3"])
+    page.visit "/routines"
+    card = page.find("#routine-#{"a" * 64}")
+    card.click_button("Edit")
+    card.fill_in("Year groups", with: "Year 6")
+    card.click_button("Save changes")
+    expect(page.has_css?("[data-routine-count=active]", exact_text: "0")).to be(true)
+    expect(page.has_no_css?("#routine-#{"a" * 64}")).to be(true)
+  end
+
+  it "sends nothing when a routine's edit form is saved with no day ticked" do
+    seed_routine("a" * 64, title: "Library Day", year_groups: [])
+    page.visit "/routines"
+    card = page.find("#routine-#{"a" * 64}")
+    card.click_button("Edit")
+    card.uncheck("Tue")
+    card.click_button("Save changes")
+    expect(page.has_css?("[data-routine-weekday-error]")).to be(true)
+    page.driver.browser.network.wait_idle
+    expect(page.driver.browser.network.traffic.map(&:url).grep(%r{/edit\z})).to eq([])
+  end
+
   it "filters events by status tab" do
     page.visit "/events"
     page.find("[data-status-filter=skipped]").click
@@ -111,11 +308,14 @@ RSpec.describe "Interactions in a real browser" do
     expect(page.find("#routine-#{"a" * 64}").has_button?("Undo")).to be(true)
   end
 
-  it "closes the Actions menu when the list is sorted" do
+  it "sorts the list by date, then name, and closes the Actions menu" do
+    seed_notice("4" * 64, title: "Art Show", start_date: (Date.today + 6).iso8601)
     page.visit "/events"
+    expect(card_titles.first(3)).to eq(["Art Show", "Book Fair", "P&C Meeting"])
     page.find("summary", text: "Actions").click
     page.find("[data-sort-toggle]").click
     expect(page.has_no_css?("[data-toolbar-actions][open]")).to be(true)
+    expect(card_titles.first(3)).to eq(["P&C Meeting", "Art Show", "Book Fair"])
   end
 
   it "shows every year group when a link opens another year's event" do
@@ -174,6 +374,9 @@ RSpec.describe "Interactions in a real browser" do
     expect(page.has_css?(".notice-card.is-merge-selected", text: "Book Fair stall")).to be(true)
     expect(page.has_css?("[data-merge-count]", exact_text: "2")).to be(true)
     expect(page.find("[aria-label='Select Book Fair stall to merge']")).to be_checked
+
+    page.find("[data-merge-cancel]").click
+    expect(page.has_no_css?("[data-merge-bar], .is-merge-selected")).to be(true)
   end
 
   it "signs out or disconnects once when the button is double-clicked" do
@@ -200,6 +403,8 @@ RSpec.describe "Interactions in a real browser" do
     seed_notice("1" * 64, **timed, title: "Early finish", end_time: "14:30")
     seed_notice("2" * 64, **timed, title: "Early finish day", start_time: "09:00", end_time: "14:30")
     seed_notice("3" * 64, title: "Early finish for all", start_date: (Date.today + 7).iso8601, status: "skipped")
+    seed_notice("4" * 64, title: "Hats", start_date: (Date.today + 7).iso8601, year_groups: ["Year 2"],
+                          source_quote: "Bring a hat")
     page.visit "/events"
     page.find("summary", text: "Actions").click
     page.click_button("Select to merge")
@@ -208,7 +413,8 @@ RSpec.describe "Interactions in a real browser" do
     page.find("[data-merge-select]").check
     page.click_button("Compare & merge")
 
-    expect(page.find("#merge-dialog").text).to include("Until 2:30 PM", "9:00 AM – 2:30 PM", "All day")
+    expect(page.find("#merge-dialog").text).to include("Until 2:30 PM", "9:00 AM – 2:30 PM", "All day", "Year 2",
+                                                       "All years", "To review", "Skipped", "Bring a hat")
     expect(page.find("#merge-dialog")).to have_no_text("Time TBC")
   end
 

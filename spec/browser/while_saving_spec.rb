@@ -223,5 +223,7 @@ RSpec.describe "Pressing something else while a save is running" do
 
     held_replies << true
     expect(page.find(event_card).has_button?("Skip", disabled: false)).to be(true)
+    expect(page.find(event_card).has_text?("Could not sync to Google Calendar")).to be(true)
+    expect(page.has_no_css?("[data-htmx-error]")).to be(true)
   end
 end

@@ -85,7 +85,17 @@ RSpec.describe "Using a page after the other parent has changed something" do
 
   it "keeps a child the other parent added" do
     repo.save_children([{ name: "Mia", year_group: "Year 2" }])
+    allow(deps[:config]).to receive(:default_calendar_id).and_return("#{"family" * 12}@group.calendar.google.com")
     page.visit "/settings"
+    box = ->(css) { page.evaluate_script("document.querySelector('#{css}').getBoundingClientRect().toJSON()") }
+    { 1206 => false, 375 => true }.each do |width, one_column|
+      page.current_window.resize_to(width, 900)
+      name, year = ["#child-name-0", "#child-year-0"].map(&box)
+      expect(name["right"]).to be <= year["left"]
+      term, value = [".settings-list dt", ".settings-list dd"].map(&box)
+      expect(value["left"] == term["left"]).to be(one_column), "settings columns at #{width}px"
+      expect(layout_problems).to eq([]), "settings at #{width}px"
+    end
     repo.save_children([{ name: "Mia", year_group: "Year 2" }, { name: "Jack", year_group: "Year 5" }])
 
     page.find("#child-year-0").select("Year 3")

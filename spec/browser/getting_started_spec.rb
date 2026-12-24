@@ -97,6 +97,8 @@ RSpec.describe "Getting started card in a real browser" do
     expect(page.has_field?("newsletter-url")).to be(true)
     page.visit "/events"
     expect(page.has_text?("No events to review yet")).to be(true)
+    tab_to(".empty-state a")
+    expect(focus_outline).to eq("2px solid rgb(15, 118, 110)")
   end
 
   describe "the scanning banner" do
@@ -106,6 +108,7 @@ RSpec.describe "Getting started card in a real browser" do
       hold_submits
       page.fill_in("newsletter-url", with: "https://school.example.edu.au/enews?nid=1")
       page.click_button("Find Events")
+      expect(page.has_button?("Finding events…", disabled: true)).to be(true)
       expect(page.has_css?("[data-ingest-status]", text: "Scanning newsletter", visible: true)).to be(true)
     end
 
@@ -116,6 +119,7 @@ RSpec.describe "Getting started card in a real browser" do
         page.visit "/newsletters"
         hold_submits
         page.click_button(button)
+        expect(page.has_button?({ "ok" => "Rescanning…", "failed" => "Retrying…" }[status], disabled: true)).to be(true)
         expect(page.has_css?("[data-ingest-status]", text: "Scanning newsletter", visible: true)).to be(true)
       end
     end

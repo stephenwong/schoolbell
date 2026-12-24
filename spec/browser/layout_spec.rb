@@ -43,23 +43,20 @@ RSpec.describe "Layout with unusual text and screen sizes" do
     JS
   end
 
-  # Presses Tab until the element has the focus, as a keyboard user would.
-  def tab_to(selector)
-    90.times do
-      page.driver.browser.keyboard.type(:Tab)
-      break if page.evaluate_script("document.activeElement === document.querySelector(#{selector.to_json})")
-    end
-    expect(page.evaluate_script("document.querySelector(#{selector.to_json}).matches(':focus-visible')")).to be(true)
-  end
-
   it "keeps a long address or link inside the card, the edit form and the merge dialog" do
     seed_notice("1" * 64, title: "Canteen#{"volunteers" * 5}", start_date: (Date.today + 5).iso8601,
                           location: long_address, action_required: "RSVP to #{long_address}",
-                          source_quote: "Email #{long_address} to help")
+                          source_quote: "Email #{long_address} to help",
+                          mentions: [{ quote: "Bring a plate" }, { quote: "Helpers wanted" }])
     seed_notice("2" * 64, title: "Canteen", start_date: (Date.today + 6).iso8601,
                           location: "https://#{"meet" * 15}.example/")
     resize(320)
     page.visit "/events"
+    narrower = page.evaluate_script(<<~JS)
+      (() => { const row = document.querySelector("#{event} .notice-row");
+               return row.clientWidth - row.querySelector(".mentions-drawer").offsetWidth; })()
+    JS
+    expect(narrower).to be <= 1
     page.find(event).click_button("Edit")
     [320, 375].each do |width|
       resize(width)
@@ -117,10 +114,18 @@ RSpec.describe "Layout with unusual text and screen sizes" do
     seed_notice("1" * 64, title: "Kindergarten 2027 orientation morning tea", year_groups: ["Year 6"],
                           start_date: (Date.today + 9).iso8601, newsletter_sha256: "b" * 64,
                           newsletter_sha256s: ["b" * 64, "a" * 64])
+    seed_notice("2" * 64, title: "Canteen", start_date: (Date.today + 10).iso8601, newsletter_sha256: "b" * 64)
     page.visit "/newsletters"
     open_everything
+    muted, counted = [".nl-item.is-not-counted", ".nl-item:not(.is-not-counted)"].map do |row|
+      [style("#{row} .newsletter-item-link", "color"), style("#{row} .newsletter-item-link", "fontWeight")]
+    end
+    expect([muted.last, counted.last]).to eq(%w[400 600])
+    expect(muted.first).not_to eq(counted.first)
     [375, 541, 600, 700, 1206].each do |width|
       resize(width)
+      columns = style(".nl-header-grid", "gridTemplateColumns").split.size
+      expect(columns == 2).to be(width <= 640), "newsletter header at #{width}px"
       expect(spill(".nl-title")).to eq([])
       expect(names_under_badges).to eq([])
     end
@@ -185,8 +190,11 @@ RSpec.describe "Layout with unusual text and screen sizes" do
   end
 
   it "shows where the keyboard is on a ticked day, and keeps the newsletter pill round" do
+    deps[:repo].save_children([{ name: "Mia", year_group: "Year 3" }])
     seed_routine("a" * 64, title: "Library Day", year_groups: [], days_of_week: ["MO"])
     page.visit "/routines"
+    tab_to(".year-reset")
+    expect(focus_outline).to eq("2px solid rgb(15, 118, 110)")
     page.find("#routine-#{"a" * 64}").click_button("Edit")
     tab_to("#routine-#{"a" * 64} .day-chip input:checked")
     ring = page.evaluate_script("getComputedStyle(document.activeElement).outlineColor")
@@ -202,7 +210,19 @@ RSpec.describe "Layout with unusual text and screen sizes" do
   # The latest event comes first, so event 1 is after event 2.
   it "goes on to the next card when Tab follows Skip" do
     (1..3).each { |day| seed_notice(day.to_s * 64, title: "Event #{day}", start_date: (Date.today + day).iso8601) }
+    checked = { start_date: (Date.today + 4).iso8601, status: "approved", needs_review: true }
+    seed_notice("4" * 64, title: "Checked", **checked)
     page.visit "/events"
+    expect(style("#notice-#{"4" * 64}", "borderLeftColor")).to eq("rgb(234, 179, 8)")
+    { 1206 => %w[left right], 600 => %w[top bottom], 375 => %w[top bottom] }.each do |width, (edge, of)|
+      resize(width)
+      clear = page.evaluate_script(<<~JS)
+        (() => { const card = document.querySelector("#notice-#{"1" * 64}");
+                 return card.querySelector(".notice-quick-actions").getBoundingClientRect().#{edge} >=
+                        card.querySelector(".notice-title").getBoundingClientRect().#{of}; })()
+      JS
+      expect(clear).to be(true), "card buttons at #{width}px"
+    end
     page.execute_script("document.querySelector('#notice-#{"2" * 64} [hx-post$=skip]').focus()")
     page.driver.browser.keyboard.type(:Enter)
     expect(page.has_css?("[data-count=skipped]", exact_text: "1")).to be(true)
@@ -210,16 +230,25 @@ RSpec.describe "Layout with unusual text and screen sizes" do
     expect(page.evaluate_script("document.activeElement.closest('.notice-card')?.id")).to eq("notice-#{"1" * 64}")
   end
 
-  it "dims a button that can't be pressed yet" do
-    (1..2).each { |day| seed_notice(day.to_s * 64, title: "Event #{day}", start_date: (Date.today + day).iso8601) }
+  it "dims a button that can't be pressed yet, with fewer than 2 or more than 10 ticked" do
+    11.times { |day| seed_notice(format("%064x", day), title: "Event #{day}", start_date: (Date.today + day).iso8601) }
     page.visit "/events"
     page.find("summary", text: "Actions").click
     page.click_button("Select to merge")
-    opacities = page.all("[data-merge-select]").map do |box|
+    boxes = page.all("[data-merge-select]", count: 11)
+    opacities = boxes.first(2).map do |box|
       box.check
       style(".merge-bar .btn-primary", "opacity").to_f
     end
     expect(opacities).to match([be < 0.6, eq(1.0)])
+    enabled = boxes.drop(2).map do |box|
+      box.check
+      !page.find("[data-merge-open]", visible: :all).disabled?
+    end
+    expect(enabled).to eq(([true] * 8) + [false])
+    fonts = page.evaluate_script("Array.from(document.querySelectorAll('button'), " \
+                                 "(button) => getComputedStyle(button).fontFamily)")
+    expect(fonts.uniq).to eq([style("body", "fontFamily")])
   end
 
   it "keeps the merge bar off whatever the keyboard is on" do

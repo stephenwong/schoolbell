@@ -144,6 +144,21 @@ RSpec.shared_context "with a real browser" do
     failed.map { |r| "#{r.response&.status || "blocked"} #{r.url}" }
   end
 
+  # Presses Tab until the element has the focus, as a keyboard user would.
+  def tab_to(selector)
+    90.times do
+      page.driver.browser.keyboard.type(:Tab)
+      break if page.evaluate_script("document.activeElement === document.querySelector(#{selector.to_json})")
+    end
+    expect(page.evaluate_script("document.querySelector(#{selector.to_json}).matches(':focus-visible')")).to be(true)
+  end
+
+  # The browser draws its own ring, so only ours proves that our rule is there.
+  def focus_outline
+    ring = "(({ outlineWidth, outlineStyle, outlineColor }) => [outlineWidth, outlineStyle, outlineColor].join(' '))"
+    page.evaluate_script("#{ring}(getComputedStyle(document.activeElement))")
+  end
+
   def layout_problems
     page.evaluate_script(BrowserHarness::LAYOUT_JS)
   end

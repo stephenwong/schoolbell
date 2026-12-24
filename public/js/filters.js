@@ -506,7 +506,6 @@
     if (target.hidden) {
       var status = target.getAttribute("data-status") || "pending";
       if (isPastEvent(target.getAttribute("data-start-date"), target.getAttribute("data-end-date"))) {
-        hidePastSkipped = false;
         setStatusFilter("past");
       } else if (STATUS_FILTERS.indexOf(status) !== -1) {
         setStatusFilter(status);

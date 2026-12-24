@@ -32,7 +32,7 @@ RSpec.describe "What the page says after a button is pressed" do
       page.visit "/events"
       allow(deps[:repo]).to receive(:get_notice).and_return(nil)
       page.find(low_card).click_button("Skip")
-      expect(page.has_css?("#{low_card} [data-htmx-error]", text: "Notice not found")).to be(true)
+      expect(page.has_css?("#{low_card} [data-htmx-error][role=alert]", text: "Notice not found")).to be(true)
       expect(in_view?("[data-htmx-error]")).to be(true)
     end
 
@@ -186,11 +186,15 @@ RSpec.describe "What the page says after a button is pressed" do
     expect(page.has_text?("No events match your current filters.")).to be(true)
     expect(page.has_no_button?("Show upcoming events", wait: 0)).to be(true)
     page.find("[data-status-filter=past]").click
-    expect(page.has_button?("Show upcoming events")).to be(true)
+    page.click_button("Show upcoming events")
+    expect(page.has_css?("[data-status-filter=upcoming][aria-pressed=true]")).to be(true)
 
     seed_routine("a" * 64, title: "Library Day", year_groups: [], status: "skipped")
     page.visit "/routines"
     expect(page.has_no_button?("Show upcoming routines", wait: 0)).to be(true)
+    page.find("[data-routine-status-filter=synced]").click
+    page.click_button("Show upcoming routines")
+    expect(page.has_css?("[data-routine-status-filter=active][aria-pressed=true]")).to be(true)
   end
 
   it "keeps the weekday message in view on a small phone" do
@@ -201,6 +205,7 @@ RSpec.describe "What the page says after a button is pressed" do
     page.click_button("Save Routine")
     expect(page.has_css?("[data-routine-weekday-error]")).to be(true)
     expect(in_view?("[data-routine-weekday-error]")).to be(true)
+    expect(page.has_button?("Save Routine", disabled: false)).to be(true)
   end
 
   it "doesn't tick a day when Save Routine is pressed twice" do
