@@ -112,6 +112,21 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(captured[:input][:candidates].map { |c| c[:title] }).to eq(["Swimming Carnival"])
     end
 
+    it "tells the AI each event's date, and each routine's name, days and years" do
+      captured = capture_decide(decisions_client, batch_answers.merge("e0_dup" => choice_answer("new_item", 0.9)))
+      run_matcher(matcher, events: [new_ev], routines: [new_rt], existing_routines: batch_existing_routines,
+                           existing_notices: batch_existing_notices)
+
+      input = captured[:input]
+      expect(input[:new_events].first).to include(start_date: "2026-11-10", start_time: "09:00")
+      expect(input[:new_routines]).to eq([{ id: "r0", kind: "routine", title: "PE Uniform",
+                                            year_groups: ["year 3", "year 4"], days_of_week: ["TU"] }])
+      expect(input[:candidates]).to include(
+        { id: "n0", kind: "event", title: "Swimming Carnival", year_groups: [], start_date: "2026-11-10" },
+        { id: "x0", kind: "routine", title: "Sports Uniform", year_groups: ["year 3"], days_of_week: ["TU"] }
+      )
+    end
+
     it "offers the AI only routines that run on the event's date" do
       routines = [%w[1 2026-09-25], %w[2 2026-12-18]].map do |id, end_date|
         { "title" => "Swimming #{id}", "days_of_week" => ["TU"], "end_date" => end_date, "fingerprint" => id * 64 }

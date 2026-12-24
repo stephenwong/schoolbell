@@ -136,13 +136,7 @@ module SchoolBell
       end
 
       def created_at_timestamp(created)
-        if created.is_a?(Time) || created.is_a?(Numeric)
-          created.to_f
-        elsif created.respond_to?(:to_time)
-          created.to_time.to_f
-        else
-          Float::INFINITY
-        end
+        created.is_a?(Time) || created.is_a?(Numeric) ? created.to_f : Float::INFINITY
       end
 
       def populated?(value)

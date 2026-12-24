@@ -118,6 +118,44 @@ RSpec.describe SchoolBell::Dedup::DecisionEnricher do
     end
   end
 
+  # Literal numbers, so that a changed limit fails here.
+  describe "the score limits of each extra question" do
+    def apply(item, suffix, answer) = enricher.apply_event(item, "e0", { "e0_#{suffix}" => answer })
+
+    it "drops a soft action only below 0.50" do
+      item = { "action_required" => "Cheer" }
+
+      outcomes = [0.49, 0.50].to_h { |score| [score, apply(item, "act", score)["action_required"]] }
+
+      expect(outcomes).to eq(0.49 => nil, 0.50 => "Cheer")
+    end
+
+    it "fills in Whole School from 0.75, and asks for a review below 0.35" do
+      outcomes = [0.75, 0.74, 0.35, 0.34].to_h do |score|
+        [score, apply({ "year_groups" => [] }, "all", score).values_at("year_groups", "needs_review")]
+      end
+
+      expect(outcomes).to eq(0.75 => [["Whole School"], nil], 0.74 => [[], nil], 0.35 => [[], nil], 0.34 => [[], true])
+    end
+
+    it "takes a category only from 0.65" do
+      outcomes = [0.65, 0.64].to_h do |sure|
+        [sure, apply({}, "cat", { "choice" => "sport", "confidence" => sure })["category"]]
+      end
+
+      expect(outcomes).to eq(0.65 => "sport", 0.64 => nil)
+    end
+
+    it "marks a likely routine from 0.80" do
+      answers = { "0.80" => { "score" => 0.80 }, "0.79" => { "score" => 0.79 }, "none" => nil, "NaN" => Float::NAN }
+
+      outcomes = answers.transform_values { |answer| enricher.apply_routine_check({}, answer) }
+
+      flagged = { "likely_routine" => true, "needs_review" => true }
+      expect(outcomes).to eq("0.80" => flagged, "0.79" => {}, "none" => {}, "NaN" => {})
+    end
+  end
+
   describe "#usable_duplicate_answer?" do
     it "accepts choice/confidence and probabilities-only shapes for allowed ids" do
       expect(enricher.usable_duplicate_answer?({ "choice" => "n0", "confidence" => "0.9" }, %w[n0 x0])).to be(true)
@@ -155,41 +193,6 @@ RSpec.describe SchoolBell::Dedup::DecisionEnricher do
       expect(enricher.usable_duplicate_answer?(bad_new, %w[n0])).to be(false)
       bad_cands = { "probabilities" => { "new_item" => 0.1, "n0" => [] } }
       expect(enricher.usable_duplicate_answer?(bad_cands, %w[n0])).to be(false)
-    end
-  end
-
-  describe "#apply_routine_check" do
-    it "ignores nil/NaN, flags scores at or above the likely-routine threshold" do
-      item = { "title" => "Library" }
-      expect(enricher.apply_routine_check(item, { "score" => 0.95 })).to include(
-        "likely_routine" => true, "needs_review" => true
-      )
-      expect(enricher.apply_routine_check(item, nil)).to eq(item)
-      expect(enricher.apply_routine_check(item, Float::NAN)).to eq(item)
-      expect(enricher.apply_routine_check(item, { "score" => 0.2 })).to eq(item)
-    end
-  end
-
-  describe "#apply_whole_school_check" do
-    # Exercised through the public apply_event entry point (#221) with
-    # inert action/category answers, instead of send-ing the private
-    # helper. Threshold literals stay explicit (#205 trap: enricher
-    # thresholds have no parity pin, so deriving from the constants
-    # would make these tautological).
-    it "leaves item unchanged when score is between missing and whole-school thresholds" do
-      item = { "title" => "Assembly", "year_groups" => [] }
-
-      result = enricher.apply_event(item, "e0", { "e0_all" => { "score" => 0.5 } })
-
-      expect(result).to eq(item)
-    end
-
-    it "marks needs_review when score is below MISSING_YEAR_GROUP_THRESHOLD" do
-      item = { "title" => "Excursion", "year_groups" => [] }
-
-      result = enricher.apply_event(item, "e0", { "e0_all" => { "score" => 0.1 } })
-
-      expect(result["needs_review"]).to be(true)
     end
   end
 end

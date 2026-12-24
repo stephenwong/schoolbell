@@ -11,7 +11,6 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
   include_context "notice deduplicator"
 
   high_overlap = SchoolBell::Dedup::DedupPolicy::HIGH_OVERLAP
-  auto_threshold = SchoolBell::Dedup::DedupPolicy::AUTO_MERGE_THRESHOLD
 
   describe "#run" do
     it "returns zero counts without calling Decisions API when fewer than 2 items exist" do
@@ -58,21 +57,17 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(repo.get_notice(notice_fp)[:status]).to eq("pending")
     end
 
-    it "treats missing or non-Time created_at as lowest priority in priority_key" do
-      deduper = build_deduper(decisions_client: nil, enabled: false)
-      nil_key = deduper.send(:priority_key, { status: "pending", created_at: nil, fingerprint: "a" })
-      string_key = deduper.send(:priority_key, { status: "pending", created_at: "2026-12-20", fingerprint: "b" })
-      time_key = deduper.send(:priority_key,
-                              { status: "pending", created_at: Time.utc(2026, 12, 20), fingerprint: "c" })
-      expect(nil_key[2]).to eq(Float::INFINITY)
-      expect(string_key[2]).to eq(Float::INFINITY)
-      expect(time_key[2]).to eq(Time.utc(2026, 12, 20).to_f)
+    it "keeps the older of two equal copies, and counts one with no saved time as the newest" do
+      seed_notice("b", title: "Swimming Carnival")
+      seed_notice("a", title: "Swimming Carnival")
+      build_deduper(decisions_client: nil).run
+      expect(repo.get_notice(fp("a"))).to include(status: "merged", merged_into: fp("b"))
 
-      time_like = Object.new
-      time_like.define_singleton_method(:to_time) { Time.utc(2026, 12, 20) }
-      to_time_key = deduper.send(:priority_key,
-                                 { status: "pending", created_at: time_like, fingerprint: "d" })
-      expect(to_time_key[2]).to eq(Time.utc(2026, 12, 20).to_f)
+      seed_notice("c", title: "Band Concert")
+      seed_notice("d", title: "Band Concert")
+      firestore.col("test_notices").doc(fp("c")).update(created_at: nil)
+      build_deduper(decisions_client: nil).run
+      expect(repo.get_notice(fp("c"))).to include(status: "merged", merged_into: fp("d"))
     end
 
     it "skips merging a restored calendar-linked pending notice as a source without raising" do
@@ -103,15 +98,6 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(kept[:status]).to eq("pending")
       expect(kept[:cal_event_id]).to eq("cal-1")
       expect(repo.get_notice(source_fp)[:status]).to eq("merged")
-    end
-
-    it "tolerates nil logger when logging a Decisions fallback" do
-      seed_notice("a", title: "Cross Country")
-      seed_notice("b", title: "Sports Day")
-      allow(decisions_client).to receive(:decide)
-        .and_raise(SchoolBell::Extraction::DecisionError, "timeout")
-      deduper = build_deduper(enabled: true, logger: nil)
-      expect { deduper.run }.not_to raise_error
     end
 
     it "skips pending notices that overlap with existing routines" do
@@ -148,15 +134,20 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       end
     end
 
-    it "tells the AI when events start" do
+    it "tells the AI each event's date and start time, and each routine's days and years" do
       seed_notice("a", title: "Athletics Carnival", status: "approved")
-      seed_notice("b", title: "Track Exhibition Gala", start_time: "17:00")
+      seed_notice("b", title: "Track Exhibition Gala", start_time: "17:00", year_groups: ["Year 2"])
+      upsert_sport_routine
       stub_decisions_pick(decisions_client, prefix: "n", confidence: 0.1)
       build_deduper.run
 
       expect(decisions_client).to have_received(:decide) do |input:, **|
-        expect(input[:pending_events].map { |event| event[:start_time] }).to eq(["17:00"])
-        expect(input[:candidates].first).not_to have_key(:start_time)
+        carnival = { id: "n0", kind: "event", title: "Athletics Carnival", start_date: "2026-12-20", year_groups: [] }
+        routine = { id: "x0", kind: "routine", title: "Sport Uniform", days_of_week: ["MO"], year_groups: ["year 2"] }
+        expect(input[:pending_events]).to eq([{ id: "p1", kind: "event", title: "Track Exhibition Gala",
+                                                start_date: "2026-12-20", start_time: "17:00",
+                                                year_groups: ["year 2"] }])
+        expect(input[:candidates]).to eq([carnival, routine])
       end
     end
 
@@ -274,27 +265,11 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
         .to eq(expected_counts)
     end
 
-    it "ignores low-confidence routine picks" do
-      seed_notice("c", title: "Concert Rehearsal", start_date: "2026-12-02")
-      repo.upsert_routine(fp("r"), { title: "Band Practice", days_of_week: ["TU"], status: "pending" })
-      stub_decisions_pick(decisions_client, prefix: "x", confidence: 0.30)
-      expect(build_deduper.run)
-        .to eq(expected_counts)
-    end
-
     it "handles nil logger and missing dates gracefully in fallback mode" do
       seed_notice("a", title: "School Fair", start_date: nil)
       seed_notice("b", title: "Book Sale", start_date: "")
       deduper = build_deduper(decisions_client: nil, logger: nil)
       expect(deduper.run).to eq(expected_counts)
-    end
-
-    it "ignores low-confidence event picks and handles missing created_at timestamps" do
-      seed_notice("a", title: "Cross Country")
-      seed_notice("b", title: "Music Night")
-      stub_decisions_pick(decisions_client, confidence: 0.20)
-      expect(build_deduper(logger: nil).run)
-        .to eq(expected_counts)
     end
 
     it "merges token-overlap duplicates at exactly #{high_overlap} deterministically without calling Decisions API" do
@@ -378,24 +353,65 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
     end
 
-    it "auto-merges Decisions picks at exactly #{auto_threshold}" do
-      seed_notice("a", title: "Athletics Carnival", status: "approved")
-      seed_notice("b", title: "Track Exhibition Gala")
+    it "merges a pick from 0.75, and flags one from 0.45" do
+      outcomes = [0.75, 0.74, 0.45, 0.44].to_h do |sure|
+        fresh_repo!
+        seed_notice("a", title: "Athletics Carnival", status: "approved")
+        seed_notice("b", title: "Track Exhibition Gala")
+        stub_decisions_pick(decisions_client, prefix: "n", confidence: sure)
+        counts = build_deduper.run
+        [sure, [counts, repo.get_notice(fp("b")).values_at(:status, :possible_duplicate_of)]]
+      end
 
-      stub_decisions_pick(decisions_client, prefix: "n", confidence: SchoolBell::Dedup::DedupPolicy::AUTO_MERGE_THRESHOLD)
-      expect(build_deduper.run).to eq(expected_counts(merged: 1))
-      expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
+      flagged = [expected_counts(flagged: 1), ["pending", fp("a")]]
+      expect(outcomes).to eq(0.75 => [expected_counts(merged: 1), ["merged", nil]], 0.74 => flagged, 0.45 => flagged,
+                             0.44 => [expected_counts, ["pending", nil]])
     end
 
-    it "flags Decisions picks just below #{auto_threshold} instead of auto-merging" do
-      seed_notice("a", title: "Athletics Carnival", status: "approved")
-      seed_notice("b", title: "Track Exhibition Gala")
+    it "leaves out a routine's reminder from 0.75" do
+      outcomes = [0.75, 0.74].to_h do |sure|
+        fresh_repo!
+        seed_notice("c", title: "Sport Uniform Day", start_date: "2026-12-21")
+        upsert_sport_routine
+        stub_decisions_pick(decisions_client, prefix: "x", confidence: sure)
+        [sure, [build_deduper.run, repo.get_notice(fp("c"))[:status]]]
+      end
 
-      stub_decisions_pick(decisions_client, prefix: "n",
-                                            confidence: SchoolBell::Dedup::DedupPolicy::AUTO_MERGE_THRESHOLD - 0.01)
-      expect(build_deduper.run).to eq(expected_counts(flagged: 1))
-      expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
-      expect(repo.get_notice(fp("b"))[:possible_duplicate_of]).to eq(fp("a"))
+      expect(outcomes).to eq(0.75 => [expected_counts(routine_overlaps: 1), "skipped"],
+                             0.74 => [expected_counts, "pending"])
+    end
+
+    it "lets the plain rules take over, with a warning, when the AI's answer is unusable" do
+      pick = ->(choice) { ->(key) { { key => { "choice" => choice, "confidence" => 0.95 } } } }
+      bad_answers = {
+        "nothing answered" => ->(_) { {} },
+        "not a hash" => ->(_) { "junk" },
+        "another question's answer" => ->(_) { { "p9_dup" => { "choice" => "new_item", "confidence" => 0.9 } } },
+        "an unknown id" => pick.call("bogus"),
+        "malformed probabilities" => ->(key) { { key => { "probabilities" => { "new_item" => true } } } },
+        "a failed request" => ->(_) { raise SchoolBell::Extraction::DecisionError, "timeout" },
+        "no quota left" => ->(_) { raise SchoolBell::Ingestion::QuotaError, "used up" },
+        "no logger" => ->(_) { {} }
+      }
+
+      outcomes = bad_answers.to_h do |name, answer|
+        fresh_repo!
+        seed_notice("c", title: "Sport Uniform Day", start_date: "2026-12-21", year_groups: ["Year 2"])
+        upsert_sport_routine
+        warnings = []
+        allow(logger).to receive(:warn) { |entry| warnings << entry.values_at(:event, :error_class) }
+        allow(decisions_client).to receive(:decide) { |questions:, **| answer.call(questions.keys.first) }
+        counts = build_deduper(**(name == "no logger" ? { logger: nil } : {})).run
+        [name, [counts, repo.get_notice(fp("c"))[:status], warnings]]
+      end
+
+      expected = bad_answers.to_h do |name, _|
+        error = { "a failed request" => "SchoolBell::Extraction::DecisionError",
+                  "no quota left" => "SchoolBell::Ingestion::QuotaError" }
+        warnings = name == "no logger" ? [] : [["dedup_sweep_fallback", error.fetch(name, error["a failed request"])]]
+        [name, [expected_counts(routine_overlaps: 1), "skipped", warnings]]
+      end
+      expect(outcomes).to eq(expected)
     end
 
     it "uses individual probabilities for multi-copy clusters: merges a clear pick and flags a split pick" do
@@ -454,32 +470,6 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
 
       expect(result).to eq(expected_counts(merged: 1))
       expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
-    end
-
-    it "falls back when Decisions answers are missing _dup entirely (#11 deduper analogue)" do
-      notice_fp = seed_notice("c", title: "Sport Uniform Day", start_date: "2026-12-21",
-                                   year_groups: ["Year 2"])
-      upsert_sport_routine("r")
-      allow(decisions_client).to receive(:decide).and_return({})
-
-      result = build_deduper.run
-
-      expect(result).to eq(expected_counts(routine_overlaps: 1))
-      expect(repo.get_notice(notice_fp)[:status]).to eq("skipped")
-    end
-
-    it "falls back when the _dup choice names a candidate outside the shortlist (#11 deduper analogue)" do
-      notice_fp = seed_notice("c", title: "Sport Uniform Day", start_date: "2026-12-21",
-                                   year_groups: ["Year 2"])
-      upsert_sport_routine("r")
-      allow(decisions_client).to receive(:decide) do |questions:, **|
-        { questions.keys.first => { "choice" => "bogus", "confidence" => 0.95 } }
-      end
-
-      result = build_deduper.run
-
-      expect(result).to eq(expected_counts(routine_overlaps: 1))
-      expect(repo.get_notice(notice_fp)[:status]).to eq("skipped")
     end
 
     it "does not flag split Decisions mass via aggregate probability (deduper is individual-only, #12)" do

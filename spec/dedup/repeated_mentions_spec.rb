@@ -679,34 +679,35 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher, "when a newsletter repeats s
   describe "beside a weekly routine" do
     let(:band) { saved(routine("Band Practice", year_groups: ["K-6"]), "r") }
 
-    ["Band Practice Cancelled", "No Band Practice", "Final Band Practice", "Band Practice Moved to the Hall",
-     "Band Practice Concert", "Band Practice Suspended", "Band Practice Won't Run"].each do |title|
-      it "keeps #{title.inspect}" do
-        expect(match(event(title), routines: [band])[:dropped]).to be_empty
-      end
-    end
-
-    it "keeps a themed week that is named like the routine" do
-      expect(match(event("Library Week"), routines: [saved(routine("Library Day"), "r")])[:dropped]).to be_empty
-    end
-
-    it "keeps a cancellation even when the AI takes it for the routine" do
+    it "keeps news about the routine, with or without the AI, though the AI takes it for the routine" do
       allow(decisions_client).to receive(:decide) do |questions:, **|
         questions.to_h { |key, _| [key, key.end_with?("_dup") ? { "choice" => "x0", "confidence" => 0.9 } : 0.9] }
       end
+      titles = ["Band Practice Cancelled", "No Band Practice", "Final Band Practice", "Band Practice Moved to the Hall",
+                "Band Practice Suspended", "Band Practice Relocated", "Band Practice Closed",
+                "Band Practice on Pause", "Band Practice Won't Run"]
 
-      ["Cancelled", "Suspended", "Relocated", "Closed", "on Pause", "Won't Run"].each do |news|
-        expect(match(event("Band Practice #{news}"), routines: [band], with: matcher)[:dropped]).to be_empty, news
+      [fallback_matcher, matcher].each do |engine|
+        left_out = titles.reject { |title| match(event(title), routines: [band], with: engine)[:dropped].empty? }
+        expect(left_out).to eq([])
       end
       expect(match(event("Bring your instrument"), routines: [band], with: matcher)[:dropped].size).to eq(1)
     end
 
+    it "keeps a concert, or a themed week, that is named like the routine" do
+      library = saved(routine("Library Day"), "r")
+
+      expect(match(event("Band Practice Concert"), routines: [band])[:dropped]).to be_empty
+      expect(match(event("Library Week"), routines: [library])[:dropped]).to be_empty
+    end
+
     it "keeps an event for more children than the routine covers, because nobody else would hear of it" do
-      year_three = saved(routine("Sports Uniform", year_groups: ["Year 3"]), "r")
+      juniors = saved(routine("Sports Uniform", year_groups: ["Years 3-4"]), "r")
       dropped = [["K-6"], ["Years 3-6"], ["Year 3"]].map do |years|
-        match(event("Sports Uniform", year_groups: years), routines: [year_three])[:dropped].size
+        match(event("Sports Uniform", year_groups: years), routines: [juniors])[:dropped]
+          .map { |entry| entry.values_at(:reason, :matched_fingerprint) }
       end
-      expect(dropped).to eq([0, 0, 1])
+      expect(dropped).to eq([[], [], [["routine_overlap", "r" * 64]]])
     end
 
     it "leaves out a plain reminder, also for one of the years it covers" do

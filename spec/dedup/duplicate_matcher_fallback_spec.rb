@@ -216,26 +216,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(result[:events].first[:event]["possible_duplicate_title"]).to eq("Year 3 Book Week Parade")
     end
 
-    it "drops event matching existing routine on same weekday and year_groups as routine_overlap" do
-      rt_fp = "2" * 64
-      # 2026-11-10 is a Tuesday (TU)
-      event = { "title" => "Sports Uniform Reminder", "start_date" => "2026-11-10", "year_groups" => ["Year 3"] }
-      existing_routines = [
-        { "title" => "Sports Day", "days_of_week" => ["TU"],
-          "year_groups" => ["Year 3", "Year 4"], "fingerprint" => rt_fp }
-      ]
-
-      result = run_matcher(fallback_matcher,
-                           events: [event],
-                           routines: [],
-                           existing_notices: [],
-                           existing_routines: existing_routines)
-
-      expect(result[:events]).to eq([])
-      expect(result[:dropped].first[:reason]).to eq("routine_overlap")
-      expect(result[:dropped].first[:matched_fingerprint]).to eq(rt_fp)
-    end
-
     it "leaves out a reminder of a routine that the same newsletter repeats for a new term" do
       library = { "title" => "Library", "days_of_week" => ["TU"], "year_groups" => ["Year 3"] }
       saved = library.merge("fingerprint" => described_class.routine_fingerprint(library),
@@ -313,31 +293,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       result = run_matcher(fallback_matcher,
                            events: [event],
                            routines: [routine],
-                           existing_notices: existing_notices,
-                           existing_routines: existing_routines)
-
-      expect(result[:events].first[:action]).to eq(:new)
-      expect(result[:routines].first[:action]).to eq(:new)
-    end
-
-    it "handles numeric/missing noul scores, unknown choice ids, and new routines from Decisions API" do
-      event = { "title" => "Art Show", "start_date" => "not-a-date" }
-      existing_notices = [
-        { "title" => "Craft Fair", "start_date" => "2026-11-10", "fingerprint" => "6" * 64 }
-      ]
-      existing_routines = [
-        { "title" => "Library", "days_of_week" => ["FR"], "year_groups" => ["K"], "fingerprint" => "7" * 64 }
-      ]
-
-      stub_decide(decisions_client,
-                  "e0_rel" => 0.9,
-                  "e0_dup" => { "choice" => "unknown_id", "confidence" => 0.99 },
-                  "r0_rel" => nil,
-                  "r0_dup" => "not-a-hash")
-
-      result = run_matcher(matcher,
-                           events: [event],
-                           routines: [base_routine],
                            existing_notices: existing_notices,
                            existing_routines: existing_routines)
 

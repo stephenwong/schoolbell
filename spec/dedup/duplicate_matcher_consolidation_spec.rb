@@ -21,6 +21,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
         "title" => "End of Year Mass – Whole School",
         "start_date" => "2026-12-10",
         "start_time" => nil,
+        "all_day" => true,
         "location" => nil,
         "source_quote" => "End of Year Mass - 10 Dec",
         "section_name" => "Important Dates",
@@ -49,6 +50,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       merged = result[:events].first[:event]
       expect(merged["start_time"]).to eq("09:30")
       expect(merged["end_time"]).to eq("10:30")
+      expect(merged["all_day"]).to be(false)
       expect(merged["location"]).to eq("School Hall")
       expect(merged["year_groups"]).to contain_exactly("Year 3", "Whole School")
       expect(merged["source_quote"]).to include("Thursday 10 December")

@@ -11,14 +11,6 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
   include_context "notice deduplicator"
 
   describe "resolution and fallback guards" do
-    it "treats non-Hash Decisions answers as missing when validating dup answers" do
-      deduper = build_deduper
-      entries = [{ id: "p1", shortlist: [{ id: "n0" }] }]
-
-      expect { deduper.send(:validate_decisions_answers!, entries, "junk") }
-        .to raise_error(SchoolBell::Extraction::DecisionError, /missing usable p1_dup/)
-    end
-
     it "refuses to merge a source into itself after following the merged_into chain" do
       deduper = build_deduper
       state = { merged_into: { fp("b") => fp("a") }, skipped: Set.new, counts: expected_counts }
@@ -43,15 +35,6 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(state[:skipped]).to eq(Set.new)
     end
 
-    it "leaves two events alone when one changes while they are being compared" do
-      seed_notice("a", title: "Swimming Carnival")
-      seed_notice("b", title: "Primary Swim Gala")
-      stub_decisions_pick(decisions_client) { repo.update_notice_fields(fp("b"), start_date: "2027-05-20") }
-
-      expect(build_deduper.run).to eq(expected_counts(incomplete: 1))
-      expect(repo.list_notices.map { |notice| notice[:start_date] }).to contain_exactly("2026-12-20", "2027-05-20")
-    end
-
     it "merges several copies into one event, each with something the others don't have" do
       seed_notice("a", title: "Swimming Carnival", location: "Aquatic Centre", deadline: "2026-12-01")
       seed_notice("b", title: "Swimming Carnival", start_time: "09:15")
@@ -61,13 +44,6 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(repo.list_notices).to contain_exactly(
         a_hash_including(location: "Aquatic Centre", start_time: "09:15", end_date: "2026-12-21")
       )
-    end
-
-    it "follows merged_into chains to the root and stops safely on a cycle" do
-      deduper = build_deduper
-
-      expect(deduper.send(:resolve_target_fp, fp("a"), { fp("a") => fp("b"), fp("b") => fp("c") })).to eq(fp("c"))
-      expect(deduper.send(:resolve_target_fp, fp("a"), { fp("a") => fp("b"), fp("b") => fp("a") })).to eq(fp("a"))
     end
 
     it "skips a repeated source entry once it has been merged in the same batch" do
@@ -91,38 +67,49 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(repo.get_notice(fp("b"))[:merged_into]).to eq(fp("a"))
     end
 
-    it "maps a deterministic fallback event match to the shortlist candidate at the high-overlap score" do
-      deduper = build_deduper(decisions_client: nil, enabled: false)
-      source = { title: "Semester 2 School Band Concert", start_date: "2026-11-10",
-                 fingerprint: fp("b"), status: "pending" }
-      target_item = { title: "School Band Semester 2 Concert", start_date: "2026-11-10",
-                      fingerprint: fp("a"), status: "approved" }
-      cand = { id: "n0", kind: :event, item: target_item }
+    it "leaves both events alone when either changes while they are being compared" do
+      changes = {
+        "title" => ["b", { title: "Junior Gala" }, "approved"],
+        "start date" => ["b", { start_date: "2027-05-20" }, "pending"],
+        "end date" => ["b", { end_date: "2026-12-22" }, "approved"],
+        "start time" => ["b", { start_time: "10:00" }, "pending"],
+        "location" => ["b", { location: "School Hall" }, "approved"],
+        "year groups" => ["b", { year_groups: ["Year 5"] }, "pending"],
+        "the kept event's date" => ["a", { start_date: "2027-05-20" }, "approved"]
+      }
 
-      matched, score = deduper.send(:best_fallback_match, source, [cand])
-
-      expect(matched).to eq(cand)
-      expect(score).to eq(SchoolBell::Dedup::DuplicateMatcherFallback::HIGH_OVERLAP)
-    end
-
-    it "leaves an event alone when it was moved while the check was waiting" do
-      seed_notice("a", title: "Swimming Carnival", status: "approved")
-      seed_notice("b", title: "Primary Gala")
-      stub_decisions_pick(decisions_client) { repo.update_notice_fields(fp("b"), start_date: "2027-05-20") }
-
-      expect(build_deduper.run).to eq(expected_counts(incomplete: 1))
-      expect(repo.get_notice(fp("b"))).to include(status: "pending", start_date: "2027-05-20")
-    end
-
-    { location: "School Hall", year_groups: ["Year 5"] }.each do |field, value|
-      it "leaves an event alone when its #{field} changed while the check was waiting" do
-        seed_notice("a", title: "Swimming Carnival", location: "Library", status: "approved")
+      outcomes = changes.transform_values do |char, change, first_status|
+        fresh_repo!
+        seed_notice("a", title: "Swimming Carnival", status: first_status)
         seed_notice("b", title: "Primary Gala")
-        stub_decisions_pick(decisions_client) { repo.update_notice_fields(fp("b"), field => value) }
-
-        expect(build_deduper.run).to eq(expected_counts(incomplete: 1))
-        expect(repo.get_notice(fp("b"))).to include(status: "pending", field => value)
+        stub_decisions_pick(decisions_client) { repo.update_notice_fields(fp(char), **change) }
+        [build_deduper.run, repo.get_notice(fp("b"))[:status], repo.get_notice(fp(char)).slice(*change.keys)]
       end
+
+      expected = changes.transform_values { |_, change, _| [expected_counts(incomplete: 1), "pending", change] }
+      expect(outcomes).to eq(expected)
+    end
+
+    it "does not merge an event into one that this run has just left out as a reminder" do
+      upsert_sport_routine
+      seed_notice("a", title: "Sport Uniform Gala", start_date: "2026-12-21", location: "Hall")
+      seed_notice("b", title: "Track Exhibition", start_date: "2026-12-21")
+      allow(decisions_client).to receive(:decide) do |questions:, **|
+        questions.to_h do |key, question|
+          [key, { "choice" => question[:criteria].keys.first, "confidence" => 0.95 }]
+        end
+      end
+
+      expect(build_deduper.run).to eq(expected_counts(routine_overlaps: 1))
+      expect(repo.get_notice(fp("b"))[:status]).to eq("pending")
+    end
+
+    it "merges with the plain rules' own match, after two years' cards were kept apart" do
+      seed_notice("a", title: "Swimming Carnival", year_groups: ["Year 5"], status: "approved")
+      seed_notice("b", title: "Swimming Carnival", year_groups: ["Year 6"])
+      seed_notice("c", title: "Zone Swimming Carnival", year_groups: ["Years 5-6"])
+
+      expect(build_deduper(decisions_client: nil).run).to include(merged: 2)
     end
 
     it "doesn't skip an event as a routine's reminder, or flag it, when it was moved during the wait" do

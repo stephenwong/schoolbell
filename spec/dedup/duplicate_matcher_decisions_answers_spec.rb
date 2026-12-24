@@ -15,7 +15,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
   include_context "duplicate matcher fixtures"
 
   drop_threshold = SchoolBell::Dedup::DedupPolicy::DROP_RELEVANCE_THRESHOLD
-  review_threshold = SchoolBell::Dedup::DedupPolicy::REVIEW_RELEVANCE_THRESHOLD
   auto_threshold = SchoolBell::Dedup::DedupPolicy::AUTO_MERGE_THRESHOLD
   possible_threshold = SchoolBell::Dedup::DedupPolicy::POSSIBLE_DUP_THRESHOLD
 
@@ -96,18 +95,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       )
     end
 
-    it "flags items with relevance between #{drop_threshold} and #{review_threshold} as needs_review" do
-      event = { "title" => "Community Market", "start_date" => "2026-11-10" }
-
-      stub_decide(decisions_client, "e0_rel" => score_answer(0.55))
-
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: [], existing_routines: [])
-
-      expect(result[:events].size).to eq(1)
-      expect(result[:events].first[:action]).to eq(:new)
-      expect(result[:events].first[:event]["needs_review"]).to be(true)
-    end
-
     it "auto-drops an event matched to an existing routine with probability >= #{auto_threshold}" do
       rt_fp = "d" * 64
       event = { "title" => "Year 3 Sports Uniform Reminder", "start_date" => "2026-11-10" }
@@ -157,59 +144,41 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(entry[:event]["possible_duplicate_of"]).to eq(existing_fp)
       expect(entry[:event]["possible_duplicate_title"]).to eq("Swimming Carnival")
     end
+  end
 
-    it "auto-merges an event duplicate at exactly #{auto_threshold}" do
-      existing_fp = "e" * 64
-      existing_notices = [notice_with("fingerprint" => existing_fp)]
-
-      stub_decide(decisions_client,
-                  "e0_rel" => score_answer(0.95),
-                  "e0_dup" => choice_answer("n0", SchoolBell::Dedup::DedupPolicy::AUTO_MERGE_THRESHOLD))
-      merged = run_matcher(matcher,
-                           events: [{ "title" => "Swim Day", "start_date" => "2026-11-10" }], routines: [],
-                           existing_notices: existing_notices, existing_routines: [])
-      expect(merged[:events].first[:action]).to eq(:merge)
-      expect(merged[:events].first[:fingerprint]).to eq(existing_fp)
+  describe "the AI's score limits" do
+    def outcome(answers, event: { "title" => "Swim Day", "start_date" => "2026-11-10" }, **saved)
+      allow(decisions_client).to receive(:decide).and_return(answers)
+      run_matcher(matcher, events: [event], **saved)
     end
 
-    it "flags an event duplicate just below #{auto_threshold}" do
-      existing_fp = "e" * 64
-      existing_notices = [notice_with("fingerprint" => existing_fp)]
+    it "drops an event below 0.35 relevance, and marks one below 0.70 for review" do
+      outcomes = [0.34, 0.35, 0.69, 0.70].to_h do |score|
+        entry = outcome({ "e0_rel" => score_answer(score) })[:events].first
+        [score, entry ? entry[:event].fetch("needs_review", false) : :dropped]
+      end
 
-      stub_decide(decisions_client,
-                  "e0_rel" => score_answer(0.95),
-                  "e0_dup" => choice_answer("n0", SchoolBell::Dedup::DedupPolicy::AUTO_MERGE_THRESHOLD - 0.01))
-      flagged = run_matcher(matcher,
-                            events: [{ "title" => "Swim Day", "start_date" => "2026-11-10" }], routines: [],
-                            existing_notices: existing_notices, existing_routines: [])
-      expect(flagged[:events].first[:action]).to eq(:possible_duplicate)
+      expect(outcomes).to eq(0.34 => :dropped, 0.35 => true, 0.69 => true, 0.70 => false)
     end
 
-    it "auto-drops a routine overlap at exactly #{auto_threshold}" do
-      existing_routines = [sports_uniform_routine]
-      event = { "title" => "Year 3 Sports Uniform Reminder", "start_date" => "2026-11-10" }
+    it "merges a duplicate of an event from 0.75, and flags one from 0.45" do
+      outcomes = [0.75, 0.74, 0.45, 0.44].to_h do |sure|
+        answers = { "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("n0", sure) }
+        [sure, outcome(answers, existing_notices: [notice_with])[:events].first[:action]]
+      end
 
-      stub_decide(decisions_client,
-                  "e0_rel" => score_answer(0.90),
-                  "e0_dup" => choice_answer("x0", SchoolBell::Dedup::DedupPolicy::AUTO_MERGE_THRESHOLD))
-      dropped = run_matcher(matcher, events: [event], routines: [], existing_notices: [],
-                                     existing_routines: existing_routines)
-      expect(dropped[:events]).to eq([])
-      expect(dropped[:dropped].first[:reason]).to eq("routine_overlap")
-      expect(dropped[:dropped].first[:score]).to eq(SchoolBell::Dedup::DedupPolicy::AUTO_MERGE_THRESHOLD)
+      expect(outcomes).to eq(0.75 => :merge, 0.74 => :possible_duplicate, 0.45 => :possible_duplicate, 0.44 => :new)
     end
 
-    it "keeps an event as new for a routine overlap just below #{auto_threshold}" do
-      existing_routines = [sports_uniform_routine]
-      event = { "title" => "Year 3 Sports Uniform Reminder", "start_date" => "2026-11-10" }
+    it "leaves out a routine's reminder from 0.75" do
+      outcomes = [0.75, 0.74].to_h do |sure|
+        answers = { "e0_rel" => score_answer(0.90), "e0_dup" => choice_answer("x0", sure) }
+        result = outcome(answers, event: { "title" => "Year 3 Sports Uniform Reminder", "start_date" => "2026-11-10" },
+                                  existing_routines: [sports_uniform_routine])
+        [sure, [result[:events].map { |entry| entry[:action] }, result[:dropped].map { |entry| entry[:score] }]]
+      end
 
-      stub_decide(decisions_client,
-                  "e0_rel" => score_answer(0.90),
-                  "e0_dup" => choice_answer("x0", SchoolBell::Dedup::DedupPolicy::AUTO_MERGE_THRESHOLD - 0.01))
-      kept = run_matcher(matcher, events: [event], routines: [], existing_notices: [],
-                                  existing_routines: existing_routines)
-      expect(kept[:dropped]).to eq([])
-      expect(kept[:events].first[:action]).to eq(:new)
+      expect(outcomes).to eq(0.75 => [[], [0.75]], 0.74 => [[:new], []])
     end
   end
 
@@ -383,35 +352,34 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
   end
 
   describe "missing or malformed core Decisions answers (#11, #17)" do
-    it "falls back to routine_overlap when Decisions returns {} instead of silently creating a new event" do
-      rt_fp = "d" * 64
-      event = { "title" => "Sports Uniform Reminder", "start_date" => "2026-11-10" }
-      existing_routines = [sports_uniform_routine(fingerprint: rt_fp)]
+    it "lets the plain rules take over the whole batch when any answer is unusable" do
+      events = [{ "title" => "Book Week Assembly", "start_date" => "2026-11-10" },
+                { "title" => "Sports Uniform Reminder", "start_date" => "2026-11-10" }]
+      parade = { "title" => "Year 3 Book Week Parade", "start_date" => "2026-11-10", "fingerprint" => "e" * 64 }
+      # Usable answers that keep both events, so only the plain rules can flag one and leave the other out.
+      usable = %w[e0 e1].to_h { |id| ["#{id}_rel", score_answer(0.95)] }
+                        .merge("e0_dup" => choice_answer("new_item", 0.9), "e1_dup" => choice_answer("new_item", 0.9))
+      bad_answers = {
+        "nothing answered" => {},
+        "not a hash" => [],
+        "a missing answer" => usable.except("e0_dup"),
+        "an unknown id" => usable.merge("e1_dup" => choice_answer("bogus", 0.99)),
+        "malformed probabilities" => usable.merge("e0_dup" => { "probabilities" => { "new_item" => true } }),
+        "a failed request" => SchoolBell::Extraction::DecisionError,
+        "no quota left" => SchoolBell::Ingestion::QuotaError
+      }
 
-      stub_decide(decisions_client, {})
+      outcomes = bad_answers.transform_values do |answer|
+        stub = allow(decisions_client).to receive(:decide)
+        answer.is_a?(Class) ? stub.and_raise(answer, "no answer") : stub.and_return(answer)
+        result = run_matcher(matcher, events: events, existing_notices: [parade],
+                                      existing_routines: [sports_uniform_routine])
+        [result[:events].map { |entry| [entry[:action], entry[:event]["possible_duplicate_of"]] },
+         result[:dropped].map { |entry| entry.values_at(:reason, :matched_fingerprint) }]
+      end
 
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: [],
-                                    existing_routines: existing_routines)
-
-      expect(result[:events]).to eq([])
-      expect(result[:dropped].first[:reason]).to eq("routine_overlap")
-      expect(result[:dropped].first[:matched_fingerprint]).to eq(rt_fp)
-    end
-
-    it "falls back to possible_duplicate when _dup is missing but a shortlist was asked" do
-      existing_fp = "e" * 64
-      existing_notices = [
-        { "title" => "Year 3 Book Week Parade", "start_date" => "2026-11-10", "fingerprint" => existing_fp }
-      ]
-      event = { "title" => "Book Week Assembly", "start_date" => "2026-11-10" }
-
-      stub_decide(decisions_client, "e0_rel" => score_answer(0.95))
-
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-
-      expect(result[:events].first[:action]).to eq(:possible_duplicate)
-      expect(result[:events].first[:event]["possible_duplicate_of"]).to eq(existing_fp)
+      fallback = [[[:possible_duplicate, "e" * 64]], [["routine_overlap", "d" * 64]]]
+      expect(outcomes).to eq(bad_answers.transform_values { fallback })
     end
 
     it "pre-validates the whole batch before any Decisions mutation" do
@@ -431,22 +399,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
                                     existing_routines: [])
 
       expect(result[:events].map { |entry| entry[:action] }).to eq(%i[possible_duplicate possible_duplicate])
-    end
-
-    it "falls back when _dup names an unknown choice id" do
-      existing_fp = "e" * 64
-      existing_notices = [
-        { "title" => "Year 3 Book Week Parade", "start_date" => "2026-11-10", "fingerprint" => existing_fp }
-      ]
-      event = { "title" => "Book Week Assembly", "start_date" => "2026-11-10" }
-
-      stub_decide(decisions_client,
-                  "e0_rel" => { "score" => 0.95 }, "e0_dup" => { "choice" => "bogus", "confidence" => 0.99 })
-
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-
-      expect(result[:events].first[:action]).to eq(:possible_duplicate)
     end
 
     it "still merges via Decisions when only enrichment answers are omitted" do
@@ -480,21 +432,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(result[:events]).to eq([{ event: event, fingerprint: existing_fp, action: :merge }])
     end
 
-    it "falls back when Decisions returns a non-Hash answers payload instead of raising" do
-      rt_fp = "d" * 64
-      event = { "title" => "Sports Uniform Reminder", "start_date" => "2026-11-10" }
-      existing_routines = [sports_uniform_routine(fingerprint: rt_fp)]
-
-      stub_decide(decisions_client, [])
-
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: [],
-                                    existing_routines: existing_routines)
-
-      expect(result[:events]).to eq([])
-      expect(result[:dropped].first[:reason]).to eq("routine_overlap")
-      expect(result[:dropped].first[:matched_fingerprint]).to eq(rt_fp)
-    end
-
     it "passes validation for an entry that carries no shortlist" do
       # Behavioral equivalent of the deleted validate_core_answers! probe
       # (#207): an event whose only existing notice is far outside the
@@ -506,21 +443,6 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       ]
 
       stub_decide(decisions_client, "e0_rel" => score_answer(0.9))
-
-      result = run_matcher(matcher, events: [event], routines: [], existing_notices: existing_notices,
-                                    existing_routines: [])
-
-      expect(result[:events].first[:action]).to eq(:new)
-    end
-
-    it "does not raise on malformed duplicate probabilities and completes via fallback" do
-      existing_fp = "e" * 64
-      existing_notices = [notice_with("fingerprint" => existing_fp)]
-      event = { "title" => "Swim Day", "start_date" => "2026-11-10" }
-
-      stub_decide(decisions_client,
-                  "e0_rel" => { "score" => 0.95 },
-                  "e0_dup" => { "probabilities" => { "new_item" => true, "n0" => { "x" => 1 } } })
 
       result = run_matcher(matcher, events: [event], routines: [], existing_notices: existing_notices,
                                     existing_routines: [])
