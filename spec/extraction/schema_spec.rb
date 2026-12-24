@@ -17,6 +17,7 @@ RSpec.describe SchoolBell::Extraction::Schema do
     it "requires every field and allows no others, as strict answers need" do
       [schema, schema.dig("properties", "events", "items"), schema.dig("properties", "routines", "items")]
         .each do |object|
+          expect(object["type"]).to eq("object")
           expect(object["required"]).to eq(object["properties"].keys)
           expect(object["additionalProperties"]).to be(false)
         end
