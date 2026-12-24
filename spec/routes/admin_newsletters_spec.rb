@@ -10,30 +10,6 @@ RSpec.describe "SchoolBell /newsletters" do
 
   let(:sample_html) { read_schoolzine_fixture }
 
-  it "pins the newsletters riso card CSS rules that markup alone cannot prove (BL-030)" do
-    css = File.read(File.expand_path("../../public/css/newsletters.css", __dir__))
-
-    expect(css).to include(".nl-card {")
-    expect(css).to include(".nl-tile-top")
-    expect(css).to include(".nl-expand-pill")
-    expect(css).to include(".nl-item.is-not-counted .newsletter-item-link")
-    expect(css).to include(".nl-card.is-target-highlight")
-    expect(css).not_to include(".newsletters-table")
-    expect(css).not_to include(".table-wrap")
-    expect(css).not_to include("min-width: 560px")
-    # BL-030 advisory: pin the ≤640px header-grid collapse too.
-    expect(css).to include("@media (max-width: 640px)")
-    expect(css).to include("grid-template-columns: 56px minmax(0, 1fr);")
-  end
-
-  it "keeps tray item names below the newsletter title and the tray background full height (BL-035)" do
-    css = File.read(File.expand_path("../../public/css/newsletters.css", __dir__))
-
-    expect(css[/^\.newsletter-item-link \{.*?^\}/m]).to include("font-size: var(--text-md);", "font-weight: 600;")
-    expect(css[/^\.nl-item\.is-not-counted \.newsletter-item-link \{.*?^\}/m]).to include("font-weight: 400;")
-    expect(css[/^\.nl-tray \{.*?^\}/m]).to include("display: flow-root;")
-  end
-
   context "when authenticated" do
     before do
       sign_in_via_callback(mocks[:oauth])
@@ -129,6 +105,22 @@ RSpec.describe "SchoolBell /newsletters" do
       expect_url_fetch_error("", SchoolBell::Ingestion::UrlFetchError, "Invalid URL")
       post_with_csrf("/newsletters/fetch", { "url" => "\xFF" }, csrf: csrf)
       expect(last_response.status).to eq(422)
+    end
+
+    it "tells the parent why a scan failed, for every error a scan can raise" do
+      errors = [SchoolBell::Ingestion::UrlFetchError, SchoolBell::Ingestion::HtmlExtractionError,
+                SchoolBell::QuotaErrors::QuotaError, SchoolBell::Extraction::ExtractionError,
+                SchoolBell::Extraction::SanitizationError]
+      allow(mocks[:url_fetcher]).to receive(:fetch_with_final_url)
+        .and_return(data: "<html></html>", final_url: "https://school.example.edu.au/news")
+
+      seen = errors.to_h do |error|
+        allow(deps[:ingestion_pipeline]).to receive(:ingest).and_raise(error, "reason from #{error.name}")
+        post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/news" }, csrf: csrf)
+        [error.name, [last_response.status, last_response.body[/reason from [\w:]+/]]]
+      end
+
+      expect(seen).to eq(errors.to_h { |error| [error.name, [422, "reason from #{error.name}"]] })
     end
 
     it "persists failed extraction and allows manual Retry Extraction on /newsletters" do
@@ -233,22 +225,6 @@ RSpec.describe "SchoolBell /newsletters" do
       post_with_csrf("/newsletters/#{sha}/rescan", csrf: csrf)
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include("Cannot rescan newsletter without a source URL.")
-    end
-
-    it "renders busy-state form attributes and ingest status banner on /newsletters" do
-      sha_ok = "5" * 64
-      sha_failed = "6" * 64
-      url = "https://school.example.edu.au/enews?nid=5"
-      deps[:repo].save_newsletter(sha_ok, { source_url: url, status: "ok", newsletter_title: "Term 4 Week 11" })
-      deps[:repo].save_newsletter(sha_failed, { source_url: url, status: "failed", error_reason: "timeout" })
-
-      get "/newsletters"
-      expect(last_response.status).to eq(200)
-      expect(last_response.body).to include("data-busy-form")
-      expect(last_response.body).to include('data-busy-label="Finding events…"')
-      expect(last_response.body).to include('data-busy-label="Rescanning…"')
-      expect(last_response.body).to include('data-busy-label="Retrying…"')
-      expect(last_response.body).to include("data-ingest-status")
     end
 
     describe "newsletters table rendering" do

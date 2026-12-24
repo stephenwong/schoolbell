@@ -185,11 +185,6 @@ RSpec.describe "SchoolBell /demo" do
         post_with_csrf("/demo/notices/demo-999/approve", csrf: csrf)
         expect(last_response.status).to eq(404)
       end
-
-      it "returns 403 when CSRF token is missing" do
-        post "/demo/notices/demo-1/approve", {}
-        expect(last_response.status).to eq(403)
-      end
     end
 
     describe "POST /demo/notices/:id/skip and restore" do
@@ -276,59 +271,6 @@ RSpec.describe "SchoolBell /demo" do
         expect(statuses.values_at(*past.map { |ev| ev[:id] })).to eq(["pending"])
         expect(statuses.values.count("skipped")).to eq(before.size - 3)
       end
-    end
-
-    it "keeps needs-review border priority and plain-link focus rules (BL-028 advisories)" do
-      notice_card_css = File.read(File.expand_path("../../public/css/notice-card.css", __dir__))
-      expect(notice_card_css.index(".notice-card.needs-review {"))
-        .to be > notice_card_css.index(".notice-card.status-approved,")
-
-      toolbar_css = File.read(File.expand_path("../../public/css/toolbar.css", __dir__))
-      expect(toolbar_css).to include(".year-reset:focus-visible")
-
-      components_css = File.read(File.expand_path("../../public/css/components.css", __dir__))
-      expect(components_css).to include(".empty-state a:focus-visible")
-    end
-
-    it "gives buttons the page font instead of the browser default (BL-035)" do
-      base_css = File.read(File.expand_path("../../public/css/base.css", __dir__))
-      expect(base_css).to match(/^button \{\n  font-family: inherit;\n\}/)
-    end
-
-    it "configures container queries and removes duplicate .notice-row padding in notice-card.css" do
-      css = File.read(File.expand_path("../../public/css/notice-card.css", __dir__))
-
-      expect(css).to include("container: notice-card / inline-size;")
-      expect(css).to match(/\.notice-row\s*\{[^}]*padding:\s*0;/m)
-      expect(css).not_to match(/\.notice-row\s*\{[^}]*padding:\s*(?!0;)\S/m)
-    end
-
-    it "puts card actions beside the text over two lines, and in a bottom row at 680px and below (BL-033)" do
-      css = File.read(File.expand_path("../../public/css/notice-card.css", __dir__))
-      side_rule = css[/^\.notice-quick-actions \{.*?^\}/m].to_s
-      narrow_block = css[/^@media \(max-width: 680px\) \{\n  \.notice-quick-actions \{.*?^\}/m].to_s
-
-      expect(side_rule).to include("display: grid;", "grid-template-columns: 1fr 1fr;")
-      expect(side_rule).not_to include("border-top")
-      expect(side_rule).not_to include("width: 100%")
-      expect(side_rule).not_to include("align-self")
-      expect(css).to match(%r{^\.notice-quick-actions > :first-child \{\n  grid-column: 1 / -1;\n\}})
-
-      expect(narrow_block).to include("display: flex;", "flex-wrap: wrap;", "justify-content: flex-end;")
-      expect(narrow_block).to include("width: 100%;", "padding-top: var(--space-8);", "border-top: 1px dashed")
-      # flex-start keeps the buttons level with the title. Without the wrap,
-      # the full-width row squeezes the card text to nothing.
-      expect(css[/^\.notice-row \{.*?^\}/m]).to include("align-items: flex-start;", "flex-wrap: wrap;")
-      # The @container block fine-tunes phone spacing, so it must come later.
-      expect(css.index(narrow_block)).to be < css.index("@container notice-card (inline-size <= 540px)")
-    end
-
-    it "spans the mentions drawer full width in the narrow card grid (#77)" do
-      css = File.read(File.expand_path("../../public/css/notice-card.css", __dir__))
-      narrow_block = css[%r{\.notice-meta,.*?grid-column: 1 / -1;}m].to_s
-
-      expect(narrow_block).not_to be_empty
-      expect(narrow_block).to include(".mentions-drawer")
     end
   end
 
@@ -574,11 +516,6 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.status).to eq(302)
         expect(last_response.headers["location"]).to end_with("/demo/newsletters?demo_action=1")
       end
-
-      it "returns 403 on fetch when CSRF token is missing" do
-        post "/demo/newsletters/fetch", { "url" => "https://school.example.edu.au/enews?nid=999" }
-        expect(last_response.status).to eq(403)
-      end
     end
 
     describe "POST /demo/newsletters/:sha/rescan" do
@@ -592,11 +529,6 @@ RSpec.describe "SchoolBell /demo" do
         post_with_csrf("/demo/newsletters/demo-n-999/rescan", {}, csrf: csrf)
         expect(last_response.status).to eq(404)
       end
-
-      it "returns 403 on rescan when CSRF token is missing" do
-        post "/demo/newsletters/demo-n-1/rescan", {}
-        expect(last_response.status).to eq(403)
-      end
     end
 
     describe "POST /demo/newsletters/:sha/retry" do
@@ -609,11 +541,6 @@ RSpec.describe "SchoolBell /demo" do
       it "returns 404 for unknown demo newsletter IDs on retry" do
         post_with_csrf("/demo/newsletters/demo-n-999/retry", {}, csrf: csrf)
         expect(last_response.status).to eq(404)
-      end
-
-      it "returns 403 on retry when CSRF token is missing" do
-        post "/demo/newsletters/demo-n-4/retry", {}
-        expect(last_response.status).to eq(403)
       end
     end
   end

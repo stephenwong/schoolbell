@@ -26,7 +26,6 @@ RSpec.describe "SchoolBell event merging" do
       seed_notice(fp1, title: "Athletics Day", status: "pending",
                        possible_duplicate_of: fp2, possible_duplicate_title: "Sports Carnival")
       seed_notice(fp2, title: "Sports Carnival", status: "approved", sync_status: "synced")
-      expect(deps[:repo]).to receive(:merge_notice_into).with(fp1, fp2).and_return(deps[:repo].get_notice(fp2))
 
       post_with_csrf("/notices/#{fp1}/merge", csrf: csrf, htmx: true)
       expect(last_response.status).to eq(200)
@@ -34,6 +33,7 @@ RSpec.describe "SchoolBell event merging" do
       expect(last_response.body).to include('role="status"')
       expect(last_response.body).to include('aria-live="polite"')
       expect(last_response.body).to include("Merged duplicate into Sports Carnival.")
+      expect(deps[:repo].get_notice(fp1)).to include(status: "merged", merged_into: fp2)
     end
 
     it "merges into the event that the card names, even if the possible duplicate has changed since" do
@@ -53,11 +53,12 @@ RSpec.describe "SchoolBell event merging" do
     it "redirects to /events on non-HTMX notice merge" do
       seed_notice(fp1, title: "Athletics Day", status: "pending",
                        possible_duplicate_of: fp2, possible_duplicate_title: "Sports Carnival")
-      expect(deps[:repo]).to receive(:merge_notice_into).with(fp1, fp2).and_return(nil)
+      seed_notice(fp2, title: "Sports Carnival")
 
       post_with_csrf("/notices/#{fp1}/merge", csrf: csrf)
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/events")
+      expect(deps[:repo].get_notice(fp1)).to include(status: "merged", merged_into: fp2)
     end
 
     it "explains that there is nothing to merge once the other event is gone" do
@@ -244,12 +245,23 @@ RSpec.describe "SchoolBell event merging" do
       expect(deps[:repo].get_notice(fp1)[:start_date]).to eq("2027-03-11")
     end
 
-    it "treats fingerprints that are not valid UTF-8 as not valid" do
-      [{ "target_fingerprint" => "\xFF", "source_fingerprints" => [fp2] },
-       { "target_fingerprint" => fp1, "source_fingerprints" => ["\xFF"] }].each do |params|
+    it "says why it refuses a merge it can't make sense of" do
+      too_many = (1..11).map { |i| format("%064x", i) }
+      rows = {
+        "target not valid UTF-8" => ["\xFF", [fp2], "Invalid merge target"],
+        "source not valid UTF-8" => [fp1, ["\xFF"], "Select at least one other event to merge"],
+        "target not a fingerprint" => ["bad-id", [fp2], "Invalid merge target"],
+        "only the target as a source" => [fp1, [fp1], "Select at least one other event to merge"],
+        "more than 10 sources" => [fp1, too_many, "Too many events selected (max 10)"]
+      }
+
+      seen = rows.transform_values do |(target, sources, _)|
+        params = { "target_fingerprint" => target, "source_fingerprints" => sources }
         post_with_csrf("/notices/merge_batch", params, csrf: csrf, htmx: true)
-        expect(last_response.status).to eq(422)
+        [last_response.status, last_response.body]
       end
+
+      expect(seen).to eq(rows.transform_values { |(_, _, message)| [422, message] })
     end
 
     it "merges a skipped source into a past pending target" do
@@ -297,24 +309,6 @@ RSpec.describe "SchoolBell event merging" do
       expect(deps[:repo].get_notice(fp2)[:status]).to eq("pending")
     end
 
-    it "returns 422 for invalid target_fingerprint" do
-      post_with_csrf(
-        "/notices/merge_batch",
-        { "target_fingerprint" => "bad-id", "source_fingerprints" => [fp2] },
-        csrf: csrf, htmx: true
-      )
-      expect(last_response.status).to eq(422)
-    end
-
-    it "returns 422 for empty source_fingerprints" do
-      post_with_csrf(
-        "/notices/merge_batch",
-        { "target_fingerprint" => fp1, "source_fingerprints" => [fp1] },
-        csrf: csrf, htmx: true
-      )
-      expect(last_response.status).to eq(422)
-    end
-
     it "returns 422 for ArgumentError cycle/approved-source errors instead of 500" do
       seed_notice(fp1, title: "Target", status: "pending")
       seed_notice(fp2, title: "Approved Source", status: "approved", sync_status: "synced", cal_event_id: "gcal-1")
@@ -324,16 +318,6 @@ RSpec.describe "SchoolBell event merging" do
                      csrf: csrf, htmx: true)
       expect(last_response.status).to eq(422)
       expect(last_response.body).to include("Google Calendar")
-    end
-
-    it "returns 422 when more than 10 source fingerprints are provided" do
-      too_many = (1..11).map { |i| format("%064x", i) }
-      post_with_csrf(
-        "/notices/merge_batch",
-        { "target_fingerprint" => fp1, "source_fingerprints" => too_many },
-        csrf: csrf, htmx: true
-      )
-      expect(last_response.status).to eq(422)
     end
   end
 end

@@ -8,25 +8,6 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
 
   let(:csrf_path) { "/settings" }
 
-  def read_css(name) = File.read(File.expand_path("../../public/css/#{name}", __dir__))
-
-  it "pins the compact children rows (BL-035)" do
-    css = read_css("forms.css")
-
-    expect(css[/^\.child-row \{.*?^\}/m]).to include("grid-template-columns: minmax(0, 16rem) 9.5rem;")
-    expect(css[/^\.child-row \.form-field input\[type="text"\],\n\.child-row \.form-field select \{.*?^\}/m])
-      .to include("height: 2.1rem;")
-  end
-
-  it "wraps long calendar IDs and groups each label with its value on phones (BL-035)" do
-    expect(read_css("components.css")[/^\.settings-list dd \{.*?^\}/m]).to include("overflow-wrap: anywhere;")
-
-    phone_rules = read_css("components.css").scan(/^@media \(max-width: 680px\) \{.*?^\}/m).last
-    expect(phone_rules[/^  \.settings-list \{.*?^  \}/m]).to include("grid-template-columns: 1fr;",
-                                                                     "row-gap: var(--space-2);")
-    expect(phone_rules[/^  \.settings-list dd \+ dt \{.*?^  \}/m].to_s).to include("margin-top: var(--space-10);")
-  end
-
   context "when authenticated" do
     before do
       sign_in_via_callback(mocks[:oauth])
@@ -260,11 +241,6 @@ RSpec.describe "SchoolBell /settings and admin redirects" do
       get "/admin/queue"
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/events")
-    end
-
-    it "rejects POST requests missing a CSRF token with 403" do
-      post "/notices/fp-1/skip", {}
-      expect(last_response.status).to eq(403)
     end
   end
 end

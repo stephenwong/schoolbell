@@ -620,11 +620,11 @@ RSpec.describe "SchoolBell /events and /notices" do
     describe "POST /notices/:fp/delete" do
       it "deletes a skipped notice via HTMX and returns an empty body" do
         seed_notice(fp1, title: "Old Assembly", status: "skipped")
-        expect(deps[:repo]).to receive(:delete_notice).with(fp1)
 
         post_with_csrf("/notices/#{fp1}/delete", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)
         expect(last_response.body).to eq("")
+        expect(deps[:repo].get_notice(fp1)).to be_nil
       end
 
       it "refuses to delete a skipped notice still linked to Google Calendar" do
@@ -648,11 +648,11 @@ RSpec.describe "SchoolBell /events and /notices" do
 
       it "redirects to /events on non-HTMX delete of a skipped notice" do
         seed_notice(fp1, title: "Old Assembly", status: "skipped")
-        expect(deps[:repo]).to receive(:delete_notice).with(fp1)
 
         post_with_csrf("/notices/#{fp1}/delete", csrf: csrf)
         expect(last_response.status).to eq(302)
         expect(last_response.headers["location"]).to end_with("/events")
+        expect(deps[:repo].get_notice(fp1)).to be_nil
       end
 
       it "returns 422 when the notice changes before delete lands" do
@@ -716,11 +716,12 @@ RSpec.describe "SchoolBell /events and /notices" do
       end
 
       it "redirects to /events on non-HTMX clear_skipped" do
-        expect(deps[:repo]).to receive(:delete_skipped_notices).and_return(2)
+        seed_notice(fp1, title: "Old Assembly", start_date: (Date.today + 7).iso8601, status: "skipped")
 
         post_with_csrf("/notices/clear_skipped", csrf: csrf)
         expect(last_response.status).to eq(302)
         expect(last_response.headers["location"]).to end_with("/events")
+        expect(deps[:repo].get_notice(fp1)).to be_nil
       end
     end
   end

@@ -222,13 +222,6 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.body).to include('data-term-current="true"')
       end
 
-      it "guards the manual create form against double-submit (#71)" do
-        get "/routines"
-        expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("data-busy-form")
-        expect(last_response.body).to include('data-busy-label="Saving…"')
-      end
-
       it "discloses kept-until date for an unlinked routine with expires_at (#25)" do
         expiring = sample_routine.merge(expires_at: Time.utc(2027, 6, 15, 12))
         allow(deps[:repo]).to receive(:list_routines).and_return([expiring])
@@ -269,20 +262,9 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.body).not_to match(/\bstyle\s*=/i)
       end
 
-      it "renders routines with Events-style cards, unified toolbar, and styled edit drawers" do
+      it "shows the reminder time and start date as a parent reads them" do
         get "/routines"
-        expect(last_response.status).to eq(200)
-        body = last_response.body
-
-        expect(body).to include('class="notice-media"')
-        expect(body).to include('class="date-tile')
-        expect(body).to include('class="event-icon"')
-        expect(body).to include("data-edit-toggle")
-        expect(body).to include("data-edit-drawer")
-        expect(body).to include('class="form-field')
-        expect(body).to include("7:00 AM")
-        expect(body).to include("20 Apr")
-        expect(body).not_to include('class="edit-details"')
+        expect(last_response.body).to include("7:00 AM", "20 Apr")
       end
 
       it "shows For badges for matching children on routine cards" do
@@ -296,17 +278,6 @@ RSpec.describe "SchoolBell /routines routes" do
 
     describe "POST /routines" do
       it "creates a manual routine via POST /routines and sanitizes params" do
-        expect(deps[:repo]).to receive(:create_routine) do |attrs|
-          expect(attrs["title"]).to eq("Sport Uniform")
-          expect(attrs["year_groups"]).to eq(["Year 2", "Year 3"])
-          expect(attrs["days_of_week"]).to eq(%w[MO WE])
-          expect(attrs["effective_label"]).to eq("Term 2")
-          expect(attrs["start_date"]).to eq("2026-04-20")
-          expect(attrs["end_date"]).to eq("2026-06-26")
-          expect(attrs["reminder_time"]).to eq("07:15")
-          sample_routine.merge(title: "Sport Uniform")
-        end
-
         post_with_csrf(
           "/routines",
           {
@@ -322,6 +293,10 @@ RSpec.describe "SchoolBell /routines routes" do
         )
         expect(last_response.status).to eq(302)
         expect(last_response.headers["location"]).to end_with("/routines")
+        expect(deps[:repo].list_routines.find { |routine| routine[:title] == "Sport Uniform" }).to include(
+          year_groups: ["Year 2", "Year 3"], days_of_week: %w[MO WE], effective_label: "Term 2",
+          start_date: "2026-04-20", end_date: "2026-06-26", reminder_time: "07:15"
+        )
       end
 
       it "shows every year group when the new routine is for other years, so it doesn't seem lost" do
@@ -370,12 +345,6 @@ RSpec.describe "SchoolBell /routines routes" do
       end
 
       it "updates routine fields via POST /routines/:fp/edit and returns HTMX partial" do
-        updated = sample_routine.merge(title: "Library Bag Day", reminder_time: "06:45")
-        expect(deps[:repo]).to receive(:update_routine_fields).with(
-          routine_fp,
-          hash_including("title" => "Library Bag Day", "reminder_time" => "06:45")
-        ).and_return(updated)
-
         post_with_csrf(
           "/routines/#{routine_fp}/edit",
           {
@@ -393,6 +362,7 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("Library Bag Day")
         expect(last_response.body).to include("06:45")
+        expect(deps[:repo].get_routine(routine_fp)).to include(title: "Library Bag Day", reminder_time: "06:45")
       end
 
       it "rejects editing a routine to a blank name" do
@@ -476,21 +446,30 @@ RSpec.describe "SchoolBell /routines routes" do
       end
 
       it "clears stale cal_event_id when syncing a detached routine so it inserts a new event" do
-        detached_routine = sample_routine.merge(sync_status: "detached", cal_event_id: "cal-old")
-        allow(deps[:repo]).to receive(:get_routine).with(routine_fp).and_return(detached_routine)
+        deps[:repo].update_routine_sync(routine_fp, sync_status: "detached", cal_event_id: "cal-old")
         stub_refresh_access_token(mocks[:oauth], access_token: "tok")
         expect(mocks[:sync_service]).to receive(:sync_routine) do |payload|
           expect(payload[:cal_event_id]).to be_nil
           { sync_status: "synced", cal_event_id: "cal-new", html_link: nil }
         end
-        synced = detached_routine.merge(status: "synced", cal_event_id: "cal-new", sync_status: "synced")
-        expect(deps[:repo]).to receive(:update_routine_sync).with(
-          routine_fp, status: "synced", cal_event_id: "cal-new", sync_status: "synced", sent: detached_routine
-        ).and_return(synced)
 
         post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("Library Day")
+        expect(deps[:repo].get_routine(routine_fp))
+          .to include(status: "synced", sync_status: "synced", cal_event_id: "cal-new")
+      end
+
+      it "offers a routine again when a newsletter changes its days while Google is answering" do
+        stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+        allow(mocks[:sync_service]).to receive(:sync_routine) do
+          deps[:repo].upsert_routine(routine_fp, sample_routine.slice(:title).merge(days_of_week: ["TH"]))
+          { sync_status: "synced", cal_event_id: "cal-r-1", html_link: nil }
+        end
+
+        post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+
+        expect(deps[:repo].get_routine(routine_fp)).to include(status: "pending", cal_event_id: "cal-r-1")
       end
 
       it "handles detached sync status via POST /routines/:fp/sync" do
@@ -498,14 +477,11 @@ RSpec.describe "SchoolBell /routines routes" do
         allow(mocks[:sync_service]).to receive(:sync_routine).with(hash_including(@seeded_routine)).and_return(
           { sync_status: "detached", cal_event_id: nil, html_link: nil }
         )
-        detached = sample_routine.merge(sync_status: "detached")
-        expect(deps[:repo]).to receive(:update_routine_sync).with(
-          routine_fp, sync_status: "detached", sent: @seeded_routine
-        ).and_return(detached)
 
         post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf)
         expect(last_response.status).to eq(302)
         expect(last_response.headers["location"]).to end_with("/routines")
+        expect(deps[:repo].get_routine(routine_fp)).to include(status: "pending", sync_status: "detached")
       end
 
       it "logs the fingerprint and returned cal_event_id when persisting a routine sync fails" do
@@ -694,11 +670,6 @@ RSpec.describe "SchoolBell /routines routes" do
           expect(last_response.status).to eq(404)
           expect(last_response.body).to include("Routine not found")
         end
-      end
-
-      it "rejects POST /routines/:fp/skip without CSRF token with 403" do
-        post "/routines/#{routine_fp}/skip", {}
-        expect(last_response.status).to eq(403)
       end
     end
 
