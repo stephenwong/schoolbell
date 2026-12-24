@@ -6,77 +6,32 @@ require_relative "support/invalid_utf8"
 
 RSpec.describe SchoolBell::TermCalendar do
   describe ".week_group_for" do
-    it "resolves NSW school term and week number" do
-      group = described_class.week_group_for("2026-10-19")
-      expect(group[:key]).to eq("2026-10-19")
-      expect(group[:label]).to eq("Term 4 · Week 2")
-      expect(group[:date_range]).to eq("19–25 Oct 2026")
-    end
+    it "gives each date the Monday of its week, its school heading and the days it covers" do
+      groups = {
+        "2026-10-19" => ["2026-10-19", "Term 4 · Week 2", "19–25 Oct 2026"],
+        "2026-10-21" => ["2026-10-19", "Term 4 · Week 2", "19–25 Oct 2026"],
+        "2026-10-25" => ["2026-10-19", "Term 4 · Week 2", "19–25 Oct 2026"],
+        "2026-09-30" => ["2026-09-28", "School Holidays", "28 Sep – 4 Oct 2026"],
+        "2025-12-30" => ["2025-12-29", "School Holidays", "29 Dec 2025 – 4 Jan 2026"],
+        "2026-07-08" => ["2026-07-06", "School Holidays", "6–12 Jul 2026"],
+        "2025-09-19" => ["2025-09-15", "Term 3 · Week 9", "15–21 Sep 2025"],
+        "2030-05-15" => ["2030-05-13", "Term 2 · Week 3", "13–19 May 2030"],
+        "2030-09-26" => ["2030-09-23", "Term 3 · Week 10", "23–29 Sep 2030"],
+        "2030-10-14" => ["2030-10-14", "Term 4 · Week 1", "14–20 Oct 2030"],
+        "2035-05-15" => ["2035-05-14", "Week of 14 May", "14–20 May 2035"]
+      }
 
-    it "handles mid-week dates and Sunday boundaries in the same Monday–Sunday week" do
-      wednesday = described_class.week_group_for("2026-10-21")
-      sunday = described_class.week_group_for("2026-10-25")
+      seen = groups.keys.to_h do |date|
+        [date, described_class.week_group_for(date).values_at(:key, :label, :date_range)]
+      end
 
-      expect(wednesday[:key]).to eq("2026-10-19")
-      expect(sunday[:key]).to eq("2026-10-19")
-      expect(wednesday[:label]).to eq("Term 4 · Week 2")
-      expect(sunday[:label]).to eq("Term 4 · Week 2")
-    end
-
-    it "formats cross-month week ranges cleanly with the year" do
-      group = described_class.week_group_for("2026-09-30")
-      expect(group[:key]).to eq("2026-09-28")
-      expect(group[:date_range]).to eq("28 Sep – 4 Oct 2026")
-    end
-
-    it "formats cross-year week ranges with both years" do
-      group = described_class.week_group_for("2025-12-30")
-      expect(group[:key]).to eq("2025-12-29")
-      expect(group[:date_range]).to eq("29 Dec 2025 – 4 Jan 2026")
-    end
-
-    it "labels gaps between terms in a known year as School Holidays" do
-      group = described_class.week_group_for("2026-07-08")
-      expect(group[:key]).to eq("2026-07-06")
-      expect(group[:label]).to eq("School Holidays")
-      expect(group[:date_range]).to eq("6–12 Jul 2026")
-    end
-
-    it "maps 2030 dates now that the NSW table extends to 2030" do
-      group = described_class.week_group_for("2030-05-15")
-      expect(group[:key]).to eq("2030-05-13")
-      expect(group[:label]).to eq("Term 2 · Week 3")
-      expect(group[:date_range]).to eq("13–19 May 2030")
-    end
-
-    it "falls back to Week of D Mon for unmapped years" do
-      group = described_class.week_group_for("2035-05-15")
-      expect(group[:key]).to eq("2035-05-14")
-      expect(group[:label]).to eq("Week of 14 May")
-      expect(group[:date_range]).to eq("14–20 May 2035")
+      expect(seen).to eq(groups)
     end
 
     it "returns Date TBC for blank or invalid dates" do
       expect(described_class.week_group_for(nil)).to eq(key: "tbd", label: "Date TBC", date_range: "")
       expect(described_class.week_group_for("")).to eq(key: "tbd", label: "Date TBC", date_range: "")
       expect(described_class.week_group_for("not-a-date")).to eq(key: "tbd", label: "Date TBC", date_range: "")
-    end
-
-    it "recovers a valid date with a trailing invalid UTF-8 byte instead of raising" do
-      bad_utf8 = invalid_utf8("2026-10-21\xFF")
-
-      group = nil
-      expect { group = described_class.week_group_for(bad_utf8) }.not_to raise_error
-      expect(group[:key]).to eq("2026-10-19")
-      expect(group[:label]).to eq("Term 4 · Week 2")
-    end
-
-    it "returns Date TBC without raising for unrecoverable invalid-encoding garbage" do
-      garbage = invalid_utf8("\xFF\xFE")
-
-      group = nil
-      expect { group = described_class.week_group_for(garbage) }.not_to raise_error
-      expect(group).to eq(key: "tbd", label: "Date TBC", date_range: "")
     end
   end
 
@@ -173,6 +128,7 @@ RSpec.describe SchoolBell::TermCalendar do
       expect(described_class.parse_iso_date(binary)).to eq(Date.new(2026, 10, 21))
       expect(described_class.parse_iso_date(frozen_bad)).to eq(Date.new(2026, 10, 21))
       expect(described_class.parse_iso_date("2026-13-40")).to be_nil
+      expect(described_class.parse_iso_date(invalid_utf8("\xFF\xFE"))).to be_nil
     end
   end
 
@@ -298,26 +254,26 @@ RSpec.describe SchoolBell::TermCalendar do
   describe "week numbers" do
     # From the department's planners for 2025 and 2026, which count from the week
     # staff return: https://education.nsw.gov.au (Key Dates Planner, Term Planner).
-    {
-      "2025-01-31" => "Term 1 · Week 1", "2025-02-03" => "Term 1 · Week 2", "2025-04-11" => "Term 1 · Week 11",
-      "2026-01-27" => "Term 1 · Week 1", "2026-02-02" => "Term 1 · Week 2", "2026-04-02" => "Term 1 · Week 10",
-      "2027-01-28" => "Term 1 · Week 1", "2027-02-03" => "Term 1 · Week 2", "2027-04-27" => "Term 2 · Week 1",
-      "2027-01-22" => "School Holidays", "2027-04-23" => "School Holidays"
-    }.each do |date, label|
-      it "numbers #{date} as schools do: #{label}" do
-        expect(described_class.week_group_for(date)[:label]).to eq(label)
-      end
+    it "numbers each week as schools do" do
+      labels = {
+        "2025-01-31" => "Term 1 · Week 1", "2025-02-03" => "Term 1 · Week 2", "2025-04-11" => "Term 1 · Week 11",
+        "2026-01-27" => "Term 1 · Week 1", "2026-02-02" => "Term 1 · Week 2", "2026-04-02" => "Term 1 · Week 10",
+        "2027-01-28" => "Term 1 · Week 1", "2027-02-03" => "Term 1 · Week 2", "2027-04-27" => "Term 2 · Week 1",
+        "2027-01-22" => "School Holidays", "2027-04-23" => "School Holidays"
+      }
+
+      seen = labels.keys.to_h { |date| [date, described_class.week_group_for(date)[:label]] }
+
+      expect(seen).to eq(labels)
     end
   end
 
   describe "NSW_TERMS data" do
-    it "covers 2025-2030 in contiguous years" do
-      expect(described_class::NSW_TERMS.keys.sort).to eq((2025..2030).to_a)
-    end
-
-    it "has four sequential, non-overlapping terms per year" do
+    it "has four sequential, non-overlapping terms in each of a run of years" do
+      years = described_class::NSW_TERMS.keys.sort
       terms = described_class::NSW_TERMS.sort.flat_map { |_year, entries| entries }
-      expect(terms.map { |t| t[:term] }).to eq([1, 2, 3, 4] * 6)
+      expect(years).to eq((years.first..years.last).to_a)
+      expect(terms.map { |t| t[:term] }).to eq([1, 2, 3, 4] * years.size)
       terms.each_cons(2) do |prev, nxt|
         expect(prev[:start]).to be < prev[:finish]
         expect(prev[:finish]).to be < nxt[:start]
@@ -345,13 +301,6 @@ RSpec.describe SchoolBell::TermCalendar do
         end
       end
     end
-
-    it "maps the 2030 demo dates to the expected NSW term weeks" do
-      expect(described_class.week_group_for("2030-09-26")[:label]).to eq("Term 3 · Week 10")
-      expect(described_class.week_group_for("2030-10-14"))
-        .to eq(key: "2030-10-14", label: "Term 4 · Week 1", date_range: "14–20 Oct 2030")
-      expect(described_class.week_group_for("2025-09-19")[:label]).to eq("Term 3 · Week 9")
-    end
   end
 
   describe ".term_group_for" do
@@ -362,68 +311,48 @@ RSpec.describe SchoolBell::TermCalendar do
       described_class.term_group_for(routine, **kwargs)
     end
 
-    it "groups by explicit term and year in the label" do
-      expect(group_for({ effective_label: "Term 2 2027" })).to eq(
-        key: "term-2027-2", label: "Term 2 · 2027", date_range: "27 Apr – 2 Jul 2027",
-        current: false, sort_key: [0, "2027-04-27", 2]
-      )
-    end
+    it "puts each routine under a term heading, with that term's dates and whether it is now" do
+      full_term_four = ["term-2026-4", "Term 4 · 2026", "12 Oct – 18 Dec 2026", true]
+      no_term = ["no-term", "No term set", "", false]
+      rows = {
+        "term and year in the label" =>
+          [{ effective_label: "Term 2 2027" }, ["term-2027-2", "Term 2 · 2027", "27 Apr – 2 Jul 2027", false]],
+        "year from the dates" =>
+          [{ effective_label: "Term 4", start_date: "2026-10-12", end_date: "2026-12-18" }, full_term_four],
+        "term with no date" => [{ effective_label: "Term 2" }, ["term-2", "Term 2", "", false]],
+        "term from the start date" =>
+          [{ start_date: "2026-04-22", end_date: "2026-07-03" },
+           ["term-2026-2", "Term 2 · 2026", "20 Apr – 3 Jul 2026", false]],
+        "custom label with in-term dates" =>
+          [{ effective_label: "Weekly", start_date: "2026-04-22", end_date: "2026-07-03" },
+           ["term-2026-2", "Term 2 · 2026", "20 Apr – 3 Jul 2026", false]],
+        "holiday dates with no label" => [{ start_date: "2026-07-06", end_date: "2026-07-10" }, no_term],
+        "some weeks of a term" =>
+          [{ effective_label: "Term 4, Weeks 5 to 10", start_date: "2026-11-09", end_date: "2026-12-18" },
+           full_term_four],
+        "label over dates in another term" =>
+          [{ effective_label: "Term 4", start_date: "2026-04-22", end_date: "2026-07-03" }, full_term_four],
+        "custom label" =>
+          [{ effective_label: "Weekly swimming" }, ["label-weekly swimming", "Weekly swimming", "", false]],
+        "year with no term dates" =>
+          [{ effective_label: "Term 2 2035" }, ["term-2035-2", "Term 2 · 2035", "", false]],
+        "dates across new year" =>
+          [{ effective_label: "Term 1", start_date: "2026-12-30", end_date: "2027-02-05" },
+           ["term-2027-1", "Term 1 · 2027", "28 Jan – 9 Apr 2027", false]],
+        "string keys" =>
+          [{ "effective_label" => "Term 3", "start_date" => "2026-07-20", "end_date" => "2026-09-25" },
+           ["term-2026-3", "Term 3 · 2026", "20 Jul – 25 Sep 2026", false]],
+        "year from an end date outside the term" =>
+          [{ effective_label: "Term 4", end_date: "2026-04-22" }, full_term_four],
+        "dates in a year with no term dates" => [{ start_date: "2035-05-15", end_date: "2035-05-16" }, no_term],
+        "not a record" => [Object.new, no_term]
+      }
 
-    it "takes the year from routine dates when the label omits it and flags the current term" do
-      routine = { effective_label: "Term 4", start_date: "2026-10-12", end_date: "2026-12-18" }
-      expect(group_for(routine)).to eq(
-        key: "term-2026-4", label: "Term 4 · 2026", date_range: "12 Oct – 18 Dec 2026",
-        current: true, sort_key: [0, "2026-10-12", 4]
-      )
-    end
+      seen = rows.transform_values do |routine, _|
+        group_for(routine).values_at(:key, :label, :date_range, :current)
+      end
 
-    it "keeps a dateless term label in its own undated group" do
-      expect(group_for({ effective_label: "Term 2" })).to eq(
-        key: "term-2", label: "Term 2", date_range: "", current: false, sort_key: [1, "", 2]
-      )
-    end
-
-    it "derives the term from start_date when there is no label term" do
-      routine = { start_date: "2026-04-22", end_date: "2026-07-03" }
-      expect(group_for(routine)).to eq(
-        key: "term-2026-2", label: "Term 2 · 2026", date_range: "20 Apr – 3 Jul 2026",
-        current: false, sort_key: [0, "2026-04-20", 2]
-      )
-    end
-
-    it "derives the term from in-term dates even with a custom label" do
-      routine = { effective_label: "Weekly", start_date: "2026-04-22", end_date: "2026-07-03" }
-      expect(group_for(routine)[:key]).to eq("term-2026-2")
-      expect(group_for(routine)[:date_range]).to eq("20 Apr – 3 Jul 2026")
-    end
-
-    it "puts holiday-gap dates with no label in the no-term group" do
-      routine = { start_date: "2026-07-06", end_date: "2026-07-10" }
-      expect(group_for(routine)).to eq(
-        key: "no-term", label: "No term set", date_range: "",
-        current: false, sort_key: [3, "", 0]
-      )
-    end
-
-    it "groups subset labels under the full term range" do
-      routine = { effective_label: "Term 4, Weeks 5 to 10", start_date: "2026-11-09", end_date: "2026-12-18" }
-      expect(group_for(routine)).to eq(
-        key: "term-2026-4", label: "Term 4 · 2026", date_range: "12 Oct – 18 Dec 2026",
-        current: true, sort_key: [0, "2026-10-12", 4]
-      )
-    end
-
-    it "lets the label term win when dates fall in a different term" do
-      routine = { effective_label: "Term 4", start_date: "2026-04-22", end_date: "2026-07-03" }
-      expect(group_for(routine)[:key]).to eq("term-2026-4")
-      expect(group_for(routine)[:date_range]).to eq("12 Oct – 18 Dec 2026")
-    end
-
-    it "groups custom labels by their text" do
-      expect(group_for({ effective_label: "Weekly swimming" })).to eq(
-        key: "label-weekly swimming", label: "Weekly swimming", date_range: "",
-        current: false, sort_key: [2, "weekly swimming", 0]
-      )
+      expect(seen).to eq(rows.transform_values(&:last))
     end
 
     # Several routines can share one of these headings, each with its own dates.
@@ -442,30 +371,6 @@ RSpec.describe SchoolBell::TermCalendar do
       end
     end
 
-    it "handles an explicit year with no table entry" do
-      expect(group_for({ effective_label: "Term 2 2035" })).to eq(
-        key: "term-2035-2", label: "Term 2 · 2035", date_range: "",
-        current: false, sort_key: [0, "2035-01-01", 2]
-      )
-    end
-
-    it "takes the year from the date inside the labeled term when dates span a year boundary" do
-      routine = { effective_label: "Term 1", start_date: "2026-12-30", end_date: "2027-02-05" }
-      expect(group_for(routine)).to eq(
-        key: "term-2027-1", label: "Term 1 · 2027", date_range: "28 Jan – 9 Apr 2027",
-        current: false, sort_key: [0, "2027-01-28", 1]
-      )
-    end
-
-    it "does not raise on a routine with invalid-encoding dates" do
-      bad_start = invalid_utf8("2026-10-12\xFF")
-      routine = { effective_label: "Term 4", start_date: bad_start }
-
-      group = nil
-      expect { group = group_for(routine) }.not_to raise_error
-      expect(group[:key]).to eq("term-2026-4")
-    end
-
     it "scrubs invalid UTF-8 in effective_label before stripping (#81 residual)" do
       bad_label = invalid_utf8("Weekly\xFF swimming")
       frozen_bad = invalid_utf8("Term 4\xFF", freeze: true)
@@ -481,40 +386,11 @@ RSpec.describe SchoolBell::TermCalendar do
       expect(group[:key]).to eq("term-2026-4")
     end
 
-    it "accepts string-keyed routines" do
-      routine = { "effective_label" => "Term 3", "start_date" => "2026-07-20", "end_date" => "2026-09-25" }
-      expect(group_for(routine)[:key]).to eq("term-2026-3")
-      expect(group_for(routine)[:date_range]).to eq("20 Jul – 25 Sep 2026")
-    end
-
-    it "takes the year from end_date when the label omits it and no date falls inside the labeled term" do
-      routine = { effective_label: "Term 4", end_date: "2026-04-22" }
-
-      expect(group_for(routine)).to eq(
-        key: "term-2026-4", label: "Term 4 · 2026", date_range: "12 Oct – 18 Dec 2026",
-        current: true, sort_key: [0, "2026-10-12", 4]
-      )
-    end
-
-    it "puts dates from an unmapped year with no label in the no-term group" do
-      routine = { start_date: "2035-05-15", end_date: "2035-05-16" }
-
-      expect(group_for(routine)).to eq(
-        key: "no-term", label: "No term set", date_range: "",
-        current: false, sort_key: [3, "", 0]
-      )
-    end
-
-    it "treats a routine that does not answer [] as having no term information" do
-      expect(group_for(Object.new)).to eq(
-        key: "no-term", label: "No term set", date_range: "",
-        current: false, sort_key: [3, "", 0]
-      )
-    end
-
     it "orders sort keys chronologically with undated, custom, then no-term buckets" do
       routines = [
         { effective_label: "Term 2" },
+        { effective_label: "Term 1" },
+        { effective_label: "Term 2 2035" },
         { start_date: "2026-07-06", end_date: "2026-07-10" },
         { effective_label: "Term 1 2027" },
         { effective_label: "Weekly swimming" },
@@ -526,7 +402,8 @@ RSpec.describe SchoolBell::TermCalendar do
                             .map { |r| group_for(r)[:key] }
 
       expect(sorted_keys).to eq(
-        ["term-2026-1", "term-2026-4", "term-2027-1", "term-2", "label-weekly swimming", "no-term"]
+        ["term-2026-1", "term-2026-4", "term-2027-1", "term-2035-2", "term-1", "term-2", "label-weekly swimming",
+         "no-term"]
       )
     end
   end
