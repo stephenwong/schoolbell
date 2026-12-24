@@ -3,7 +3,6 @@
 require "spec_helper"
 require_relative "../support/processor_time"
 require "ingestion/candidate_image_extractor"
-require "ingestion/html_extractor"
 
 RSpec.describe SchoolBell::Ingestion::CandidateImageExtractor do
   let(:source_url) { "https://school.example.edu.au/enews?nid=1" }
@@ -15,11 +14,6 @@ RSpec.describe SchoolBell::Ingestion::CandidateImageExtractor do
 
   def page_with_images(*tags)
     "<html><body>\n  #{tags.join("\n  ")}\n  <p>Upcoming events</p>\n</body></html>"
-  end
-
-  it "aliases MIN_IMAGE_DIMENSION on the HtmlExtractor facade" do
-    expect(SchoolBell::Ingestion::HtmlExtractor::MIN_IMAGE_DIMENSION)
-      .to eq(described_class::MIN_IMAGE_DIMENSION)
   end
 
   it "filters out small icons, external ad domains, and caps candidate images at MAX_CANDIDATES" do

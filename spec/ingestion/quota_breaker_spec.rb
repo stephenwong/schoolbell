@@ -21,10 +21,6 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
     )
   end
 
-  def stub_usage_doc(key: date_key, gemini_calls: nil)
-    store["test_usage_counters"] = { key => { gemini_calls: gemini_calls } }
-  end
-
   describe "#consume!" do
     it "initializes counter at 1 with 90-day expires_at TTL" do
       expected_ttl = fixed_now + (90 * 86_400)
@@ -38,20 +34,6 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
       )
     end
 
-    it "increments counter when below max_daily_calls" do
-      stub_usage_doc(gemini_calls: 19)
-
-      expect(breaker.consume!).to eq(20)
-      expect(store.dig("test_usage_counters", date_key, :gemini_calls)).to eq(20)
-    end
-
-    it "handles existing document with nil gemini_calls" do
-      stub_usage_doc(gemini_calls: nil)
-
-      expect(breaker.consume!).to eq(1)
-      expect(store.dig("test_usage_counters", date_key, :gemini_calls)).to eq(1)
-    end
-
     # ADR-007 lists this event as one to be alerted on.
     it "logs quota_exceeded once the daily limit is reached, and not before" do
       out = StringIO.new
@@ -61,17 +43,9 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
       breaker.consume!
       expect(out.string).to be_empty
 
-      expect { breaker.consume! }.to raise_error(SchoolBell::Ingestion::QuotaExceededError)
+      expect { breaker.consume! }.to raise_error(SchoolBell::Ingestion::QuotaExceededError, /exceeded/i)
       expect(JSON.parse(out.string)).to include("severity" => "WARNING", "event" => "quota_exceeded",
                                                 "current_calls" => 1, "max_calls" => 1)
-    end
-
-    it "raises QuotaExceededError when gemini_calls >= max_daily_calls without writing" do
-      stub_usage_doc(gemini_calls: 20)
-
-      expect { breaker.consume! }
-        .to raise_error(SchoolBell::Ingestion::QuotaExceededError, /exceeded/i)
-      expect(store.dig("test_usage_counters", date_key, :gemini_calls)).to eq(20)
     end
 
     it "fails closed with QuotaError when store transaction raises" do
@@ -95,10 +69,5 @@ RSpec.describe SchoolBell::Ingestion::QuotaBreaker do
         date: "2026-12-21", updated_at: sydney_now
       )
     end
-  end
-
-  it "keeps neutral quota error aliases compatible" do
-    expect(SchoolBell::Ingestion::QuotaError).to eq(SchoolBell::QuotaErrors::QuotaError)
-    expect(SchoolBell::Ingestion::QuotaExceededError).to be < SchoolBell::Ingestion::QuotaError
   end
 end

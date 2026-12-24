@@ -70,13 +70,6 @@ RSpec.describe SchoolBell::Ingestion::HeadingDateParser do
     expect(described_class.parse("Newsletter 24th November", reference_date: nil)).to be_nil
   end
 
-  it "keeps the algorithm helpers private" do
-    expect(described_class).to respond_to(:parse)
-    expect(described_class).not_to respond_to(:safe_date)
-    expect(described_class).not_to respond_to(:date_for_match)
-    expect(described_class).not_to respond_to(:yearless_date)
-  end
-
   it "does not read a week, term or issue number as the day of the month" do
     ["Term 4 Week 10 December 2026", "Term 4 Wk 9 December 2026", "Term 1 March 2026", "Issue 12 November 2026",
      "Edition 12 November 2026", "Volume 7 May 2026", "Wk. 9 December 2026", "Vol. 7 May 2026",

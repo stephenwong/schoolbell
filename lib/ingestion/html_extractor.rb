@@ -11,7 +11,6 @@ module SchoolBell
     class HtmlExtractor
       MAX_BYTES = ValidationConstants::MAX_NEWSLETTER_HTML_BYTES
       MAX_TEXT_CHARS = 120_000
-      MIN_IMAGE_DIMENSION = CandidateImageExtractor::MIN_IMAGE_DIMENSION
 
       HTML_MARKER_REGEX = /<(?:!doctype\s+html|html|head|body|main|article|section|div|p)\b/i
       # An <svg/> that closes itself has nothing in it to leave out.
