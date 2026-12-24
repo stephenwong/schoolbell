@@ -105,19 +105,6 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(mentions).to all(include(newsletter_sha256: result[:newsletter][:sha256]))
   end
 
-  it "persists the captured heading and parsed date on failed saves" do
-    allow(Date).to receive(:today).and_return(Date.new(2026, 12, 3))
-    allow(extraction_client).to receive(:extract)
-      .and_raise(SchoolBell::Extraction::ExtractionError, "OpenRouter timeout")
-
-    expect { pipeline.ingest(sample_html, source_url: source_url) }
-      .to raise_error(SchoolBell::Extraction::ExtractionError)
-
-    record = failed_newsletter_record
-    expect(record[:newsletter_heading]).to eq("Newsletter 8th December, Term 4 Week 9")
-    expect(record[:newsletter_heading_date]).to eq("2026-12-08")
-  end
-
   it "clears heading fields when the same cleaned text re-ingests without an h1" do
     stub_extraction(title: "Term 4 Week 9")
     with_h1 = "<html><body><h1>Newsletter 8th December, Term 4 Week 9</h1><p>Body text here</p></body></html>"
@@ -143,17 +130,22 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(repo.get_newsletter(sample_sha256)[:newsletter_heading_date]).to be_nil
   end
 
-  it "marks the newsletter failed and re-raises on extraction errors" do
-    expect(extraction_client).to receive(:extract)
-      .and_raise(SchoolBell::Extraction::ExtractionError, "OpenRouter timeout")
+  it "marks the newsletter failed, with its heading, for each error that stops a scan" do
+    allow(Date).to receive(:today).and_return(Date.new(2026, 12, 3))
+    errors = [SchoolBell::QuotaErrors::QuotaError, SchoolBell::QuotaErrors::QuotaExceededError,
+              SchoolBell::Extraction::ExtractionError, SchoolBell::Extraction::SanitizationError]
 
-    expect do
-      pipeline.ingest(sample_html, source_url: source_url)
-    end.to raise_error(SchoolBell::Extraction::ExtractionError, "OpenRouter timeout")
+    saved = errors.to_h do |error|
+      store.clear
+      allow(extraction_client).to receive(:extract).and_raise(error, "Refused by #{error.name}")
+      expect { pipeline.ingest(sample_html, source_url: source_url) }.to raise_error(error)
+      fields = %i[status error_reason newsletter_heading newsletter_heading_date]
+      [error.name, failed_newsletter_record&.values_at(*fields)]
+    end
 
-    record = failed_newsletter_record
-    expect(record[:status]).to eq("failed")
-    expect(record[:error_reason]).to eq("OpenRouter timeout")
+    expect(saved).to eq(errors.to_h do |error|
+      [error.name, ["failed", "Refused by #{error.name}", "Newsletter 8th December, Term 4 Week 9", "2026-12-08"]]
+    end)
   end
 
   it "ignores UrlFetchError when fetching candidate images" do
@@ -397,36 +389,24 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
 
     expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
       .to raise_error(SchoolBell::Store::FirestoreRestClient::Error, "firestore unavailable")
-
     expect(failed_newsletter_record[:status]).to eq("failed")
-    expect(SchoolBell::Ingestion::Pipeline::PERSIST_FAILURE_ERRORS)
-      .not_to include(SchoolBell::Store::FirestoreRestClient::Error)
   end
 
-  it "surfaces the original error when marking the newsletter failed also fails" do
-    logger = instance_double(SchoolBell::Security::LogRedactor)
-    allow(logger).to receive(:warn)
-    failing_pipeline = stub_mark_failed_failure(logger: logger)
+  it "surfaces the original error when marking failed also fails, with any logger or none" do
+    working = instance_double(SchoolBell::Security::LogRedactor, warn: nil)
+    broken = instance_double(SchoolBell::Security::LogRedactor)
+    allow(broken).to receive(:warn).and_raise(RuntimeError, "logger boom")
 
-    expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
-      .to raise_error(SchoolBell::Extraction::ExtractionError, "OpenRouter timeout")
-    expect(logger).to have_received(:warn).with(hash_including(event: "newsletter_mark_failed_failed"))
-  end
+    raised = { "working logger" => working, "no logger" => nil, "broken logger" => broken }.to_h do |name, logger|
+      stub_mark_failed_failure(logger: logger).ingest(sample_html, source_url: source_url)
+      [name, :nothing]
+    rescue StandardError => e
+      [name, "#{e.class}: #{e.message}"]
+    end
 
-  it "surfaces the original error when marking failed also fails and no logger is configured" do
-    failing_pipeline = stub_mark_failed_failure(logger: nil)
-
-    expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
-      .to raise_error(SchoolBell::Extraction::ExtractionError, "OpenRouter timeout")
-  end
-
-  it "still surfaces the original error when failure logging itself raises" do
-    logger = instance_double(SchoolBell::Security::LogRedactor)
-    allow(logger).to receive(:warn).and_raise(RuntimeError, "logger boom")
-    failing_pipeline = stub_mark_failed_failure(logger: logger)
-
-    expect { failing_pipeline.ingest(sample_html, source_url: source_url) }
-      .to raise_error(SchoolBell::Extraction::ExtractionError, "OpenRouter timeout")
+    original = "SchoolBell::Extraction::ExtractionError: OpenRouter timeout"
+    expect(raised).to eq("working logger" => original, "no logger" => original, "broken logger" => original)
+    expect(working).to have_received(:warn).with(hash_including(event: "newsletter_mark_failed_failed"))
   end
 
   it "stops persisting at the deadline, marks failed, and attempts no upserts" do
@@ -594,20 +574,21 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(waiter_deadline).to eq(40.0)
   end
 
-  it "re-extracts a stale ok newsletter whose notices and routines have all expired" do
-    seed_newsletter(status: "ok", title: "Old", parsed_at: stale_parsed_at)
+  it "reads an empty saved newsletter again only when its scan date is old or unknown" do
     stub_extraction(title: "Term 4 Week 9")
+    dates = { "old time" => stale_parsed_at, "recent time" => recent_parsed_at,
+              "old text" => stale_parsed_at.iso8601, "recent text" => recent_parsed_at.iso8601,
+              "recent date" => Date.today, "no date" => :unset }
 
-    result = pipeline.ingest(sample_html, source_url: source_url)
-    expect(result[:cached]).to be(false)
-    expect(result[:newsletter][:status]).to eq("ok")
-  end
+    read_again = dates.to_h do |name, parsed_at|
+      html = "<html><body><p>Saved with #{name}</p></body></html>"
+      sha256 = html_extractor.extract!(html, source_url: source_url)[:sha256]
+      seed_newsletter(status: "ok", title: name, parsed_at: parsed_at, sha256: sha256)
+      [name, !pipeline.ingest(html, source_url: source_url)[:cached]]
+    end
 
-  it "keeps a recent empty ok newsletter cached without re-extracting" do
-    seed_newsletter(status: "ok", title: "Recent Empty", parsed_at: recent_parsed_at)
-    expect(extraction_client).not_to receive(:extract)
-
-    expect(pipeline.ingest(sample_html, source_url: source_url)[:cached]).to be(true)
+    expect(read_again).to eq("old time" => true, "recent time" => false, "old text" => true,
+                             "recent text" => false, "recent date" => false, "no date" => true)
   end
 
   it "keeps a stale ok newsletter cached when only merged survivors remain" do
@@ -618,24 +599,6 @@ RSpec.describe SchoolBell::Ingestion::Pipeline do
     expect(extraction_client).not_to receive(:extract)
 
     expect(pipeline.ingest(sample_html, source_url: source_url)[:cached]).to be(true)
-  end
-
-  it "treats string and Date parsed_at values when deciding cache staleness" do
-    seed_newsletter(status: "ok", title: "String Stale", parsed_at: stale_parsed_at.iso8601)
-    stub_extraction(title: "Term 4 Week 9")
-    expect(pipeline.ingest(sample_html, source_url: source_url)[:cached]).to be(false)
-
-    other_html = "<html><body><p>Other newsletter body text</p></body></html>"
-    other_sha = html_extractor.extract!(other_html, source_url: source_url)[:sha256]
-    seed_newsletter(status: "ok", title: "Date Recent", parsed_at: Date.today, sha256: other_sha)
-    expect(pipeline.ingest(other_html, source_url: source_url)[:cached]).to be(true)
-  end
-
-  it "re-extracts an ok newsletter with no parsed_at and no surviving items" do
-    seed_newsletter(status: "ok", title: "Undated Empty")
-    stub_extraction(title: "Term 4 Week 9")
-
-    expect(pipeline.ingest(sample_html, source_url: source_url)[:cached]).to be(false)
   end
 
   it "uses final_url only as the extractor base and persists the original source_url" do

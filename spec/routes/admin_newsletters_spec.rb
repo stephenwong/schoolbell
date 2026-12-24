@@ -76,6 +76,7 @@ RSpec.describe "SchoolBell /newsletters" do
       expect_url_fetch("https://school.example.edu.au/bad", data: "not valid html")
       post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/bad" }, csrf: csrf)
       expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("Content does not appear to be valid HTML")
 
       expect_url_fetch_error("https://169.254.169.254/latest", SchoolBell::Ingestion::UrlFetchError, "Blocked IP")
       post_with_csrf("/newsletters/fetch", { "url" => "https://169.254.169.254/latest" }, csrf: csrf)
@@ -105,6 +106,7 @@ RSpec.describe "SchoolBell /newsletters" do
       expect_url_fetch_error("", SchoolBell::Ingestion::UrlFetchError, "Invalid URL")
       post_with_csrf("/newsletters/fetch", { "url" => "\xFF" }, csrf: csrf)
       expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("Invalid URL")
     end
 
     it "tells the parent why a scan failed, for every error a scan can raise" do
@@ -121,6 +123,13 @@ RSpec.describe "SchoolBell /newsletters" do
       end
 
       expect(seen).to eq(errors.to_h { |error| [error.name, [422, "reason from #{error.name}"]] })
+
+      # An error from saving is not the parent's to read.
+      allow(deps[:ingestion_pipeline]).to receive(:ingest)
+        .and_raise(SchoolBell::Store::FirestoreRestClient::Error, "reason from the store")
+      post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/news" }, csrf: csrf)
+      expect(last_response.body).to include("Something went wrong while scanning this newsletter")
+      expect(last_response.body).not_to include("reason from the store")
     end
 
     it "persists failed extraction and allows manual Retry Extraction on /newsletters" do
@@ -131,6 +140,7 @@ RSpec.describe "SchoolBell /newsletters" do
 
       post_with_csrf("/newsletters/fetch", { "url" => "https://school.example.edu.au/enews?nid=2" }, csrf: csrf)
       expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("Couldn&#39;t scan newsletter: OpenRouter timeout")
 
       get "/newsletters"
       expect(last_response.body).to include("Couldn&#39;t read")
@@ -163,6 +173,7 @@ RSpec.describe "SchoolBell /newsletters" do
       deps[:repo].save_newsletter(sha, { status: "failed", error_reason: "timeout" })
       post_with_csrf("/newsletters/#{sha}/retry", csrf: csrf)
       expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("Cannot retry newsletter without a source URL.")
     end
 
     it "returns 422 when retrying a failed newsletter hits UrlFetchError" do
@@ -171,6 +182,7 @@ RSpec.describe "SchoolBell /newsletters" do
       expect_url_fetch_error("https://school.test/bad", SchoolBell::Ingestion::UrlFetchError, "Blocked")
       post_with_csrf("/newsletters/#{sha}/retry", csrf: csrf)
       expect(last_response.status).to eq(422)
+      expect(last_response.body).to include("Retry failed: Blocked")
     end
 
     it "renders a Rescan button for ok newsletters and rescans with force_retry" do
