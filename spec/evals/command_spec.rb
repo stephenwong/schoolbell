@@ -132,7 +132,38 @@ RSpec.describe SchoolBell::Evals::Command do
     muse.to_timeout.then.to_return(reply(right_answer))
 
     expect(run("muse-ember-high", "--all")).to eq(1)
-    expect(report).to include("Finishes every newsletter in time | No: 1 of 6")
+    expect(report).to include("Finishes every newsletter in time | No: 1 of 6",
+                              "Misses no more than the live model | Yes")
+  end
+
+  it "counts every must-have event as missed when the live model fails a read" do
+    %w[open held_back].each { |kind| add_newsletter(kind) }
+    live.to_return(status: 500, body: "")
+    muse_says(right_answer.merge("events" => right_answer["events"].drop(1)))
+
+    expect(run("muse-ember-high", "--all")).to eq(0)
+    expect(report).to include("| Misses no more than the live model | Yes |", "| Missed | 1.0 | 4.0 |")
+  end
+
+  it "names what a failed read missed, and leaves it out of the other averages" do
+    %w[open held_back].each { |kind| add_newsletter(kind) }
+    live_says(right_answer)
+    failures = [{ status: 500, body: "" }] * 2
+    muse.to_return(*failures, reply(right_answer))
+
+    expect(run("muse-ember-high", "--all")).to eq(1)
+    expect(report).to include("**Run 1 failed:**", "4 missed against 0", "| Events found | 4.0 | 4.0 |",
+                              "* 2027-06-09 Year 5 Camp (1 of 3 runs)")
+    expect(report).not_to include("Bake sale")
+  end
+
+  it "counts an answer the app can't use as a failed read" do
+    add_newsletter("open")
+    allow(SchoolBell::Extraction::Sanitizer).to receive(:new).and_raise(SchoolBell::Extraction::SanitizationError)
+    muse_says(right_answer)
+    run("muse-ember-high", "--without-live")
+
+    expect(report).to include("**Run 1 failed:**", "| Missed | 4.0 |", "| Events found | – |")
   end
 
   it "gives no verdict without the held-back newsletters, three runs and the live model" do

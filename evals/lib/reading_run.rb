@@ -92,11 +92,11 @@ module SchoolBell
       end
 
       def with_score(newsletter, record)
-        return record unless record["raw"]
+        return record.merge("score" => newsletter.score_failure) unless record["raw"]
 
         record.merge("score" => newsletter.score(record["raw"], record["issue_date"]))
       rescue Extraction::SanitizationError => e
-        record.merge("error" => e.message)
+        record.merge("error" => e.message, "score" => newsletter.score_failure)
       end
     end
   end

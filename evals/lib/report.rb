@@ -76,9 +76,9 @@ module SchoolBell
 
       # The same mistake in several runs gets one line.
       def mistake_lines(records)
-        scores = records.filter_map { |record| record["score"] }
+        scores = records.map { |record| record["score"] }
         lines = MISTAKES.filter_map do |kind, label|
-          counts = scores.flat_map { |score| score[kind].uniq }.tally
+          counts = scores.flat_map { |score| Array(score[kind]).uniq }.tally
           next if counts.empty?
 
           ["**#{label}**", "", *counts.map { |line, count| "* #{line} (#{count} of #{records.size} runs)" }].join("\n")

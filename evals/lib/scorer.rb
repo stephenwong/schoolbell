@@ -46,6 +46,9 @@ module SchoolBell
                     events: events.size }
       end
 
+      # A failed read misses every must-have event. Nothing else about it can be scored.
+      def score_failure = { missed: lines_for(@items.select(&:must?)) }
+
       private
 
       def pair_same_day(events)
@@ -137,9 +140,10 @@ module SchoolBell
 
       def missed
         unpaired = @items.select(&:must?) - @pairs.keys - @misplaced
-        unpaired.reject { |item| @pairs.each_value.any? { |event| item.named_in?(event) } }
-                .map { |item| "#{item.date} #{item.title}" }
+        lines_for(unpaired.reject { |item| @pairs.each_value.any? { |event| item.named_in?(event) } })
       end
+
+      def lines_for(items) = items.map { |item| "#{item.date} #{item.title}" }
 
       def late(item, event, problem)
         @late[item] ||= "#{event}: #{problem}" if item.must?

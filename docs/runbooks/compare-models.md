@@ -38,9 +38,11 @@ It reads every newsletter three times, because it can answer differently each ti
 
 * **Finish every newsletter in time.** One try that runs out of time fails, even if the second try works.
 * **Get no dates wrong.** That covers an event on the wrong day, a wrong last day or due date, and an event on a day when the newsletter has nothing.
-* **Miss no more than the live model,** both in all the newsletters and in the ones held back. Misses count alone, then together with wrong times. A missing time or last day counts as a wrong time.
+* **Miss no more than the live model,** both in all the newsletters and in the ones held back. Misses count alone, then together with wrong times. A missing time or last day counts as a wrong time. A read that gives no usable answer misses every must-have event, for either model.
 
 Cost, speed, clutter, wrong places and weekly routines are in the report for you to compare, but don't fail a model. Year groups are only checked for weekly routines.
+
+In the report's averages, "Missed", time and cost cover every read. The other rows leave out reads that gave no usable answer.
 
 For duplicates, a model must never merge two different events or drop a real one, and must miss no more duplicates than the live model.
 

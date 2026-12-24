@@ -29,16 +29,17 @@ module SchoolBell
       end
 
       def total(kind, only: ->(_newsletter) { true })
-        scores(only).sum { |score| score[kind].size }
+        scores(only).sum { |score| Array(score[kind]).size }
       end
 
       def failures
         records.select { |record| record["error"] || record["tries"].any? { |tried| tried["outcome"] == "timeout" } }
       end
 
-      # For each newsletter read: an average over every run that finished.
+      # For each newsletter read. A failed read only counts towards the misses.
       def average(kind)
-        kind == :events ? mean(scores.map { |score| score[:events] }) : mean(scores.map { |score| score[kind].size })
+        found = scores.filter_map { |score| score[kind] }
+        mean(kind == :events ? found : found.map(&:size))
       end
 
       def average_seconds = mean(seconds)
@@ -54,7 +55,7 @@ module SchoolBell
       def records = answers.values.flatten
 
       def scores(only = ->(_newsletter) { true })
-        answers.select { |newsletter, _records| only.call(newsletter) }.values.flatten.filter_map { |one| one["score"] }
+        answers.select { |newsletter, _records| only.call(newsletter) }.values.flatten.map { |one| one["score"] }
       end
 
       def seconds = records.map { |record| record["tries"].sum { |tried| tried["seconds"].to_f } }

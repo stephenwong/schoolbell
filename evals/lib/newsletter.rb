@@ -54,6 +54,8 @@ module SchoolBell
         @scorer.score(Extraction::Sanitizer.new.sanitize(raw_answer, issue_date: issue_date))
       end
 
+      def score_failure = @scorer.score_failure
+
       private
 
       def image(file)
