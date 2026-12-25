@@ -114,12 +114,15 @@
         endDate: card.getAttribute("data-end-date") || "",
         endEdited: card.getAttribute("data-end-date-edited") === "true",
         years: card.getAttribute("data-year-groups") || "",
-        quote: card.getAttribute("data-merge-source-quote") || ""
+        quote: card.getAttribute("data-merge-source-quote") || "",
+        hasReminder: card.getAttribute("data-has-reminder") === "true"
       };
     });
 
+    // An added event is kept if there is one, or else one with a reminder,
+    // which can't be merged away.
     var approvedCount = 0;
-    var defaultTargetIdx = 0;
+    var defaultTargetIdx = Math.max(items.findIndex(function (item) { return item.hasReminder; }), 0);
     items.forEach(function (item, idx) {
       if (item.status !== "approved") return;
       approvedCount += 1;

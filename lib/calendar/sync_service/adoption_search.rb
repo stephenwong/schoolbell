@@ -84,8 +84,8 @@ module SchoolBell
         end
 
         def stamped_for_another_record?(item, gcal_event)
-          theirs, ours = [item, gcal_event].map { |event| event.dig("extendedProperties", "private", "fingerprint") }
-          !theirs.nil? && theirs != ours
+          theirs, ours = [item, gcal_event].map { |event| event.dig("extendedProperties", "private") || {} }
+          %w[fingerprint kind].any? { |key| !theirs[key].nil? && theirs[key] != ours[key] }
         end
 
         # Compare wall-clock components: built dateTimes carry no offset,

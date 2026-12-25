@@ -1,0 +1,27 @@
+<%# The calendar reminder for a to-do (BL-003). Remove shows whenever one is saved. %>
+<% offered = SchoolBell::ToDos.reminder(notice) %>
+<% if offered %>
+  <div class="reminder-row">
+    <% note = { set: "Reminder is in Google Calendar.", new_date: "Reminder has the old date.",
+                new_details: "Reminder has old details.", stale: "Reminder is out of date." }[offered] %>
+    <% if note %>
+      <span class="reminder-note"><%= note %>
+        <% if %i[new_date new_details].include?(offered) && SchoolBell::ToDos.alert_passed?(notice) %>
+          It won't alert, because 9pm the night before has passed.
+        <% end %>
+      </span>
+    <% end %>
+    <% if %i[add new_date new_details].include?(offered) %>
+      <button type="button" class="btn btn-ghost btn-sm"
+              hx-post="<%= base_path %>/reminder"
+              hx-target="#notice-<%= card_id %>"
+              hx-swap="outerHTML"><%= offered == :add ? "Add reminder" : "Update reminder" %></button>
+    <% end %>
+    <% unless offered == :add %>
+      <button type="button" class="btn btn-ghost btn-sm"
+              hx-post="<%= base_path %>/reminder_remove"
+              hx-target="#notice-<%= card_id %>"
+              hx-swap="outerHTML">Remove reminder</button>
+    <% end %>
+  </div>
+<% end %>

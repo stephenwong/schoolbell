@@ -38,7 +38,7 @@
               hx-swap="outerHTML">
         Undo
       </button>
-      <% unless demo_mode || calendar_linked?(notice) %>
+      <% unless demo_mode || calendar_linked?(notice) || SchoolBell::FieldLookup.reminder?(notice) %>
         <button type="button" class="btn btn-ghost btn-sm btn-delete-subtle"
                 hx-post="<%= base_path %>/delete"
                 hx-target="#notice-<%= card_id %>"
@@ -51,5 +51,6 @@
     </div>
   </div>
   <%== render("_card_sync_error", locals: { record: notice }) %>
+  <%== render("_reminder_row", locals: { notice: notice, card_id: card_id, base_path: base_path }) unless demo_mode %>
   <%== render("_demo_state", locals: { record: notice }) if demo_mode %>
 </article>

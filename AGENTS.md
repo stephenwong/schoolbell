@@ -10,7 +10,7 @@ Read [docs/architecture.md](docs/architecture.md) before changing how the parts 
 - **Boot stays light:** `lib/container.rb` builds each dependency on first use. A new dependency goes in `DEP_KEYS`, and `spec/container_spec.rb` builds every one for real.
 - **CSRF order:** `app.rb` sends the newsletters and settings routes to their handlers after `check_csrf!`. Those handlers have no check of their own, so never move them above it.
 - **One read per request:** get family settings and newsletters through `RequestRecords`, not straight from the repo.
-- **One owner per rule:** counts and past dates belong to `ItemCounts`, term weeks to `TermCalendar`, newsletter sources to `NewsletterProvenance`, and duplicate limits to `Dedup::DedupPolicy`. In the browser, `filters.js` owns past dates and year filtering.
+- **One owner per rule:** counts and past dates belong to `ItemCounts`, to-dos and reminders to `ToDos`, term weeks to `TermCalendar`, newsletter sources to `NewsletterProvenance`, and duplicate limits to `Dedup::DedupPolicy`. In the browser, `filters.js` owns past dates and year filtering.
 - **Hidden words:** a page or button that lists, counts or changes events or routines must use `visible_notices`, `visible_routines` or `split_by_words` in `RequestRecords`. Only scanning, Clean up duplicates and the Getting started step use the full lists, and the demo has no saved words. Add new pages and buttons to `spec/routes/hidden_words_drift_spec.rb`.
 - **Search:** every filter pass must end with `SchoolBellSearch.refresh`, because moving cards clears the highlights.
 - **Event IDs:** never change what goes into a fingerprint in `lib/dedup/deduper.rb`. Every saved event would become a new one.

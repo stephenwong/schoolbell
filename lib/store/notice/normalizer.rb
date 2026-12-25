@@ -11,6 +11,7 @@ module SchoolBell
         extend HashHelpers
 
         MAX_MENTIONS = ValidationConstants::MAX_MENTIONS
+        TO_DO_FIELDS = %i[to_do_done_at own_action reminder_event_id reminder_date reminder_text].freeze
 
         module_function
 
@@ -38,6 +39,7 @@ module SchoolBell
             possible_duplicate_of: data[:possible_duplicate_of],
             possible_duplicate_title: data[:possible_duplicate_title],
             merged_into: data[:merged_into],
+            **TO_DO_FIELDS.to_h { |field| [field, data[field]] },
             category: data[:category],
             likely_routine: data[:likely_routine] == true,
             edited_fields: Array(data[:edited_fields]),

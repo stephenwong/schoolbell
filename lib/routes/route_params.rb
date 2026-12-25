@@ -22,7 +22,7 @@ module SchoolBell
       same_day = end_date.nil? || end_date == start_date
       end_time = ValidationConstants.clamp_end_time(start_time, end_time, same_day: same_day)
 
-      {
+      attrs = {
         "title" => clean_notice_text(params["title"], ValidationConstants::MAX_TITLE_LENGTH),
         "start_date" => start_date,
         "end_date" => end_date,
@@ -34,6 +34,31 @@ module SchoolBell
         "action_required" => TRUTHY_VALUES.include?(params["action_required"]),
         "deadline" => valid_iso_date(params["deadline"])
       }
+      # Left out rather than blanked for a form that has no such box.
+      attrs["own_action"] = own_action(params["own_action"]) if params.key?("own_action")
+      attrs
+    end
+
+    def own_action(value)
+      empty_to_nil(clean_notice_text(value, ValidationConstants::MAX_ACTION_LENGTH))
+    end
+
+    # The "What's needed" box and the Action needed tick go together. Returns the
+    # attributes and the list of changed fields, ready for only_changed.
+    def link_action(attrs, changed)
+      unless changed.is_a?(String)
+        attrs = attrs.merge("action_required" => true) if attrs["own_action"]
+        return [attrs, changed]
+      end
+
+      names = safe_utf8(changed).split(",")
+      if names.include?("action_required") && !attrs["action_required"]
+        [attrs.merge("own_action" => nil), (names | ["own_action"]).join(",")]
+      elsif names.include?("own_action") && attrs["own_action"]
+        [attrs.merge("action_required" => true), (names | ["action_required"]).join(",")]
+      else
+        [attrs, changed]
+      end
     end
 
     def sanitize_routine_params(params)

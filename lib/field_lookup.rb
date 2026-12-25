@@ -25,6 +25,11 @@ module SchoolBell
       record[:cal_event_id].to_s.strip != "" && record[:sync_status].to_s != "detached"
     end
 
+    # A to-do reminder that is saved as being in Google Calendar (BL-003).
+    def reminder?(record)
+      !record[:reminder_event_id].to_s.strip.empty?
+    end
+
     def clean_list(value)
       Array(value).map { |item| scrub_string(item).strip }.reject(&:empty?)
     end

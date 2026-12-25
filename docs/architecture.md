@@ -21,7 +21,7 @@ Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-sec
 
 ## Pages: `lib/routes/` and `views/`
 
-- **`admin_events_handlers.rb`** runs Events, with five tabs: Upcoming, To review, Added, Skipped and Past. Merging is in `admin_events/merge_handlers.rb`.
+- **`admin_events_handlers.rb`** runs Events, with six tabs: Upcoming, To-do, To review, Added, Skipped and Past. Merging is in `admin_events/merge_handlers.rb`, and ticking and reminders in `admin_events/reminder_handlers.rb`.
 - **`admin_routines_handlers.rb`** runs Routines, grouped by school term.
 - **`admin_newsletters_handlers.rb`** runs Newsletters, including Rescan.
 - **`admin_settings_handlers.rb`** runs Settings.
@@ -96,6 +96,7 @@ Both use plain Ruby rules when the Decisions API is unavailable or time is short
 
 - **`sync_service.rb`** adds or updates an item without creating a second copy. It looks for an existing calendar event first (ADR-020, adopt before insert).
 - **`event_builder.rb`** and **`routine_builder.rb`** build what is sent. Routines become weekly repeating events.
+- **`reminder_builder.rb`** and **`sync_service/reminders.rb`** handle the reminder for a to-do, the only thing ever deleted from Google Calendar (ADR-031, to-do reminders).
 - **`calendar_client.rb`** is a small hand-written REST client (ADR-022, REST clients over Google SDKs).
 
 ## Storage: `lib/store/`
@@ -121,7 +122,8 @@ Both use plain Ruby rules when the Decisions API is unavailable or time is short
   - **A repeat of a merged-away event** can't undo the details that were chosen in the merge (`notice/overruled_details.rb`).
   - **No year groups means every child**, so naming one year later doesn't narrow it.
   - **A routine repeated in a later term** moves to the new dates. If it is on the calendar, it goes back to To review, because Google still has the old dates. A skipped one does so when it is brought back.
-- **Items on the calendar** are never merged away or deleted automatically, and Undo puts them back under Added.
+- **Items on the calendar** are never merged away or deleted automatically, and Undo puts them back under Added. An event with a reminder can't be deleted, merged away or made a routine.
+- **To-dos:** scans never write the tick or the reminder link (`notice_store/to_do_ops.rb`).
 - **Newsletter sources:** each item keeps up to 20 newsletter IDs, main one first (`NewsletterProvenance`). `NewsletterReassignment` moves items from one newsletter to another.
 
 ## Security: `lib/security/` and `lib/auth/`
@@ -131,6 +133,7 @@ The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `Re
 ## Shared modules: `lib/*.rb`
 
 - **`ItemCounts`:** year filtering, past dates, and tab and newsletter counts.
+- **`ToDos`:** which events are to-dos, when they are due or overdue, and which reminder button a card offers.
 - **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2", and its weeks, such as "Weeks 5 to 10".
 - **`YearGroups`:** the list of year groups, and matching children to items.
 - **`GettingStarted`:** which step the guide is on.

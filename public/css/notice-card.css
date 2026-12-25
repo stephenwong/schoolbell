@@ -560,3 +560,23 @@
   background-color: var(--marigold);
   color: var(--text);
 }
+
+/* A to-do's calendar reminder (BL-003). */
+.reminder-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-8);
+  margin-top: var(--space-8);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.reminder-note {
+  margin-right: auto;
+}
+
+.action-callout-tick {
+  align-self: center;
+}

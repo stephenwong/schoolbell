@@ -1,8 +1,10 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "../field_lookup"
 require_relative "../item_counts"
 require_relative "../term_calendar"
+require_relative "../to_dos"
 require_relative "../validation_constants"
 require_relative "../year_groups"
 
@@ -13,7 +15,7 @@ module SchoolBell
 
       def date_tile_tone(notice)
         record = YearGroups.symbolize_keys(notice)
-        return "coral" if notice_action_required?(record)
+        return "coral" if notice_action_required?(record) && record[:to_do_done_at].to_s.empty?
         return "marigold" if record[:needs_review]
         return "teal" if %w[approved synced].include?(record[:status])
         return "marigold" if record[:status].to_s == "pending"
@@ -65,7 +67,7 @@ module SchoolBell
         ItemCounts.routine_tab_counts(routines, default_year_groups: default_year_groups, show_all: show_all)
       end
 
-      def notice_card_data_attrs(notice)
+      def notice_card_data_attrs(notice, today: Date.today)
         record = YearGroups.symbolize_keys(notice)
         week = TermCalendar.week_group_for(record[:start_date])
         { "data-status" => record[:status].to_s, "data-start-date" => record[:start_date].to_s,
@@ -76,7 +78,13 @@ module SchoolBell
           "data-action-required" => notice_action_required?(record).to_s,
           "data-needs-review" => (record[:needs_review] == true).to_s,
           "data-week-key" => week[:key], "data-week-label" => week[:label],
-          "data-week-range" => week[:date_range] }
+          "data-week-range" => week[:date_range] }.merge(to_do_data_attrs(record, today))
+      end
+
+      def to_do_data_attrs(record, today)
+        { "data-todo-state" => ToDos.state(record, today: today).to_s,
+          "data-due-date" => ToDos.due_date(record)&.iso8601.to_s,
+          "data-has-reminder" => FieldLookup.reminder?(record).to_s }
       end
 
       def sort_notices_by_date(notices)

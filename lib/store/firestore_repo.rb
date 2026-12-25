@@ -43,6 +43,10 @@ module SchoolBell
       def_delegator :@notices, :merge_batch, :merge_notices_batch
       def_delegator :@notices, :delete, :delete_notice
       def_delegator :@notices, :delete_skipped, :delete_skipped_notices
+      def_delegator :@notices, :set_to_do_done, :set_notice_to_do_done
+      def_delegator :@notices, :save_reminder, :save_notice_reminder
+      def_delegator :@notices, :keep_reminder_link, :keep_notice_reminder_link
+      def_delegator :@notices, :clear_reminder, :clear_notice_reminder
 
       def_delegator :@routines, :get, :get_routine
       def_delegator :@routines, :list, :list_routines

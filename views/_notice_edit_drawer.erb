@@ -33,6 +33,10 @@
         <label for="notice-<%= card_id %>-deadline">Due date</label>
         <input id="notice-<%= card_id %>-deadline" type="date" min="<%= SchoolBell::ValidationConstants::EARLIEST_TYPED_DATE %>" max="<%= SchoolBell::ValidationConstants::LATEST_TYPED_DATE %>" name="deadline" value="<%= notice[:deadline] %>">
       </div>
+      <div class="form-field form-field-wide">
+        <label for="notice-<%= card_id %>-own_action">What's needed</label>
+        <input id="notice-<%= card_id %>-own_action" type="text" name="own_action" value="<%= notice[:own_action] %>" maxlength="<%= SchoolBell::ValidationConstants::MAX_ACTION_LENGTH %>" placeholder="<%= notice[:action_required] if notice[:action_required].is_a?(String) %>">
+      </div>
       <div class="form-field checkbox-group">
         <label class="checkbox-label"><input type="checkbox" name="all_day" value="1" <%= "checked" if notice[:all_day] %>> All day</label>
         <label class="checkbox-label"><input type="checkbox" name="action_required" value="1" <%= "checked" if notice[:action_required] %>> Action needed</label>

@@ -96,13 +96,27 @@ module SchoolBell
         combined = target_data
         target_updates = {}
         sources = source_data_by_id.values_at(*source_ids)
+        assert_reminder_kept_open!(sources, target_data)
         sources.each do |source|
           updates = Notice::MergePolicy.build_merge_target_updates(source, combined, now)
           target_updates.merge!(updates)
           combined = combined.merge(updates)
         end
-        edits = merged_edits(sources, combined)
+        edits = merged_edits(sources, combined).merge(merged_tick(sources, combined))
         [combined.merge(edits), target_updates.merge(edits)]
+      end
+
+      # One tick covers the family, so a to-do done on any of them is done.
+      def merged_tick(sources, kept)
+        done_at = sources.filter_map { |source| source[:to_do_done_at] }.first
+        done_at && blank_value?(kept[:to_do_done_at]) ? { to_do_done_at: done_at } : {}
+      end
+
+      def assert_reminder_kept_open!(sources, target_data)
+        return unless FieldLookup.reminder?(target_data) && merged_tick(sources, target_data).any?
+
+        raise ReminderError, "This merge would tick off a to-do that still has a reminder in Google Calendar. " \
+                             "Remove the reminder first."
       end
 
       # A detail that a parent typed on a merged event is still their edit on the
@@ -205,6 +219,10 @@ module SchoolBell
       end
 
       def assert_mergeable_source!(data)
+        if FieldLookup.reminder?(data)
+          raise ReminderError, "Cannot merge away an event with a reminder in Google Calendar; " \
+                               "keep it as the target or remove the reminder first"
+        end
         return unless data[:status] == "approved" || calendar_linked?(data)
 
         raise ArgumentError, MERGE_CALENDAR_ERROR

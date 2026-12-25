@@ -3,6 +3,7 @@
 require "date"
 require_relative "field_lookup"
 require_relative "term_calendar"
+require_relative "to_dos"
 require_relative "year_groups"
 
 module SchoolBell
@@ -67,7 +68,7 @@ module SchoolBell
     def notice_tab_counts(notices, today: Date.today, default_year_groups: [], show_all: false)
       counts = {
         upcoming: 0, pending: 0, approved: 0, skipped: 0, past: 0,
-        action_count: 0, review_count: 0, active_count: 0, clearable: 0
+        todo: 0, todo_done: 0, review_count: 0, active_count: 0, clearable: 0, skippable: 0
       }
       scoped = filter_by_year_groups(notices, default_year_groups: default_year_groups, show_all: show_all)
       scoped.each { |notice| tally_notice_tab!(counts, YearGroups.symbolize_keys(notice), today: today) }
@@ -106,6 +107,7 @@ module SchoolBell
     def tally_notice_tab!(counts, record, today:)
       return if record[:status].to_s == "merged"
 
+      tally_to_do!(counts, record, today: today)
       if notice_past?(record, today: today)
         counts[:past] += 1
         return
@@ -114,15 +116,25 @@ module SchoolBell
       status = record[:status].to_s
       tally_upcoming_meta!(counts, record) unless status == "skipped"
       counts[status.to_sym] += 1 if EVENT_STATUSES.include?(status)
+      # Skip remaining and Clear skipped pass over an event with a reminder, and
       # Clear skipped keeps the ones that are still in Google Calendar.
+      return if FieldLookup.reminder?(record)
+
+      counts[:skippable] += 1 if status == "pending"
       counts[:clearable] += 1 if status == "skipped" && !FieldLookup.calendar_linked?(record)
     end
 
     def tally_upcoming_meta!(counts, record)
       counts[:upcoming] += 1
       counts[:active_count] += 1
-      counts[:action_count] += 1 if notice_action_required?(record)
       counts[:review_count] += 1 if record[:needs_review]
+    end
+
+    # To-dos repeat events on the other tabs, and can be past ones.
+    def tally_to_do!(counts, record, today:)
+      state = ToDos.state(record, today: today)
+      counts[:todo] += 1 if ToDos::OPEN_STATES.include?(state)
+      counts[:todo_done] += 1 if state == :done
     end
 
     def tally_routine_tab!(counts, record)

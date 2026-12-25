@@ -10,7 +10,7 @@
     counts: counts, demo_mode: demo_mode, can_merge: can_merge, all_query: show_all_years ? "?all=1" : ""
   }),
   secondary_controls_html: render("_event_toolbar_controls", locals: {
-    action_count: counts[:action_count], review_count: counts[:review_count]
+    review_count: counts[:review_count]
   }),
   default_year_groups: default_year_groups,
   show_all: show_all_years,

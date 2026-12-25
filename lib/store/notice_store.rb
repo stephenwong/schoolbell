@@ -10,6 +10,7 @@ require_relative "notice/normalizer"
 require_relative "notice/overruled_details"
 require_relative "newsletter_reassignment"
 require_relative "notice_store/merge_ops"
+require_relative "notice_store/to_do_ops"
 
 module SchoolBell
   module Store
@@ -18,6 +19,7 @@ module SchoolBell
       include EditedFields
       include NewsletterReassignment
       include NoticeStoreMergeOps
+      include NoticeStoreToDoOps
 
       COLLECTION = "notices"
       MAX_LIST_LIMIT = 500
@@ -27,7 +29,7 @@ module SchoolBell
 
       MUTABLE_NOTICE_FIELDS = %i[
         title start_date end_date start_time end_time all_day
-        year_groups location action_required deadline
+        year_groups location action_required deadline own_action
       ].freeze
       UPSERTABLE_NOTICE_FIELDS = (MUTABLE_NOTICE_FIELDS + %i[
         status cal_event_id newsletter_sha256 newsletter_sha256s sync_status confidence source_quote section_name
@@ -129,6 +131,9 @@ module SchoolBell
           raise ArgumentError, "Only skipped notices can be deleted" unless data[:status] == "skipped"
           if calendar_linked?(data)
             raise ArgumentError, "Cannot delete an event linked to Google Calendar; remove it from Calendar first"
+          end
+          if FieldLookup.reminder?(data)
+            raise ReminderError, "This event has a reminder in Google Calendar. Remove the reminder first."
           end
 
           tx.delete(doc_ref)
@@ -239,7 +244,7 @@ module SchoolBell
 
             data = symbolize_keys(current.data)
             next unless data[:status] == "skipped"
-            next if calendar_linked?(data)
+            next if calendar_linked?(data) || FieldLookup.reminder?(data)
 
             tx.delete(doc_ref)
             current.document_id
@@ -370,7 +375,8 @@ module SchoolBell
             next nil unless snap.exists?
 
             existing_data = symbolize_keys(snap.data)
-            if expected_status && existing_data[:status] != expected_status
+            kept = updates[:status] == "skipped" && FieldLookup.reminder?(existing_data)
+            if kept || (expected_status && existing_data[:status] != expected_status)
               normalize(snap.document_id, existing_data)
             else
               tx.update(doc_ref, updates)
@@ -386,6 +392,7 @@ module SchoolBell
           doc_ref, updates, now: Time.now.utc, not_found_message: "Notice #{fingerprint} not found"
         ) do |data|
           next false unless pending_unlinked?(data)
+          next false if updates[:status] == "skipped" && FieldLookup.reminder?(data)
 
           assert_unchanged!([compared].compact, { fingerprint.to_s => data })
           true

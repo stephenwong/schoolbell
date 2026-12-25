@@ -142,8 +142,13 @@ module SchoolBell
         # (CollectionHelpers#calendar_linked?): a detached notice keeps a
         # stale cal_event_id but is no longer linked, so it is mergeable
         # again (#88 deduper prong).
-        def mergeable_source?(notice)
+        def pending_source?(notice)
           notice[:status] == "pending" && !calendar_linked?(notice)
+        end
+
+        # An event with a reminder is compared like any other, but never merged away.
+        def mergeable_source?(notice)
+          pending_source?(notice) && !FieldLookup.reminder?(notice)
         end
 
         def calendar_linked?(notice)
@@ -170,8 +175,8 @@ module SchoolBell
         end
 
         def merge_duplicate(source, kept, state)
-          return unless mergeable_source?(source)
-          return flag_possible_duplicate(source, kept, state) if loses_edit?(source, kept)
+          return unless pending_source?(source)
+          return flag_possible_duplicate(source, kept, state) if parent_decides?(source, kept)
 
           compared = [source, kept].map { |notice| notice.slice(*COMPARED_FIELDS) }
           attempt_item_write(source[:fingerprint], state) do
@@ -184,10 +189,27 @@ module SchoolBell
           end
         end
 
+        def parent_decides?(source, kept)
+          !mergeable_source?(source) || loses_edit?(source, kept) || loses_wording?(source, kept) ||
+            ticks_off_reminder?(source, kept)
+        end
+
         # A merge keeps the other event's details, so a person decides when a parent
         # typed something else on this one.
         def loses_edit?(source, kept)
           Store::EditedFields.locked(source).any? { |field| populated?(kept[field]) && kept[field] != source[field] }
+        end
+
+        # The kept event takes blank wording from the other, but not against a
+        # parent who unticked it or cleared their own.
+        def loses_wording?(source, kept)
+          populated?(source[:own_action]) && source[:own_action] != kept[:own_action] &&
+            Store::EditedFields.locked(kept).intersect?(%i[action_required own_action])
+        end
+
+        # The store refuses this merge, so a parent is asked instead.
+        def ticks_off_reminder?(source, kept)
+          populated?(source[:to_do_done_at]) && !populated?(kept[:to_do_done_at]) && FieldLookup.reminder?(kept)
         end
 
         # Later copies are compared with the event as it is now, and with every

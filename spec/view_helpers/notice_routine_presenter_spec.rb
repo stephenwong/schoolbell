@@ -56,7 +56,7 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         all_day: true
       }
 
-      expect(presenter.notice_card_data_attrs(notice)).to eq(
+      expect(presenter.notice_card_data_attrs(notice, today: Date.new(2026, 9, 1))).to eq(
         "data-status" => "pending",
         "data-start-date" => "2026-09-18",
         "data-end-date" => "",
@@ -65,6 +65,7 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         "data-year-groups" => "Year 3|Year 4",
         "data-action-required" => "true",
         "data-needs-review" => "true",
+        "data-todo-state" => "open", "data-due-date" => "2026-09-18", "data-has-reminder" => "false",
         "data-week-key" => "2026-09-14",
         "data-week-label" => "Term 3 · Week 9",
         "data-week-range" => "14–20 Sep 2026"
@@ -72,12 +73,12 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
     end
 
     it "includes data-end-date when provided" do
-      expect(presenter.notice_card_data_attrs(status: "pending", start_date: "2026-09-18", end_date: "2026-09-20"))
+      expect(presenter.notice_card_data_attrs({ status: "pending", start_date: "2026-09-18", end_date: "2026-09-20" }))
         .to include("data-start-date" => "2026-09-18", "data-end-date" => "2026-09-20")
     end
 
     it "normalizes missing optional fields" do
-      expect(presenter.notice_card_data_attrs(status: "skipped", start_date: nil, start_time: nil)).to eq(
+      expect(presenter.notice_card_data_attrs({ status: "skipped", start_date: nil, start_time: nil })).to eq(
         "data-status" => "skipped",
         "data-start-date" => "",
         "data-end-date" => "",
@@ -86,6 +87,7 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         "data-year-groups" => "all",
         "data-action-required" => "false",
         "data-needs-review" => "false",
+        "data-todo-state" => "none", "data-due-date" => "", "data-has-reminder" => "false",
         "data-week-key" => "tbd",
         "data-week-label" => "Date TBC",
         "data-week-range" => ""

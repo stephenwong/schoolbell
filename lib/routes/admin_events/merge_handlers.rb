@@ -30,6 +30,9 @@ module SchoolBell
         merged_target = deps[:repo].merge_notice_into(notice[:fingerprint], target_fp)
         target_title = merged_target&.dig(:title) || notice[:possible_duplicate_title] || "existing event"
         "Merged duplicate into #{target_title}."
+      rescue Store::ReminderError
+        # Not a settled duplicate, so the warning stays.
+        raise
       rescue Store::NotFoundError, ArgumentError
         raise unless clear_settled_warning?(notice, target_fp)
 

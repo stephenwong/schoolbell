@@ -59,6 +59,10 @@ module SchoolBell
         perform(:patch, events_path(calendar_id, event_id), event, retry_on_stale: true)
       end
 
+      def delete_event(calendar_id, event_id)
+        perform(:delete, events_path(calendar_id, event_id), nil, retry_on_stale: true)
+      end
+
       def list_events(calendar_id, **params)
         query = {}
         params.each do |key, value|
@@ -106,6 +110,7 @@ module SchoolBell
                   when :get then Net::HTTP::Get.new(uri)
                   when :post then Net::HTTP::Post.new(uri)
                   when :patch then Net::HTTP::Patch.new(uri)
+                  when :delete then Net::HTTP::Delete.new(uri)
                   else raise ArgumentError, "unsupported method: #{method}"
                   end
         request["Authorization"] = "Bearer #{@access_token}"

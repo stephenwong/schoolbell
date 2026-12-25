@@ -129,11 +129,24 @@ module SchoolBell
 
       def append_action_line(lines, data)
         deadline = FieldLookup.non_empty_str(data, :deadline)
-        if FieldLookup.field(data, :action_required)
+        action = FieldLookup.field(data, :action_required)
+        text = action && action_text(data)
+        if text && !text.empty?
+          lines << (deadline ? "Action required: #{text} (due #{deadline})" : "Action required: #{text}")
+        elsif action
           lines << (deadline ? "Action Required: Yes (Deadline: #{deadline})" : "Action Required: Yes")
         elsif deadline
           lines << "Deadline: #{deadline}"
         end
+      end
+
+      # The parent's words, or else the newsletter's. Blank for a bare tick.
+      def action_text(data)
+        typed = TextCleaner.clean(FieldLookup.field(data, :own_action))
+        return typed unless typed.empty?
+
+        action = FieldLookup.field(data, :action_required)
+        action.is_a?(String) ? TextCleaner.clean(action) : ""
       end
 
       def append_source_line(lines, data)

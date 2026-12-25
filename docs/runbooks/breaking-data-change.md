@@ -36,7 +36,8 @@ needs it.
     froze `fingerprint` and added `canonical_key` as a secondary key instead.
   - **Safety-critical**: `cal_event_id`/`sync_status` (drive the
     `calendar_linked?` guards that prevent deleting calendar-synced notices
-    and routines, and routine TTL computation), `expires_at` on the six TTL
+    and routines, and routine TTL computation), `reminder_event_id` (the only
+    link to a to-do reminder in Google Calendar, ADR-031), `expires_at` on the six TTL
     collections in `terraform/locals.tf` (must remain a Firestore timestamp
     or TTL silently stops expiring those documents), and
     `encrypted_refresh_token` (`Auth::TokenCipher`'s `key_version`/keyring
@@ -48,7 +49,8 @@ needs it.
   - **Collection names and the `prod_` prefix**: renaming strands settings,
     tokens, and session revocations in the old collections; treat as a new
     empty database.
-- **Normalize-only fields** (read via `normalize`, never queried): a rename
+- **Normalize-only fields** (read via `normalize`, never queried, including
+  `to_do_done_at`, `own_action`, `reminder_date` and `reminder_text`): a rename
   needs dual-read only, unless saved documents can name the field.
   `edited_fields` (events and routines), `detail_dates` and `overruled` (events)
   hold the names of other fields, and a scan reads them straight from the stored

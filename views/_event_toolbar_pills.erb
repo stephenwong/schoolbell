@@ -2,6 +2,9 @@
   <button type="button" class="pill-btn" data-status-filter="upcoming" aria-pressed="true">
     Upcoming <span class="pill-count" data-count="upcoming"><%= counts[:upcoming] %></span>
   </button>
+  <button type="button" class="pill-btn" data-status-filter="todo" aria-pressed="false">
+    To-do <span class="pill-count" data-count="todo"><%= counts[:todo] %></span>
+  </button>
   <button type="button" class="pill-btn" data-status-filter="pending" aria-pressed="false">
     To review <span class="pill-count" data-count="pending"><%= counts[:pending] %></span>
   </button>

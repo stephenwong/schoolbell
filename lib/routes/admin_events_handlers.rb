@@ -6,6 +6,7 @@ require_relative "../item_counts"
 require_relative "../term_calendar"
 require_relative "../validation_constants"
 require_relative "admin_events/merge_handlers"
+require_relative "admin_events/reminder_handlers"
 require_relative "calendar_sync_action"
 require_relative "route_params"
 require_relative "route_responses"
@@ -13,6 +14,7 @@ require_relative "route_responses"
 module SchoolBell
   module AdminEventsHandlers
     include AdminEventsMergeHandlers
+    include AdminEventsReminderHandlers
     include CalendarSyncAction
     include RouteParams
     include RouteResponses
@@ -63,7 +65,8 @@ module SchoolBell
         attrs = sanitize_notice_params(req.params)
         ensure_title!(req, attrs)
         ensure_dates!(req)
-        attrs = only_changed(attrs, req.params["changed"])
+        attrs, changed = link_action(attrs, req.params["changed"])
+        attrs = only_changed(attrs, changed)
         respond_notice(req, deps[:repo].update_notice_fields(fingerprint, attrs))
       end
       req.post("approve") { respond_notice(req, track_calendar_save(sync_notice_to_calendar(notice))) }
@@ -72,7 +75,7 @@ module SchoolBell
 
         respond_notice(req, track_calendar_save(sync_notice_to_calendar(notice)))
       end
-      req.post("skip") { respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: "skipped")) }
+      dispatch_to_do_action(req, fingerprint, notice)
       req.post("restore") do
         status = calendar_linked?(notice) ? "approved" : "pending"
         respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: status))
@@ -83,9 +86,7 @@ module SchoolBell
     end
 
     def handle_convert_to_routine(req, notice)
-      if calendar_linked?(notice)
-        req.halt 422, "Remove this event from Google Calendar before converting it to a routine"
-      end
+      refuse_linked_convert!(req, notice)
       day_code = weekday_code_for(notice[:start_date])
       req.halt 422, "Event needs a weekday start date to convert to a routine" unless day_code
 
@@ -103,6 +104,15 @@ module SchoolBell
       end
       skip_converted_notice(req, notice)
       render_notice_list_or_redirect(req, redirect_to: "/routines")
+    end
+
+    def refuse_linked_convert!(req, notice)
+      if calendar_linked?(notice)
+        req.halt 422, "Remove this event from Google Calendar before converting it to a routine"
+      end
+      return unless FieldLookup.reminder?(notice)
+
+      req.halt 422, "Remove this event's reminder from Google Calendar before converting it to a routine"
     end
 
     # A routine saved earlier keeps its own dates, and any days a parent typed. If
@@ -146,6 +156,10 @@ module SchoolBell
     def handle_notice_delete(req, notice)
       req.halt 422, "Only skipped events can be deleted" unless notice[:status] == "skipped"
 
+      if FieldLookup.reminder?(notice)
+        req.halt 422, "Remove this event's reminder from Google Calendar before deleting it"
+      end
+
       handle_record_delete(req, notice,
                            linked_message: "Remove this event from Google Calendar before deleting it",
                            redirect_to: "/events", not_found_message: "Notice not found") do
@@ -167,6 +181,7 @@ module SchoolBell
       in_scope = scoped_non_past_notices(notices, status: "skipped", show_all: show_all, shown: nil)
       kept = in_scope.count { |n| calendar_linked?(n) }
       msg = "#{msg} Calendar-linked skipped events were kept." if kept.positive?
+      msg = "#{msg} Skipped events with a reminder were kept." if in_scope.any? { |n| FieldLookup.reminder?(n) }
       render_notice_list_or_redirect(req, redirect_to: events_redirect_path(show_all: show_all), merge_message: msg)
     end
 
@@ -181,7 +196,17 @@ module SchoolBell
                 end
       updated_by_fp = updated.to_h { |notice| [notice[:fingerprint], notice] }
       notices = notices.map { |notice| updated_by_fp[notice[:fingerprint]] || notice }
-      render_notice_list_or_redirect(req, redirect_to: events_redirect_path(show_all: show_all), notices: notices)
+      render_notice_list_or_redirect(req, redirect_to: events_redirect_path(show_all: show_all), notices: notices,
+                                          merge_message: kept_for_reminders(show_all))
+    end
+
+    def kept_for_reminders(show_all)
+      pending = scoped_non_past_notices(visible_notices, status: "pending", show_all: show_all, shown: nil)
+      kept = pending.count { |notice| FieldLookup.reminder?(notice) }
+      return if kept.zero?
+
+      "Kept #{kept} #{pluralize(kept, "event")} with a reminder. " \
+        "Remove the reminder to skip #{kept == 1 ? "it" : "them"}."
     end
 
     def scoped_non_past_notices(notices, status:, show_all:, shown: events_on_page)

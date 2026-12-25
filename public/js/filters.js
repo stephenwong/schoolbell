@@ -3,10 +3,11 @@
 // Data-attr contract (frozen; server renderers own these keys/values and
 // views/layout.erb owns script order — search.js, then filters.js):
 // this file reads data-default-years, data-show-all-years, data-year-groups,
-// data-status-filter, data-count, data-meta-action, data-meta-review,
+// data-status-filter, data-count, data-meta-review, data-show-done,
+// data-todo-state, data-due-date, data-session-done, data-has-reminder,
 // data-bulk-action, data-skip-remaining, data-clear-skipped, data-hide-past-skipped,
 // data-status, data-session-skipped, data-end-date, data-start-date,
-// data-start-time, data-action-required, data-needs-review,
+// data-start-time, data-needs-review,
 // data-empty-filter, data-today-iso, data-week-key, data-week-label,
 // data-week-range, and data-week-divider. Later-loaded scripts
 // (routines.js, busy-forms.js, app.js) reuse the SchoolBellFilters exports
@@ -17,12 +18,14 @@
   var statusFilter = "upcoming";
   var sortDir = "desc";
   var hidePastSkipped = false;
+  var showDone = false;
   var selectedYears = [];
-  var STATUS_FILTERS = ["upcoming", "pending", "approved", "skipped", "past"];
+  var STATUS_FILTERS = ["upcoming", "todo", "pending", "approved", "skipped", "past"];
   // Together these three hold every event; To review and Added repeat Upcoming.
   var SEPARATE_TABS = ["upcoming", "skipped", "past"];
   var TAB_PHRASES = {
     upcoming: "upcoming events",
+    todo: "to-dos",
     pending: "events to review",
     approved: "added events",
     skipped: "skipped events",
@@ -54,9 +57,19 @@
     return sorted;
   }
 
+  // Soonest due first, which puts overdue ones at the top. Undated ones are last.
+  function compareDue(a, b) {
+    var da = a.getAttribute("data-due-date") || "9999";
+    var db = b.getAttribute("data-due-date") || "9999";
+    if (da !== db) return da < db ? -1 : 1;
+    var titleA = cardTitle(a);
+    var titleB = cardTitle(b);
+    return titleA < titleB ? -1 : titleA > titleB ? 1 : 0;
+  }
+
   function sortCards(list) {
     var cards = Array.prototype.slice.call(list.querySelectorAll(".notice-card"));
-    placeInOrder(list, cards, function (a, b) {
+    placeInOrder(list, cards, statusFilter === "todo" ? compareDue : function (a, b) {
       var da = a.getAttribute("data-start-date") || "";
       var db = b.getAttribute("data-start-date") || "";
       if (!da && !db) return 0;
@@ -119,6 +132,11 @@
     return hidePastSkipped;
   }
 
+  function toggleShowDone() {
+    showDone = !showDone;
+    return showDone;
+  }
+
   function showPastSkipped() {
     hidePastSkipped = false;
   }
@@ -130,6 +148,7 @@
     var cards = document.querySelectorAll('#notice-list .notice-card[data-status="' + status + '"]');
     return Array.prototype.filter.call(cards, function (card) {
       if (status === "skipped" && !card.querySelector('[hx-post$="/delete"]')) return false;
+      if (status === "pending" && card.getAttribute("data-has-reminder") === "true") return false;
       return cardMatchesYears(card, selectedYears) &&
         !isPastEvent(card.getAttribute("data-start-date"), card.getAttribute("data-end-date"));
     });
@@ -141,12 +160,6 @@
       var key = countKeys[i];
       var el = document.querySelector('[data-count="' + key + '"]');
       if (el) el.textContent = String(summary[key + "Count"]);
-    }
-
-    var actionEl = document.querySelector("[data-meta-action]");
-    if (actionEl) {
-      actionEl.textContent = summary.actionCount + " action needed";
-      actionEl.hidden = summary.actionCount === 0;
     }
 
     var reviewEl = document.querySelector("[data-meta-review]");
@@ -162,7 +175,7 @@
     for (var b = 0; b < bulkActions.length; b += 1) bulkActions[b].hidden = searching;
 
     var skipRemainingBtn = document.querySelector("[data-skip-remaining]");
-    if (skipRemainingBtn) skipRemainingBtn.hidden = searching || summary.pendingCount === 0;
+    if (skipRemainingBtn) skipRemainingBtn.hidden = searching || bulkCards("pending").length === 0;
 
     var clearSkippedBtn = document.querySelector("[data-clear-skipped]");
     if (clearSkippedBtn) {
@@ -188,11 +201,33 @@
       if (!anyVisible) actionsMenu.removeAttribute("open");
     }
 
+    var showDoneBtn = document.querySelector("[data-show-done]");
+    if (showDoneBtn) {
+      showDoneBtn.hidden = statusFilter !== "todo" || summary.doneCount === 0;
+      showDoneBtn.textContent = showDone ? "Hide done" : "Show done";
+      showDoneBtn.setAttribute("aria-pressed", showDone ? "true" : "false");
+    }
+
+    // The To-do tab has one order.
+    var sortBtn = document.querySelector("[data-sort-toggle]");
+    if (sortBtn) sortBtn.hidden = statusFilter === "todo";
+
     var hidePastSkippedBtn = document.querySelector("[data-hide-past-skipped]");
     if (hidePastSkippedBtn) {
       hidePastSkippedBtn.hidden = statusFilter !== "past";
       hidePastSkippedBtn.textContent = hidePastSkipped ? "Show skipped" : "Hide skipped";
     }
+  }
+
+  function isOpenToDo(state) {
+    return state === "open" || state === "overdue";
+  }
+
+  // A card just ticked or skipped here stays, with its way back.
+  function matchesToDo(card) {
+    var state = card.getAttribute("data-todo-state");
+    return isOpenToDo(state) || (state === "done" && (showDone || card.hasAttribute("data-session-done"))) ||
+      card.getAttribute("data-session-skipped") === "true";
   }
 
   function matchesStatusFilter(status, sessionSkipped, isPast, filter, hidePastSkipped) {
@@ -205,7 +240,7 @@
   }
 
   function tabCounts() {
-    return { upcoming: 0, pending: 0, approved: 0, skipped: 0, past: 0 };
+    return { upcoming: 0, todo: 0, pending: 0, approved: 0, skipped: 0, past: 0 };
   }
 
   function tallyTabs(counts, status, isPast) {
@@ -253,8 +288,8 @@
     var visibleCount = 0;
     var counts = tabCounts();
     var otherYearCounts = tabCounts();
-    var actionCount = 0;
     var reviewCount = 0;
+    var doneCount = 0;
 
     for (var i = 0; i < cards.length; i += 1) {
       var card = cards[i];
@@ -265,15 +300,17 @@
       var matchesYear = cardMatchesYears(card, years);
       var matchesSearch = search.matches(card);
 
+      var state = card.getAttribute("data-todo-state");
       if (matchesSearch) tallyTabs(matchesYear ? counts : otherYearCounts, status, isPast);
+      if (matchesSearch && matchesYear && isOpenToDo(state)) counts.todo += 1;
+      if (matchesSearch && matchesYear && state === "done") doneCount += 1;
       if (matchesSearch && matchesYear && !isPast && status !== "skipped") {
-        if (card.getAttribute("data-action-required") === "true") actionCount += 1;
         if (card.getAttribute("data-needs-review") === "true") reviewCount += 1;
       }
 
-      var matchesStatus = matchesStatusFilter(
-        status, sessionSkipped, isPast, statusFilter, hidePastSkipped
-      );
+      var matchesStatus = statusFilter === "todo"
+        ? matchesToDo(card)
+        : matchesStatusFilter(status, sessionSkipped, isPast, statusFilter, hidePastSkipped);
 
       var visible = matchesStatus && matchesYear && matchesSearch;
       card.hidden = !visible;
@@ -282,12 +319,13 @@
 
     updateToolbarSummary({
       upcomingCount: counts.upcoming,
+      todoCount: counts.todo,
       pendingCount: counts.pending,
       approvedCount: counts.approved,
       skippedCount: counts.skipped,
       pastCount: counts.past,
-      actionCount: actionCount,
       reviewCount: reviewCount,
+      doneCount: doneCount,
     });
 
     var emptyState = list.querySelector("[data-empty-filter]");
@@ -296,8 +334,13 @@
       // Pressing it here would change nothing.
       emptyState.querySelector("[data-clear-all-filters]").hidden = statusFilter === "upcoming" && years.length === 0;
     }
-    syncWeekDividers(list);
-    syncTodayMarker(list, today);
+    // Weeks follow the event's date, so the To-do tab has no dividers.
+    if (statusFilter === "todo") {
+      removeElements(list.querySelectorAll(".week-divider, .today-marker"));
+    } else {
+      syncWeekDividers(list);
+      syncTodayMarker(list, today);
+    }
     refreshSearch(list, emptyState, visibleCount, counts, otherYearCounts);
   }
 
@@ -547,6 +590,7 @@
     showPastSkipped: showPastSkipped,
     syncPillGroup: syncPillGroup,
     toggleHidePastSkipped: toggleHidePastSkipped,
+    toggleShowDone: toggleShowDone,
     toggleSortDir: toggleSortDir,
   };
 })(window);

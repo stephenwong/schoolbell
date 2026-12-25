@@ -2,6 +2,7 @@
 
 require "date"
 require_relative "sync_service/adoption_search"
+require_relative "sync_service/reminders"
 require "digest"
 require_relative "calendar_client"
 require_relative "../dedup/deduper"
@@ -17,6 +18,7 @@ module SchoolBell
     # (or a duck-compatible stand-in in specs).
     class SyncService
       include AdoptionSearch
+      include Reminders
 
       DETACHED_STATUS_CODES = [404, 410].freeze
       CONFLICT_STATUS_CODE = 409
@@ -29,6 +31,7 @@ module SchoolBell
         @client = client
         @event_builder = EventBuilder.new(calendar_timezone: calendar_timezone)
         @routine_builder = RoutineBuilder.new(calendar_timezone: calendar_timezone)
+        @reminder_builder = ReminderBuilder.new
       end
 
       def sync_event(event)

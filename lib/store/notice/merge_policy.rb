@@ -14,7 +14,7 @@ module SchoolBell
       module MergePolicy
         extend HashHelpers
 
-        ENRICHABLE_FIELDS = %i[start_time end_time location action_required deadline section_name].freeze
+        ENRICHABLE_FIELDS = %i[start_time end_time location action_required deadline section_name own_action].freeze
 
         module_function
 
@@ -179,6 +179,8 @@ module SchoolBell
         def enrich_target_fields!(updates, source_data, target_data)
           changed = fill_dates!(updates, target_data, source_data).any?
           source_data = without_other_end_time(source_data, target_data)
+          # Wording would turn a to-do back on that a parent unticked.
+          source_data = source_data.merge(own_action: nil) if unticked?(target_data)
           ENRICHABLE_FIELDS.each do |field|
             source_val = source_data[field]
             if field == :action_required
@@ -193,6 +195,10 @@ module SchoolBell
           end
           drop_end_before_start!(updates, target_data.merge(updates))
           changed
+        end
+
+        def unticked?(data)
+          EditedFields.locked(data).include?(:action_required)
         end
 
         def apply_merge_context!(updates, primary_data, secondary_data)

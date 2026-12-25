@@ -20,7 +20,9 @@ module SchoolBell
 
     DEMO_STATUS_UPDATES = {
       "approve" => { status: "approved", sync_status: ADDED }.freeze,
-      "skip" => { status: "skipped" }.freeze
+      "skip" => { status: "skipped" }.freeze,
+      "to_do_done" => { to_do_done_at: DemoPageState::TICKED }.freeze,
+      "to_do_undo" => { to_do_done_at: nil }.freeze
     }.freeze
 
     DEMO_ROUTINE_UPDATES = {
@@ -112,6 +114,7 @@ module SchoolBell
         attrs = sanitize_notice_params(req.params)
         ensure_title!(req, attrs)
         ensure_dates!(req)
+        attrs, = link_action(attrs, req.params["changed"])
         render_demo_notice(notice.merge(attrs.transform_keys(&:to_sym)))
       end
     end

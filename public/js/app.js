@@ -82,6 +82,12 @@
       return;
     }
 
+    if (event.target.closest("[data-show-done]")) {
+      filters.toggleShowDone();
+      filters.applyFilters();
+      return;
+    }
+
     if (event.target.closest("[data-hide-past-skipped]")) {
       filters.toggleHidePastSkipped();
       filters.applyFilters();
@@ -133,6 +139,9 @@
       for (var i = 0; i < sessionSkippedCards.length; i += 1) {
         sessionSkippedCards[i].removeAttribute("data-session-skipped");
       }
+      document.querySelectorAll("[data-session-done]").forEach(function (card) {
+        card.removeAttribute("data-session-done");
+      });
       filters.setStatusFilter(statusBtn.getAttribute("data-status-filter"));
       filters.applyFilters();
       if (search.isActive()) search.syncAddress();
@@ -247,10 +256,13 @@
 
   // A card ticked for merging stays ticked when a saved edit replaces it.
   var tickedCard = null;
+  // Likewise a card just ticked done, which stays on the To-do tab.
+  var doneCard = null;
 
   document.addEventListener("htmx:beforeSwap", function (event) {
     var box = event.detail.target.querySelector(":scope.notice-card [data-merge-select]:checked");
     tickedCard = box && box.closest(".notice-card").id;
+    doneCard = event.detail.target.hasAttribute("data-session-done") ? event.detail.target.id : null;
   });
 
   function keepTick(card) {
@@ -280,6 +292,11 @@
     // Only a card just skipped by its own button stays in place with Undo.
     if (target && target.classList && isSkippedCard(target)) {
       target.setAttribute("data-session-skipped", "true");
+    }
+    var path = event.detail.pathInfo && event.detail.pathInfo.requestPath;
+    var justTicked = path && /\/to_do_done$/.test(path);
+    if (target.id && (justTicked || target.id === doneCard) && target.getAttribute("data-todo-state") === "done") {
+      target.setAttribute("data-session-done", "true");
     }
     applyPageFilters();
     // layout.erb loads merge-dialog.js before app.js, so SchoolBellMerge is always available here.

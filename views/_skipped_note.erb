@@ -1,4 +1,5 @@
-<%# Skipping only hides an item here. The app never deletes from Google Calendar. %>
+<%# Skipping only hides an item here. The app never deletes its Google Calendar
+    entry; only a to-do reminder is ever removed (BL-003). %>
 <% if calendar_linked?(record) %>
   <span class="skipped-note">Still in Google Calendar. Delete it there too.</span>
 <% end %>

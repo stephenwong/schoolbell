@@ -1,6 +1,6 @@
 <%# Hidden rather than left out, so filters.js can bring it back as counts change.
     A change to the whole list and a change to one event hold back each other's buttons (hx-disabled-elt). %>
-<details class="toolbar-menu" data-toolbar-actions hx-disabled-elt="#notice-list button, #notice-list .form-grid input, [hx-target='#notice-list']"<%= " hidden" unless can_merge || counts[:pending].positive? || (!demo_mode && counts[:clearable].positive?) %>>
+<details class="toolbar-menu" data-toolbar-actions hx-disabled-elt="#notice-list button, #notice-list .form-grid input, [hx-target='#notice-list']"<%= " hidden" unless can_merge || counts[:skippable].positive? || (!demo_mode && counts[:clearable].positive?) %>>
   <summary class="btn btn-ghost btn-sm toolbar-menu-trigger">Actions &#9662;</summary>
   <div class="toolbar-menu-panel">
     <% if can_merge %>
@@ -14,7 +14,7 @@
         <button type="submit" class="toolbar-menu-item">Clean up duplicates</button>
       </form>
     <% end %>
-    <button type="button" class="toolbar-menu-item" data-toolbar-action-item data-bulk-action data-skip-remaining<%= " hidden" if counts[:pending] == 0 %>
+    <button type="button" class="toolbar-menu-item" data-toolbar-action-item data-bulk-action data-skip-remaining<%= " hidden" if counts[:skippable] == 0 %>
             hx-post="<%= demo_mode ? "/demo/notices/skip_remaining" : "/notices/skip_remaining#{all_query}" %>"
             <%== %(hx-include="#notice-list [data-demo-state]") if demo_mode %>
             hx-target="#notice-list"

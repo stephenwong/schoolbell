@@ -100,6 +100,12 @@ RSpec.describe SchoolBell::Calendar::CalendarClient do
       expect(result["id"]).to eq("evt with space")
     end
 
+    it "deletes an event, which Google answers with an empty body" do
+      stub_request(:delete, "#{events_url}/evt-1").to_return(status: 204, body: "")
+
+      expect(client.delete_event(calendar_id, "evt-1")).to eq({})
+    end
+
     it "lists events with camelCase query params and returns items plus nextPageToken" do
       stub_request(:get, events_url)
         .with(query: {

@@ -23,7 +23,8 @@ module SchoolBell
       def event(notice, children: [], newsletters_by_sha: {})
         record = YearGroups.symbolize_keys(notice)
         days = event_days(record)
-        join([record[:title], record[:location], record[:section_name], action_text(record), record[:source_quote],
+        join([record[:title], record[:location], record[:section_name], action_text(record), record[:own_action],
+              record[:source_quote],
               mention_texts(record), people(record, children), days.map { |day| full_date(day) }, week_labels(days),
               full_date(TermCalendar.parse_iso_date(record[:deadline])),
               NewsletterLinkingPresenter.newsletter_search_dates(record, newsletters_by_sha)])

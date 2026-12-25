@@ -110,7 +110,7 @@ module SchoolBell
           next if key.any?(&:empty?)
 
           fitting = kept_by_key[key].select { |kept| @fallback.same_session?(notice, kept) }
-          target = fitting.find { |kept| !flagged_elsewhere?(notice, kept) } if mergeable_source?(notice)
+          target = fitting.find { |kept| !flagged_elsewhere?(notice, kept) } if pending_source?(notice)
           kept_by_key[key] << notice unless target
           target
         end
@@ -118,7 +118,7 @@ module SchoolBell
 
       def merge_deterministic!(notices, counts, deadline: nil)
         sweep_merge_candidates(notices, counts, deadline: deadline) do |notice, remaining|
-          target = @fallback.deterministic_event_match(notice, remaining)&.first if mergeable_source?(notice)
+          target = @fallback.deterministic_event_match(notice, remaining)&.first if pending_source?(notice)
           target unless target && left_for_parent?(notice, target)
         end
       end
@@ -132,7 +132,10 @@ module SchoolBell
       def priority_key(notice)
         status_rank = notice[:status] == "approved" || calendar_linked?(notice) ? 0 : 1
         detail_count = DETAIL_FIELDS.count { |field| populated?(notice[field]) }
-        [status_rank, -detail_count, created_at_timestamp(notice[:created_at]), notice[:fingerprint].to_s]
+        # A reminder keeps an event from being merged away.
+        reminder_rank = FieldLookup.reminder?(notice) ? 0 : 1
+        created = created_at_timestamp(notice[:created_at])
+        [status_rank, reminder_rank, -detail_count, created, notice[:fingerprint].to_s]
       end
 
       def created_at_timestamp(created)

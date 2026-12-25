@@ -59,7 +59,7 @@ module SchoolBell
 
     # What a parent can only change from the app, or typed in themselves.
     def always_shown?(record)
-      FieldLookup.calendar_linked?(record) || record[:source].to_s == "manual"
+      FieldLookup.calendar_linked?(record) || FieldLookup.reminder?(record) || record[:source].to_s == "manual"
     end
 
     def run_of?(text, parts)

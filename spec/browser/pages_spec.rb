@@ -16,6 +16,13 @@ RSpec.describe "Pages in a real browser" do
                                      newsletter_sha256: newsletter_sha)
     end
     seed_notice("8" * 64, title: "Swimming Carnival", start_date: (Date.today + 5).iso8601, status: "skipped")
+    # A to-do with each reminder button, one overdue and one done (BL-003).
+    deps[:repo].upsert_notice("1" * 64, action_required: "Return the permission note and pay online")
+    deps[:repo].upsert_notice("2" * 64, action_required: true, deadline: (Date.today + 3).iso8601)
+    deps[:repo].keep_notice_reminder_link("2" * 64, event_id: "r1", date: Date.today.iso8601, text: "old")
+    seed_notice("f" * 64, title: "Medical forms due", start_date: (Date.today - 2).iso8601, action_required: true)
+    deps[:repo].upsert_notice("3" * 64, action_required: true)
+    deps[:repo].set_notice_to_do_done("3" * 64, Time.now.utc)
     seed_routine("a" * 64, newsletter_sha256: newsletter_sha, end_date: (Date.today + 60).iso8601)
     deps[:repo].save_newsletter(newsletter_sha, source_url: "https://school.example.edu.au/enews?nid=1", status: "ok",
                                                 newsletter_title: "Term 4 Week 10 Newsletter",

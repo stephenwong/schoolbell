@@ -143,6 +143,17 @@ RSpec.describe SchoolBell::Calendar::SyncService do
                            html_link: "https://calendar.google.com/event?eid=gcal-pre-existing")
     end
 
+    it "takes over neither an event nor a routine entry stamped as a reminder" do
+      stub_window_list([stamped_event(id: "r1", fingerprint: fingerprint, kind: "reminder")])
+      allow(calendar_client).to receive(:insert_event).and_return({ "id" => "new" })
+      expect(calendar_client).not_to receive(:patch_event)
+
+      routine = { fingerprint: fingerprint, title: "Pupil Free Day", days_of_week: ["MO"], start_date: "2026-10-12" }
+      ids = [sync_service.sync_event(event_data), sync_service.sync_routine(routine)]
+
+      expect(ids.map { |result| result[:cal_event_id] }).to eq(%w[new new])
+    end
+
     it "fails closed with SyncError and does not insert when the adoption list fails" do
       allow(calendar_client).to receive(:list_events)
         .and_raise(SchoolBell::Calendar::CalendarClient::Error.new("boom", status_code: 503))

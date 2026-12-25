@@ -16,7 +16,7 @@ module SchoolBell
           entries = []
 
           notices.each_with_index do |notice, idx|
-            next unless mergeable_source?(notice)
+            next unless pending_source?(notice)
 
             shortlist = shortlist_for(notice, idx, cand_map)
             next if shortlist.empty?

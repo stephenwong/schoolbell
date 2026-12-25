@@ -15,17 +15,23 @@ module SchoolBell
 
     CARRIED_FIELDS = %i[
       title start_date end_date start_time end_time all_day year_groups location action_required deadline
-      days_of_week effective_label reminder_time status sync_status
+      own_action to_do_done_at days_of_week effective_label reminder_time status sync_status
     ].freeze
     ADDED = "demo_synced"
     SYNC_STATUSES = ["unsynced", ADDED].freeze
+    TICKED = "demo_done"
 
     private
 
     def demo_events(req)
       load_demo_events.map do |event|
-        with_review_flag(carried(req, event, ItemCounts::EVENT_STATUSES) { |fields| sanitize_notice_params(fields) })
+        with_review_flag(carried(req, event, ItemCounts::EVENT_STATUSES) { |fields| event_fields(fields) })
       end
+    end
+
+    # The tick isn't on the edit form, so it is carried beside it.
+    def event_fields(fields)
+      sanitize_notice_params(fields).merge("to_do_done_at" => (TICKED if fields["to_do_done_at"] == TICKED))
     end
 
     def demo_routines(req)
