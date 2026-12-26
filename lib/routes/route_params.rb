@@ -36,7 +36,12 @@ module SchoolBell
       }
       # Left out rather than blanked for a form that has no such box.
       attrs["own_action"] = own_action(params["own_action"]) if params.key?("own_action")
+      attrs["prep_notes"] = prep_notes(params["prep_notes"]) if params.key?("prep_notes")
       attrs
+    end
+
+    def prep_notes(value)
+      empty_to_nil(clean_notice_text(value, ValidationConstants::MAX_PREP_NOTES_LENGTH))
     end
 
     def own_action(value)

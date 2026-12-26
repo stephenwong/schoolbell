@@ -12,6 +12,7 @@
          data-merge-date="<%= notice[:start_date] %>"
          data-merge-time="<%= format_time_range(notice) %>"
          data-merge-location="<%= notice[:location] %>"
+         data-merge-prep="<%= SchoolBell::PrepDetails.notes(notice) %>"
          data-merge-status="<%= notice[:status] %>"
          data-merge-source-quote="<%= notice[:source_quote] %>"
          <% end %>>

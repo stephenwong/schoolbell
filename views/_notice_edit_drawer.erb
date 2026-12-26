@@ -37,6 +37,13 @@
         <label for="notice-<%= card_id %>-own_action">What's needed</label>
         <input id="notice-<%= card_id %>-own_action" type="text" name="own_action" value="<%= notice[:own_action] %>" maxlength="<%= SchoolBell::ValidationConstants::MAX_ACTION_LENGTH %>" placeholder="<%= notice[:action_required] if notice[:action_required].is_a?(String) %>">
       </div>
+      <div class="form-field form-field-wide">
+        <label for="notice-<%= card_id %>-prep_notes">What to bring or wear</label>
+        <input id="notice-<%= card_id %>-prep_notes" type="text" name="prep_notes" value="<%= SchoolBell::PrepDetails.agreed(notice) %>" maxlength="<%= SchoolBell::ValidationConstants::MAX_PREP_NOTES_LENGTH %>">
+        <% if SchoolBell::PrepDetails.used_idea(notice) %>
+          <span class="prep-ai-note prep-box-note"><%= SchoolBell::PrepDetails::AI_NOTE %></span>
+        <% end %>
+      </div>
       <div class="form-field checkbox-group">
         <label class="checkbox-label"><input type="checkbox" name="all_day" value="1" <%= "checked" if notice[:all_day] %>> All day</label>
         <label class="checkbox-label"><input type="checkbox" name="action_required" value="1" <%= "checked" if notice[:action_required] %>> Action needed</label>

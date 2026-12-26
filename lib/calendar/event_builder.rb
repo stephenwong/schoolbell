@@ -2,6 +2,7 @@
 
 require "date"
 require_relative "../field_lookup"
+require_relative "../prep_details"
 require_relative "../validation_constants"
 require_relative "matching_children"
 require_relative "text_cleaner"
@@ -115,7 +116,8 @@ module SchoolBell
       end
 
       def build_description(data, children)
-        lines = []
+        # First, because phones show only the first lines of a description.
+        lines = [TextCleaner.clean(PrepDetails.line(data))].reject(&:empty?)
         if children.any?
           lines << "For: #{children.map { |child| for_line_entry(child) }.join(", ")}"
         else

@@ -35,6 +35,16 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher, "when a newsletter repeats s
     expect(match(*mentions)[:events].size).to eq(1)
   end
 
+  it "keeps year groups with different things to bring apart, and fills a note from a second mention" do
+    apart = [event(year_groups: ["Year 2"], prep_notes: "Biscuits"),
+             event(year_groups: ["Year 3"], prep_notes: "Tea bags")]
+    together = [event(year_groups: ["Year 3"]), event(year_groups: ["Year 3"], prep_notes: "Towel", prep_idea: "Hat")]
+
+    expect(match(*apart)[:events].size).to eq(2)
+    expect(match(*together)[:events].map { |entry| entry[:event].values_at("prep_notes", "prep_idea") })
+      .to eq([%w[Towel Hat]])
+  end
+
   it "adds no year groups to the junior carnival from a general mention, also when neither has a time" do
     carnivals = { "Junior Swimming Carnival" => ["Years 3-4"], "Senior Swimming Carnival" => ["Years 5-6"],
                   "Swimming Carnival" => ["Years 3-6"] }.map { |title, years| event(title, year_groups: years) }

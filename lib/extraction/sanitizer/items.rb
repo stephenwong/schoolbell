@@ -47,6 +47,7 @@ module SchoolBell
             "all_day" => raw["all_day"] == true,
             "year_groups" => sanitize_year_groups(raw["year_groups"]),
             "location" => optional_text(raw["location"], max_len: MAX_LOCATION_LENGTH),
+            **sanitize_prep(raw),
             "action_required" => optional_text(raw["action_required"], max_len: MAX_ACTION_LENGTH),
             "deadline" => deadline,
             "confidence" => confidence,
@@ -55,6 +56,13 @@ module SchoolBell
             "source_quote" => source_quote,
             "section_name" => optional_text(raw["section_name"], max_len: MAX_SECTION_LENGTH)
           }
+        end
+
+        # What the newsletter states beats the model's own idea.
+        def sanitize_prep(raw)
+          notes = optional_text(raw["prep_notes"], max_len: MAX_PREP_NOTES_LENGTH)
+          idea = optional_text(raw["prep_idea"], max_len: MAX_PREP_IDEA_LENGTH) unless notes
+          { "prep_notes" => notes, "prep_idea" => idea }
         end
 
         # "Back on 29 January" in a December issue names no weekday to prove that it is

@@ -36,6 +36,7 @@ module SchoolBell
 
         def normalize_metadata(data)
           {
+            prep_notes: data[:prep_notes], prep_idea: data[:prep_idea], prep_idea_used: data[:prep_idea_used] == true,
             possible_duplicate_of: data[:possible_duplicate_of],
             possible_duplicate_title: data[:possible_duplicate_title],
             merged_into: data[:merged_into],

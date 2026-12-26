@@ -109,6 +109,7 @@
         title: card.getAttribute("data-merge-title") || "",
         date: card.getAttribute("data-merge-date") || "",
         location: card.getAttribute("data-merge-location") || "",
+        prep: card.getAttribute("data-merge-prep") || "",
         status: card.getAttribute("data-merge-status") || "",
         time: card.getAttribute("data-merge-time") || "",
         endDate: card.getAttribute("data-end-date") || "",
@@ -234,7 +235,8 @@
     var pickers = [
       appendMergePicker(body, "title", "Title", items, textOption("title")),
       appendMergePicker(body, "start_date", "Date", items, dateOption(items)),
-      appendMergePicker(body, "location", "Location", items, textOption("location"))
+      appendMergePicker(body, "location", "Location", items, textOption("location")),
+      appendMergePicker(body, "prep_notes", "What to bring or wear", items, textOption("prep"))
     ].filter(Boolean);
     connectPickers(body, items, pickers, items[defaultTargetIdx]);
 

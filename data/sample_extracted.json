@@ -20,6 +20,7 @@
     },
     {
       "title": "Stage 2 Zoo Excursion",
+      "prep_idea": "Comfortable shoes, rain jacket",
       "newsletter_sha256": "demo-n-1",
       "newsletter_sha256s": ["demo-n-1", "demo-n-2"],
       "status": "approved",
@@ -106,6 +107,7 @@
     },
     {
       "title": "Year 6 Canberra excursion",
+      "prep_notes": "Sports uniform and a warm jumper",
       "newsletter_sha256": "demo-n-1",
       "status": "pending",
       "start_date": "2030-10-21",

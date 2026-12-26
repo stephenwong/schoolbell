@@ -14,7 +14,8 @@ module SchoolBell
       module MergePolicy
         extend HashHelpers
 
-        ENRICHABLE_FIELDS = %i[start_time end_time location action_required deadline section_name own_action].freeze
+        ENRICHABLE_FIELDS = %i[start_time end_time location action_required deadline section_name own_action
+                               prep_notes].freeze
 
         module_function
 

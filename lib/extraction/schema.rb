@@ -29,6 +29,8 @@ module SchoolBell
         "location" => NULLABLE_STRING_FIELD,
         "action_required" => NULLABLE_STRING_FIELD,
         "deadline" => NULLABLE_STRING_FIELD,
+        "prep_notes" => NULLABLE_STRING_FIELD,
+        "prep_idea" => NULLABLE_STRING_FIELD,
         "confidence" => { "type" => "number" }.freeze,
         "source_quote" => STRING_FIELD,
         "section_name" => NULLABLE_STRING_FIELD

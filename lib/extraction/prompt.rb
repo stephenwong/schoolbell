@@ -45,6 +45,19 @@ module SchoolBell
         states when the event finishes. Set `deadline` only when something is due before the event.
         List each year group separately in `year_groups` (e.g., "Year 3" and "Year 4" for Years 3-4 or Stage 2),
         or use "K-6" for the whole school or when no year group is named.
+        Set `prep_notes` to what the newsletter says a child should bring, wear, pack or change into for the event,
+        in a few plain words (e.g., "Wear pyjamas"). It may be in a different section from the event's date, even one
+        about after-school care, which you read for this although you leave out its activities. Only things to bring
+        or wear belong here, not practice or homework. Use null when the newsletter doesn't say. Put this here and not in `action_required`, which is only for things a
+        parent must do, such as reply, pay or return a form.
+        Set `prep_idea` only when `prep_notes` is null and a child is likely to need something for that event that
+        they don't take to school every day. Work it out from this event: the activity, whether it is indoors or
+        outdoors, the place, the time of day and the season. List up to four items, starting with the one that
+        would spoil the day if it were forgotten. Parents already pack a school hat, water bottle, lunch and
+        sunscreen every day, so never list those. If nothing else comes to mind, use null: no idea is better than an
+        obvious one. This is your own suggestion, so never imply that the school asks for it. Leave out money,
+        medicine and which uniform to wear. Use null for Masses, meetings, assemblies, due dates, holidays and
+        events for parents only.
         Return structured JSON matching the provided schema. Include exact dates (YYYY-MM-DD),
         times (HH:MM 24-hour), year groups, locations, required parent actions, deadlines,
         confidence (0.0-1.0), a short verbatim source_quote, and the newsletter section_name (e.g., "Important Dates").

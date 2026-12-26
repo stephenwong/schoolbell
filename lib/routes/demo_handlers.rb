@@ -110,12 +110,16 @@ module SchoolBell
       req.post("approve") { refuse_undated_demo_notice(notice) } if notice[:start_date].to_s.empty?
       DEMO_STATUS_UPDATES.each { |action, updates| req.post(action) { render_demo_notice(notice.merge(updates)) } }
       req.post("restore") { render_demo_notice(undone(notice, added: "approved")) }
+      req.post("use_idea") do
+        render_demo_notice(PrepDetails.idea(notice) ? notice.merge(prep_idea_used: true) : notice)
+      end
       req.post "edit" do
         attrs = sanitize_notice_params(req.params)
         ensure_title!(req, attrs)
         ensure_dates!(req)
-        attrs, = link_action(attrs, req.params["changed"])
-        render_demo_notice(notice.merge(attrs.transform_keys(&:to_sym)))
+        attrs, changed = link_action(attrs, req.params["changed"])
+        updates = only_changed(attrs, changed).transform_keys(&:to_sym)
+        render_demo_notice(notice.merge(PrepDetails.parent_change(notice, updates)))
       end
     end
 

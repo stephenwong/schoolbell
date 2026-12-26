@@ -21,6 +21,13 @@
     }).join(",");
   }
 
+  // The AI note under a box goes once the words in it are the parent's own.
+  document.addEventListener("input", function (event) {
+    var field = event.target;
+    var note = field.name === "prep_notes" && field.parentNode.querySelector(".prep-box-note");
+    if (note) note.hidden = isChanged(field);
+  });
+
   document.addEventListener("htmx:configRequest", function (event) {
     var source = event.detail.elt;
     var parameters = event.detail.parameters;

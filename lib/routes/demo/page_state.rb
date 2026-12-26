@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../item_counts"
+require_relative "../../prep_details"
 require_relative "../../validation_constants"
 require_relative "../route_params"
 require_relative "sample_data"
@@ -15,7 +16,7 @@ module SchoolBell
 
     CARRIED_FIELDS = %i[
       title start_date end_date start_time end_time all_day year_groups location action_required deadline
-      own_action to_do_done_at days_of_week effective_label reminder_time status sync_status
+      own_action prep_notes prep_idea_used to_do_done_at days_of_week effective_label reminder_time status sync_status
     ].freeze
     ADDED = "demo_synced"
     SYNC_STATUSES = ["unsynced", ADDED].freeze
@@ -29,9 +30,10 @@ module SchoolBell
       end
     end
 
-    # The tick isn't on the edit form, so it is carried beside it.
+    # The tick and "Use this" aren't on the edit form, so they are carried beside it.
     def event_fields(fields)
-      sanitize_notice_params(fields).merge("to_do_done_at" => (TICKED if fields["to_do_done_at"] == TICKED))
+      sanitize_notice_params(fields).merge("to_do_done_at" => (TICKED if fields["to_do_done_at"] == TICKED),
+                                           "prep_idea_used" => fields["prep_idea_used"] == "1")
     end
 
     def demo_routines(req)

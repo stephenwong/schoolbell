@@ -103,7 +103,25 @@ module SchoolBell
           combined = combined.merge(updates)
         end
         edits = merged_edits(sources, combined).merge(merged_tick(sources, combined))
+        edits.merge!(merged_idea(sources, target_data, combined))
+        edits.merge!(released_note(combined.merge(edits))) if edits[:prep_idea_used]
         [combined.merge(edits), target_updates.merge(edits)]
+      end
+
+      # An added event is marked if this changes what the calendar should say.
+      def merged_idea(sources, target_data, combined)
+        idea = sources.reduce({}) { |kept, source| kept.merge(PrepDetails.combined_idea(combined.merge(kept), source)) }
+        changed = PrepDetails.line(combined.merge(idea)) != PrepDetails.line(target_data)
+        idea[:details_updated] = true if changed && Notice::MergePolicy.in_calendar?(target_data)
+        idea
+      end
+
+      # As "Use this" does, a used suggestion lets go of a note that a parent
+      # cleared, so that a later newsletter's note can still replace it.
+      def released_note(kept)
+        return {} if PrepDetails.notes(kept) || !Array(kept[:edited_fields]).include?("prep_notes")
+
+        { edited_fields: kept[:edited_fields] - ["prep_notes"] }
       end
 
       # One tick covers the family, so a to-do done on any of them is done.
@@ -131,6 +149,7 @@ module SchoolBell
       def apply_merge_batch_overrides!(target_updates, combined, overrides)
         payload = overrides.dup
         target = combined
+        payload[:prep_idea_used] = false if payload.key?(:prep_notes)
         combined = apply_edit_guards!(payload, target)
         note_edits!(payload, target, NoticeStore::MUTABLE_NOTICE_FIELDS)
         picked = overrides.keys.any? { |field| comparable(payload[field]) != comparable(target[field]) }

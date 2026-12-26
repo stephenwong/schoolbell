@@ -29,6 +29,8 @@ Edit `lib/extraction/prompt.rb`. Change one thing at a time, then [run the model
 
 A field passes through every file below. **Nothing warns you if you miss one: the value just disappears.** Of the existing specs, only `spec/extraction/schema_spec.rb` fails when you add a field.
 
+**What to bring or wear** is two fields, `prep_notes` (stated) and `prep_idea` (the model's guess), kept apart on purpose ([ADR-032](../adr/032-what-to-bring-or-wear.md)).
+
 Work down the table, writing a failing spec for each row first. `location` is a good field to copy, because it goes through every step.
 
 | # | File | Change | If you miss it |

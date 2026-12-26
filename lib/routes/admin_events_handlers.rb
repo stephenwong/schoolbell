@@ -75,6 +75,7 @@ module SchoolBell
 
         respond_notice(req, track_calendar_save(sync_notice_to_calendar(notice)))
       end
+      req.post("use_idea") { handle_use_idea(req, fingerprint, notice) }
       dispatch_to_do_action(req, fingerprint, notice)
       req.post("restore") do
         status = calendar_linked?(notice) ? "approved" : "pending"
@@ -83,6 +84,19 @@ module SchoolBell
       req.post("merge") { handle_notice_merge(req, notice) }
       req.post("delete") { handle_notice_delete(req, notice) }
       req.post("convert_to_routine") { handle_convert_to_routine(req, notice) }
+    end
+
+    # A scan may have stated what to bring since the page was opened. The card
+    # then shows that, with a message.
+    def handle_use_idea(req, fingerprint, notice)
+      saved = deps[:repo].use_notice_prep_idea(fingerprint)
+      message = "Now press Update Calendar to add it there." if PrepDetails.calendar_update?(saved)
+      respond_notice(req, saved, prep_message: message)
+    rescue Store::NotFoundError
+      raise
+    rescue ArgumentError => e
+      # Read again, because the note that refused it may be newer than `notice`.
+      respond_notice(req, deps[:repo].get_notice(fingerprint) || notice, prep_message: e.message)
     end
 
     def handle_convert_to_routine(req, notice)

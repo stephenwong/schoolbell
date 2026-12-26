@@ -10,6 +10,19 @@ RSpec.describe SchoolBell::Calendar::EventBuilder do
   let(:builder) { described_class.new(calendar_timezone: "Australia/Sydney") }
   let(:minimal_event) { { title: "Event", start_date: "2026-09-04", all_day: true } }
 
+  it "puts what to bring first, with the AI note on a used idea and nothing for an unused one" do
+    events = { stated: { prep_notes: "Wear  orange" }, used: { prep_idea: "Towel", prep_idea_used: true },
+               unused: { prep_idea: "Towel" } }
+    first_lines = events.transform_values do |prep|
+      builder.build(minimal_event.merge(year_groups: ["Year 2"], **prep))["description"].lines.first.chomp
+    end
+
+    expect(first_lines).to eq(
+      stated: "Bring / wear: Wear orange", used: "Bring / wear (AI-generated, not from the newsletter): Towel",
+      unused: "Year Groups: Year 2"
+    )
+  end
+
   describe "#build" do
     context "with an all-day event" do
       let(:event_data) do

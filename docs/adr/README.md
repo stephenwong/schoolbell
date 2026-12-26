@@ -37,6 +37,7 @@ This directory records the significant architectural, security, and operational 
 | [029-combining-mentions-without-losing-details.md](029-combining-mentions-without-losing-details.md) | Combining Mentions Without Losing a Date, Time or Edit | Accepted | 2026-12-24 |
 | [030-ai-models-through-openrouter.md](030-ai-models-through-openrouter.md) | AI Models Through OpenRouter, Chosen by Tests | Accepted | 2026-12-24 |
 | [031-to-do-reminders-in-google-calendar.md](031-to-do-reminders-in-google-calendar.md) | To-do Reminders in Google Calendar | Accepted | 2026-12-25 |
+| [032-what-to-bring-or-wear.md](032-what-to-bring-or-wear.md) | What to bring or wear, and AI suggestions kept apart | Accepted | 2026-12-25 |
 
 Start new records from [000-template.md](000-template.md).
 

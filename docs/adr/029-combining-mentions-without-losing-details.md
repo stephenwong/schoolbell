@@ -42,6 +42,8 @@ Keep merging automatically, with these rules wherever two mentions are combined:
 
 This record extends ADR-009 and ADR-010, which remain `Accepted`.
 
+**Added 2026-12-25 (ADR-032, what to bring or wear):** rules 1, 11 and 12 also cover `prep_notes`. A later newsletter's note replaces an earlier one, even when both are true.
+
 ## Rationale
 
 - A wrong merge can't be undone in the app. A leftover duplicate can be merged in two clicks.

@@ -58,6 +58,16 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
       expect(event["source_quote"]).not_to include("https://tracker.test")
     end
 
+    it "cleans and limits what to bring, and drops the idea when the newsletter states something" do
+      events = [valid_event.merge("prep_notes" => "<b>Wear</b> orange https://evil.test/x", "prep_idea" => "Hat"),
+                valid_event.merge("title" => "Swim", "prep_notes" => " ", "prep_idea" => "Towel " * 40)]
+      cleaned = sanitize_events(events)["events"].map { |event| event.values_at("prep_notes", "prep_idea") }
+
+      expect(cleaned.first).to eq(["Wear orange", nil])
+      expect(cleaned.last.first).to be_nil
+      expect(cleaned.last.last.length).to be_between(100, 120)
+    end
+
     it "keeps only the links on allowed hosts" do
       texts = {
         "Pay at https://school.edu.au/pay not https://evil.test/pay" => "Pay at https://school.edu.au/pay not",

@@ -36,7 +36,8 @@ RSpec.describe SchoolBell::Extraction::Schema do
         .to eq("string" => %w[newsletter_title], nullable => %w[newsletter_date], "array" => %w[events routines])
       expect(fields_by_type(events)).to eq(
         "string" => %w[source_quote start_date title], "boolean" => %w[all_day], "number" => %w[confidence],
-        nullable => %w[action_required deadline end_date end_time location section_name start_time],
+        nullable => %w[action_required deadline end_date end_time location prep_idea prep_notes section_name
+                       start_time],
         "array" => %w[year_groups]
       )
       expect(fields_by_type(routines)).to eq(

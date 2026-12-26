@@ -1,0 +1,23 @@
+<% notes = SchoolBell::PrepDetails.notes(notice) %>
+<% idea = SchoolBell::PrepDetails.idea(notice) %>
+<% if notes %>
+  <div class="prep-callout">
+    <span class="prep-callout-label">Bring / wear:</span>
+    <span><%= notes %></span>
+  </div>
+<% elsif idea %>
+  <div class="prep-callout">
+    <span class="prep-callout-label">Bring / wear idea:</span>
+    <span><%= idea %></span>
+    <span class="prep-ai-note"><%= SchoolBell::PrepDetails::AI_NOTE %></span>
+    <% unless SchoolBell::PrepDetails.used_idea(notice) %>
+      <button type="button" class="btn btn-ghost btn-sm prep-callout-use"
+              hx-post="<%= base_path %>/use_idea"
+              hx-target="#notice-<%= card_id %>"
+              hx-swap="outerHTML">Use this</button>
+      <% if SchoolBell::PrepDetails.calendar_update?(notice) %>
+        <span class="prep-ai-note">Then press Update Calendar</span>
+      <% end %>
+    <% end %>
+  </div>
+<% end %>

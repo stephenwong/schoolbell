@@ -76,7 +76,7 @@ module SchoolBell
     end
 
     def extract_merge_overrides(params)
-      override_keys = %w[title start_date end_date start_time end_time all_day location year_groups]
+      override_keys = %w[title start_date end_date start_time end_time all_day location prep_notes year_groups]
       present = params.slice(*override_keys)
       return {} if present.empty?
 

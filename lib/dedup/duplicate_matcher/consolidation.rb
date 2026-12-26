@@ -10,7 +10,7 @@ module SchoolBell
   module Dedup
     class DuplicateMatcher
       module DuplicateMatcherConsolidation
-        EVENT_DETAILS = %w[start_time end_time location action_required deadline section_name].freeze
+        EVENT_DETAILS = %w[start_time end_time location action_required deadline section_name prep_notes].freeze
         ROUTINE_TERM = %w[effective_label start_date end_date].freeze
 
         private
@@ -52,7 +52,7 @@ module SchoolBell
         # A general mention that has taken in one year group's note has no room for another's.
         def another_years_note?(event, item)
           Deduper.year_conflict?({ "year_groups" => years_mentioned(event) }, item) &&
-            %w[action_required deadline].any? do |field|
+            %w[action_required deadline prep_notes].any? do |field|
               [event, item].filter_map { |mention| FieldLookup.non_empty_str(mention, field) }.uniq.size > 1
             end
         end
@@ -127,7 +127,7 @@ module SchoolBell
 
         def merge_event_items(target, incoming)
           merged = target.dup
-          EVENT_DETAILS.each { |field| fill_blank!(merged, incoming, field) }
+          (EVENT_DETAILS + ["prep_idea"]).each { |field| fill_blank!(merged, incoming, field) }
           merge_dates!(merged, incoming)
           merged["all_day"] = false if FieldLookup.non_empty_str(merged, "start_time")
           merged["source_quote"] = richer_quote(merged, incoming)

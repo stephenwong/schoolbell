@@ -47,6 +47,7 @@ module SchoolBell
       def_delegator :@notices, :save_reminder, :save_notice_reminder
       def_delegator :@notices, :keep_reminder_link, :keep_notice_reminder_link
       def_delegator :@notices, :clear_reminder, :clear_notice_reminder
+      def_delegator :@notices, :use_prep_idea, :use_notice_prep_idea
 
       def_delegator :@routines, :get, :get_routine
       def_delegator :@routines, :list, :list_routines

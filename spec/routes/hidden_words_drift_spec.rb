@@ -24,7 +24,7 @@ RSpec.describe "Hidden words, compared with items that never existed" do
      ["/notices/#{first}/skip"], ["/notices/#{first}/restore"],
      ["/routines/#{routine}/edit", { "title" => "Library 0", "days_of_week" => ["TU"] }],
      ["/routines/#{routine}/skip"], ["/routines/#{routine}/restore"],
-     ["/notices/#{first}/approve"], ["/routines/#{routine}/sync"],
+     ["/notices/#{first}/approve"], ["/routines/#{routine}/sync"], ["/notices/#{first}/use_idea"],
      ["/notices/#{fingerprint(2)}/convert_to_routine"],
      ["/notices/#{fingerprint(1)}/merge", { "target_fingerprint" => first }],
      ["/notices/merge_batch", { "target_fingerprint" => first, "source_fingerprints" => [fingerprint(13)] }],
@@ -63,7 +63,8 @@ RSpec.describe "Hidden words, compared with items that never existed" do
     kinds.each_with_index do |(status, date, years), i|
       seed_notice(fingerprint(from + i), title: "#{event_title} #{i}", status: status, start_date: date.iso8601,
                                          year_groups: years, newsletter_sha256: sha, needs_review: true,
-                                         newsletter_sha256s: [sha, other_sha], action_required: "Pay")
+                                         newsletter_sha256s: [sha, other_sha], action_required: "Pay",
+                                         prep_idea: "Towel")
     end
     %w[pending synced skipped].product([["Year 2"], ["Year 5"]]).each_with_index do |(status, years), i|
       seed_routine(fingerprint(from + 100 + i), title: "#{routine_title} #{i}", status: status, year_groups: years,

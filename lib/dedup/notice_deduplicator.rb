@@ -19,7 +19,7 @@ module SchoolBell
       include FallbackMatching
       include Logging
 
-      DETAIL_FIELDS = %i[start_time end_time location action_required deadline].freeze
+      DETAIL_FIELDS = %i[start_time end_time location action_required deadline prep_notes].freeze
 
       CANDIDATE_WINDOW_DAYS = DedupPolicy::CANDIDATE_WINDOW_DAYS
       MAX_CHOICE_OPTIONS = DedupPolicy::MAX_CHOICE_OPTIONS

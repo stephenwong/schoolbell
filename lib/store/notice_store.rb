@@ -10,6 +10,7 @@ require_relative "notice/normalizer"
 require_relative "notice/overruled_details"
 require_relative "newsletter_reassignment"
 require_relative "notice_store/merge_ops"
+require_relative "notice_store/prep_ops"
 require_relative "notice_store/to_do_ops"
 
 module SchoolBell
@@ -19,6 +20,7 @@ module SchoolBell
       include EditedFields
       include NewsletterReassignment
       include NoticeStoreMergeOps
+      include NoticeStorePrepOps
       include NoticeStoreToDoOps
 
       COLLECTION = "notices"
@@ -29,13 +31,13 @@ module SchoolBell
 
       MUTABLE_NOTICE_FIELDS = %i[
         title start_date end_date start_time end_time all_day
-        year_groups location action_required deadline own_action
+        year_groups location action_required deadline own_action prep_notes
       ].freeze
       UPSERTABLE_NOTICE_FIELDS = (MUTABLE_NOTICE_FIELDS + %i[
         status cal_event_id newsletter_sha256 newsletter_sha256s sync_status confidence source_quote section_name
         needs_review
         details_updated possible_duplicate_of possible_duplicate_title merged_into category likely_routine
-        mentions edited_fields detail_dates
+        mentions edited_fields detail_dates prep_idea prep_idea_used
       ]).freeze
       ENRICHABLE_FIELDS = Notice::MergePolicy::ENRICHABLE_FIELDS
 
@@ -210,12 +212,14 @@ module SchoolBell
 
       def fill_blanks_payload(existing_data, mention, now)
         payload = Notice::MergePolicy.fill_blanks(mention, existing_data, now)
+        payload.merge!(PrepDetails.combined_idea(existing_data, mention))
         recalculate_notice_ttl!(payload, existing_data.merge(payload), now)
         payload
       end
 
       def merge_existing_notice_fields!(write_payload, existing_data)
         preserve_existing_fields!(write_payload, existing_data, %i[status sync_status cal_event_id])
+        keep_idea!(write_payload, existing_data)
         current = Notice::DetailDates.without_outdated(write_payload, existing_data)
         write_payload.replace(Notice::MergePolicy.with_edits(current, existing_data))
         if blank_value?(write_payload[:category]) && !blank_value?(existing_data[:category])
@@ -225,6 +229,14 @@ module SchoolBell
         return if blank_value?(existing_data[:newsletter_sha256])
 
         write_payload[:newsletter_sha256] = existing_data[:newsletter_sha256]
+      end
+
+      # A scan only fills a blank suggestion, however it words it, and never says
+      # whether a parent used it.
+      def keep_idea!(write_payload, existing_data)
+        write_payload.delete(:prep_idea_used)
+        write_payload.delete(:prep_idea) unless blank_value?(existing_data[:prep_idea]) &&
+                                                !blank_value?(write_payload[:prep_idea])
       end
 
       def skipped_ids_for_delete(fingerprints)
@@ -285,6 +297,7 @@ module SchoolBell
         @client.transaction do |tx|
           id, doc_ref, existing_data = read_event_to_update(tx, fingerprint.to_s, link: sent && updates[:cal_event_id])
           payload = updates.merge(updated_at: now)
+          payload = PrepDetails.parent_change(existing_data, payload) if by_parent
           combined = apply_edit_guards!(payload, existing_data)
           note_edits!(payload, existing_data, MUTABLE_NOTICE_FIELDS) if by_parent
           recalculate_notice_ttl!(payload, combined, now) if recalculate_ttl
@@ -324,7 +337,8 @@ module SchoolBell
 
       def changed_since?(sent, existing_data)
         current = normalize(sent[:fingerprint], existing_data)
-        MUTABLE_NOTICE_FIELDS.any? { |field| comparable(sent[field]) != comparable(current[field]) }
+        PrepDetails.line(sent) != PrepDetails.line(current) ||
+          MUTABLE_NOTICE_FIELDS.any? { |field| comparable(sent[field]) != comparable(current[field]) }
       end
 
       def recalculate_notice_ttl!(dest, state, now)

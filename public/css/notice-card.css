@@ -446,6 +446,35 @@
   margin-left: 0;
 }
 
+.prep-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-6);
+  margin-top: var(--space-8);
+  padding: var(--space-6) var(--space-10);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  border: 1px dashed var(--text-muted);
+  border-radius: var(--radius-sm);
+}
+
+.prep-callout-label {
+  font-weight: 700;
+}
+
+.prep-ai-note {
+  font-size: var(--text-xs);
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.prep-message {
+  margin: var(--space-6) 0 0;
+  font-size: var(--text-sm);
+}
+
 .quote-excerpt {
   margin: var(--space-8) 0 0;
   font-size: var(--text-sm);
@@ -513,6 +542,8 @@
   .notice-meta,
   .year-tags,
   .action-callout,
+  .prep-callout,
+  .prep-message,
   .quote-excerpt,
   .mentions-drawer,
   .newsletter-sources {

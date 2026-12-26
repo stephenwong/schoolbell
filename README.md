@@ -48,6 +48,7 @@ flowchart LR
 - 🖼️ **Reads flyers too:** up to 6 images per newsletter, skipping ads, logos and galleries, and putting flyers ahead of photos.
 - 🔁 **Duplicate handling:** repeats are merged, and possible duplicates are flagged for you to decide.
 - 📋 **Review tabs** (Upcoming, To-do, To review, Added, Skipped, Past) with editing and Undo.
+- 🎒 **What to bring or wear:** what the newsletter says, or an AI suggestion that is always marked as one and reaches the calendar only when you tap "Use this".
 - ✅ **To-do list:** what is due soonest, one tick for the whole family, your own wording, and an optional calendar reminder with an alert at 9pm the night before.
 - 🔎 **Search** titles, places, notes, dates, year groups and children's names, such as "gold coin" or "term 4 week 3".
 - 🙈 **Hidden words:** hide events your family never goes to, such as Mass or band, with keep words for exceptions. Nothing is deleted.

@@ -124,6 +124,7 @@ Both use plain Ruby rules when the Decisions API is unavailable or time is short
   - **A routine repeated in a later term** moves to the new dates. If it is on the calendar, it goes back to To review, because Google still has the old dates. A skipped one does so when it is brought back.
 - **Items on the calendar** are never merged away or deleted automatically, and Undo puts them back under Added. An event with a reminder can't be deleted, merged away or made a routine.
 - **To-dos:** scans never write the tick or the reminder link (`notice_store/to_do_ops.rb`).
+- **What to bring:** a scan only fills a blank AI suggestion, and "Use this" is saved by `notice_store/prep_ops.rb`.
 - **Newsletter sources:** each item keeps up to 20 newsletter IDs, main one first (`NewsletterProvenance`). `NewsletterReassignment` moves items from one newsletter to another.
 
 ## Security: `lib/security/` and `lib/auth/`
@@ -133,6 +134,7 @@ The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `Re
 ## Shared modules: `lib/*.rb`
 
 - **`ItemCounts`:** year filtering, past dates, and tab and newsletter counts.
+- **`PrepDetails`:** whether an event shows stated notes on what to bring or wear, or an AI suggestion, and what the calendar gets (ADR-032, what to bring or wear).
 - **`ToDos`:** which events are to-dos, when they are due or overdue, and which reminder button a card offers.
 - **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2", and its weeks, such as "Weeks 5 to 10".
 - **`YearGroups`:** the list of year groups, and matching children to items.

@@ -68,6 +68,7 @@ module SchoolBell
         source_quote: entry["source_quote"], section_name: entry["section_name"],
         newsletter_sha256: entry["newsletter_sha256"],
         newsletter_sha256s: Array(entry["newsletter_sha256s"]).freeze, status: status,
+        prep_notes: entry["prep_notes"], prep_idea: entry["prep_idea"], prep_idea_used: false,
         sync_status: status == "approved" ? "demo_synced" : "unsynced"
       }.freeze
     end

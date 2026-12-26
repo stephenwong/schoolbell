@@ -57,7 +57,8 @@ RSpec.describe "To-dos on the Events page" do
 
   it "keeps the wording typed in the demo, and ticks there too" do
     csrf = csrf_token_for("/demo")
-    fields = { "title" => "Excursion", "start_date" => day, "own_action" => "Pay $5", "changed" => "own_action" }
+    fields = { "title" => "Excursion", "start_date" => day, "own_action" => "Pay $5",
+               "changed" => "own_action,start_date" }
     post_with_csrf("/demo/notices/demo-1/edit", fields, csrf: csrf, htmx: true)
     expect(card.at_css(".action-callout").text).to include("Pay $5")
     carried = card.css("[data-demo-state] input").to_h { |input| [input["name"], input["value"]] }

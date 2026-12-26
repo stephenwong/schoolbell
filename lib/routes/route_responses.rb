@@ -3,6 +3,7 @@
 require_relative "../app_helpers"
 require_relative "../item_counts"
 require_relative "../newsletter_provenance"
+require_relative "../prep_details"
 require_relative "../view_helpers"
 require_relative "guide_responses"
 require_relative "request_records"
@@ -83,11 +84,11 @@ module SchoolBell
       req.redirect redirect_to
     end
 
-    def respond_notice(req, notice)
+    def respond_notice(req, notice, prep_message: nil)
       respond_card(req, notice, template: "_notice_card",
                                 locals: { notice: notice, demo_mode: false, children: saved_children,
                                           newsletters_by_sha: card_newsletters_by_sha(notice),
-                                          offer_merge: offer_merge?(notice) },
+                                          offer_merge: offer_merge?(notice), prep_message: prep_message },
                                 redirect_to: "/events")
     end
 

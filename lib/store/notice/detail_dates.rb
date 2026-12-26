@@ -11,7 +11,7 @@ module SchoolBell
       module DetailDates
         extend HashHelpers
 
-        FIELDS = %i[end_date start_time end_time location action_required deadline].freeze
+        FIELDS = %i[end_date start_time end_time location action_required deadline prep_notes].freeze
 
         module_function
 
