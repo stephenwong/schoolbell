@@ -8,7 +8,11 @@ module SchoolBell
     class Report
       MISTAKES = { missed: "Missed", wrong_dates: "Wrong dates", wrong_times: "Wrong times",
                    repeated: "Listed twice", clutter: "Clutter",
-                   wrong_places: "Wrong places", routines: "Weekly routines" }.freeze
+                   wrong_places: "Wrong places", routines: "Weekly routines",
+                   unstated_notes: "Notes where nothing is stated", missed_notes: "Missed notes" }.freeze
+
+      # Lines for someone to read, because no rule can judge them.
+      TO_READ = { notes: "Notes to check against the newsletter", ideas: "AI ideas" }.freeze
 
       def initialize(verdict, live)
         @verdict = verdict
@@ -41,7 +45,7 @@ module SchoolBell
 
       def rules
         lines = @verdict.rules(@live).map { |rule, problem| "| #{rule} | #{problem ? "No: #{problem}" : "Yes"} |" }
-        ["## The three rules", "", "| Rule | Met? |", "|---|---|", *lines].join("\n")
+        ["## The rules", "", "| Rule | Met? |", "|---|---|", *lines].join("\n")
       end
 
       def numbers
@@ -63,7 +67,7 @@ module SchoolBell
       def details
         @verdict.answers.map do |newsletter, records|
           kind = " (held back)" if newsletter.held_back?
-          ["## #{newsletter.name}#{kind}", *failure_lines(records), *mistake_lines(records),
+          ["## #{newsletter.name}#{kind}", *failure_lines(records), *mistake_lines(records), *read_lines(records),
            *newsletter.corrections.map { |line| "**Key corrected:** #{line}" }].join("\n\n")
         end
       end
@@ -74,16 +78,22 @@ module SchoolBell
         end
       end
 
-      # The same mistake in several runs gets one line.
       def mistake_lines(records)
+        lines = listed(records, MISTAKES)
+        lines.empty? ? ["No mistakes."] : lines
+      end
+
+      def read_lines(records) = listed(records, TO_READ)
+
+      # The same line in several runs is shown once.
+      def listed(records, kinds)
         scores = records.map { |record| record["score"] }
-        lines = MISTAKES.filter_map do |kind, label|
+        kinds.filter_map do |kind, label|
           counts = scores.flat_map { |score| Array(score[kind]).uniq }.tally
           next if counts.empty?
 
           ["**#{label}**", "", *counts.map { |line, count| "* #{line} (#{count} of #{records.size} runs)" }].join("\n")
         end
-        lines.empty? ? ["No mistakes."] : lines
       end
     end
   end

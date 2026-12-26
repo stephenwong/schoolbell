@@ -2,7 +2,7 @@
 
 module SchoolBell
   module Evals
-    # Adds up one model's scores and checks them against the three hard rules.
+    # Adds up one model's scores and checks them against the hard rules.
     class Verdict
       # A model can answer differently each time.
       MIN_RUNS = 3
@@ -17,7 +17,8 @@ module SchoolBell
       # {rule => problem, or nil when it passes}
       def rules(live)
         { "Finishes every newsletter in time" => time_problem, "Gets no dates wrong" => date_problem,
-          "Misses no more than the live model" => miss_problem(live) }
+          "Misses no more than the live model" => miss_problem(live),
+          "States nothing that the newsletter doesn't" => note_problem }
       end
 
       def passes?(live) = full_test? && rules(live).values.none?
@@ -69,6 +70,11 @@ module SchoolBell
       def date_problem
         count = total(:wrong_dates)
         "#{count} wrong #{count == 1 ? "date" : "dates"}" if count.positive?
+      end
+
+      def note_problem
+        count = total(:unstated_notes)
+        "#{count} #{count == 1 ? "note" : "notes"} where nothing is stated" if count.positive?
       end
 
       # Misses alone too, so that a model can't make up for them with better times.

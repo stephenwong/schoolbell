@@ -39,10 +39,13 @@ It reads every newsletter three times, because it can answer differently each ti
 * **Finish every newsletter in time.** One try that runs out of time fails, even if the second try works.
 * **Get no dates wrong.** That covers an event on the wrong day, a wrong last day or due date, and an event on a day when the newsletter has nothing.
 * **Miss no more than the live model,** both in all the newsletters and in the ones held back. Misses count alone, then together with wrong times. A missing time or last day counts as a wrong time. A read that gives no usable answer misses every must-have event, for either model.
+* **State nothing that the newsletter doesn't.** A note on what to bring fails when the key has no `bring` for that event.
 
 Cost, speed, clutter, wrong places and weekly routines are in the report for you to compare, but don't fail a model. Year groups are only checked for weekly routines.
 
 In the report's averages, "Missed", time and cost cover every read. The other rows leave out reads that gave no usable answer.
+
+**Read the notes and ideas at the end of each newsletter's part of the report.** No rule can see a guess added to a stated note, such as "Wear orange, bring a hat", or judge an idea. Missed notes are listed on their own and don't count as missed events.
 
 For duplicates, a model must never merge two different events or drop a real one, and must miss no more duplicates than the live model.
 
@@ -75,6 +78,7 @@ Each newsletter is a folder with `page.html`, `images/` and `key.yml`. The key h
 | `kind` | `must` for one that families need, `clutter` for one they don't, and `either` when both are fine. |
 | `date`, `time` | When it starts. `time` can be a list if the newsletter supports several. |
 | `end`, `due` | The last day, if it lasts several, and the date that something must be handed in. |
+| `bring` | Words that a stated note on what to bring or wear must include. `[]` accepts any note. Leave it out when the newsletter says nothing. |
 | `place` | Tells apart services at different churches at the same time. |
 | `or` | Another right date, with its own time, or another right last day. |
 | `note` | Why, for whoever reads the key next. |

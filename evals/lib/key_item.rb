@@ -7,7 +7,7 @@ module SchoolBell
     # One dated thing in a newsletter, as the answer key has it.
     class KeyItem
       KINDS = %w[must either clutter].freeze
-      FIELDS = %w[title also kind date time end due place or note].freeze
+      FIELDS = %w[title also kind date time end due place or note bring].freeze
       OTHER_FIELDS = %w[date time end].freeze
       # Words that say nothing about which event a title means.
       SMALL_WORDS = %w[a an and at before by due for from in of on our s school the to with].freeze
@@ -15,7 +15,7 @@ module SchoolBell
       # Words that many places share, so a place without them is still the same one.
       PLACE_WORDS = %w[church hall room st].freeze
 
-      attr_reader :title, :kind, :date, :due, :last_day, :place
+      attr_reader :title, :kind, :date, :due, :last_day, :place, :bring
 
       def initialize(entry)
         check!(entry)
@@ -28,6 +28,7 @@ module SchoolBell
         @others = Array(entry["or"])
         @titles = [@title, *entry["also"]].map { |title| words(title) }
         @place = entry["place"]
+        @bring = Array(entry["bring"]).map(&:to_s) if entry["bring"]
         @place_words = words(@place)
       end
 

@@ -33,6 +33,8 @@ These parts of ADR-002 still hold:
 - **Every answer is untrusted.** It goes through `Extraction::Sanitizer` before anything is saved or shown.
 - **The key only goes in a header,** never in an address, and a refused key or request is never tried again.
 
+**Added 2026-12-25 (ADR-032, what to bring or wear):** a model must also add no note on what to bring or wear where the newsletter states none. Missed notes are reported on their own and do not count as missed events.
+
 ## Rationale
 
 Each model read eight rewritten newsletters three times, through OpenRouter:

@@ -2,22 +2,25 @@
 
 require_relative "../../lib/year_groups"
 require_relative "key_item"
+require_relative "note_scoring"
 
 module SchoolBell
   module Evals
     # Compares what a model found in one newsletter with the answer key. Plain rules,
     # so that the same answer always gets the same score.
     class Scorer
+      include NoteScoring
+
       # Two titles this alike can mean the same event.
       SAME_TITLE = 0.5
 
       # One event in the model's answer. Models often repeat the day as the last day.
       class Event
-        attr_reader :title, :date, :time, :last_day, :due, :location
+        attr_reader :title, :date, :time, :last_day, :due, :location, :notes, :idea
 
         def initialize(fields)
-          @title, @date, @time, @due, @location =
-            fields.values_at("title", "start_date", "start_time", "deadline", "location")
+          @title, @date, @time, @due, @location, @notes, @idea =
+            fields.values_at("title", "start_date", "start_time", "deadline", "location", "prep_notes", "prep_idea")
           @last_day = fields["end_date"] unless fields["end_date"] == @date
         end
 
@@ -43,11 +46,14 @@ module SchoolBell
         (events - @pairs.values).each { |event| place_leftover(event) }
         check_last_days
         { **@lines, missed: missed, wrong_times: @late.values, routines: routine_differences(answer),
-                    events: events.size }
+                    **score_notes(events), events: events.size }
       end
 
       # A failed read misses every must-have event. Nothing else about it can be scored.
-      def score_failure = { missed: lines_for(@items.select(&:must?)) }
+      def score_failure
+        musts = @items.select(&:must?)
+        { missed: lines_for(musts), missed_notes: lines_for(musts.select(&:bring)) }
+      end
 
       private
 

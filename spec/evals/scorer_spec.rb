@@ -262,4 +262,37 @@ RSpec.describe SchoolBell::Evals::Scorer do
       expect { described_class.new({ "events" => [entry] }) }.to raise_error(ArgumentError), entry.to_s
     end
   end
+
+  describe "what to bring or wear" do
+    let(:key) do
+      [item("Harmony Day", "2030-03-20", bring: ["orange"]), item("Mission Day", "2030-04-11", bring: ["coin"]),
+       item("Last Day of Term 1", "2030-04-11"), item("Book Fair", "2030-05-02")]
+    end
+
+    def notes(*events)
+      score(key, events).slice(:unstated_notes, :missed_notes).transform_values(&:size)
+    end
+
+    def noted(title, date, note) = event(title, date, "prep_notes" => note)
+
+    it "passes a note on a repeat or a combined event, and counts a lost one on its own line" do
+      expect(notes(event("Harmony Day", "2030-03-20"), noted("Harmony Day", "2030-03-20", "Wear Orange"),
+                   noted("Mission Day - Last Day of Term 1", "2030-04-11", "A gold coin"),
+                   event("Book Fair", "2030-05-02"))).to eq(unstated_notes: 0, missed_notes: 0)
+      result = score(key, key.map { |entry| event(entry["title"], entry["date"]) })
+      expect(result.values_at(:missed_notes, :missed)).to eq([["2030-03-20 Harmony Day", "2030-04-11 Mission Day"], []])
+    end
+
+    it "fails a note where nothing is stated, and lists every note and idea to be read" do
+      result = score(key, [noted("Harmony Day", "2030-03-20", "Wear orange, bring a hat"),
+                           noted("Book Fair", "2030-05-02", "Money"), noted("Movie Night", "2030-03-20", "Pyjamas"),
+                           event("Mission Day", "2030-04-11", "prep_idea" => "Coins")])
+
+      expect(result[:unstated_notes]).to eq(["2030-05-02 Book Fair: Money"])
+      expect(result[:notes]).to eq(["2030-03-20 Harmony Day: Wear orange, bring a hat (key: orange)",
+                                    "2030-05-02 Book Fair: Money (key: nothing stated)",
+                                    "2030-03-20 Movie Night: Pyjamas (not in the key)"])
+      expect(result[:ideas]).to eq(["2030-04-11 Mission Day: Coins"])
+    end
+  end
 end
