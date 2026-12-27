@@ -206,6 +206,8 @@ RSpec.describe "This week in a real browser" do
     it "selects the text when the browser won't copy it" do
       seed_full_week
       open_week
+      # Full Chrome allows a copy after a tap, and the headless shell doesn't.
+      page.execute_script("navigator.clipboard.writeText = () => Promise.reject(new Error('refused'))")
       page.click_button("Copy as text")
 
       expect(page).to have_css("[role=status]", exact_text: "Your browser didn't copy it. The text is selected " \
