@@ -1,4 +1,4 @@
-/* Merge select mode */
+/* Select events mode */
 .merge-select-control {
   display: inline-flex;
   align-items: center;
@@ -24,19 +24,14 @@
   box-shadow: 0 0 0 2px var(--primary), var(--shadow-riso);
 }
 
-/* Bar shown while choosing events to merge */
+/* Bar shown while choosing events to add, skip or merge */
 .merge-bar {
   position: fixed;
   bottom: 1rem;
   left: 50%;
   transform: translateX(-50%);
-  width: min(34rem, calc(100vw - 2rem));
+  width: min(40rem, calc(100vw - 1.5rem));
   z-index: 40;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-10);
   padding: var(--space-10) var(--space-14);
   border: 1.5px solid var(--primary);
   border-radius: var(--radius);
@@ -44,28 +39,129 @@
   box-shadow: var(--shadow-riso);
 }
 
+/* Room for the bar at its tallest, so that the last event can be scrolled clear
+   of it and pressing Tab never leaves the focused button behind it. */
 body.is-merge-mode {
-  padding-bottom: 5.5rem;
+  padding-bottom: 10rem;
 }
 
-/* So that pressing Tab never leaves the focused button behind the bar. */
 html:has(body.is-merge-mode) {
-  scroll-padding-bottom: 7rem;
+  scroll-padding-bottom: 11rem;
+}
+
+@media (max-width: 680px) {
+  body.is-merge-mode {
+    padding-bottom: 17rem;
+  }
+
+  html:has(body.is-merge-mode) {
+    scroll-padding-bottom: 18rem;
+  }
+}
+
+/* The hints take more lines on the narrowest phones. */
+@media (max-width: 374px) {
+  body.is-merge-mode {
+    padding-bottom: 24rem;
+  }
+
+  html:has(body.is-merge-mode) {
+    scroll-padding-bottom: 25rem;
+  }
 }
 
 .merge-bar[hidden] {
   display: none;
 }
 
-.merge-bar-count {
+/* A screen this short, such as a desktop zoomed to 400%, has no room to share. */
+@media (max-width: 420px) and (max-height: 30rem), (max-width: 680px) and (max-height: 19rem) {
+  .merge-bar {
+    position: static;
+    transform: none;
+    width: auto;
+    margin: 0 0 var(--space-12);
+  }
+
+  body.is-merge-mode {
+    padding-bottom: 0;
+  }
+
+  html:has(body.is-merge-mode) {
+    scroll-padding-bottom: 0;
+  }
+}
+
+.merge-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+/* While events are being added, only the progress and Stop can be used. */
+.merge-bar-controls:has(+ .merge-bar-run:not([hidden])) {
+  display: none;
+}
+
+.merge-bar-run {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
+}
+
+.merge-bar-top {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-10);
+}
+
+.merge-bar-status,
+.merge-bar-hints {
+  margin: 0;
   font-size: var(--text-md);
   color: var(--teal-ink);
 }
 
-.merge-bar-actions {
-  display: inline-flex;
+.merge-bar-hints {
+  font-size: var(--text-sm);
+}
+
+.merge-bar-group {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-8);
+}
+
+/* 1rem, because iPhones zoom the page when a smaller field gets focus. */
+.merge-bar-year {
+  height: 2.25rem;
+  padding: 0 var(--space-6);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--text-lg);
+}
+
+/* Easier to press with a thumb. */
+@media (max-width: 680px) {
+  .merge-bar .btn,
+  .merge-bar-year,
+  .week-divider-select {
+    height: 2.5rem;
+  }
+
+  /* So that the three actions fit on one line. */
+  .merge-bar-group .btn {
+    padding-inline: var(--space-8);
+  }
 }
 
 /* Merge comparison dialog */

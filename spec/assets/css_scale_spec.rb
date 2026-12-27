@@ -21,7 +21,9 @@ RSpec.describe "Shared size scale" do
   exceptions = [
     [".search-input", "font-size", "16px"], # iPhones zoom the page when a smaller field gets focus
     [".search-input", "padding", "var(--space-4) 2.1rem var(--space-4) var(--space-10)"], # room for the clear button
-    ["body.is-merge-mode", "padding-bottom", "5.5rem"], # room for the fixed merge bar
+    ["body.is-merge-mode", "padding-bottom", "10rem"], # room for the fixed bar for selected events
+    ["body.is-merge-mode", "padding-bottom", "17rem"], # and on a phone, where it is taller
+    ["body.is-merge-mode", "padding-bottom", "24rem"], # and on the narrowest phones, where it is taller still
     [".sr-only", "margin", "-1px"] # standard way to hide text from view only
   ].freeze
 

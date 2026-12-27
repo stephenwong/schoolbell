@@ -231,12 +231,12 @@ RSpec.describe "Layout with unusual text and screen sizes" do
     11.times { |day| seed_notice(format("%064x", day), title: "Event #{day}", start_date: (Date.today + day).iso8601) }
     page.visit "/events"
     start_merging
-    expect(page.find("[data-merge-bar]").text).to include("0 selected (choose 2 to 10)")
+    expect(page.find("[data-merge-bar]").text).to include("0 selected.", "Tick events to add, skip or merge.")
     expect(layout_problems).to eq([])
     boxes = page.all("[data-merge-select]", count: 11)
     opacities = boxes.first(2).map do |box|
       box.check
-      style(".merge-bar .btn-primary", "opacity").to_f
+      style("[data-merge-open]", "opacity").to_f
     end
     expect(opacities).to match([be < 0.6, eq(1.0)])
     enabled = boxes.drop(2).map do |box|
@@ -251,27 +251,35 @@ RSpec.describe "Layout with unusual text and screen sizes" do
 
   it "keeps the merge bar off whatever the keyboard is on" do
     save_newsletter("a" * 64, "Newsletter 14th December, Term 4 Week 10", "2026-12-14")
-    12.times do |index|
+    30.times do |index|
       seed_notice(format("%064x", index), title: "Event #{index}", start_date: (Date.today + index).iso8601,
                                           newsletter_sha256: "a" * 64, location: ("Hall" if index.even?),
+                                          needs_review: index == 5, prep_idea: ("Hat" if index == 6),
                                           source_quote: ("Bring a hat and a water bottle." if (index % 3).zero?))
     end
-    resize(1206, 700)
+    deps[:repo].keep_notice_reminder_link(format("%064x", 7), event_id: "r1", date: Date.today.iso8601, text: "old")
     page.visit "/events"
     start_merging
-    covered = Array.new(60) do
-      page.driver.browser.keyboard.type(:Tab)
-      page.evaluate_script(<<~JS)
-        (() => {
-          const on = document.activeElement.getBoundingClientRect();
-          const bar = document.querySelector(".merge-bar").getBoundingClientRect();
-          if (document.activeElement.closest(".merge-bar, body > :not(.container)")) return 0;
-          const across = Math.min(on.right, bar.right) - Math.max(on.left, bar.left);
-          return across <= 0 ? 0 : Math.max(0, Math.min(on.bottom, bar.bottom) - Math.max(on.top, bar.top)) / on.height;
-        })()
-      JS
+    page.click_button("Select all")
+    covered = [[1206, 700], [320, 568], [320, 320], [427, 220]].to_h do |width, height|
+      resize(width, height)
+      ["#{width}x#{height}", Array.new(60) { covered_after_tab }.max]
     end
-    expect(covered.max).to be < 0.5
+    expect(covered.values).to all(be < 0.5), covered.to_s
+  end
+
+  # How much of what the next Tab reaches is behind the bar.
+  def covered_after_tab
+    page.driver.browser.keyboard.type(:Tab)
+    page.evaluate_script(<<~JS)
+      (() => {
+        const on = document.activeElement.getBoundingClientRect();
+        const bar = document.querySelector(".merge-bar").getBoundingClientRect();
+        if (document.activeElement.closest(".merge-bar, body > :not(.container)")) return 0;
+        const across = Math.min(on.right, bar.right) - Math.max(on.left, bar.left);
+        return across <= 0 ? 0 : Math.max(0, Math.min(on.bottom, bar.bottom) - Math.max(on.top, bar.top)) / on.height;
+      })()
+    JS
   end
 
   it "keeps skipped rows slim on a phone, and the dash of an undated event in the middle of its tile" do

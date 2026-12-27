@@ -138,7 +138,7 @@ RSpec.describe "Interactions in a real browser" do
     expect(page.has_css?("#merge-dialog button[type=submit]:not([disabled])")).to be(true)
 
     page.find("#merge-dialog").click_button("Cancel")
-    page.find("[aria-label='Select Added 5 to merge']").check
+    page.find("[aria-label='Select Added 5']").check
     page.click_button("Compare & merge")
     expect(page.has_css?("#merge-dialog .alert-warn", text: "Select only one added event")).to be(true)
     expect(page.has_css?("#merge-dialog button[type=submit][disabled]")).to be(true)
@@ -344,7 +344,7 @@ RSpec.describe "Interactions in a real browser" do
 
     expect(page.has_css?(".notice-card.is-merge-selected", text: "Book Fair stall")).to be(true)
     expect(page.has_css?("[data-merge-count]", exact_text: "2")).to be(true)
-    expect(page.find("[aria-label='Select Book Fair stall to merge']")).to be_checked
+    expect(page.find("[aria-label='Select Book Fair stall']")).to be_checked
 
     page.find("[data-merge-cancel]").click
     expect(page.has_no_css?("[data-merge-bar], .is-merge-selected")).to be(true)

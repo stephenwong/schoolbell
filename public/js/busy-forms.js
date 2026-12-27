@@ -40,9 +40,12 @@
       }
     }
 
-    // The reply replaces the whole page, so nothing new can be typed on a card until then.
-    var list = document.querySelector(".notice-list");
-    if (list) list.inert = active;
+    // The reply replaces the whole page, so nothing new can be typed on a card or
+    // done to the ticked events until then. Nor while events are being added, if
+    // the parent chose to stay on the page.
+    document.querySelectorAll(".notice-list, [data-bulk-controls]").forEach(function (area) {
+      area.inert = active || window.SchoolBellBulkAdd.isRunning();
+    });
 
     var banner = document.querySelector("[data-ingest-status]");
     if (banner) {

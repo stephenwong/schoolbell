@@ -5,6 +5,7 @@ require_relative "../dedup/deduper"
 require_relative "../item_counts"
 require_relative "../term_calendar"
 require_relative "../validation_constants"
+require_relative "admin_events/bulk_handlers"
 require_relative "admin_events/merge_handlers"
 require_relative "admin_events/reminder_handlers"
 require_relative "calendar_sync_action"
@@ -13,6 +14,7 @@ require_relative "route_responses"
 
 module SchoolBell
   module AdminEventsHandlers
+    include AdminEventsBulkHandlers
     include AdminEventsMergeHandlers
     include AdminEventsReminderHandlers
     include CalendarSyncAction
@@ -26,6 +28,8 @@ module SchoolBell
       req.get("events") { handle_events_index(req) }
       req.on "notices" do
         req.post("skip_remaining") { handle_skip_remaining(req) }
+        req.post("skip_selected") { handle_skip_selected(req) }
+        req.post("restore_selected") { handle_restore_selected(req) }
         req.post("deduplicate") { handle_deduplicate(req) }
         req.post("merge_batch") { handle_merge_batch(req) }
         req.post("clear_skipped") { handle_clear_skipped(req) }
@@ -216,7 +220,10 @@ module SchoolBell
 
     def kept_for_reminders(show_all)
       pending = scoped_non_past_notices(visible_notices, status: "pending", show_all: show_all, shown: nil)
-      kept = pending.count { |notice| FieldLookup.reminder?(notice) }
+      reminders_kept(pending.count { |notice| FieldLookup.reminder?(notice) })
+    end
+
+    def reminders_kept(kept)
       return if kept.zero?
 
       "Kept #{kept} #{pluralize(kept, "event")} with a reminder. " \

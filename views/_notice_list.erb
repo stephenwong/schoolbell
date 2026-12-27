@@ -1,6 +1,16 @@
 <section id="notice-list" class="notice-list" aria-label="School events" data-today-iso="<%= Date.today.iso8601 %>">
   <% if defined?(merge_message) && merge_message && !merge_message.to_s.empty? %>
-    <div class="alert alert-info" role="status" aria-live="polite"><%= merge_message %></div>
+    <div class="alert alert-info" role="status" aria-live="polite" data-list-message>
+      <%= merge_message %>
+      <% if defined?(undo) && undo && undo[:fingerprints].any? %>
+        <button type="button" class="btn btn-secondary btn-sm" data-bulk-undo
+                hx-post="/notices/restore_selected"
+                hx-vals='{"fingerprints": "<%= undo[:fingerprints].join(",") %>", "skipped_at": "<%= undo[:skipped_at] %>"}'
+                hx-target="#notice-list"
+                hx-swap="outerHTML"
+                hx-disabled-elt="#notice-list button, #notice-list .form-grid input, [hx-target='#notice-list']">Undo</button>
+      <% end %>
+    </div>
   <% end %>
   <%# With hidden words set, a merge is only offered into an event on this page (BL-043). %>
   <% shown_fps = (notices.map { |n| n[:fingerprint] }.to_set if defined?(hiding) && hiding) %>
@@ -9,8 +19,8 @@
     <% week = week_group_for(notice[:start_date]) %>
     <% if week[:key] != last_week_key %>
       <% last_week_key = week[:key] %>
-      <div class="week-divider" role="separator" aria-label="<%= week[:label] %>" data-week-divider="<%= week[:key] %>">
-        <span class="week-divider-label"><%= week[:label] %></span>
+      <div class="week-divider" data-week-divider="<%= week[:key] %>">
+        <span class="week-divider-label" role="separator" aria-label="<%= week[:label] %>"><%= week[:label] %></span>
         <% unless week[:date_range].empty? %>
           <span class="week-divider-range"><%= week[:date_range] %></span>
         <% end %>

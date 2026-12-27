@@ -11,9 +11,11 @@
 <% if notice[:status] == "skipped" %>
   <%== render("_notice_card_skipped", locals: { notice: notice, card_id: card_id, base_path: base_path, search_text: search_text, newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {}) }) %>
 <% else %>
+  <% linked_to_calendar = calendar_linked?(notice) %>
+  <% possible_duplicate = !notice[:possible_duplicate_of].to_s.empty? && notice[:status] != "approved" && !linked_to_calendar && (!defined?(offer_merge) || offer_merge) %>
   <article id="notice-<%= card_id %>"
            class="notice-card status-<%= notice[:status] %><%= " needs-review" if notice[:needs_review] %>"
-           <% notice_card_data_attrs(notice).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>
+           <% notice_card_data_attrs(notice, possible_duplicate: possible_duplicate).each do |attr, value| %><%= attr %>="<%= value %>" <% end %>
            data-search-text="<%= search_text %>"
            hx-disabled-elt="#notice-<%= card_id %> button, #notice-<%= card_id %> .form-grid input, [hx-target='#notice-list']"
            <% if demo_mode %>
@@ -31,7 +33,7 @@
     <div class="notice-row">
       <% unless demo_mode %>
         <label class="merge-select-control" hidden>
-          <input type="checkbox" class="merge-select-checkbox" data-merge-select value="<%= card_id %>" aria-label="Select <%= notice[:title] %> to merge">
+          <input type="checkbox" class="merge-select-checkbox" data-merge-select value="<%= card_id %>" aria-label="Select <%= notice[:title] %>">
         </label>
       <% end %>
       <div class="notice-media">
@@ -195,7 +197,6 @@
       </div>
     <% end %>
 
-    <% linked_to_calendar = calendar_linked?(notice) %>
     <%# A routine needs a weekday to repeat on. %>
     <% if notice[:likely_routine] && !linked_to_calendar && !["", "Sat", "Sun"].include?(date_parts[:weekday]) %>
       <div class="alert alert-warn notice-alert">
@@ -210,7 +211,7 @@
       </div>
     <% end %>
 
-    <% if !notice[:possible_duplicate_of].to_s.empty? && notice[:status] != "approved" && !linked_to_calendar && (!defined?(offer_merge) || offer_merge) %>
+    <% if possible_duplicate %>
       <div class="alert alert-warn notice-alert">
         <span>Possible duplicate of <%= notice[:possible_duplicate_title] || "an existing event" %></span>
         <button type="button" class="btn btn-secondary btn-sm"

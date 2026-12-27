@@ -37,7 +37,7 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.body).to include('data-status-filter="skipped" aria-pressed="false"')
         expect(last_response.body).to include('data-status-filter="past" aria-pressed="false"')
         expect(last_response.body).to include("Show upcoming events")
-        expect(last_response.body).not_to include("Select to merge")
+        expect(last_response.body).not_to include("Select events")
         expect(last_response.body).not_to include("data-merge-fp")
         expect(last_response.body).not_to include("data-merge-select")
       end
@@ -46,7 +46,8 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("Term 3 · Week 9")
         expect(last_response.body).to include("Term 3 · Week 10")
-        expect(last_response.body).to include("Term 4 · Week 1")
+        expect(last_response.body)
+          .to include('<span class="week-divider-label" role="separator" aria-label="Term 4 · Week 1">')
       end
 
       it "shows For badges for the hardcoded demo children on demo events" do

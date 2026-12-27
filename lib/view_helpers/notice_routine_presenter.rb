@@ -67,7 +67,9 @@ module SchoolBell
         ItemCounts.routine_tab_counts(routines, default_year_groups: default_year_groups, show_all: show_all)
       end
 
-      def notice_card_data_attrs(notice, today: Date.today)
+      # `possible_duplicate` is true only when the card says so, which it doesn't
+      # for one whose other event is hidden (BL-043).
+      def notice_card_data_attrs(notice, today: Date.today, possible_duplicate: false)
         record = YearGroups.symbolize_keys(notice)
         week = TermCalendar.week_group_for(record[:start_date])
         { "data-status" => record[:status].to_s, "data-start-date" => record[:start_date].to_s,
@@ -77,6 +79,7 @@ module SchoolBell
           "data-year-groups" => YearGroups.notice_year_group_attr(record),
           "data-action-required" => notice_action_required?(record).to_s,
           "data-needs-review" => (record[:needs_review] == true).to_s,
+          "data-possible-duplicate" => possible_duplicate.to_s,
           "data-week-key" => week[:key], "data-week-label" => week[:label],
           "data-week-range" => week[:date_range] }.merge(to_do_data_attrs(record, today))
       end

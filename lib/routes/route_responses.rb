@@ -46,22 +46,25 @@ module SchoolBell
       linked.keys.to_h { |sha| [sha, totals.fetch(sha, 0)] }
     end
 
+    # `undo` holds the events that Undo in the message brings back, and when they were skipped.
+    # rubocop:disable-next Metrics/ParameterLists
     def render_notice_list_htmx(notices: nil, demo_mode: false, children: nil, merge_message: nil,
-                                newsletters_by_sha: nil)
+                                newsletters_by_sha: nil, undo: nil)
       notices ||= sort_notices_by_date(deps[:repo].list_notices)
       # The demo has no saved words, and no one signed in to read them for.
       notices = visible_notices(notices) unless demo_mode
       children ||= saved_children
       newsletters_by_sha ||= newsletters_after_saving
       render("_notice_list", locals: { notices: notices, demo_mode: demo_mode, merge_message: merge_message,
-                                       children: children, newsletters_by_sha: newsletters_by_sha,
+                                       undo: undo, children: children,
+                                       newsletters_by_sha: newsletters_by_sha,
                                        hiding: !demo_mode && family_settings.hidden_words.any? })
     end
 
-    def render_notice_list_or_redirect(req, redirect_to:, merge_message: nil, notices: nil)
+    def render_notice_list_or_redirect(req, redirect_to:, **list)
       return req.redirect(redirect_to) unless htmx_request?
 
-      "#{render_notice_list_htmx(notices: notices, merge_message: merge_message)}#{guide_update("/events")}"
+      "#{render_notice_list_htmx(**list)}#{guide_update("/events")}"
     end
 
     def handle_record_delete(req, record, linked_message:, redirect_to:, not_found_message:)

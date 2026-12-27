@@ -40,8 +40,8 @@ module SchoolBell
         )
       end
 
-      def notice_card_data_attrs(notice)
-        NoticeRoutinePresenter.notice_card_data_attrs(notice)
+      def notice_card_data_attrs(notice, possible_duplicate: false)
+        NoticeRoutinePresenter.notice_card_data_attrs(notice, possible_duplicate: possible_duplicate)
       end
 
       def event_search_text(notice, children: [], newsletters_by_sha: {})

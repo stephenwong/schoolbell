@@ -113,16 +113,28 @@ RSpec.describe "Pressing something else while a save is running" do
   end
 
   it "holds back every event's buttons while the whole list is changing" do
+    adding_held_back = -> { page.find(event_card).has_button?("Add to Calendar", disabled: true) }
     allow(deps[:repo]).to receive(:bulk_update_notice_sync).and_wrap_original do |original, *args, **updates|
       wait_without_the_lock { original.call(*args, **updates) }
     end
     page.visit "/events"
     page.find("summary", text: "Actions").click
     page.click_button("Skip remaining")
-    expect(page.find(event_card).has_button?("Add to Calendar", disabled: true)).to be(true)
-
+    expect(adding_held_back.call).to be(true)
     held_replies << true
     expect(page.has_css?("[data-count=skipped]", exact_text: "2")).to be(true)
+
+    BrowserHarness::APP_LOCK.synchronize do
+      %w[1 2].each { |digit| deps[:repo].update_notice_sync(digit * 64, status: "pending") }
+    end
+    page.visit "/events"
+    start_merging("Zoo Trip")
+    [["Skip 1", "1"], %w[Undo 0]].each do |button, skipped|
+      page.click_button(button)
+      expect(adding_held_back.call).to be(true), button
+      held_replies << true
+      expect(page.has_css?("[data-count=skipped]", exact_text: skipped)).to be(true), button
+    end
   end
 
   it "holds back every event's buttons while a merge is running, even with the dialog closed" do

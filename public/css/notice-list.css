@@ -4,8 +4,10 @@
   gap: var(--space-12);
 }
 
-/* While a reply that will replace the page is on its way. */
-.notice-list[inert] {
+/* While a reply that will replace the page is on its way, or events are being added. */
+.notice-list[inert],
+.toolbar[inert],
+.merge-bar-controls[inert] {
   opacity: 0.6;
 }
 
@@ -42,6 +44,15 @@
 .week-divider-range {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+/* After the line, at the right-hand end. */
+.week-divider-select {
+  order: 1;
+}
+
+body:not(.is-merge-mode) .week-divider-select {
+  display: none;
 }
 
 .week-divider.is-current-week {

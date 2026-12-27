@@ -21,7 +21,7 @@ Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-sec
 
 ## Pages: `lib/routes/` and `views/`
 
-- **`admin_events_handlers.rb`** runs Events, with six tabs: Upcoming, To-do, To review, Added, Skipped and Past. Merging is in `admin_events/merge_handlers.rb`, and ticking and reminders in `admin_events/reminder_handlers.rb`.
+- **`admin_events_handlers.rb`** runs Events, with six tabs: Upcoming, To-do, To review, Added, Skipped and Past. Merging is in `admin_events/merge_handlers.rb`, ticking and reminders in `admin_events/reminder_handlers.rb`, and skipping the selected events, with Undo, in `admin_events/bulk_handlers.rb`.
 - **`admin_routines_handlers.rb`** runs Routines, grouped by school term.
 - **`admin_newsletters_handlers.rb`** runs Newsletters, including Rescan.
 - **`admin_settings_handlers.rb`** runs Settings.
@@ -44,6 +44,7 @@ Some behaviour is easy to miss:
 - **Shared views:** Events and Routines use the same toolbar (`_list_toolbar.erb`) and card parts (`_card_*.erb`). Real and demo newsletters share `_newsletters_page.erb`.
 - **Scanning banner:** a form shows it by carrying `data-busy-scan`.
 - **While something is saving,** `hx-disabled-elt` holds back that card's other buttons and the ones that change the whole list. Otherwise a second press could finish first and leave the page showing the wrong state.
+- **Bulk actions:** the bar (`_select_bar.erb`) sends one request to skip any number of events, but adds them one at a time through each card's own address, because each needs its own Google call. Undo after a bulk skip covers only the events that request changed. It sends the time of the skip, so an event changed since then is left alone, even if the other parent skipped it again.
 
 ## Display helpers: `lib/view_helpers/`
 
@@ -54,7 +55,9 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
 - **`search.js`** owns the search box, matching, highlights and the `?q=` and `?tab=` address.
 - **`filters.js`** owns tabs, year filtering, sorting, past dates and week dividers for Events.
 - **`routines.js`** does the same for Routines, using the `filters.js` functions.
-- **`merge-dialog.js`** owns choosing and merging events.
+- **`bulk-select.js`** owns ticking events, the week and year shortcuts, and which ticked events the bar's Add and Skip buttons change. The shortcuts pass over events marked "Double-check" or "Possible duplicate".
+- **`bulk-add.js`** adds the ticked events one at a time, with progress and a Stop button. The list and toolbar are locked until it ends. An event that fails stays ticked with its reason and the rest carry on, but a problem that would stop them all, such as an expired sign-in or a lost connection, ends the run.
+- **`merge-dialog.js`** owns comparing and merging the ticked events.
 - **`busy-forms.js`** shows progress on slow forms.
 - **`own-changes.js`** tells the server which fields a parent changed, or which events the page shows. An old page then can't undo what the other parent has saved since. It also asks before a button throws away changes that haven't been saved.
 - **`app.js`** connects clicks and HTMX events to the others, so it loads last.

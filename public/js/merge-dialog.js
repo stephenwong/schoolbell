@@ -6,67 +6,8 @@
   var MERGE_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   var MERGE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-  var unticked = [];
-
-  function setMode(active) {
-    var toggle = document.querySelector("[data-merge-mode-toggle]");
-    if (toggle) toggle.setAttribute("aria-pressed", active ? "true" : "false");
-
-    var bar = document.querySelector("[data-merge-bar]");
-    if (bar) bar.hidden = !active;
-    if (document.body) document.body.classList.toggle("is-merge-mode", active);
-
-    var controls = document.querySelectorAll(".merge-select-control");
-    for (var i = 0; i < controls.length; i += 1) {
-      controls[i].hidden = !active;
-    }
-
-    if (!active) {
-      forgetUnticked();
-      var boxes = document.querySelectorAll("[data-merge-select]");
-      for (var j = 0; j < boxes.length; j += 1) {
-        boxes[j].checked = false;
-        var card = boxes[j].closest(".notice-card");
-        if (card) card.classList.remove("is-merge-selected");
-      }
-    }
-    updateBar();
-  }
-
-  function getSelectedMergeCards() {
-    var boxes = document.querySelectorAll("[data-merge-select]:checked");
-    var cards = [];
-    for (var i = 0; i < boxes.length; i += 1) {
-      var card = boxes[i].closest(".notice-card");
-      if (card) cards.push(card);
-    }
-    return cards;
-  }
-
-  function updateBar() {
-    var cards = getSelectedMergeCards();
-    var countEl = document.querySelector("[data-merge-count]");
-    if (countEl) countEl.textContent = String(cards.length);
-    var openBtn = document.querySelector("[data-merge-open]");
-    if (openBtn) openBtn.disabled = cards.length < MIN_MERGE || cards.length > MAX_MERGE;
-  }
-
-  // Unticks the cards a search hides. A pause at "2" on the way to "28 Dec"
-  // hides cards that the finished search shows, so their ticks come back until
-  // forgetUnticked() marks the search as finished.
-  function keepMatching(matches) {
-    var cards = getSelectedMergeCards().concat(unticked);
-    unticked = cards.filter(function (card) { return !matches(card); });
-    cards.forEach(function (card) {
-      var keep = unticked.indexOf(card) === -1;
-      card.querySelector("[data-merge-select]").checked = keep;
-      card.classList.toggle("is-merge-selected", keep);
-    });
-    updateBar();
-  }
-
-  function forgetUnticked() {
-    unticked = [];
+  function canMerge(count) {
+    return count >= MIN_MERGE && count <= MAX_MERGE;
   }
 
   function createFieldset(legendText) {
@@ -206,10 +147,10 @@
     var dialog = document.getElementById("merge-dialog");
     var body = document.querySelector("[data-merge-dialog-body]");
     var hidden = document.querySelector("[data-merge-dialog-hidden]");
-    var cards = getSelectedMergeCards();
+    var cards = window.SchoolBellBulkSelect.tickedCards();
     // Keep the existing programmatic guard semantics: only the minimum is
     // enforced here; the maximum is enforced by the disabled open button
-    // (updateBar), so a programmatic open with > MAX_MERGE still proceeds
+    // (bulk-select.js), so a programmatic open with > MAX_MERGE still proceeds
     // (the server caps merges at 10).
     if (!dialog || !body || !hidden || cards.length < MIN_MERGE) return;
 
@@ -346,10 +287,7 @@
   }
 
   window.SchoolBellMerge = {
-    setMode: setMode,
-    updateBar: updateBar,
-    keepMatching: keepMatching,
-    forgetUnticked: forgetUnticked,
+    canMerge: canMerge,
     openDialog: openDialog,
     closeDialog: closeDialog
   };

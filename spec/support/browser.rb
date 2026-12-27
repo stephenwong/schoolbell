@@ -127,11 +127,11 @@ RSpec.shared_context "with a real browser" do
 
   def session_cookie(response) = Array(response["set-cookie"]).join("\n")[/__session=[^;]*/]
 
-  # Opens merge mode from the Actions menu, then ticks the events named.
+  # Turns on Select events in the Actions menu, then ticks the events named.
   def start_merging(*titles)
     page.find("summary", text: "Actions").click
-    page.click_button("Select to merge")
-    titles.each { |title| page.find("[aria-label='Select #{title} to merge']").check }
+    page.click_button("Select events")
+    titles.each { |title| page.find("[aria-label='Select #{title}']").check }
   end
 
   def viewport(name) = page.current_window.resize_to(*BrowserHarness::VIEWPORTS.fetch(name))
@@ -160,6 +160,16 @@ RSpec.shared_context "with a real browser" do
     expect(page.evaluate_script("document.querySelector(#{selector.to_json}).matches(':focus-visible')")).to be(true)
   end
 
+  # The key repeats wherever the first press has moved the focus.
+  def hold_enter_on(selector)
+    page.execute_script("document.querySelector(#{selector.to_json}).focus()")
+    enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }
+    down = { type: "keyDown", text: "\r" }
+    [down, { **down, autoRepeat: true }, { type: "keyUp" }].each do |event|
+      page.driver.browser.page.command("Input.dispatchKeyEvent", **enter, **event)
+    end
+  end
+
   # The browser draws its own ring, so only ours proves that our rule is there.
   def focus_outline
     ring = "(({ outlineWidth, outlineStyle, outlineColor }) => [outlineWidth, outlineStyle, outlineColor].join(' '))"
@@ -184,10 +194,16 @@ RSpec.shared_context "with a real browser" do
     JS
   end
 
-  def screenshot(name)
+  # full: false gives only what is on screen, with the bar for selected events where a parent sees it.
+  def screenshot(name, full: true)
     return unless ENV["SCREENSHOTS"]
 
     FileUtils.mkdir_p(BrowserHarness::SCREENSHOT_DIR)
-    page.driver.save_screenshot(File.join(BrowserHarness::SCREENSHOT_DIR, "#{name}.png"), full: true)
+    path = File.join(BrowserHarness::SCREENSHOT_DIR, "#{name}.png")
+    return page.driver.save_screenshot(path, full: true) if full
+
+    # Ferrum's own would show the top of the page, which is blank once scrolled away.
+    shot = page.driver.browser.page.command("Page.captureScreenshot", format: "png")
+    File.binwrite(path, shot.fetch("data").unpack1("m"))
   end
 end

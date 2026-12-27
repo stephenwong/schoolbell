@@ -190,6 +190,7 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.status).to eq(200)
         expect(last_response.body)
           .to match(/class="week-divider is-current-week"[^>]*data-term-divider="term-2026-4"/)
+        expect(last_response.body).to include('class="week-divider-label" role="separator" aria-label="Term 4 · 2026"')
         expect(last_response.body).to include('data-term-current="true"')
       end
 

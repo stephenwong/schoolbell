@@ -10,7 +10,7 @@
 // data-start-time, data-needs-review,
 // data-empty-filter, data-today-iso, data-week-key, data-week-label,
 // data-week-range, and data-week-divider. Later-loaded scripts
-// (routines.js, busy-forms.js, app.js) reuse the SchoolBellFilters exports
+// (bulk-select.js, routines.js, busy-forms.js, app.js) reuse the SchoolBellFilters exports
 // below instead of re-reading that contract themselves.
 
 (function (global) {
@@ -341,6 +341,7 @@
       syncWeekDividers(list);
       syncTodayMarker(list, today);
     }
+    global.SchoolBellBulkSelect.refreshBar();
     refreshSearch(list, emptyState, visibleCount, counts, otherYearCounts);
   }
 
@@ -403,12 +404,13 @@
   function buildDivider(options) {
     var divider = document.createElement("div");
     divider.className = "week-divider" + (options.current ? " is-current-week" : "");
-    divider.setAttribute("role", "separator");
-    divider.setAttribute("aria-label", options.label);
     divider.setAttribute(options.attr, options.value);
 
     var labelEl = document.createElement("span");
     labelEl.className = "week-divider-label";
+    // Not on the whole heading: screen readers can pass over a button inside a separator.
+    labelEl.setAttribute("role", "separator");
+    labelEl.setAttribute("aria-label", options.label);
     labelEl.textContent = options.label;
     divider.appendChild(labelEl);
 
@@ -480,7 +482,21 @@
     list.insertBefore(marker, insertBeforeEl);
   }
 
+  // The dates too, because several weeks in a row can be School Holidays.
+  function buildWeekButton(weekKey, label, range) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-ghost btn-sm week-divider-select";
+    button.setAttribute("data-select-week", weekKey);
+    button.setAttribute("aria-label", "Select week, " + label + (range && ", " + range));
+    button.textContent = "Select week";
+    return button;
+  }
+
   function syncWeekDividers(list) {
+    // Only the signed-in Events page has the bar that acts on ticked events.
+    var selectable = document.querySelector("[data-merge-bar]") !== null;
+    var focusedWeek = document.activeElement.getAttribute("data-select-week");
     removeElements(list.querySelectorAll(".week-divider"));
 
     var cards = list.querySelectorAll(".notice-card");
@@ -503,8 +519,11 @@
         value: weekKey,
         current: false
       });
+      var button = selectable && buildWeekButton(weekKey, label, range);
+      if (button) divider.appendChild(button);
 
       list.insertBefore(divider, card);
+      if (button && weekKey === focusedWeek) button.focus({ preventScroll: true });
     }
   }
 

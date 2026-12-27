@@ -270,17 +270,21 @@ RSpec.describe "Getting started card" do
 
       describe "a change that sends the whole list back" do
         let(:id) { ->(digit) { digit.to_s * 64 } }
+        let(:now) { Time.now.utc.floor(6) }
 
         def changes
           { "/notices/merge_batch" => { "target_fingerprint" => id[2], "source_fingerprints" => [id[3]] },
             "/notices/#{id[4]}/merge" => { "target_fingerprint" => id[2] },
             "/notices/#{id[5]}/convert_to_routine" => {},
-            "/notices/skip_remaining" => { "shown" => id[1] }, "/notices/clear_skipped" => {} }
+            "/notices/skip_remaining" => { "shown" => id[1] },
+            "/notices/restore_selected" => { "fingerprints" => id[1], "skipped_at" => now.iso8601(6) },
+            "/notices/skip_selected" => { "fingerprints" => id[1] }, "/notices/clear_skipped" => {} }
         end
 
         def saved = [deps[:repo].list_notices.map { |notice| notice.slice(:title, :status) }, deps[:repo].list_routines]
 
         before do
+          allow(Time).to receive(:now).and_return(now) # Undo needs the time of the skip.
           (2..5).each { |digit| seed_event(id[digit], title: "Event #{digit}") }
           csrf
         end

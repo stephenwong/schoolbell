@@ -1,0 +1,32 @@
+<%# Acts on the events ticked in the list (BL-005). public/js/bulk-select.js fills in the numbers. %>
+<div class="merge-bar" data-merge-bar hidden tabindex="-1" role="region" aria-label="Selected events">
+  <div class="merge-bar-controls" data-bulk-controls>
+    <div class="merge-bar-top">
+      <div>
+        <p class="merge-bar-status" role="status"><strong><span data-merge-count>0</span> selected.</strong> <span data-bulk-note></span></p>
+        <p class="merge-bar-hints" role="status" aria-atomic="false"><span data-bulk-limit></span> <span data-bulk-ideas></span> <span data-bulk-reminders></span> <span data-merge-hint></span></p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" data-merge-cancel>Cancel</button>
+    </div>
+    <div class="merge-bar-group">
+      <select class="merge-bar-year" data-bulk-year aria-label="Year group to select" autocomplete="off" hidden>
+        <option value="">All years</option>
+      </select>
+      <button type="button" class="btn btn-ghost btn-sm" data-select-all>Select all</button>
+    </div>
+    <div class="merge-bar-group">
+      <button type="button" class="btn btn-primary btn-sm" data-bulk-add disabled>Add 0</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-bulk-skip disabled
+              hx-post="/notices/skip_selected"
+              hx-target="#notice-list"
+              hx-swap="outerHTML"
+              hx-disabled-elt="#notice-list button, #notice-list .form-grid input, [hx-target='#notice-list']">Skip 0</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-merge-open disabled>Compare &amp; merge</button>
+    </div>
+  </div>
+  <%# In place of the controls while events are being added (public/js/bulk-add.js). %>
+  <div class="merge-bar-run" data-bulk-run hidden>
+    <p class="merge-bar-status" id="bulk-progress" role="status" data-bulk-progress></p>
+    <button type="button" class="btn btn-secondary btn-sm" data-bulk-stop aria-describedby="bulk-progress">Stop</button>
+  </div>
+</div>

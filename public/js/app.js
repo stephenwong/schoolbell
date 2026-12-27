@@ -4,6 +4,8 @@
   var search = window.SchoolBellSearch;
   var filters = window.SchoolBellFilters;
   var routines = window.SchoolBellRoutines;
+  var bulk = window.SchoolBellBulkSelect;
+  var bulkAdd = window.SchoolBellBulkAdd;
   var merge = window.SchoolBellMerge;
 
   function isPlainTextResponse(text) {
@@ -171,12 +173,17 @@
 
     var mergeToggle = event.target.closest("[data-merge-mode-toggle]");
     if (mergeToggle) {
-      merge.setMode(mergeToggle.getAttribute("aria-pressed") !== "true");
+      var selecting = mergeToggle.getAttribute("aria-pressed") !== "true";
+      bulk.setMode(selecting);
+      // The menu closes around the button, which would lose the keyboard's place.
+      if (selecting) document.querySelector("[data-merge-bar]").focus();
+      else focusActions(event);
       return;
     }
 
     if (event.target.closest("[data-merge-cancel]")) {
-      merge.setMode(false);
+      bulk.setMode(false);
+      focusActions(event);
       return;
     }
 
@@ -190,14 +197,18 @@
     }
   });
 
-  document.addEventListener("change", function (event) {
-    var checkbox = event.target.closest("[data-merge-select]");
-    if (checkbox) {
-      var card = checkbox.closest(".notice-card");
-      if (card) card.classList.toggle("is-merge-selected", checkbox.checked);
-      merge.updateBar();
-    }
+  // A tap leaves the page where it is (a key press has no detail).
+  function focusActions(event) {
+    document.querySelector("[data-toolbar-actions] > summary").focus({ preventScroll: event.detail > 0 });
+  }
 
+  // Add moves the focus to Stop, and Cancel moves it to Actions. A key held down
+  // would go on repeating there.
+  document.addEventListener("keydown", function (event) {
+    if (event.repeat && event.target.closest("[data-bulk-stop], [data-toolbar-actions] > summary")) event.preventDefault();
+  });
+
+  document.addEventListener("change", function (event) {
     // An event can't start at 7 pm and last all day. Taking the time out again
     // puts back the tick that typing it removed.
     var startTime = event.target.closest("[data-edit-drawer] [name=start_time]");
@@ -232,11 +243,11 @@
 
   function applySearch() {
     applyPageFilters();
-    merge.keepMatching(search.matches);
+    bulk.keepMatching(search.matches);
   }
 
   document.addEventListener("DOMContentLoaded", function () {
-    search.init(applySearch, merge.forgetUnticked);
+    search.init(applySearch, bulk.forgetUnticked);
     filters.initFilters();
     routines.initRoutines();
     search.syncLinks();
@@ -299,12 +310,11 @@
       target.setAttribute("data-session-done", "true");
     }
     applyPageFilters();
-    // layout.erb loads merge-dialog.js before app.js, so SchoolBellMerge is always available here.
     var mergeToggle = document.querySelector("[data-merge-mode-toggle]");
-    merge.setMode(!!mergeToggle && mergeToggle.getAttribute("aria-pressed") === "true");
+    bulk.setMode(!!mergeToggle && mergeToggle.getAttribute("aria-pressed") === "true");
     if (target && target.id === "notice-list") {
       merge.closeDialog();
-      merge.setMode(false);
+      bulk.setMode(false);
     }
   }
 
@@ -356,20 +366,27 @@
     }
     clearHtmxErrors();
     applyPageFilters();
-    merge.updateBar();
   });
 
   // On the card whose button was pressed, because the top of the page can be a
   // long way off the screen. Another tab or a search may have hidden that card
   // since, and then the top of the list is where the parent will see it.
   function showHtmxError(message, target, signedOut) {
-    clearHtmxErrors();
     var banner = filters.createAlert(message, "data-htmx-error", "true");
     if (signedOut) banner.append(" ", signInLink());
+    if (bulkAdd.holdError(banner, target)) return;
+    clearHtmxErrors();
     var dialog = document.getElementById("merge-dialog");
     var dialogBody = dialog && dialog.open ? dialog.querySelector("[data-merge-dialog-body]") : null;
     var card = dialogBody ? null : target && target.isConnected && target.closest(".notice-card");
     if (card && !card.hidden) {
+      var fromRun = card.querySelectorAll("[data-bulk-error]");
+      if (fromRun.length > 0) {
+        // Show why still leads here, so the new reason has to last as long.
+        filters.removeElements(fromRun);
+        banner.removeAttribute("data-htmx-error");
+        banner.setAttribute("data-bulk-error", "");
+      }
       banner.classList.add("notice-alert");
       card.appendChild(banner);
     } else {

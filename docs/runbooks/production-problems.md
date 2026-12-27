@@ -90,7 +90,7 @@ The page says why a scan failed. The same reason is in the `newsletter_ingest_fa
 | You see | Do this |
 |---|---|
 | An event is missing | Search for it, look in every tab, and press **Show all year groups**. If it isn't there, look for its title in the `ingestion_item_dropped` log event: `low_relevance` means the AI judged it not worth listing, and `routine_overlap` means it matched a weekly routine. You can press **Rescan** on the newsletter, but there is no way to add an event by hand |
-| The same event twice | **Actions ▾ → Clean up duplicates**. If they are still separate, use **Actions ▾ → Select to merge** |
+| The same event twice | **Actions ▾ → Clean up duplicates**. If they are still separate, use **Actions ▾ → Select events**, tick both and press **Compare & merge** |
 | Two different events became one | There is no undo. Edit the card that is left, and add the other event straight to Google Calendar |
 | A wrong date, time or place | Press **Edit**. If it keeps happening, see [Changing what the AI reads](ai-extraction.md) |
 | The same newsletter listed twice | Press **Rescan** on the one to keep. It absorbs the other if both have the same link and print a date in the same week. Copies whose heading prints no date stay listed, because they may be different issues |

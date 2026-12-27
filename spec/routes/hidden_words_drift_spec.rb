@@ -17,8 +17,10 @@ RSpec.describe "Hidden words, compared with items that never existed" do
   let(:pages) { %w[/events /events?all=1 /routines /routines?all=1 /newsletters] }
   let(:first) { fingerprint(0) }
   let(:routine) { fingerprint(100) }
+  let(:now) { Time.now.utc.floor(6) }
   # In this order: the Getting started card goes once something is added to the
   # calendar, and each Skip remaining needs an event brought back for it to skip.
+  # The two buttons for ticked events also get a hidden one, as an old page would send.
   let(:buttons) do
     [["/notices/#{first}/edit", { "title" => "Sports 0", "start_date" => monday.iso8601 }],
      ["/notices/#{first}/skip"], ["/notices/#{first}/restore"],
@@ -30,6 +32,9 @@ RSpec.describe "Hidden words, compared with items that never existed" do
      ["/notices/merge_batch", { "target_fingerprint" => first, "source_fingerprints" => [fingerprint(13)] }],
      ["/notices/#{fingerprint(12)}/restore"], ["/notices/skip_remaining"],
      ["/notices/#{fingerprint(14)}/restore"], ["/notices/skip_remaining?all=1"],
+     ["/notices/restore_selected", { "fingerprints" => [12, 14, 1012].map { |n| fingerprint(n) }.join(","),
+                                     "skipped_at" => now.iso8601(6) }],
+     ["/notices/skip_selected", { "fingerprints" => [12, 14, 1000].map { |n| fingerprint(n) }.join(",") }],
      ["/notices/clear_skipped"], ["/notices/clear_skipped?all=1"]]
   end
 
@@ -72,6 +77,12 @@ RSpec.describe "Hidden words, compared with items that never existed" do
     end
   end
 
+  # Its other event is hidden in one family and missing in the other.
+  def seed_flagged
+    seed_notice(fingerprint(50), title: "Flagged", start_date: monday.iso8601,
+                                 possible_duplicate_of: fingerprint(1000), possible_duplicate_title: "Parish Mass 0")
+  end
+
   # Everything the family sees, without form tokens and the count of hidden items.
   def responses
     seen = pages.to_h { |path| [path, (get path) && comparable] }
@@ -94,19 +105,27 @@ RSpec.describe "Hidden words, compared with items that never existed" do
   end
 
   it "gives the same pages and button results, and leaves the hidden items alone" do
+    # Undo sends the time of the skip, so both families need the same one.
+    allow(Time).to receive(:now).and_return(now)
     start_family(hidden_words: ["Mass"])
     seed_items("Sports", "Library")
     seed_items("Parish Mass", "Choir Mass", from: 1000)
+    seed_flagged
     before = hidden_items
     expect(before.size).to eq(24)
     filtered = responses
     expect(hidden_items).to eq(before)
 
-    start_family(hidden_words: [])
+    # With no words at all, a merge is offered even when the other event has gone.
+    start_family(hidden_words: ["Nothing has this"])
     seed_items("Sports", "Library")
+    seed_flagged
     without = responses
 
     expect(filtered.values.map(&:first).uniq).to eq([200])
+    expect(filtered["POST /notices/restore_selected"].last).to include("Brought back 2 events. Left 1 event alone")
+    expect(filtered["/events"].last).to include("Flagged", 'data-possible-duplicate="false"')
+    expect(filtered["/events"].last).not_to include("Possible duplicate", 'data-possible-duplicate="true"')
     expect(filtered.reject { |path, seen| seen == without[path] }.keys).to eq([])
   end
 

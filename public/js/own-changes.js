@@ -38,22 +38,28 @@
 
   // A reply replaces a card, the list or the page, along with anything typed
   // there. So ask first, unless the changes are the ones being saved.
-  function keepTyping(area, source) {
-    var forms = area.querySelectorAll("[data-edit-drawer]:not([hidden]) form.form-grid");
-    var unsaved = Array.prototype.some.call(forms, function (form) {
-      return form !== source && changedFields(form) !== "";
+  function keepTyping(areas, source) {
+    var unsaved = areas.some(function (area) {
+      var forms = area.querySelectorAll("[data-edit-drawer]:not([hidden]) form.form-grid");
+      return Array.prototype.some.call(forms, function (form) {
+        return form !== source && changedFields(form) !== "";
+      });
     });
     return unsaved && !window.confirm("You haven't saved your changes. Carry on without them?");
   }
 
   document.addEventListener("htmx:confirm", function (event) {
-    if (keepTyping(event.detail.target, event.detail.elt)) event.preventDefault();
+    // Adding several events asks once, before it starts.
+    if (window.SchoolBellBulkAdd.isSending(event.detail.elt)) return;
+    if (keepTyping([event.detail.target], event.detail.elt)) event.preventDefault();
   });
 
   // Before busy-forms.js, which would leave the button saying "Checking…".
   document.addEventListener("submit", function (event) {
-    if (event.target.hasAttribute("hx-post") || !keepTyping(document, event.target)) return;
+    if (event.target.hasAttribute("hx-post") || !keepTyping([document], event.target)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
+
+  window.SchoolBellOwnChanges = { keepTyping: keepTyping };
 })();

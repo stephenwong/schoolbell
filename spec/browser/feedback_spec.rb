@@ -82,6 +82,7 @@ RSpec.describe "What the page says after a button is pressed" do
   it "shows that Clean up duplicates is working" do
     page.visit "/events"
     page.execute_script("document.addEventListener('submit', (event) => event.preventDefault())")
+    start_merging("Event 9")
     page.find("summary", text: "Actions").click
     page.click_button("Clean up duplicates")
     expect(page.has_button?("Checking…", disabled: true)).to be(true)
@@ -91,9 +92,17 @@ RSpec.describe "What the page says after a button is pressed" do
     expect(look).to eq(["0.9", "wait"])
 
     # Nothing can be typed that would be thrown away when it finishes.
-    page.execute_script("document.querySelector('#{low_card} [data-edit-toggle]').focus()")
-    expect(page.evaluate_script("document.activeElement.hasAttribute('data-edit-toggle')")).to be(false)
+    # Nor can ticked events be added, because the new page would cut that short.
+    expect(page.has_button?("Add 1")).to be(true)
+    reachable = lambda do
+      ["#{low_card} [data-edit-toggle]", "[data-bulk-add]"].select do |button|
+        page.evaluate_script("(() => { const button = document.querySelector(#{button.to_json}); button.focus(); " \
+                             "return document.activeElement === button; })()")
+      end
+    end
+    expect(reachable.call).to eq([])
     page.execute_script("window.dispatchEvent(new Event('pageshow'))")
+    expect(reachable.call.size).to eq(2)
     page.find(low_card).click_button("Edit")
     expect(page.find(low_card).has_field?("title")).to be(true)
   end

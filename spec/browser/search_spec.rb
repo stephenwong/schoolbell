@@ -24,7 +24,7 @@ RSpec.describe "Search in a real browser" do
   end
 
   def merge_count?(number) = page.has_css?("[data-merge-count]", exact_text: number.to_s)
-  def merge_box(title) = page.find("[aria-label='Select #{title} to merge']")
+  def merge_box(title) = page.find("[aria-label='Select #{title}']")
   def shown = page.all(".notice-card").map { |card| card.find(".notice-title, .skipped-title").text }
   def shows?(*titles) = page.has_css?(".notice-card", count: titles.size) && shown.sort == titles.sort
   def tab(name) = page.find("[data-status-filter=#{name}], [data-routine-status-filter=#{name}]")
@@ -220,15 +220,18 @@ RSpec.describe "Search in a real browser" do
       expect(shows?("Swimming Carnival", "Swim Trials")).to be(true)
     end
 
-    it "hides the bulk actions while searching" do
+    it "hides the bulk actions while searching, except for ticked events" do
       bulk = "[data-bulk-action]"
       page.find("summary", text: "Actions").click
       expect(page.has_css?(bulk, count: 3)).to be(true)
 
       search("swim")
       page.find("summary", text: "Actions").click
-      expect(page.has_button?("Select to merge")).to be(true)
       expect(page.has_no_css?(bulk)).to be(true)
+      page.click_button("Select events")
+      page.click_button("Select all")
+      expect(page.has_button?("Add 1") && page.has_button?("Skip 1")).to be(true)
+      expect(merge_box("Swimming Carnival")).to be_checked
 
       page.find("[aria-label='Clear search']").click
       page.find("summary", text: "Actions").click
@@ -305,7 +308,7 @@ RSpec.describe "Search in a real browser" do
       # finishes the search first.
       type_slowly("fair")
       expect(merge_count?(0)).to be(true)
-      page.execute_script("SchoolBellMerge.setMode(false)")
+      page.execute_script("SchoolBellBulkSelect.setMode(false)")
       page.find("[data-search-box]").set("")
       expect(shows?("Swimming Carnival", "Swim Trials", "Book Fair")).to be(true)
       expect(page.has_no_css?(".is-merge-selected")).to be(true)

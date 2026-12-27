@@ -91,12 +91,13 @@ RSpec.describe "SchoolBell /events and /notices" do
 
         get "/events"
         expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("Select to merge")
+        expect(last_response.body).to include("Select events")
         expect(last_response.body).not_to include('action="/notices/deduplicate"')
         expect(last_response.body).to include(%(data-merge-fp="#{fp2}"))
         expect(last_response.body).to include(%(data-merge-status="skipped"))
         expect(last_response.body).to include(%(data-merge-select value="#{fp2}"))
         expect(last_response.body).to include(%(data-merge-select value="#{fp1}"))
+        expect(last_response.body).to include('aria-label="Select Past Fete"', 'aria-label="Select Skipped Fete"')
       end
 
       it "exposes source quotes for merge differentiation on normal and skipped cards" do
@@ -115,13 +116,13 @@ RSpec.describe "SchoolBell /events and /notices" do
         seed_notice(fp1, title: "Lone Fete", start_date: (Date.today - 7).iso8601, status: "pending")
         get "/events"
         expect(last_response.status).to eq(200)
-        expect(last_response.body).not_to include("Select to merge")
+        expect(last_response.body).not_to include("Select events")
 
         seed_notice(fp1, title: "Lone Fete", start_date: (Date.today + 7).iso8601)
         deps[:repo].update_notice_sync(fp1, status: "skipped")
         get "/events"
         expect(last_response.body).to include("Lone Fete")
-        expect(last_response.body).not_to include("Select to merge")
+        expect(last_response.body).not_to include("Select events")
       end
 
       it "offers merge for two past skipped events via the past bucket alone" do
@@ -130,7 +131,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
         get "/events"
         expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("Select to merge")
+        expect(last_response.body).to include("Select events")
         expect(last_response.body).to include(%(data-merge-select value="#{fp1}"))
         expect(last_response.body).to include(%(data-merge-select value="#{fp2}"))
       end
@@ -353,10 +354,15 @@ RSpec.describe "SchoolBell /events and /notices" do
       flagged = { possible_duplicate_of: fp_non_htmx, possible_duplicate_title: "Fair" }
       seed_notice(fp1, title: "Fete", **flagged)
       get "/events"
-      expect(last_response.body).to include("Merge into existing")
+      expect(last_response.body).to include("Merge into existing", 'data-possible-duplicate="true"')
 
-      seed_notice(fp1, title: "Fete", status: "approved", sync_status: "synced", cal_event_id: "gcal-1", **flagged)
+      deps[:repo].update_notice_sync(fp1, status: "skipped")
       get "/events"
+      expect(last_response.body).to include('data-possible-duplicate="false"')
+
+      deps[:repo].update_notice_sync(fp1, status: "approved", sync_status: "synced", cal_event_id: "gcal-1")
+      get "/events"
+      expect(last_response.body).to include('data-possible-duplicate="false"')
       expect(last_response.body).not_to include("Merge into existing")
     end
 
