@@ -13,8 +13,9 @@ RSpec.describe "Firestore reads per request" do
     repo.save_newsletter("c" * 64, source_url: "https://school.example.edu.au/enews?nid=1", status: "ok")
     seed_notice("1" * 64, start_date: (Date.today + 7).iso8601, newsletter_sha256: "c" * 64)
     csrf
-    allow(repo).to receive(:family_settings).and_call_original
-    allow(repo).to receive(:list_newsletters).and_call_original
+    %i[family_settings list_newsletters list_notices list_routines].each do |read|
+      allow(repo).to receive(read).and_call_original
+    end
   end
 
   %w[/events /routines /newsletters].each do |path|
@@ -25,6 +26,14 @@ RSpec.describe "Firestore reads per request" do
       expect(repo).to have_received(:family_settings).once
       expect(repo).to have_received(:list_newsletters).once
     end
+  end
+
+  it "reads settings, events and routines once for /week, and no newsletters" do
+    get "/week"
+
+    expect(last_response.status).to eq(200)
+    %i[family_settings list_notices list_routines].each { |read| expect(repo).to have_received(read).once }
+    expect(repo).not_to have_received(:list_newsletters)
   end
 
   it "reads them once when an event is skipped, card and guide included" do

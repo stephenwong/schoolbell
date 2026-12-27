@@ -1,0 +1,8 @@
+<%# Mark done or Undo. A plain form, so the address says what was ticked and the page
+    needs no script. `name` says which to-do it is, for screen readers. %>
+<% path = "/notices/#{record[:fingerprint]}/#{action}" %>
+<form class="week-to-do-form" method="post" action="<%= path %>" data-busy-form>
+  <%== csrf_tag(path) %>
+  <input type="hidden" name="return_to" value="<%= SchoolBell::AdminEventsReminderHandlers::WEEK_PAGE %>">
+  <button type="submit" class="btn btn-ghost btn-sm" aria-label="<%= name %>"><%= label %></button>
+</form>

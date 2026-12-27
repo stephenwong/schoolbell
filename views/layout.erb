@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="<%= asset_path("/css/edit-drawer.css") %>">
   <link rel="stylesheet" href="<%= asset_path("/css/merge-dialog.css") %>">
   <link rel="stylesheet" href="<%= asset_path("/css/forms.css") %>">
+  <link rel="stylesheet" href="<%= asset_path("/css/week.css") %>">
   <script src="<%= asset_path("/htmx.min.js") %>" defer></script>
   <script src="<%= asset_path("/js/search.js") %>" defer></script>
   <script src="<%= asset_path("/js/filters.js") %>" defer></script>
@@ -49,6 +50,7 @@
           <a class="nav-link" href="/demo/newsletters" <%== nav_current_attr("/demo/newsletters") %>>Newsletters</a>
           <a class="btn btn-primary nav-cta" href="/auth/login">Sign in with Google</a>
         <% else %>
+          <a class="nav-link" href="/week" <%== nav_current_attr("/week") %>>This week</a>
           <a class="nav-link" href="/events" <%== nav_current_attr("/events") %>>Events</a>
           <a class="nav-link" href="/routines" <%== nav_current_attr("/routines") %>>Routines</a>
           <a class="nav-link" href="/newsletters" <%== nav_current_attr("/newsletters") %>>Newsletters</a>

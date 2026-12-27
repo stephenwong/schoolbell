@@ -268,6 +268,32 @@ RSpec.describe SchoolBell::TermCalendar do
     end
   end
 
+  describe ".school_day? and .next_school_day" do
+    it "knows when children are at school, and when they next are" do
+      days = {
+        "a term day" => ["2026-11-10", true, "2026-11-10"],
+        "a weekend in term" => ["2026-11-14", false, "2026-11-16"],
+        "the last day of term" => ["2026-09-25", true, "2026-09-25"],
+        "the first weekday after term" => ["2026-09-28", false, "2026-10-12"],
+        "the weekend after term" => ["2026-09-26", false, "2026-10-12"],
+        "a staff-only day" => ["2027-04-27", false, "2027-04-29"],
+        "the day children start" => ["2027-04-29", true, "2027-04-29"],
+        "New Year" => ["2027-01-01", false, "2027-02-03"],
+        "the summer before New Year" => ["2026-12-21", false, "2027-02-03"],
+        "the last holiday in the table" => ["2030-12-20", false, nil],
+        "a year outside the table" => ["2031-01-01", true, nil],
+        "a weekend outside the table" => ["2031-01-04", false, nil]
+      }
+
+      seen = days.transform_values do |iso, *|
+        date = Date.iso8601(iso)
+        [iso, described_class.school_day?(date), described_class.next_school_day(date)&.iso8601]
+      end
+
+      expect(seen).to eq(days)
+    end
+  end
+
   describe "NSW_TERMS data" do
     it "has four sequential, non-overlapping terms in each of a run of years" do
       years = described_class::NSW_TERMS.keys.sort

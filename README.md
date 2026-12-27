@@ -20,7 +20,7 @@ School newsletters bury dates, permission deadlines and weekly routines in long 
 
 **It's built for one household** that runs its own copy:
 
-- **School terms:** NSW public school terms (Eastern division), 2025 to 2030. Schools with other term dates may see the wrong term and week labels, and weekly routines may start or stop on the wrong dates, so check them before adding.
+- **School terms:** NSW public school terms (Eastern division), 2025 to 2030. Schools with other term dates may see the wrong term and week labels, weekly routines may start or stop on the wrong dates, and This week may show or hide them on the wrong days. Check them before adding.
 - **Year groups:** Kindergarten to Year 6.
 - **Newsletters:** public web pages, such as Schoolzine, from the school sites you list. PDFs and pages behind a login don't work.
 
@@ -47,6 +47,7 @@ flowchart LR
 - 🧭 **Getting started card** that walks new users through the three steps.
 - 🖼️ **Reads flyers too:** up to 6 images per newsletter, skipping ads, logos and galleries, and putting flyers ahead of photos.
 - 🔁 **Duplicate handling:** repeats are merged, and possible duplicates are flagged for you to decide.
+- 🗓️ **This week:** one page with what is on today and over the next six days, with your children's names on each item, due dates and overdue to-dos.
 - 📋 **Review tabs** (Upcoming, To-do, To review, Added, Skipped, Past) with editing and Undo.
 - ☑️ **Select events:** tick a week, a year group or single events, then add up to 25, skip them all or merge duplicates. A bulk skip has Undo, and asks first if another of your children's year groups has the event too.
 - 🎒 **What to bring or wear:** what the newsletter says, or an AI suggestion that is always marked as one and reaches the calendar only when you tap "Use this".

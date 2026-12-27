@@ -79,8 +79,7 @@
           <% unless expires_linked || expires_iso.to_s.empty? %>
             <span class="meta-item meta-kept">Not in calendar · kept until <%= format_short_date(expires_iso) %></span>
           <% end %>
-          <% effective_label_text = routine[:effective_label].to_s.strip %>
-          <% if !effective_label_text.empty? && !effective_label_text.match?(/\ATerm\s*[1-4]\z/i) %>
+          <% if SchoolBell::TermCalendar::Labels.beyond_term(routine[:effective_label]) %>
             <span class="section-tag"><%= routine[:effective_label] %></span>
           <% end %>
         </div>

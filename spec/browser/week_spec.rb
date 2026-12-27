@@ -1,0 +1,112 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require_relative "../support/fake_deps"
+require_relative "../support/browser"
+
+RSpec.describe "This week in a real browser" do
+  include_context "with a real browser"
+
+  let(:repo) { deps[:repo] }
+
+  # Before anything that reads the date. Routines only show on a school day.
+  before { be_on("2026-11-03") }
+
+  def be_on(day)
+    allow(Date).to receive(:today).and_return(Date.iso8601(day))
+  end
+
+  def open_week
+    sign_in
+    page.visit "/week"
+    expect(page).to have_css(".week-page")
+  end
+
+  def id(number) = format("%064x", number)
+  def event(number, title, day, **) = seed_notice(id(number), title: title, start_date: day, status: "approved", **)
+
+  def routine(number, title, days, **)
+    seed_routine(id(number), title: title, days_of_week: days, status: "synced", effective_label: "Term 4",
+                             start_date: "2026-10-12", end_date: "2026-12-18", **)
+  end
+
+  def seed_family
+    repo.save_children([{ name: "Mia", year_group: "Year 3" }, { name: "Jack", year_group: "Year 5" },
+                        { name: "Sam", year_group: "Kindergarten" }])
+    repo.save_hidden_words(["Mass"], [])
+  end
+
+  def seed_full_week
+    seed_family
+    event(1, "Medical forms", "2026-10-30", action_required: true, year_groups: ["Year 5"])
+    event(2, "Stage 3 Camp", "2026-11-02", end_date: "2026-11-05", year_groups: ["Year 5"], location: "Lakeside")
+    event(3, "Kindergarten Orientation and Welcome Morning Tea for New and Returning Families", "2026-11-04",
+          all_day: false, start_time: "09:30", end_time: "11:00", status: "pending",
+          location: "https://school.example.edu.au/#{"events" * 12}")
+    event(4, "Zoo Excursion", "2026-11-19", year_groups: ["Year 3"], deadline: "2026-11-05",
+                                            action_required: "Return the permission note and pay online")
+    event(5, "Sports Day", "2026-11-06", prep_notes: "Hat, water bottle and sunscreen", action_required: "Pay $5")
+    event(6, "Book Fair", "2026-11-09", sync_status: "detached", prep_idea: "Coins", prep_idea_used: true)
+    event(7, "Swim School", "2026-11-06", year_groups: ["Year 1"])
+    event(8, "All Saints Mass", "2026-11-06", status: "pending")
+    routine(20, "Library Day", ["TU"], year_groups: ["Year 3"], effective_label: "First and third Tuesday")
+    routine(21, "Sports Uniform", %w[TU TH], year_groups: [])
+    routine(22, "Band", ["TH"], year_groups: ["Year 5"], status: "pending")
+  end
+
+  def problems_at(widths)
+    widths.to_h do |width|
+      page.current_window.resize_to(width, 800)
+      yield width
+      [width, layout_problems + page.evaluate_script(<<~JS)]
+        Array.from(document.querySelectorAll(".week-page *"))
+          .filter((el) => el.scrollWidth > el.clientWidth && el.clientWidth > 1 && getComputedStyle(el).display !== "inline")
+          .map((el) => "spills: " + el.className)
+      JS
+    end
+  end
+
+  {
+    "full" => ["2026-11-03", :seed_full_week, ".week-overdue"],
+    "quiet" => ["2026-11-03", :seed_quiet_week, "#week-coming-up li"],
+    "holidays" => ["2026-12-29", :seed_quiet_week, ".week-holidays"]
+  }.each do |name, (day, seed, content)|
+    it "fits a #{name} week on every screen, and can be read out" do
+      be_on(day)
+      send(seed)
+      open_week
+      expect(page).to have_css(content)
+
+      problems = problems_at([360, 375, 768, 1206]) { |width| screenshot("week-#{name}-#{width}") }
+      expect(problems.values.flatten).to eq([]), problems.inspect
+      viewport(:phone)
+      expect(axe_violations).to eq([])
+    end
+  end
+
+  def seed_quiet_week
+    seed_family
+    event(1, "Sports Day", "2026-11-06", prep_notes: "Hat")
+    event(2, "Year 3 Concert", "2027-02-11", year_groups: ["Year 3"], deadline: "2027-02-05", action_required: true)
+    event(3, "Swimming Carnival", "2027-02-18", end_date: "2027-02-19", status: "pending")
+    routine(20, "Library Day", ["TU"], year_groups: ["Year 3"])
+  end
+
+  it "takes a keyboard from Mark done to a message about it, then to Undo" do
+    seed_full_week
+    open_week
+    tab_to(".week-day .week-to-do-form button")
+    expect(focus_outline).to eq("2px solid rgb(15, 118, 110)")
+    page.driver.browser.keyboard.type(:Enter)
+
+    expect(page).to have_css("#week-ticked:focus", exact_text: "Marked Zoo Excursion done")
+    problems = problems_at([360, 375, 768, 1206]) { |width| screenshot("week-ticked-#{width}") }
+    expect(problems.values.flatten).to eq([]), problems.inspect
+    expect(axe_violations).to eq([])
+    page.driver.browser.keyboard.type(:Tab)
+    expect(page.evaluate_script("document.activeElement.getAttribute('aria-label')")).to eq("Undo: Zoo Excursion")
+    page.driver.browser.keyboard.type(:Enter)
+    expect(page).to have_no_css("#week-ticked")
+    expect(page).to have_css("button[aria-label=\"Mark done: Zoo Excursion, due Thu 5 Nov\"]")
+  end
+end

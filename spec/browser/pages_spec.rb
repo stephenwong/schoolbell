@@ -10,6 +10,9 @@ RSpec.describe "Pages in a real browser" do
   let(:newsletter_sha) { "c" * 64 }
 
   before do
+    # A Tuesday in term, because This week leaves routines out in the holidays.
+    allow(Date).to receive(:today).and_return(Date.new(2026, 11, 3))
+    allow(Time).to receive(:now).and_return(Time.new(2026, 11, 3, 9))
     # Consecutive days, so the tiles cover all seven weekday names.
     7.times do |i|
       seed_notice((i + 1).to_s * 64, title: "Event number #{i + 1}", start_date: (Date.today + 5 + i).iso8601,
@@ -51,7 +54,8 @@ RSpec.describe "Pages in a real browser" do
   # What each page must show, so the checks below cannot pass on missing content.
   cards = %w[.date-tile .notice-title]
   newsletters = %w[.nl-tile .nl-title]
-  { "/events" => cards, "/routines" => cards, "/newsletters" => newsletters, "/settings" => %w[.children-form],
+  { "/week" => %w[.week-row .week-to-do-form], "/events" => cards, "/routines" => cards,
+    "/newsletters" => newsletters, "/settings" => %w[.children-form],
     "/demo" => cards, "/demo/routines" => cards, "/demo/newsletters" => newsletters }.each do |path, content|
     it "renders #{path} cleanly at every width", :aggregate_failures do
       name = path.delete_prefix("/").tr("/", "-")

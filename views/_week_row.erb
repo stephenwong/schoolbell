@@ -1,0 +1,39 @@
+<%# One WeekPlan::Row. `list` is :day, :overdue or :coming_up. The title opens the full card. %>
+<% record = row.record %>
+<li class="week-row">
+  <img src="<%= event_icon_for(record) %>" alt="" width="44" height="44" class="event-icon">
+  <div class="week-row-body">
+    <div class="week-row-head">
+      <h4><a href="<%= newsletter_item_href(record, kind: row.kind == :routine ? :routines : :events, demo_mode: demo_mode) %>"><%= record[:title] %></a></h4>
+      <% if row.status == :to_review %>
+        <span class="badge badge-review">To review</span>
+      <% elsif row.status == :removed %>
+        <span class="badge badge-review">Removed from Calendar</span>
+      <% end %>
+    </div>
+    <div class="notice-meta">
+      <% if list == :coming_up %><strong class="meta-item"><%= week_short_date(row.date) %></strong><% end %>
+      <% row.who.each do |name| %>
+        <span class="year-tag"><%= name %></span>
+      <% end %>
+      <% if week_row_time(row) %><span class="meta-item"><%= week_row_time(row) %></span><% end %>
+      <% if week_event_date(row) %><span class="meta-item">Event on <%= week_event_date(row) %></span><% end %>
+      <% if row.kind == :event && !record[:location].to_s.strip.empty? %><span class="meta-item"><%= record[:location] %></span><% end %>
+      <% if row.label %><span class="section-tag"><%= row.label %></span><% end %>
+    </div>
+    <% prep = SchoolBell::PrepDetails.line(record) if row.kind == :event %>
+    <% if prep %><p class="prep-callout"><%= prep %></p><% end %>
+    <% lead, wording = week_to_do(row, overdue: list == :overdue) %>
+    <% if lead %>
+      <div class="action-callout<%= " week-to-do-done" if row.to_do == :done %>">
+        <span class="week-to-do-text"><strong><%= lead %></strong> <%= wording %></span>
+        <% if row.to_do == :done %>
+          <span class="badge badge-added">Done</span>
+        <% elsif row.to_do == :open %>
+          <% due = SchoolBell::ToDos.due_date(record) %>
+          <%== render("_week_to_do_form", locals: { record: record, action: "to_do_done", label: "Mark done", name: "Mark done: #{record[:title]}#{", due #{week_short_date(due)}" if due}", demo_mode: demo_mode }) %>
+        <% end %>
+      </div>
+    <% end %>
+  </div>
+</li>

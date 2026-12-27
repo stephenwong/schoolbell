@@ -6,6 +6,7 @@ module SchoolBell
     # newsletter's title names.
     module Labels
       TERM_REGEX = /\bTerm\s*([1-4])\b/i
+      ONLY_A_TERM_REGEX = /\ATerm\s*[1-4]\z/i
       YEAR_REGEX = /\b(20\d{2})\b/
       # "Term 1 2027" or "2027 Term 1", but not the postcode in "NSW 2029 Term 1".
       TERM_YEAR_REGEX = /(?:(?<!NSW )\b(20\d{2}),?\s+)?\bTerm\s*[1-4]\b(?:[\s,(]+(20\d{2})\b)?/i
@@ -75,6 +76,12 @@ module SchoolBell
       def term_year(text)
         before, after = TERM_YEAR_REGEX.match(in_digits(text))&.captures
         (after || before)&.to_i
+      end
+
+      # A label that says more than "Term 4", such as "First and third Friday".
+      def beyond_term(text)
+        text = text.to_s.strip
+        text unless text.empty? || ONLY_A_TERM_REGEX.match?(text)
       end
 
       def next_term?(text)

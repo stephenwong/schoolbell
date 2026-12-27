@@ -5,12 +5,14 @@ require_relative "security/static_assets"
 require_relative "term_calendar"
 require_relative "view_helpers/newsletter_helpers"
 require_relative "view_helpers/notice_routine_helpers"
+require_relative "view_helpers/week_helpers"
 require_relative "year_groups"
 
 module SchoolBell
   module ViewHelpers
     include NewsletterHelpers
     include NoticeRoutineHelpers
+    include WeekHelpers
 
     STATUS_LABELS = { "pending" => "To review", "approved" => "Added", "skipped" => "Skipped" }.freeze
     SYNC_STATUS_LABELS = { "synced" => "In Calendar", "updated" => "In Calendar",
@@ -103,6 +105,7 @@ module SchoolBell
     # "/demo" would also match it).
     def page_title
       segments = request.path.split("/").reject(&:empty?)
+      return "This week · SchoolBell" if segments.include?("week")
       return "Routines · SchoolBell" if segments.include?("routines")
       return "Newsletters · SchoolBell" if segments.include?("newsletters")
       return "Settings · SchoolBell" if segments.include?("settings")

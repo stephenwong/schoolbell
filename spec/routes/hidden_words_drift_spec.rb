@@ -13,8 +13,10 @@ RSpec.describe "Hidden words, compared with items that never existed" do
 
   let(:sha) { "c" * 64 }
   let(:other_sha) { "d" * 64 }
-  let(:monday) { SchoolBell::TermCalendar.monday_of(Date.today + 7) }
-  let(:pages) { %w[/events /events?all=1 /routines /routines?all=1 /newsletters] }
+  # A Tuesday in Term 4, so that This week has routines and Monday's events.
+  let(:today) { Date.new(2026, 11, 3) }
+  let(:monday) { today + 6 }
+  let(:pages) { %w[/week /events /events?all=1 /routines /routines?all=1 /newsletters] }
   let(:first) { fingerprint(0) }
   let(:routine) { fingerprint(100) }
   let(:now) { Time.now.utc.floor(6) }
@@ -73,7 +75,8 @@ RSpec.describe "Hidden words, compared with items that never existed" do
     end
     %w[pending synced skipped].product([["Year 2"], ["Year 5"]]).each_with_index do |(status, years), i|
       seed_routine(fingerprint(from + 100 + i), title: "#{routine_title} #{i}", status: status, year_groups: years,
-                                                newsletter_sha256: sha)
+                                                newsletter_sha256: sha, effective_label: "Term 4",
+                                                start_date: "2026-10-12", end_date: "2026-12-18")
     end
   end
 
@@ -107,6 +110,7 @@ RSpec.describe "Hidden words, compared with items that never existed" do
   it "gives the same pages and button results, and leaves the hidden items alone" do
     # Undo sends the time of the skip, so both families need the same one.
     allow(Time).to receive(:now).and_return(now)
+    allow(Date).to receive(:today).and_return(today)
     start_family(hidden_words: ["Mass"])
     seed_items("Sports", "Library")
     seed_items("Parish Mass", "Choir Mass", from: 1000)
@@ -126,6 +130,8 @@ RSpec.describe "Hidden words, compared with items that never existed" do
     expect(filtered["POST /notices/restore_selected"].last).to include("Brought back 2 events. Left 1 event alone")
     expect(filtered["/events"].last).to include("Flagged", 'data-possible-duplicate="false"')
     expect(filtered["/events"].last).not_to include("Possible duplicate", 'data-possible-duplicate="true"')
+    # Without these, two empty pages would match.
+    expect(filtered["/week"].last).to include("Sports 0", "Sports 6", "Library 0", "Library 2", "Mark done")
     expect(filtered.reject { |path, seen| seen == without[path] }.keys).to eq([])
   end
 
@@ -139,7 +145,8 @@ RSpec.describe "Hidden words, compared with items that never existed" do
 
     expect(reads.select { |_file, count| count.positive? }).to eq(
       "admin_events_handlers.rb" => 1, "admin_newsletters_handlers.rb" => 2, "admin_routines_handlers.rb" => 1,
-      "admin_settings_handlers.rb" => 2, "guide_responses.rb" => 2, "request_records.rb" => 2, "route_responses.rb" => 1
+      "admin_settings_handlers.rb" => 2, "admin_week_handlers.rb" => 2, "guide_responses.rb" => 2,
+      "request_records.rb" => 2, "route_responses.rb" => 1
     ), "A page reads a whole list in a new place. Pass it through visible_notices, visible_routines or " \
        "split_by_words, add the page to this spec, then update these counts. Found: #{reads}"
   end

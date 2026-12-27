@@ -143,6 +143,99 @@ RSpec.describe "To-do reminders" do
     expect(repo.get_notice(fp2)[:reminder_event_id]).to eq("r1")
   end
 
+  describe "ticking from This week" do
+    before { press("reminder") }
+
+    def tick(return_to: "/week")
+      post_with_csrf("/notices/#{fp1}/to_do_done", { "return_to" => return_to }, csrf: csrf)
+      [last_response.status, last_response.headers["location"]]
+    end
+
+    def while_removing(error: nil)
+      allow(calendar).to receive(:remove_reminder) do
+        yield if block_given?
+        raise error if error
+      end
+    end
+
+    def unlink = repo.clear_notice_reminder(fp1, event_id: "r1", updated_at: repo.get_notice(fp1)[:updated_at])
+
+    def delete_event
+      unlink
+      repo.update_notice_sync(fp1, status: "skipped")
+      repo.delete_notice(fp1)
+    end
+
+    let(:back) { [302, "/week?done=#{fp1}"] }
+    let(:card) { [302, "/events?tab=pending#notice-#{fp1}"] }
+    let(:expired) { SchoolBell::Calendar::SyncError.new("no", status_code: 401) }
+
+    it "comes back once the reminder is gone" do
+      expect([tick, saved[:reminder_event_id]]).to eq([back, nil])
+    end
+
+    it "opens the event's card, with the tick saved, while the reminder link is kept" do
+      cases = {
+        "Google failed" => -> { while_removing(error: down) },
+        "sign-in expired" => -> { while_removing(error: expired) },
+        "no calendar access" => lambda do
+          allow(mocks[:oauth]).to receive(:refresh_access_token).and_raise(SchoolBell::Auth::InvalidGrantError, "no")
+        end,
+        "changed meanwhile" => lambda do
+          allow(mocks[:oauth]).to receive(:refresh_access_token).and_return({ access_token: "ya29.refreshed" })
+          while_removing { repo.update_notice_fields(fp1, title: "New forms") }
+        end
+      }
+      went = cases.transform_values do |set_up|
+        repo.set_notice_to_do_done(fp1, nil)
+        set_up.call
+        [tick, repo.get_notice(fp1)[:to_do_done_at].nil?, saved[:reminder_event_id]]
+      end
+      expect(went).to eq(cases.transform_values { [card, false, "r1"] })
+    end
+
+    it "opens the tab and years that the card is under now" do
+      repo.save_children([{ name: "Mia", year_group: "Year 2" }])
+      while_removing(error: down) do
+        repo.update_notice_fields(fp1, year_groups: ["Year 5"])
+        repo.update_notice_sync(fp1, status: "approved")
+      end
+      expect(tick).to eq([302, "/events?tab=approved&all=1#notice-#{fp1}"])
+    end
+
+    it "comes back if the reminder or the whole event went while Google was answering" do
+      cases = {
+        "reminder removed" => -> { unlink },
+        "merged" => lambda do
+          unlink
+          repo.merge_notice_into(fp1, fp2)
+        end,
+        "deleted" => -> { delete_event }
+      }
+      went = cases.keys.product([nil, down, expired]).to_h do |name, error|
+        mocks[:store]["test_notices"].clear
+        seed_notice(fp1, title: "Forms", start_date: day, action_required: "Return the form")
+        seed_notice(fp2, title: "Kept", start_date: day)
+        repo.save_notice_reminder(fp1, event_id: "r1", date: day, text: "Forms")
+        while_removing(error: error, &cases[name])
+        [[name, error&.message], tick]
+      end
+      expect(went.values.uniq).to eq([back]), went.inspect
+    end
+
+    it "comes back if the event was deleted just after the tick was saved" do
+      allow(repo).to receive(:set_notice_to_do_done).and_wrap_original do |save, *args|
+        save.call(*args).tap { delete_event }
+      end
+      expect([tick, repo.get_notice(fp1)]).to eq([back, nil])
+    end
+
+    it "still sends any other plain form to reconnect when the sign-in has expired" do
+      while_removing(error: expired)
+      expect(tick(return_to: "/routines")).to eq([302, "/auth/login?reconsent=1"])
+    end
+  end
+
   describe "an event that has one" do
     before { press("reminder") }
 

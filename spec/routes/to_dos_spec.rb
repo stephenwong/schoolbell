@@ -93,6 +93,22 @@ RSpec.describe "To-dos on the Events page" do
       expect(card.at_css("article")["data-todo-state"]).to eq("open")
     end
 
+    it "goes back to This week only for a plain form that asks for exactly that page" do
+      asked = ["/week", nil, "", "/week/", "/week?done=x", "//week", "https://school.example.edu.au/week", ["/week"]]
+      went = asked.to_h do |page|
+        [page, %w[to_do_done to_do_undo].map do |button|
+          post_with_csrf("/notices/#{fp1}/#{button}", { "return_to" => page }.compact, csrf: csrf)
+          [last_response.status, last_response.headers["location"], repo.get_notice(fp1)[:to_do_done_at].nil?]
+        end]
+      end
+      events = [[302, "/events", false], [302, "/events", true]]
+      expect(went).to eq(asked.to_h { |page| [page, events] }
+                              .merge("/week" => [[302, "/week?done=#{fp1}", false], [302, "/week", true]]))
+
+      press("/notices/#{fp1}/to_do_done", { "return_to" => "/week" })
+      expect([last_response.status, card.at_css("article")["data-todo-state"]]).to eq([200, "done"])
+    end
+
     it "stays Done on the card once it is too old to be listed" do
       repo.upsert_notice(fp2, title: "Excursion", start_date: (Date.today + 40).iso8601,
                               deadline: (Date.today - 20).iso8601, action_required: true)

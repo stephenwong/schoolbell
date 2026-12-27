@@ -23,6 +23,8 @@ RSpec.describe SchoolBell::ViewHelpers do
     it "names the section with the longest segment winning, plain SchoolBell otherwise" do
       expect(title_for("/demo/routines")).to eq("Routines · SchoolBell")
       expect(title_for("/events")).to eq("Events · SchoolBell")
+      expect(title_for("/week")).to eq("This week · SchoolBell")
+      expect(title_for("/demo/week")).to eq("This week · SchoolBell")
       expect(title_for("/settings")).to eq("Settings · SchoolBell")
       expect(title_for("/auth/login")).to eq("SchoolBell")
     end

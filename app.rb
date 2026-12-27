@@ -26,6 +26,7 @@ require_relative "lib/routes/admin_events_handlers"
 require_relative "lib/routes/admin_routines_handlers"
 require_relative "lib/routes/admin_newsletters_handlers"
 require_relative "lib/routes/admin_settings_handlers"
+require_relative "lib/routes/admin_week_handlers"
 
 module SchoolBell
   class App < Roda
@@ -37,6 +38,7 @@ module SchoolBell
     include AdminRoutinesHandlers
     include AdminNewslettersHandlers
     include AdminSettingsHandlers
+    include AdminWeekHandlers
 
     DepsInjector = Container::DepsInjector
 
@@ -172,6 +174,7 @@ module SchoolBell
       r.on("routines") { handle_admin_routines(r) }
       r.on("newsletters") { handle_admin_newsletters(r) }
       r.on("settings") { handle_admin_settings(r) }
+      r.on("week") { handle_admin_week(r) }
       handle_admin_events(r)
     end
   end

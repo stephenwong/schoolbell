@@ -14,12 +14,19 @@ module SchoolBell
 
     REMINDER_NOT_OFFERED = "A reminder can't be added or updated for this to-do. Refresh the page and try again."
     REMOVE_FAILED = "Saved, but the reminder is still in Google Calendar. Use Remove reminder to try again."
+    WEEK_PAGE = "/week"
 
     private
 
     def dispatch_to_do_action(req, fingerprint, notice)
-      req.post("to_do_done") { close_to_do(req, deps[:repo].set_notice_to_do_done(fingerprint, Time.now.utc)) }
-      req.post("to_do_undo") { respond_notice(req, deps[:repo].set_notice_to_do_done(fingerprint, nil)) }
+      req.post("to_do_done") do
+        ticked = deps[:repo].set_notice_to_do_done(fingerprint, Time.now.utc)
+        from_week?(req) ? return_to_week(req, ticked) : close_to_do(req, ticked)
+      end
+      req.post("to_do_undo") do
+        reopened = deps[:repo].set_notice_to_do_done(fingerprint, nil)
+        from_week?(req) ? req.redirect(WEEK_PAGE) : respond_notice(req, reopened)
+      end
       req.post("skip") { close_to_do(req, deps[:repo].update_notice_sync(fingerprint, status: "skipped")) }
       req.post("reminder") { handle_reminder(req, notice) }
       req.post("reminder_remove") { respond_notice(req, remove_reminder(notice)) }
@@ -31,6 +38,40 @@ module SchoolBell
 
       # Read again, so that the check on updated_at sees this save.
       respond_notice(req, remove_reminder(deps[:repo].get_notice(notice[:fingerprint]), failed: REMOVE_FAILED))
+    end
+
+    # The plain forms on This week (BL-036).
+    def from_week?(req)
+      !htmx_request? && req.params["return_to"] == WEEK_PAGE
+    end
+
+    # Opens the event's card instead if its reminder is still linked, because
+    # only the card has a Remove button.
+    def return_to_week(req, ticked)
+      event = with_reminder_left(ticked)
+      return req.redirect("#{WEEK_PAGE}?done=#{ticked[:fingerprint]}") unless event
+
+      req.redirect(newsletter_item_href(event, kind: :events,
+                                               default_year_groups: family_settings.default_year_groups))
+    end
+
+    # The saved event decides, not the result of the removal: the event may have
+    # been changed or deleted since the tick, or while Google was answering.
+    def with_reminder_left(ticked)
+      return unless FieldLookup.reminder?(ticked)
+
+      event = saved_with_reminder(ticked)
+      return unless event
+
+      remove_reminder(event)
+      saved_with_reminder(ticked)
+    rescue Store::NotFoundError
+      nil
+    end
+
+    def saved_with_reminder(notice)
+      event = deps[:repo].get_notice(notice[:fingerprint])
+      event if event && FieldLookup.reminder?(event)
     end
 
     def remove_reminder(notice, failed: nil)

@@ -60,6 +60,7 @@ Running only a few specs ends with a coverage warning and a failing exit code. T
    |---|---|
    | `<page>-<width>.png`, such as `events-phone.png` | The page as first seen |
    | `<page>-<width>-open.png` | The same page with its menus, edit forms and newsletters opened |
+   | `week-<state>-<width>.png` | This week when full, quiet, in the holidays and after Mark done, all at 360 wide too |
    | `guide-*.png` and `search-*.png` | The Getting started card, and search |
 
 5. **Capture any state the images miss**, such as the Skipped tab or the merge dialog ([how](#capture-a-state-the-images-miss)).
@@ -125,6 +126,7 @@ To keep specs reliable:
 - **Check the page before the database.** A click returns before the server has replied, so wait for the visible change first.
 - **Say how many you expect** when you need several: `page.all("[data-merge-select]", minimum: 2)`.
 - **Use dates relative to today**, such as `Date.today + 5`. A fixed date ends up in the Past tab.
+  - **For This week, fix today to a school day instead**, as `spec/browser/week_spec.rb` does. The page leaves routines out in the school holidays and on weekends.
 - **Wrap buttons that ask "Are you sure?"** in `page.accept_confirm { … }`.
 - **Prove the spec can fail.** Break the feature on purpose, for example by hiding the button in the CSS, and check that the spec fails for that reason.
 

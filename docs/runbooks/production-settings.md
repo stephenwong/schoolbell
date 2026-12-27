@@ -132,7 +132,7 @@ Everything else updates itself on each build ([ADR-021](../adr/021-latest-versio
 
 | What | When | If you forget |
 |---|---|---|
-| [School term dates](#add-school-term-dates) | Before 2031 | Events say "Week of 3 Feb" instead of "Term 1 · Week 1" |
+| [School term dates](#add-school-term-dates) | Before 2031 | Events say "Week of 3 Feb" instead of "Term 1 · Week 1", and This week shows routines in the holidays |
 | [Google's proxy addresses](#refresh-googles-proxy-addresses) | Every few months, or when every page says `Forbidden` | The whole site can be blocked |
 | AI models | When OpenRouter announces that one is going | Scans fail |
 | OpenRouter credit and the key's spending limit | When OpenRouter says it is running low | Scans fail, and duplicates are found with simpler matching |

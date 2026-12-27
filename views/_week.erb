@@ -1,0 +1,73 @@
+<%# This week (BL-036). `week` is a WeekPlan and `ticked` the event that Mark done has
+    just ticked, or nil. %>
+<% count_label = ->(count, noun) { "#{count} #{noun}#{"s" unless count == 1}" } %>
+<% base = demo_mode ? { events: "/demo", routines: "/demo/routines", newsletters: "/demo/newsletters" } : { events: "/events", routines: "/routines", newsletters: "/newsletters" } %>
+<% to_review = week.review_counts.select { |_kind, count| count.positive? } %>
+<div class="week-page">
+  <section class="page-intro">
+    <h2>This week</h2>
+    <p>Today and the next six days, <%= SchoolBell::TermCalendar.format_date_range(today, today + SchoolBell::WeekPlan::DAYS - 1) %></p>
+  </section>
+
+  <% if ticked %>
+    <%# The page has just loaded, and a screen reader starts from whatever has the focus.
+        Not on Undo, where a second press of Enter would take the tick back. %>
+    <section class="alert alert-info" aria-labelledby="week-ticked">
+      <h3 id="week-ticked" class="week-ticked" tabindex="-1" autofocus>Marked <%= ticked[:title] %> done</h3>
+      <%== render("_week_to_do_form", locals: { record: ticked, action: "to_do_undo", label: "Undo", name: "Undo: #{ticked[:title]}", demo_mode: demo_mode }) %>
+    </section>
+  <% end %>
+
+  <% if to_review.any? %>
+    <p class="week-review">
+      <% to_review.each do |kind, count| %>
+        <a class="btn btn-secondary btn-sm" href="<%= base[kind] %>?tab=pending"><%= count_label.call(count, kind.to_s.delete_suffix("s")) %> to review</a>
+      <% end %>
+    </p>
+  <% end %>
+
+  <%== render("_hidden_count", locals: { count: hidden_count }) %>
+
+  <% if week.holiday? %>
+    <p class="alert alert-info week-holidays">
+      <span><strong>School holidays.</strong>
+      <% if week.back_on %>Children go back on <%= week.back_on.strftime("%A %-d %B") %>.<% end %>
+      Routines aren't shown on days off, but Google Calendar may still send reminders for them.</span>
+    </p>
+  <% end %>
+
+  <% if week.overdue.any? %>
+    <section class="card week-section week-overdue">
+      <h3 id="week-overdue">Overdue</h3>
+      <%== render("_week_rows", locals: { rows: week.overdue, list: :overdue, labelled_by: "week-overdue", demo_mode: demo_mode }) %>
+    </section>
+  <% end %>
+
+  <% week.days.each do |day| %>
+    <% next if day.rows.empty? && !day.nothing_on? %>
+    <% heading_id = "week-#{day.date.iso8601}" %>
+    <section class="card week-section week-day<%= " is-empty" if day.rows.empty? %>">
+      <h3 id="<%= heading_id %>"><%= week_day_heading(day.date, today: today) %></h3>
+      <% if day.rows.empty? %>
+        <p>Nothing on</p>
+      <% else %>
+        <%== render("_week_rows", locals: { rows: day.rows, list: :day, labelled_by: heading_id, demo_mode: demo_mode }) %>
+      <% end %>
+    </section>
+  <% end %>
+
+  <% if week.other_years_count.positive? %>
+    <p class="week-other-years"><a href="<%= base[:events] %><%= "?all=1" unless demo_mode %>"><%= week.other_years_count %> more for other year groups</a></p>
+  <% end %>
+
+  <% if week.quiet? %>
+    <section class="card week-section" id="week-coming-up">
+      <h3 id="week-coming-up-title">Coming up</h3>
+      <% if week.coming_up.empty? %>
+        <p>Nothing yet. <a href="<%= base[:newsletters] %>">Add a school newsletter</a> to find more dates.</p>
+      <% else %>
+        <%== render("_week_rows", locals: { rows: week.coming_up, list: :coming_up, labelled_by: "week-coming-up-title", demo_mode: demo_mode }) %>
+      <% end %>
+    </section>
+  <% end %>
+</div>

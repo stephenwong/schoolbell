@@ -1,0 +1,152 @@
+/* This week (BL-036): a card for each day, with a short row for each item. */
+.week-section {
+  padding: var(--space-14) var(--space-16);
+  margin-bottom: var(--space-14);
+}
+
+.week-section > h3:first-child {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.week-section > p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-md);
+}
+
+.week-overdue {
+  border-color: var(--coral);
+}
+
+.week-overdue > h3 {
+  color: var(--coral-ink);
+}
+
+/* Level with the day, so that five of them don't fill a phone. */
+.week-day.is-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-12);
+  padding-block: var(--space-10);
+  background: none;
+  border-color: var(--border-soft);
+  box-shadow: none;
+}
+
+.week-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.week-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-12);
+  padding: var(--space-12) 0;
+  overflow-wrap: anywhere;
+}
+
+.week-row + .week-row {
+  border-top: 1px solid var(--border-soft);
+}
+
+.week-row:last-child {
+  padding-bottom: 0;
+}
+
+.week-row .event-icon {
+  width: 36px;
+  height: 36px;
+  align-self: flex-start;
+}
+
+.week-row-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.week-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+  margin-bottom: var(--space-4);
+}
+
+.week-row-head h4 {
+  margin: 0;
+  font-size: var(--text-lg);
+  line-height: 1.3;
+}
+
+.week-row-head a {
+  color: var(--text);
+  text-decoration-color: var(--border-soft);
+  text-underline-offset: 3px;
+}
+
+.week-row-head a:hover {
+  color: var(--primary);
+  text-decoration-color: currentColor;
+}
+
+.week-row-head a:focus-visible,
+.week-section > p a:focus-visible,
+.week-other-years a:focus-visible,
+.week-ticked:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.week-row .prep-callout {
+  display: block;
+  margin-bottom: 0;
+}
+
+.week-row .action-callout {
+  align-items: center;
+  width: auto;
+}
+
+.week-to-do-text {
+  flex: 1 1 auto; /* long wording takes the whole line, with the button below */
+}
+
+.week-to-do-form {
+  margin-left: auto;
+}
+
+.week-row .week-to-do-done {
+  color: var(--text-muted);
+  background: var(--surface-muted);
+  border-left-color: var(--border-soft);
+}
+
+.week-ticked {
+  margin: 0;
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+
+.week-review {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin: 0 0 var(--space-14);
+}
+
+.week-other-years {
+  margin: 0 0 var(--space-14);
+  font-size: var(--text-md);
+}
+
+.week-section > p a,
+.week-other-years a {
+  color: var(--primary);
+  font-weight: 700;
+}

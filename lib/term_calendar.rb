@@ -3,10 +3,12 @@
 require "date"
 require_relative "term_calendar/labels"
 require_relative "term_calendar/named_terms"
+require_relative "term_calendar/school_days"
 
 module SchoolBell
   module TermCalendar
     extend NamedTerms
+    extend SchoolDays
 
     # NSW Eastern division term dates for government schools, from the
     # department's calendar pages (checked 2026-12-24). Refresh this table when
