@@ -46,7 +46,10 @@ Some behaviour is easy to miss:
 - **Shared views:** Events and Routines use the same toolbar (`_list_toolbar.erb`) and card parts (`_card_*.erb`). Real and demo newsletters share `_newsletters_page.erb`.
 - **This week and the full cards:** each row is a short summary that opens the full card on Events or Routines. If a tick is saved but its calendar reminder can't be removed, the parent goes to that event's card, which offers Remove reminder.
 - **Print and Copy as text** use the same words, made by `WeekHandout`. `_week_handout.erb` replaces the whole page on paper. Items still to review, or removed from Google Calendar, are left out and counted at the end.
-- **Days with no school:** only a parent's tick or adding the event makes it count. Routines in the calendar change only when a parent presses Update, so the prompt says how many are out of date (ADR-033, days with no school).
+- **Days with no school:** only a parent's tick or adding the event makes it count. Routines in the calendar change only when a parent presses Update, so the prompt says how many are out of date (ADR-033, days with no school). Adding, editing, skipping or bringing back such an event refreshes the prompt, for one event or several. Other changes show on the next page load.
+- **Convert to routine** joins a routine that is already saved, and keeps that routine's own days and dates. If those leave out the event's day, it refuses and saves nothing.
+- **Dates the app fills in** on a routine aren't treated as a parent's own, so a later newsletter can still change them.
+- **Both parents in Settings:** each save sends what the page showed, and `SettingsStore` applies the changes to the list inside its transaction. Two saves at the same moment are both kept.
 - **Scanning banner:** a form shows it by carrying `data-busy-scan`.
 - **While something is saving,** `hx-disabled-elt` holds back that card's other buttons and the ones that change the whole list. Otherwise a second press could finish first and leave the page showing the wrong state.
 - **Bulk actions:** the bar (`_select_bar.erb`) sends one request to skip any number of events, but adds them one at a time through each card's own address, because each needs its own Google call. Undo after a bulk skip covers only the events that request changed. It sends the time of the skip, so an event changed since then is left alone, even if the other parent skipped it again.
@@ -77,7 +80,7 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
   - `pipeline/scan_lock.rb` lets one scan of a page finish before the next one starts in the same copy of the app. Two copies on Cloud Run can still scan it at once.
   - `pipeline/failure_marking.rb` records a newsletter that couldn't be read or saved.
   - `pipeline/sibling_reconciliation.rb` tidies up duplicate copies of the same issue after a rescan.
-- **`url_fetcher.rb`** accepts pages up to 5 MiB and same-site JPEG, PNG and WebP images up to 2 MiB. Its rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `url_fetcher/charset.rb` turns a page into UTF-8, using the character set that its byte-order mark, header or `<meta>` tag names.
+- **`url_fetcher.rb`** accepts pages up to 5 MiB and same-site JPEG, PNG and WebP images up to 2 MiB. Its rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `url_fetcher/charset.rb` turns a page into UTF-8, using the character set that its byte-order mark, header or `<meta>` tag names. `AddressEscaping` fixes spaces and accents in addresses, for redirects and images alike.
 - **`html_extractor.rb`** cleans the page and hashes its text. `CandidateImageExtractor` lists up to 20 images, and `ImagePicker` downloads them and sends at most six: no icons or banners, and flyers before photos. `HeadingDateParser` reads the printed date (ADR-016, newsletter heading identity).
 - **`quota_breaker.rb`** limits AI calls per day, counted in the family's timezone. If it can't count, it blocks the call.
 

@@ -124,6 +124,14 @@ RSpec.describe SchoolBell::DaysOff do
         .to eq([["2027-06-11", false], ["2027-06-16", true], ["2027-07-19", false]])
     end
 
+    it "stays in that list while only an unanswered event starts on its day" do
+      off = days_off(events: [event(no_school: nil)],
+                     reminders: { "2027-06-11" => { event_id: "care-1", remind_on: "2027-05-28" } })
+
+      expect(off.coming_up.first.unanswered).to be(true)
+      expect(off.other_reminders.map { |other| other.date.iso8601 }).to eq(["2027-06-11"])
+    end
+
     it "writes what the calendar entry says" do
       setups = { "one child" => { events: [event(year_groups: ["Year 3"])] },
                  "both" => { dates: [typed("2027-06-10", "2027-06-11", label: nil)] },

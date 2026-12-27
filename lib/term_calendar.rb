@@ -77,7 +77,7 @@ module SchoolBell
       named = titled_term_start(title)
       return named if named
 
-      year = Labels.year(title)
+      year = Labels.year(Labels.without_postcode(title))
       years = [year, *((today.year - 1)..(today.year + 1))].compact.uniq
       starts = years.filter_map { |yr| find_term(yr, Labels.term(title))&.fetch(:start) }
       starts = starts.select { |start| start <= today + TITLE_LEAD_DAYS }

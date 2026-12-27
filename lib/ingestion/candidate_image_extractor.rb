@@ -2,6 +2,7 @@
 
 require "cgi"
 require "uri"
+require_relative "address_escaping"
 
 module SchoolBell
   module Ingestion
@@ -35,8 +36,6 @@ module SchoolBell
       LOADS_LATER_REGEX = /(?<!loading=)(?<!loading=["'])lazy/i
       GALLERY_PHOTO_ATTR = "data-image"
       ATTR_NAMES = [*ADDRESS_ATTRS, GALLERY_PHOTO_ATTR, "width", "height", "href"].freeze
-      # What browsers accept in an address but URI doesn't, such as a space.
-      UNESCAPED_REGEX = %r{%(?!\h\h)|[^\w\-.~:/?#@!$&'()*+,;=%]}n
 
       # `base_tag` is the page's <base>, if it has one. Reading the text matters
       # more, so taking too long here isn't an error.
@@ -98,7 +97,7 @@ module SchoolBell
 
       # On an https page a browser loads an http image over https, so the app does too.
       def join_address(base_uri, address)
-        joined = URI.join(base_uri.to_s, escape_address(CGI.unescapeHTML(address)))
+        joined = URI.join(base_uri.to_s, AddressEscaping.escape_address(CGI.unescapeHTML(address)))
         joined.scheme == "http" ? URI.parse(joined.to_s.sub("http:", "https:")) : joined
       end
 
@@ -122,10 +121,6 @@ module SchoolBell
         attrs.values_at(*names).map { |value| value.to_s.strip }.find do |address|
           !address.empty? && !address.match?(/\Adata:/i) && address.length <= MAX_ADDRESS_LENGTH
         end.to_s
-      end
-
-      def escape_address(address)
-        address.b.gsub(UNESCAPED_REGEX) { |byte| format("%%%02X", byte.ord) }
       end
 
       def https_uri(uri)

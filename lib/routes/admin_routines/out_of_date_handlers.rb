@@ -45,13 +45,19 @@ module SchoolBell
       copy = calendar_copy(routine)
       box = only_changed(sanitize_routine_params(req.params), req.params["changed"].to_s).slice("runs_without_school")
       return routine if !copy.in_calendar? || (box.empty? && copy.settled?)
-      return routine if copy.version != safe_utf8(req.params["version"])
+
+      if copy.version != safe_utf8(req.params["version"])
+        @tick_dropped = box.any? && box["runs_without_school"] != (routine[:runs_without_school] == true)
+        return routine
+      end
 
       routine = deps[:repo].update_routine_fields(routine[:fingerprint], box) if box.any?
-      calendar_copy(routine).settled? ? routine : sync_routine_to_calendar(routine)
+      calendar_copy(routine).settled? ? routine : track_calendar_save(sync_routine_to_calendar(routine))
     end
 
+    # This page has no Getting started card to refresh, so the reply leaves it out.
     def respond_out_of_date(req, routine)
+      guide_update("/routines") if @calendar_saved
       return render("_out_of_date_row", locals: out_of_date_row(routine, pressed: true)) if htmx_request?
 
       req.redirect OUT_OF_DATE_PAGE
@@ -62,10 +68,10 @@ module SchoolBell
       copy = calendar_copy(routine)
       message = if !copy.in_calendar? then LEFT_ALONE
                 elsif routine[:sync_error] then nil
-                elsif !copy.out_of_date? then UP_TO_DATE
+                elsif !copy.out_of_date? then @tick_dropped ? LEFT_ALONE : UP_TO_DATE
                 elsif pressed then CHECK_AGAIN
                 end
-      { routine: routine, copy: copy, message: message, children: saved_children }
+      { routine: routine, copy: copy, message: message, children: saved_children, updated: message != LEFT_ALONE }
     end
   end
 end

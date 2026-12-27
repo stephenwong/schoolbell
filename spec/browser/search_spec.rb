@@ -343,6 +343,17 @@ RSpec.describe "Search in a real browser" do
       expect(highlighted).to eq(%w[for For])
     end
 
+    it "doesn't highlight buttons, labels or an idea nobody has used" do
+      seed_notice(fp("9"), title: "School teddy day: bring it, use it, done, update", start_date: day(5),
+                           action_required: "Pack a bag", prep_idea: "A teddy", status: "approved",
+                           cal_event_id: "cal-1", sync_status: "synced")
+      page.visit "/events?q=teddy"
+      tab("approved").click
+      expect(page.has_css?(".prep-callout-use")).to be(true)
+      found = %w[teddy bring use done update].to_h { |word| [word, search(word) && highlighted] }
+      expect(found).to eq(found.keys.to_h { |word| [word, [word]] })
+    end
+
     it "highlights P&C and dates as they are printed" do
       rsvp = Date.today + 45 # Never in the same month as the other events' own dates.
       seed_notice(fp("9"), title: "P & C Meeting", start_date: day(5),

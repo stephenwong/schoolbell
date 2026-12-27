@@ -150,15 +150,15 @@ module SchoolBell
       show_all = req.params["all"] == "1"
       notices = sort_notices_by_date(visible_notices)
       pending_fps = scoped_non_past_notices(notices, status: "pending", show_all: show_all).map { |n| n[:fingerprint] }
+      wanted = notices.select { |notice| pending_fps.include?(notice[:fingerprint]) }
       updated = if pending_fps.empty?
                   []
                 else
                   deps[:repo].bulk_update_notice_sync(pending_fps, status: "skipped", expected_status: "pending")
                 end
-      updated_by_fp = updated.to_h { |notice| [notice[:fingerprint], notice] }
-      notices = notices.map { |notice| updated_by_fp[notice[:fingerprint]] || notice }
-      render_notice_list_or_redirect(req, redirect_to: events_redirect_path(show_all: show_all), notices: notices,
-                                          merge_message: kept_for_reminders(show_all))
+      render_notice_list_or_redirect(req, redirect_to: events_redirect_path(show_all: show_all),
+                                          notices: with_saved(notices, wanted, updated),
+                                          changed: wanted + updated, merge_message: kept_for_reminders(show_all))
     end
 
     def kept_for_reminders(show_all)
@@ -198,7 +198,10 @@ module SchoolBell
         raise unless updates[:cal_event_id]
 
         saved_now = { needs_review: false, details_updated: false, no_school: NoSchool.answer_once_added(notice) }
-        deps[:repo].upsert_notice(fingerprint, notice.merge(updates, saved_now))
+        saved = deps[:repo].upsert_notice(fingerprint, notice.merge(updates, saved_now))
+        # A scan never writes the tick, so it isn't saved with the rest.
+        ticked = notice[:to_do_done_at]
+        ticked ? deps[:repo].set_notice_to_do_done(fingerprint, ticked) : saved
       end
     end
   end

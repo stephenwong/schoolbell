@@ -106,6 +106,37 @@ RSpec.describe "Routines whose calendar entry is out of date" do
     expect([sent, routine[:runs_without_school]]).to eq([[], true])
   end
 
+  it "says so when a tick was dropped because the other parent changed and updated the routine" do
+    day_off("2027-03-01")
+    rows
+    opened = [form(box: true), form(box: false)]
+    repo.update_routine_fields(fp, { reminder_time: "08:00" })
+    press("/routines/#{fp}/sync")
+    sent.clear
+
+    expect(opened.map { |fields| update(fields) })
+      .to eq([["false", "This routine has changed. Check it on the Routines page."],
+              ["true", "Up to date in your calendar."]])
+    expect([sent, routine[:runs_without_school]]).to eq([[], false])
+  end
+
+  it "finishes Getting started for the parent who updates, but not when Google refuses" do
+    finished = [["08:00", true, false], ["09:00", true, true], ["10:00", false, false]].map do |time, htmx, refused|
+      repo.update_routine_fields(fp, { reminder_time: time })
+      rows
+      mocks[:store].dig("#{deps[:config].firestore_prefix}settings", "family").delete(:guide_finished_by)
+      if refused
+        allow(mocks[:sync_service]).to receive(:sync_routine).and_raise(SchoolBell::Calendar::SyncError, "boom")
+      else
+        allow(mocks[:sync_service]).to receive(:sync_routine).and_return(sync_status: "updated", cal_event_id: "cal-1")
+      end
+      press("/routines/out_of_date/#{fp}", form, htmx: htmx)
+      repo.family_settings.guide_finished?("sub-parent-1")
+    end
+
+    expect(finished).to eq([true, false, true])
+  end
+
   it "still saves and sends a tick when the other parent has updated the routine meanwhile" do
     day_off("2027-03-01")
     rows
@@ -238,6 +269,25 @@ RSpec.describe "Routines whose calendar entry is out of date" do
                               "edit" => "1 routine in your calendar is out of date. Check and update",
                               "untick" => "")
       press("/notices/#{"e" * 64}/skip")
+      expect(page.at_css("#calendar-prompt")).to be_nil
+    end
+
+    it "comes with a list when a button changes several events", :aggregate_failures do
+      day_off("2027-03-01")
+      id = "e" * 64
+      press("/notices/skip_selected", { "fingerprints" => id })
+      expect([page.at_css("#calendar-prompt")&.[]("hx-swap-oob"), prompt]).to eq(["true", ""])
+      skipped_at = repo.get_notice(id)[:updated_at].getutc.iso8601(6)
+      press("/notices/restore_selected", { "fingerprints" => id, "skipped_at" => skipped_at })
+      expect(prompt).to eq("1 routine in your calendar is out of date. Check and update")
+      press("/notices/skip_remaining", { "shown" => id })
+      expect([page.at_css("#calendar-prompt")&.[]("hx-swap-oob"), prompt]).to eq(["true", ""])
+      press("/notices/#{id}/restore")
+      press("/notices/#{id}/convert_to_routine")
+      expect([page.at_css("#calendar-prompt")&.[]("hx-swap-oob"), prompt]).to eq(["true", ""])
+
+      seed_notice("d" * 64, title: "Book Fair", start_date: "2027-03-01")
+      press("/notices/skip_selected", { "fingerprints" => "d" * 64 })
       expect(page.at_css("#calendar-prompt")).to be_nil
     end
 

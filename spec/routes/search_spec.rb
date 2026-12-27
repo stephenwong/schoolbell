@@ -73,7 +73,7 @@ RSpec.describe "Search markup" do
       expect(search_box).not_to be_nil
       expect(html.at_css("[data-routine-list]")).not_to be_nil
       expect(html.css("[data-routine-status]")).to be_empty
-      expect(html.at_css(".empty-state").text).to include("No routines yet")
+      expect(html.at_css(".empty-state").text).to include("Some are hidden by your filters.")
     end
   end
 

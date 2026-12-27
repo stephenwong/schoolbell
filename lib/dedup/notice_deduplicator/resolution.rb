@@ -11,7 +11,9 @@ module SchoolBell
       module Resolution
         AUTO_MERGE_THRESHOLD = DedupPolicy::AUTO_MERGE_THRESHOLD
         POSSIBLE_DUP_THRESHOLD = DedupPolicy::POSSIBLE_DUP_THRESHOLD
-        COMPARED_FIELDS = %i[fingerprint title start_date end_date start_time location year_groups].freeze
+        COMPARED_FIELDS = %i[
+          fingerprint title start_date end_date start_time location year_groups status no_school
+        ].freeze
 
         private
 
@@ -191,13 +193,20 @@ module SchoolBell
 
         def parent_decides?(source, kept)
           !mergeable_source?(source) || loses_edit?(source, kept) || loses_wording?(source, kept) ||
-            ticks_off_reminder?(source, kept)
+            answers_differ?(source, kept) || ticks_off_reminder?(source, kept)
         end
 
         # A merge keeps the other event's details, so a person decides when a parent
         # typed something else on this one.
         def loses_edit?(source, kept)
-          Store::EditedFields.locked(source).any? { |field| populated?(kept[field]) && kept[field] != source[field] }
+          Store::EditedFields.locked(source).any? do |field|
+            (populated?(kept[field]) || source[field] == true) && kept[field] != source[field]
+          end
+        end
+
+        # Only a parent says whether there is school, so only a parent can choose.
+        def answers_differ?(source, kept)
+          [source, kept].filter_map { |notice| notice[:no_school]&.to_s }.uniq.size > 1
         end
 
         # The kept event takes blank wording from the other, but not against a
@@ -213,9 +222,9 @@ module SchoolBell
         end
 
         # Later copies are compared with the event as it is now, and with every
-        # copy that has been merged into it.
+        # copy that has been merged into it, or into one of those.
         def remember_merge!(kept, source, merged)
-          matched_items = [*kept[:matched_items], source]
+          matched_items = [*kept[:matched_items], source, *source[:matched_items]]
           kept.replace(merged.merge(matched_items: matched_items))
         end
 

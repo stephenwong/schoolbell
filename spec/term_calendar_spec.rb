@@ -66,6 +66,8 @@ RSpec.describe SchoolBell::TermCalendar do
       ["a postcode", "Wattle Grove Primary School NSW 2077", "2026-11-10", "2026-11-10"],
       ["a postcode before the term", "Wattle Grove Primary School NSW 2077 Term 4 Week 5", "2027-01-12", "2026-10-12"],
       ["a postcode like a year", "Wattle Grove Primary School NSW 2029, Term 4 Week 5", "2027-01-12", "2026-10-12"],
+      ["a postcode after a comma", "Wattle Grove Primary School NSW, 2029 Term 4 Week 5", "2027-01-12", "2026-10-12"],
+      ["a postcode like a past year", "Wattle Grove Primary School NSW 2010 Term 4 Week 5", "2026-11-10", "2026-10-12"],
       ["this year and no term", "Newsletter December 2026", "2026-12-10", "2026-12-10"],
       ["a term scanned months later", "Term 4 Week 9", "2027-05-20", "2026-10-12"],
       ["a term from years ago", "Term 4 Week 8 (2026)", "2030-06-02", "2026-10-12"],

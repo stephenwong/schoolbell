@@ -45,13 +45,23 @@ module SchoolBell
                                          .sort_by { |run| [run.first, run.unanswered ? 1 : 0] }.first(LISTED)
     end
 
-    # So that an event in that list isn't shown twice.
+    # So that an event in that list isn't shown twice. The list has it from its first
+    # weekday. A day off for one child doesn't stand for a question about the other's,
+    # and nor does a public holiday for one about the day after it.
     def listed?(event, date)
-      (NoSchool.counts?(event) || NoSchool.unanswered?(event)) && coming_up.any? { |run| run.cover?(date) }
+      asked = NoSchool.unanswered?(event)
+      return false unless asked || NoSchool.counts?(event)
+
+      days = NoSchool.days_of(event).select { |day| day >= date && TermCalendar.weekday?(day) }
+      still_asked = asked ? days.reject { |day| all_off?(day) } : []
+      return coming_up.any? { |run| run.event.equal?(event) && run.cover?(still_asked.first) } if still_asked.any?
+
+      days.any? && coming_up.any? { |run| run.cover?(days.first) }
     end
 
+    # A day that nobody has answered shows no reminder in its own row.
     def other_reminders
-      shown = (this_week + coming_up).map(&:first)
+      shown = (this_week + coming_up).reject(&:unanswered).map(&:first)
       dates = @reminders.keys.map { |iso| Date.iso8601(iso) }.select { |date| date >= @today } - shown
       dates.sort.map { |date| OtherReminder.new(date: date, school: school?(date)) }
     end

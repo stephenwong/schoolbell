@@ -98,6 +98,38 @@ RSpec.describe "Routine dates" do
     expect(edit_routine({})).to eq(%w[2026-07-20 2026-09-25])
   end
 
+  it "follows a later term after filling in an end that no parent typed, but keeps one they chose" do
+    term_four = { title: "Library Day", year_groups: ["Year 2"], days_of_week: ["TU"], effective_label: "Term 4",
+                  start_date: "2026-10-12", end_date: "2026-12-18" }
+    allow(Time).to receive(:now).and_return(Time.utc(2026, 9, 1))
+    after = { "title" => "Library", "effective_label" => "Term 3 choir",
+              "end_date" => "2026-09-18" }.to_h do |field, typed|
+      mocks[:store]["test_routines"]&.clear
+      save_term_three(end_date: nil)
+      edit_routine(field => typed)
+      deps[:repo].upsert_routine(routine_id, term_four)
+      [field, deps[:repo].get_routine(routine_id)[:end_date]]
+    end
+
+    expect(after).to eq("title" => "2026-12-18", "effective_label" => "2026-09-25", "end_date" => "2026-09-18")
+  end
+
+  it "doesn't count the other date as typed when a parent gives only one" do
+    save_term_three(start_date: "", end_date: nil)
+    edit_routine("start_date" => "2026-07-28", "end_date" => "", "changed" => "start_date")
+
+    expect(deps[:repo].get_routine(routine_id)).to include(end_date: "2026-09-25", edited_fields: ["start_date"])
+  end
+
+  it "leaves out a first day that a parent cleared, after another scan" do
+    save_term_three(effective_label: "Winter")
+    edit_routine("start_date" => "", "changed" => "start_date,end_date", "end_date" => "")
+    deps[:repo].upsert_routine(routine_id, { title: "Library Day", year_groups: ["Year 2"], days_of_week: ["TU"],
+                                             start_date: "2026-07-20", end_date: "2026-09-25" })
+
+    expect(dates(deps[:repo].get_routine(routine_id)).map(&:to_s)).to eq(["", ""])
+  end
+
   it "never moves saved dates when the label isn't changed" do
     save_term_three(effective_label: "Term 4")
     expect(edit_routine("title" => "Library")).to eq(%w[2026-07-20 2026-09-25])
@@ -194,6 +226,43 @@ RSpec.describe "Routine dates" do
       expect(dates(deps[:repo].list_routines.first)).to eq(%w[2026-10-16 2026-11-27])
     end
 
+    it "keeps the days of a saved routine that a newer newsletter moved" do
+      library = { title: "Swimming Lessons", year_groups: ["Year 2"], days_of_week: ["FR"] }
+      id = SchoolBell::Dedup::Deduper.routine_fingerprint(library)
+      answers = [%w[TH], %w[TH FR]].map do |days|
+        mocks[:store]["test_routines"]&.clear
+        seed_routine(id, **library, days_of_week: days, start_date: "2026-10-16", end_date: "2026-11-27",
+                                    status: "synced", sync_status: "synced", cal_event_id: "cal-1")
+        convert(start_date: "2026-10-23", status: "pending")
+        [last_response.status, *deps[:repo].get_routine(id).values_at(:days_of_week, :status)]
+      end
+
+      expect(answers).to eq([[422, %w[TH], "synced"], [200, %w[TH FR], "synced"]])
+    end
+
+    it "takes the event's day when the saved routine ended before it" do
+      library = { title: "Swimming Lessons", year_groups: ["Year 2"], days_of_week: ["FR"] }
+      id = SchoolBell::Dedup::Deduper.routine_fingerprint(library)
+      seed_routine(id, **library, days_of_week: ["TH"], start_date: "2026-07-21", end_date: "2026-09-25",
+                                  status: "pending")
+      convert(start_date: "2026-10-23")
+
+      expect(last_response.status).to eq(200)
+      expect(deps[:repo].get_routine(id)).to include(days_of_week: ["FR"], start_date: "2026-10-23")
+    end
+
+    it "changes nothing on a routine in the calendar when it refuses" do
+      library = { title: "Swimming Lessons", year_groups: ["Year 2"], days_of_week: ["FR"] }
+      id = SchoolBell::Dedup::Deduper.routine_fingerprint(library)
+      seed_routine(id, **library, start_date: "2026-10-23", end_date: nil, status: "synced", sync_status: "synced",
+                                  cal_event_id: "cal-1")
+      before = deps[:repo].get_routine(id)
+      convert(start_date: "2026-10-16", newsletter_sha256: "c" * 64)
+
+      expect(last_response.status).to eq(422)
+      expect(deps[:repo].get_routine(id)).to eq(before)
+    end
+
     it "keeps the event when the saved routine leaves out its date" do
       library = { title: "Swimming Lessons", year_groups: ["Year 2"], days_of_week: ["FR"] }
       id = SchoolBell::Dedup::Deduper.routine_fingerprint(library)
@@ -202,6 +271,7 @@ RSpec.describe "Routine dates" do
       convert(start_date: "2026-10-16")
       expect([last_response.status, last_response.body]).to match([422, /doesn't include this date/])
       expect(deps[:repo].get_notice(event_id)[:status]).to eq("pending")
+      expect(deps[:repo].get_routine(id)).to include(days_of_week: ["FR"], newsletter_sha256s: [])
 
       deps[:repo].update_routine_fields(id, { start_date: "2026-10-16", days_of_week: ["TH"] })
       convert(start_date: "2026-10-16")

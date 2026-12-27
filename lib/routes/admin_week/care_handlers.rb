@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../calendar_sync_action"
+require_relative "../guide_responses"
 
 module SchoolBell
   # The buttons that put a reminder to arrange care in Google Calendar, and take it
@@ -8,6 +9,7 @@ module SchoolBell
   # its reason and the names are worked out again here, not taken from the form.
   module AdminWeekCareHandlers
     include CalendarSyncAction
+    include GuideResponses
 
     DAY_CHANGED = "This day has changed. Check it and try again."
 
@@ -31,6 +33,7 @@ module SchoolBell
       finish_care(req, date) do |calendar|
         added = calendar.add_care_reminder(care)
         deps[:repo].save_care_reminder(date, event_id: added[:cal_event_id], remind_on: care[:remind_on])
+        @calendar_saved = true
       end
     end
 
@@ -53,7 +56,10 @@ module SchoolBell
         yield calendar
         nil
       end
-      return show_care(req, date) unless @care_error
+      unless @care_error
+        guide_update(AdminEventsReminderHandlers::WEEK_PAGE)
+        return show_care(req, date)
+      end
 
       load_week unless @week
       view("admin/week")

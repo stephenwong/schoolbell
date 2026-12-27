@@ -32,7 +32,8 @@ module SchoolBell
         started = @clock.call
         read_reply(@transport.post_json(PATH, payload, seconds: seconds), started)
       rescue OpenRouterTransport::TimeoutFailure, OpenRouterTransport::ConnectionFailure => e
-        log_call(e.message, started)
+        # The same words as OpenRouterClient, which evals/lib/tries.rb looks for.
+        log_call(e.is_a?(OpenRouterTransport::ConnectionFailure) ? "connection error" : e.message, started)
         raise DecisionError, "Decisions #{e.message}"
       end
 

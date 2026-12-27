@@ -18,11 +18,15 @@ module SchoolBell
 
         private
 
-        def merge_saved_routine!(write_payload, existing_data, now)
+        def merge_saved_routine!(write_payload, existing_data, now, keep_days:)
           write_payload[:days_of_week] = existing_data[:days_of_week] if Array(write_payload[:days_of_week]).empty?
           mention = write_payload.dup
           later_term = later_term?(write_payload, existing_data, now)
-          later_term ? start_later_term!(write_payload, existing_data, now) : keep_term!(write_payload, existing_data)
+          if later_term
+            start_later_term!(write_payload, existing_data, now)
+          else
+            keep_term!(write_payload, existing_data, keep_days: keep_days)
+          end
           write_payload[:title] = existing_data[:title] unless blank_value?(existing_data[:title])
           write_payload[:year_groups] =
             YearGroups.combine_mentions(existing_data[:year_groups], write_payload[:year_groups])
@@ -42,13 +46,16 @@ module SchoolBell
           last_day = last_day_of(existing_data)
           return false if blank_value?(last_day)
           return false if EditedFields.locked(existing_data).intersect?(%i[start_date end_date]) &&
-                          last_day >= now.to_date.iso8601
+                          last_day >= local_date(now)
 
           return write_payload[:start_date] > last_day unless blank_value?(write_payload[:start_date])
 
           # "Until 15 December" gives no start, so its end has to be in a later term.
           write_payload[:end_date].to_s > (TermCalendar.term_end(last_day) || last_day)
         end
+
+        # The family's own date. In the morning, UTC is still on the day before.
+        def local_date(now) = now.getlocal.to_date.iso8601
 
         # Without an end date it belongs to the term it starts in, unless a parent
         # removed the end so that it carries on.
@@ -62,13 +69,13 @@ module SchoolBell
         # A last day alone doesn't change the first day of a routine that isn't over.
         def start_later_term!(write_payload, existing_data, now)
           TERM_FIELDS.each { |field| write_payload[field] = nil if blank_value?(write_payload[field]) }
-          write_payload[:start_date] ||= existing_data[:start_date] if last_day_of(existing_data) >= now.to_date.iso8601
+          write_payload[:start_date] ||= existing_data[:start_date] if last_day_of(existing_data) >= local_date(now)
           write_payload[:edited_fields] = Array(existing_data[:edited_fields]) - TERM_FIELDS.map(&:to_s)
         end
 
         # Fills in what is missing and takes new days, but not from an earlier or later
         # term, or from an older newsletter than the one that gave the saved days.
-        def keep_term!(write_payload, existing_data)
+        def keep_term!(write_payload, existing_data, keep_days:)
           last_day = last_day_of(existing_data)
           other_term = (last_day && write_payload[:start_date].to_s > last_day) ||
                        (!blank_value?(write_payload[:end_date]) &&
@@ -76,7 +83,7 @@ module SchoolBell
           TERM_FIELDS.each do |field|
             write_payload[field] = existing_data[field] if other_term || !blank_value?(existing_data[field])
           end
-          return unless other_term || older_newsletter?(write_payload, existing_data)
+          return unless keep_days || other_term || older_newsletter?(write_payload, existing_data)
 
           write_payload.merge!(existing_data.slice(:days_of_week, :issued_on))
         end

@@ -312,6 +312,25 @@ RSpec.describe SchoolBell::WeekPlan do
       fete = event(start_date: "2026-11-27")
 
       expect(plan(events: [later, asked, fete]).coming_up.map { |row| words(row) }).to eq(["27 event Fete"])
+
+      # From a Saturday, the list starts on the Monday.
+      weekend = [off(start_date: "2026-11-28", end_date: "2026-11-30"),
+                 off("Student Free Day", start_date: "2026-11-28", end_date: "2026-11-30", no_school: nil)]
+      weekend.each { |days| expect(plan(events: [days]).coming_up).to eq([]) }
+      camp = off("Weekend camp", start_date: "2026-11-28", end_date: "2026-11-29")
+      expect(plan(events: [camp], dates: [typed("2026-11-30")]).coming_up.size).to eq(1)
+
+      # The list is full, and its last row is only about the other child.
+      dates = %w[18 20 24 26].map { |day| typed("2026-11-#{day}") } + [typed("2026-11-30", year_groups: ["Year 1"])]
+      asked = asked.merge(year_groups: ["Year 3"])
+      expect(plan(events: [asked], dates: dates).coming_up.map { |row| words(row) })
+        .to eq(["30 event Student Free Day"])
+
+      # Its first day is off anyway, so the question is about the second.
+      asked = asked.merge(year_groups: [], end_date: "2026-12-01")
+      dates[-1] = typed("2026-11-30")
+      expect(plan(events: [asked], dates: dates).coming_up.map { |row| words(row) })
+        .to eq(["30 event Student Free Day until 1"])
     end
   end
 end

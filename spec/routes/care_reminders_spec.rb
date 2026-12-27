@@ -45,6 +45,7 @@ RSpec.describe "Reminders to arrange care" do
 
     expect(text(page.at_css("#week-coming-up p"))).to start_with("Nothing else yet.")
     expect(press("care_reminder")).to eq([200, "Reminder set for Fri 4 Jun at 7:30 PM."])
+    expect(repo.family_settings.guide_finished?("sub-parent-1")).to be(true)
     expect(calendar).to have_received(:add_care_reminder)
       .with({ date: friday, title: "Arrange care: Show day, Fri 18 June (Mia)", remind_on: "2027-06-04" })
     expect(list.last).to eq("Show day Fri 18 Jun Mia Reminder set for Fri 4 Jun Remove")
@@ -119,13 +120,13 @@ RSpec.describe "Reminders to arrange care" do
 
   it "keeps the other parent's, whether it is added or taken out at the same time", :aggregate_failures do
     { "2027-06-17" => "e0", friday => "e1" }.each do |date, id|
-      repo.save_care_reminder(date, event_id: id, remind_on: "2027-06-04")
+      repo.save_care_reminder(date, event_id: id, remind_on: "2027-06-04", now: Time.utc(2027, 6, 1))
     end
     expect(saved.transform_values { |reminder| reminder[:event_id] }).to eq("2027-06-17" => "e0", friday => "e1")
 
     # Taken out and added back while this parent's removal was on its way.
     allow(calendar).to receive(:remove_reminder) do
-      repo.save_care_reminder(friday, event_id: "e1", remind_on: "2027-06-04", now: Time.now.utc + 1)
+      repo.save_care_reminder(friday, event_id: "e1", remind_on: "2027-06-04", now: Time.utc(2027, 6, 1, 0, 0, 1))
     end
     press("care_reminder_remove")
     expect(saved.keys).to eq(["2027-06-17", friday])

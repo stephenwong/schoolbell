@@ -186,7 +186,7 @@ module SchoolBell
         end
         routines = save_items(matched[:routines], deadline, progress) do |entry|
           @repo.upsert_routine(entry[:fingerprint], entry[:routine].merge(source.compact))
-        end
+        end.compact
         # The final newsletter save is deliberately not deadline-guarded:
         # complete data beats a marked-failed partial ingest.
         progress.keep_saved = false

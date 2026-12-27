@@ -152,6 +152,19 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
     expect(build_deduper.run).to eq(expected_counts(merged: 1))
   end
 
+  it "remembers the copies inside a copy, so the girls' event isn't merged into one that holds the boys'" do
+    seed_notice("d", title: "Aquatic Spectacular", status: "approved")
+    seed_notice("a", title: "Swimming Gala Carnival", location: "Pool", deadline: "2026-12-10")
+    seed_notice("c", title: "Boys Swimming Gala Carnival")
+    seed_notice("e", title: "Girls Swimming Gala Carnival")
+    answer_with(["Swimming Gala Carnival", "Girls Swimming Gala Carnival"].to_h do |title|
+      [title, ["Aquatic Spectacular", 0.95]]
+    end)
+    build_deduper.run
+
+    expect(statuses("a", "c", "e")).to eq(%w[merged merged pending])
+  end
+
   describe "a place that a parent typed on the copy that says less" do
     let(:places) { repo.list_notices.map { |notice| notice[:location] } }
 

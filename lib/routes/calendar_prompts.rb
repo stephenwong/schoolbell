@@ -31,9 +31,10 @@ module SchoolBell
       false
     end
 
-    # The new prompt to send beside an event whose days off count, or did.
-    def calendar_prompt_update(before, after)
-      return "" unless htmx_request? && [before, after].compact.any? { |event| NoSchool.counts?(event) }
+    # The new prompt to send beside events whose days off count, or did. Pass each
+    # one as it was before the change and as it is now.
+    def calendar_prompt_update(*events)
+      return "" unless htmx_request? && events.compact.any? { |event| NoSchool.counts?(event) }
 
       count = out_of_date_count(*lists_after_saving.values_at(:notices, :routines))
       render("_calendar_prompt", locals: { count: count, oob: true })

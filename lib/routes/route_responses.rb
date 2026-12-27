@@ -59,10 +59,11 @@ module SchoolBell
                                        hiding: !demo_mode && family_settings.hidden_words.any? })
     end
 
-    def render_notice_list_or_redirect(req, redirect_to:, **list)
+    # `changed` holds the events that were skipped or brought back, before and after.
+    def render_notice_list_or_redirect(req, redirect_to:, changed: [], **list)
       return req.redirect(redirect_to) unless htmx_request?
 
-      "#{render_notice_list_htmx(**list)}#{guide_update("/events")}"
+      "#{render_notice_list_htmx(**list)}#{guide_update("/events")}#{calendar_prompt_update(*changed)}"
     end
 
     def handle_record_delete(req, record, linked_message:, redirect_to:, not_found_message:)

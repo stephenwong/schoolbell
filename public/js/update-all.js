@@ -37,8 +37,11 @@
 
   document.addEventListener("click", function (event) {
     if (!event.target.closest("[data-update-all]")) return;
+    // A row that is still saving is already being updated.
+    var cards = rowsLeft().filter(function (row) { return !buttonFor(row).disabled; });
+    if (cards.length === 0) return;
     queue.start({
-      cards: rowsLeft(),
+      cards: cards,
       list: document.querySelector(LIST),
       buttonFor: buttonFor,
       switchOff: LIST + ", [data-bulk-controls]",

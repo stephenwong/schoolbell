@@ -148,6 +148,10 @@
   overflow-wrap: anywhere;
 }
 
+.alert.week-ticked {
+  margin-bottom: var(--space-14);
+}
+
 .week-review {
   display: flex;
   flex-wrap: wrap;

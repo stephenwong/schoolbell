@@ -22,13 +22,12 @@ module SchoolBell
         newsletter_sha256: notice[:newsletter_sha256],
         newsletter_sha256s: Array(notice[:newsletter_sha256s]), needs_review: false
       }
-      saved = deps[:repo].upsert_routine(Dedup::Deduper.routine_fingerprint(routine), routine)
-      ensure_routine_includes!(req, saved, day_code, notice[:start_date])
+      saved = save_converted_routine(req, routine, day_code)
       if saved[:status] == "skipped"
         deps[:repo].update_routine_sync(saved[:fingerprint], status: restored_routine_status(saved))
       end
       skip_converted_notice(req, notice)
-      render_notice_list_or_redirect(req, redirect_to: "/routines")
+      render_notice_list_or_redirect(req, redirect_to: "/routines", changed: [notice])
     end
 
     def refuse_linked_convert!(req, notice)
@@ -41,9 +40,14 @@ module SchoolBell
     end
 
     # A routine saved earlier keeps its own dates, and any days a parent typed. If
-    # they leave this event out, skipping it would lose its day.
-    def ensure_routine_includes!(req, routine, day_code, date)
-      return if routine[:days_of_week].include?(day_code) && Dedup::Deduper.running_on?(routine, date)
+    # they leave this event out, skipping it would lose its day, so nothing is saved.
+    # Its days may be newer than this event, so they stay too until its term is over.
+    def save_converted_routine(req, routine, day_code)
+      fingerprint = Dedup::Deduper.routine_fingerprint(routine)
+      saved = deps[:repo].upsert_routine(fingerprint, routine, keep_days: true) do |merged|
+        merged[:days_of_week].include?(day_code) && Dedup::Deduper.running_on?(merged, routine[:start_date])
+      end
+      return saved if saved
 
       req.halt 422, "The saved routine doesn't include this date. Change its days or dates on the Routines page first"
     end

@@ -66,6 +66,26 @@ RSpec.describe "Pressing something else while a save is running" do
     expect(page.has_css?("[data-count=approved]", exact_text: "1")).to be(true)
   end
 
+  it "shows why a save failed when the list was replaced from the merge dialog meanwhile" do
+    %w[3 4].each { |digit| seed_notice(digit * 64, title: "Sale #{digit}", start_date: (Date.today + 9).iso8601) }
+    real = BrowserHarness.current_app
+    BrowserHarness.current_app = lambda do |env|
+      next real.call(env) unless env["PATH_INFO"].end_with?("/approve")
+
+      wait_without_the_lock { [500, { "content-type" => "text/plain" }, ["Google is busy"]] }
+    end
+    page.visit "/events"
+    page.find(event_card).click_button("Add to Calendar")
+    start_merging
+    %w[3 4].each { |digit| page.find("#notice-#{digit * 64} [data-merge-select]").check }
+    page.click_button("Compare & merge")
+    page.find("#merge-dialog button[type=submit]").click
+    expect(page.has_text?("Merged 1 event")).to be(true)
+
+    held_replies << true
+    expect(page.has_text?("Google is busy")).to be(true)
+  end
+
   def merge_into_zoo_trip_while_adding
     page.visit "/events"
     page.find(event_card).click_button("Add to Calendar")
@@ -182,8 +202,8 @@ RSpec.describe "Pressing something else while a save is running" do
     seed_notice("4" * 64, title: "Zoo Excursion", start_date: weekday.iso8601,
                           possible_duplicate_of: "2" * 64, possible_duplicate_title: "Zoo Trip")
     %i[merge_notice_into upsert_routine].each do |change|
-      allow(deps[:repo]).to receive(change).and_wrap_original do |original, *args|
-        wait_without_the_lock { original.call(*args) }
+      allow(deps[:repo]).to receive(change).and_wrap_original do |original, *args, **options, &check|
+        wait_without_the_lock { original.call(*args, **options, &check) }
       end
     end
     page.visit "/events"

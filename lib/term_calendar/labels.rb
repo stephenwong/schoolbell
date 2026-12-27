@@ -8,8 +8,10 @@ module SchoolBell
       TERM_REGEX = /\bTerm\s*([1-4])\b/i
       ONLY_A_TERM_REGEX = /\ATerm\s*[1-4]\z/i
       YEAR_REGEX = /\b(20\d{2})\b/
-      # "Term 1 2027" or "2027 Term 1", but not the postcode in "NSW 2029 Term 1".
-      TERM_YEAR_REGEX = /(?:(?<!NSW )\b(20\d{2}),?\s+)?\bTerm\s*[1-4]\b(?:[\s,(]+(20\d{2})\b)?/i
+      # A postcode can look like a year, as in "NSW 2029 Term 1".
+      POSTCODE_REGEX = /\bNSW,?\s+\d{4}\b/i
+      # "Term 1 2027" or "2027 Term 1".
+      TERM_YEAR_REGEX = /(?:\b(20\d{2}),?\s+)?\bTerm\s*[1-4]\b(?:[\s,(]+(20\d{2})\b)?/i
       WEEK_REGEX = /\bWeek\s*(\d{1,2})\b/i
       SEMESTER_REGEX = /\bSemester\s*([12])\b/i
       # "All year" and "All year 2027", but not "All Year 3 students" or "All year groups".
@@ -72,9 +74,13 @@ module SchoolBell
         match ? match[1].to_i : nil
       end
 
+      def without_postcode(text)
+        text.to_s.gsub(POSTCODE_REGEX, "")
+      end
+
       # The year printed beside the first term the text names.
       def term_year(text)
-        before, after = TERM_YEAR_REGEX.match(in_digits(text))&.captures
+        before, after = TERM_YEAR_REGEX.match(in_digits(without_postcode(text)))&.captures
         (after || before)&.to_i
       end
 

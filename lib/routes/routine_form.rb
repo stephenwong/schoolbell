@@ -19,6 +19,18 @@ module SchoolBell
       with_term_dates(only_changed(checked_routine_params(req), req.params["changed"]), saved: routine)
     end
 
+    # The dates in `edits` that come from the term and not from the parent, who may
+    # have left one of the two blank. Changing the label chooses its dates too.
+    def dates_filled_in(req, edits)
+      typed = only_changed(edits, req.params["changed"])
+      typed.key?("effective_label") ? [] : (edits.keys - typed.keys) | dates_left_blank(req, typed)
+    end
+
+    def dates_left_blank(req, typed)
+      filled = typed.slice("start_date", "end_date").reject { |_, date| date.to_s.empty? }
+      filled.keys.select { |field| req.params[field].to_s.strip.empty? }
+    end
+
     def checked_routine_params(req)
       attrs = sanitize_routine_params(req.params)
       ensure_title!(req, attrs)

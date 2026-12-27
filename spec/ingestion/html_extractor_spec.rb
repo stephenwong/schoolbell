@@ -96,6 +96,14 @@ RSpec.describe SchoolBell::Ingestion::HtmlExtractor do
       expect(result[:text]).to eq("Sport\nCarnival Friday\nItem 1\nItem 2")
     end
 
+    it "starts a new line at a line break, however the tag is written" do
+      ["<br>", "<br/>", "<BR />", '<br class="x">', '<br style="a>b" />'].each do |tag|
+        html = "<html><body><p>Mon 9 March Swimming#{tag}Tue 10 March Athletics</p></body></html>"
+
+        expect(extractor.extract!(html)[:text]).to eq("Mon 9 March Swimming\nTue 10 March Athletics"), tag
+      end
+    end
+
     it "truncates extracted text to MAX_TEXT_CHARS" do
       long_body = "a" * (described_class::MAX_TEXT_CHARS + 500)
       html = "<html><body><p>#{long_body}</p></body></html>"

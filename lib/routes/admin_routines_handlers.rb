@@ -73,7 +73,9 @@ module SchoolBell
 
     def dispatch_routine_action(req, fingerprint, routine)
       req.post("edit") do
-        respond_routine(req, deps[:repo].update_routine_fields(fingerprint, routine_edits(req, routine)))
+        edits = routine_edits(req, routine)
+        respond_routine(req, deps[:repo].update_routine_fields(fingerprint, edits,
+                                                               filled_in: dates_filled_in(req, edits)))
       end
       req.post("sync") { respond_routine(req, track_calendar_save(sync_routine_to_calendar(routine))) }
       req.post("skip") { respond_routine(req, deps[:repo].update_routine_sync(fingerprint, status: "skipped")) }

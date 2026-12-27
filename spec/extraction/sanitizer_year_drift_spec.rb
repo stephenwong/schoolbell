@@ -19,6 +19,9 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
           ["2025-12-10", term_four, "End of Year Mass on Friday 10 December.", "2027-12-10", false],
           # The weekday fits neither year.
           ["2025-12-10", term_four, "End of Year Mass on Monday 10 December.", "2026-12-10", true],
+          # These two are ordinary words here, not days.
+          ["2025-12-10", term_four, "Students sat the test on 10 December.", "2026-12-10", false],
+          ["2025-12-10", term_four, "Carnival on 10 December. Bring a sun hat.", "2026-12-10", false],
           # 29 February has no place in 2026.
           ["2024-02-29", term_one, "Leap Day fun on 29 February.", "2024-02-29", true],
           ["2024-02-29", term_one, "Leap Day fun on Monday 29 February.", "2024-02-29", true],
@@ -443,13 +446,14 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
         it "moves an event to next year and asks for a check when its sentence names no weekday" do
           { ["2026-01-29", nil] => "Back on 29 January.", %w[2026-01-29 2026-01-30] => "Orientation, January 29-30",
+            ["2026-01-29", ""] => "Bring a sun hat on 29 January.",
             ["2025-01-29", nil] => "Students return on the 29th of January." }.each do |(first, last), quote|
             event = valid_event.merge("start_date" => first, "end_date" => last, "deadline" => nil,
                                       "source_quote" => quote)
             saved = sanitize_issue(events: [event], issue_date: "2026-12-16")["events"].first
 
             expect(saved.values_at("start_date", "end_date", "needs_review"))
-              .to eq(["2027-01-29", last && "2027-01-30", true]), quote
+              .to eq(["2027-01-29", ("2027-01-30" if last.to_s != ""), true]), quote
           end
         end
 
@@ -467,6 +471,7 @@ RSpec.describe SchoolBell::Extraction::Sanitizer do
 
         it "stays when the weekday fits this year, the year is printed, or it was recent" do
           { "2026-02-13" => "Swimming carnival, Friday 13 February.",
+            "2026-02-14" => "Fair, Sat 14 February.", "2026-02-15" => "Fun run, Sun 9am, 15 February.",
             "2026-02-02" => "Back on Tuesday 2 February 2026.", "2026-11-30" => "Concert, Tuesday 30 November." }
             .each do |date, quote|
             expect(december_dates({ "start_date" => date, "source_quote" => quote }).first).to eq(date), quote

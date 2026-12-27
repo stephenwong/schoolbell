@@ -152,11 +152,24 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       saved = library.merge("fingerprint" => described_class.routine_fingerprint(library),
                             "start_date" => "2026-07-20", "end_date" => "2026-09-25")
       renewed = library.merge("start_date" => "2026-10-12", "end_date" => "2026-12-17")
-      reminders = %w[2026-09-22 2026-10-20 2026-12-22].map { |day| { "title" => "Library Day", "start_date" => day } }
+      reminders = %w[2026-09-22 2026-10-20 2026-12-22].map do |day|
+        { "title" => "Library Day", "start_date" => day, "year_groups" => ["Year 3"] }
+      end
 
       result = run_matcher(fallback_matcher, events: reminders, routines: [renewed], existing_routines: [saved])
 
       expect(result[:events].map { |entry| entry[:event]["start_date"] }).to eq(["2026-12-22"])
+    end
+
+    it "keeps an event for every child beside a routine for one year" do
+      library = { "title" => "Library", "days_of_week" => ["TU"], "year_groups" => ["Year 3"],
+                  "fingerprint" => "7" * 64 }
+      actions = [[], ["Whole School"], ["Year 3"]].to_h do |years|
+        event = { "title" => "Library", "start_date" => "2026-11-10", "year_groups" => years }
+        [years, run_matcher(fallback_matcher, events: [event], existing_routines: [library])[:events].size]
+      end
+
+      expect(actions).to eq([] => 1, ["Whole School"] => 1, ["Year 3"] => 0)
     end
 
     it "excludes skipped routines from routine-overlap candidates" do

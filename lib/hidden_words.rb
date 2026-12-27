@@ -9,6 +9,9 @@ module SchoolBell
   # The family's hidden and keep words (BL-043). Works on records already read
   # and only decides what to show: nothing is changed or deleted.
   module HiddenWords
+    # The plurals of school words that end in one "s", unlike "houses".
+    ENDS_IN_S = /\A(?:bus|minibus|gas|campus|chorus|circus|bonus|focus)es\z/
+
     module_function
 
     # One rule for entries, titles and sections: "and" and "&" don't count, and
@@ -67,7 +70,9 @@ module SchoolBell
     end
 
     def singular(word)
-      return word.delete_suffix("es") if word.match?(/(?:ss|sh|ch|x)es\z/)
+      return word.delete_suffix("ses") if ENDS_IN_S.match?(word) # "bus" loses its "s" below too
+      return word.sub(/ches?\z/, "ch") if word.match?(/ches?\z/) # "creche" and "lunch" both add "s" or "es"
+      return word.delete_suffix("es") if word.match?(/(?:ss|sh|x)es\z/)
 
       word.end_with?("ss") ? word : word.delete_suffix("s")
     end

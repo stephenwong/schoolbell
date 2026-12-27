@@ -27,6 +27,13 @@ RSpec.describe SchoolBell::Store::RoutineStore, "saving the same routine again" 
     expect(saved).to include(term_three.merge(year_groups: ["Year 3", "Year 4"]))
   end
 
+  it "isn't brought back without its days when it was deleted during a scan" do
+    routines.delete("fp-1")
+
+    expect(routines.upsert("fp-1", term_three.merge(days_of_week: []))).to be_nil
+    expect(routines.get("fp-1")).to be_nil
+  end
+
   it "combines year groups the way events do" do
     expect(routines.upsert("fp-1", term_three.merge(year_groups: ["Yr 3"]))[:year_groups]).to eq(["Year 3"])
 
@@ -84,8 +91,16 @@ RSpec.describe SchoolBell::Store::RoutineStore, "saving the same routine again" 
     routines.upsert("fp-2", term_four)
     routines.update_fields("fp-2", term_three)
 
-    expect(routines.upsert("fp-2", term_four, now: Time.utc(2026, 9, 25))).to include(term_three)
-    expect(routines.upsert("fp-2", term_four, now: Time.utc(2026, 9, 26))).to include(term_four)
+    expect(routines.upsert("fp-2", term_four, now: Time.local(2026, 9, 25, 12).utc)).to include(term_three)
+    expect(routines.upsert("fp-2", term_four, now: Time.local(2026, 9, 26, 12).utc)).to include(term_four)
+  end
+
+  it "goes by the family's own date, not the one in UTC, on the morning after a term" do
+    ENV["TZ"] = "Australia/Sydney"
+    routines.upsert("fp-2", term_four)
+    routines.update_fields("fp-2", term_three)
+
+    expect(routines.upsert("fp-2", term_four, now: Time.local(2026, 9, 26, 8).utc)).to include(term_four)
   end
 
   it "keeps what a parent typed for a routine they added, and fills in what they left out" do
@@ -106,7 +121,7 @@ RSpec.describe SchoolBell::Store::RoutineStore, "saving the same routine again" 
       expect(routines.upsert(id, term_four, now: Time.utc(2026, 9, 10))).to include(
         start_date: "2026-08-04", end_date: routine[:end_date], effective_label: nil
       )
-      expect(routines.upsert(id, term_four, now: Time.utc(2026, 9, 26))).to include(
+      expect(routines.upsert(id, term_four, now: Time.local(2026, 9, 26, 12).utc)).to include(
         term_four.slice(:start_date, :end_date, :effective_label)
       )
     end

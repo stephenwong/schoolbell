@@ -182,10 +182,14 @@ RSpec.describe "SchoolBell event calendar sync" do
       end
 
       it "brings a deleted event back, because Google Calendar has it" do
+        ticked = Time.utc(2026, 9, 1)
+        seed_notice(title: "Sports Carnival", action_required: "Return the form")
+        deps[:repo].set_notice_to_do_done(fp1, ticked)
         add_to_calendar { delete_event }
         expect(last_response.status).to eq(200)
-        expect(deps[:repo].get_notice(fp1))
-          .to include(title: "Sports Carnival", status: "approved", sync_status: "synced", cal_event_id: "gcal-1")
+        expect(deps[:repo].get_notice(fp1)).to include(title: "Sports Carnival", status: "approved",
+                                                       sync_status: "synced", cal_event_id: "gcal-1",
+                                                       to_do_done_at: ticked)
       end
 
       it "keeps a parent's own changes on a deleted event it brings back" do

@@ -65,6 +65,22 @@ RSpec.describe "To-do reminders" do
     end
   end
 
+  it "says so when the event was deleted just after the tick or skip was saved" do
+    saves = { "to_do_done" => :set_notice_to_do_done, "skip" => :update_notice_sync }
+    answers = saves.to_h do |button, save|
+      seed_notice(fp1, title: "Forms", start_date: day, action_required: "Return the form", status: "pending")
+      press("reminder")
+      allow(repo).to receive(save).and_wrap_original do |original, *args, **options|
+        original.call(*args, **options).tap { mocks[:store]["test_notices"].delete(fp1) }
+      end
+      press(button)
+      allow(repo).to receive(save).and_call_original
+      [button, [last_response.status, last_response.body]]
+    end
+
+    expect(answers.values).to all(eq([404, "Notice not found"]))
+  end
+
   it "keeps the tick and a Remove button when Google fails" do
     press("reminder")
     allow(calendar).to receive(:remove_reminder).and_raise(down)

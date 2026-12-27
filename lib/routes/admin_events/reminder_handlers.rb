@@ -37,7 +37,10 @@ module SchoolBell
       return respond_notice(req, notice) unless FieldLookup.reminder?(notice)
 
       # Read again, so that the check on updated_at sees this save.
-      respond_notice(req, remove_reminder(deps[:repo].get_notice(notice[:fingerprint]), failed: REMOVE_FAILED))
+      event = deps[:repo].get_notice(notice[:fingerprint])
+      req.halt 404, "Notice not found" unless event
+
+      respond_notice(req, remove_reminder(event, failed: REMOVE_FAILED))
     end
 
     # The plain forms on This week (BL-036).
@@ -96,6 +99,8 @@ module SchoolBell
       req.halt 422, REMINDER_NOT_OFFERED unless %i[add new_date new_details].include?(offered)
 
       saved = with_calendar_sync(notice) { |calendar| save_reminder(calendar, notice, offered) }
+      # One that had to be taken out again doesn't finish Getting started.
+      @calendar_saved = true if saved && !saved[:sync_error] && FieldLookup.reminder?(saved)
       return respond_notice(req, saved) if saved
 
       # The event was deleted meanwhile, so its card goes.

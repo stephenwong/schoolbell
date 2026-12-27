@@ -7,31 +7,31 @@
 #         drop       an advertisement, roster or thank you, so it should be
 - name: "track and field day is the athletics carnival"
   wanted: same
-  new: { title: "Track and Field Day", start_date: "2030-08-14", start_time: "09:00", description: "Races and jumps at the oval" }
+  new: { title: "Track and Field Day", start_date: "2030-08-14", start_time: "09:00", source_quote: "Races and jumps at the oval" }
   saved: { title: "Athletics Carnival", start_date: "2030-08-14", start_time: "09:00" }
 - name: "graduation dinner is the farewell evening"
   wanted: same
-  new: { title: "Year 6 Graduation Dinner", start_date: "2030-12-10", start_time: "18:00", description: "Farewell for our leavers", year_groups: ["Year 6"] }
+  new: { title: "Year 6 Graduation Dinner", start_date: "2030-12-10", start_time: "18:00", source_quote: "Farewell for our leavers", year_groups: ["Year 6"] }
   saved: { title: "Farewell Evening for Leavers", start_date: "2030-12-10", start_time: "18:00", year_groups: ["Year 6"] }
 - name: "three-way conferences are the interviews"
   wanted: same
-  new: { title: "Three-Way Conferences", start_date: "2030-06-25", start_time: "15:30", description: "Parents, teacher and child meet" }
+  new: { title: "Three-Way Conferences", start_date: "2030-06-25", start_time: "15:30", source_quote: "Parents, teacher and child meet" }
   saved: { title: "Parent Teacher Interviews", start_date: "2030-06-25", start_time: "15:30" }
 - name: "no school is the pupil free day"
   wanted: same
-  new: { title: "No School for Students", start_date: "2030-04-29", description: "Staff development day" }
+  new: { title: "No School for Students", start_date: "2030-04-29", source_quote: "Staff development day" }
   saved: { title: "Pupil Free Day", start_date: "2030-04-29" }
 - name: "wear what you like is mufti day"
   wanted: same
-  new: { title: "Wear What You Like Day", start_date: "2030-05-17", description: "Gold coin donation" }
+  new: { title: "Wear What You Like Day", start_date: "2030-05-17", source_quote: "Gold coin donation" }
   saved: { title: "Mufti Day", start_date: "2030-05-17" }
 - name: "christmas play is the nativity"
   wanted: same
-  new: { title: "Christmas Play", start_date: "2030-12-05", start_time: "18:00", description: "Students act out the nativity" }
+  new: { title: "Christmas Play", start_date: "2030-12-05", start_time: "18:00", source_quote: "Students act out the nativity" }
   saved: { title: "Nativity Performance", start_date: "2030-12-05", start_time: "18:00" }
 - name: "picture day is school photos"
   wanted: same
-  new: { title: "Picture Day", start_date: "2030-03-07", description: "Class and portrait photos" }
+  new: { title: "Picture Day", start_date: "2030-03-07", source_quote: "Class and portrait photos" }
   saved: { title: "School Photos", start_date: "2030-03-07" }
 - name: "5pm Masses at two churches"
   wanted: different
@@ -47,7 +47,7 @@
   saved: { title: "Year 5 Camp", start_date: "2030-09-11", year_groups: ["Year 5"] }
 - name: "rehearsal and concert"
   wanted: different
-  new: { title: "Dress Rehearsal", start_date: "2030-11-20", start_time: "09:30", description: "For the Christmas concert" }
+  new: { title: "Dress Rehearsal", start_date: "2030-11-20", start_time: "09:30", source_quote: "For the Christmas concert" }
   saved: { title: "Christmas Concert", start_date: "2030-11-21", start_time: "18:00" }
 - name: "leavers' Mass and dinner"
   wanted: different
@@ -63,22 +63,22 @@
   saved: { title: "Feast Day Mass", start_date: "2030-10-04", start_time: "09:30" }
 - name: "Christmas Day Mass"
   wanted: keep
-  new: { title: "Christmas Day Mass", start_date: "2030-12-25", start_time: "09:00", description: "At the parish church" }
+  new: { title: "Christmas Day Mass", start_date: "2030-12-25", start_time: "09:00", source_quote: "At the parish church" }
 - name: "end of year Mass"
   wanted: keep
   new: { title: "End of Year Thanksgiving Mass", start_date: "2030-12-12", start_time: "10:00" }
 - name: "excursion form due"
   wanted: keep
-  new: { title: "Excursion forms and payment due", start_date: "2030-05-03", description: "Return to the office" }
+  new: { title: "Excursion forms and payment due", start_date: "2030-05-03", source_quote: "Return to the office" }
 - name: "raffle tickets due"
   wanted: keep
-  new: { title: "Raffle tickets due back", start_date: "2030-06-14", description: "Return sold and unsold tickets to the office" }
+  new: { title: "Raffle tickets due back", start_date: "2030-06-14", source_quote: "Return sold and unsold tickets to the office" }
 - name: "sponsor's open home"
   wanted: drop
-  new: { title: "Sample Realty open home", start_date: "2030-05-11", start_time: "11:00", description: "Our sponsor invites you to inspect" }
+  new: { title: "Sample Realty open home", start_date: "2030-05-11", start_time: "11:00", source_quote: "Our sponsor invites you to inspect" }
 - name: "canteen roster"
   wanted: drop
   new: { title: "Canteen volunteers: Robin Sample, Kit Example", start_date: "2030-05-06" }
 - name: "thanks for the fete"
   wanted: drop
-  new: { title: "Thank you for a wonderful fete", start_date: "2030-05-04", description: "What a great day we had last Saturday" }
+  new: { title: "Thank you for a wonderful fete", start_date: "2030-05-04", source_quote: "What a great day we had last Saturday" }

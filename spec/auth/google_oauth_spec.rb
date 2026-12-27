@@ -161,6 +161,23 @@ RSpec.describe SchoolBell::Auth::GoogleOAuth do
                            error: SchoolBell::Auth::InsufficientScopeError, message: /calendar\.events/)
     end
 
+    it "forgets the saved token when a parent leaves out the calendar, but only once Google has cut it off" do
+      kept = [200, 503].map do |status|
+        repo.upsert_oauth_token(sub: "sub-parent-1", email: "parent1@household.test", expires_at: nil,
+                                encrypted_refresh_token: "saved", scope: AuthTestHelpers::TEST_REQUIRED_SCOPE)
+        stub_token_response(body: token_response.merge(scope: "openid email profile",
+                                                       id_token: build_id_token({ sub: "sub-parent-1" })))
+        stub_revoke(status: status)
+        expect { exchange_code_with }.to raise_error(SchoolBell::Auth::InsufficientScopeError)
+        repo.get_oauth_token("sub-parent-1")&.fetch(:encrypted_refresh_token)
+      end
+      expect(kept).to eq([nil, "saved"])
+
+      stub_revoke
+      allow(repo).to receive(:delete_oauth_token).and_raise(SchoolBell::Store::FirestoreRestClient::Error, "down")
+      expect { exchange_code_with }.to raise_error(SchoolBell::Auth::InsufficientScopeError)
+    end
+
     it "raises InvalidIdTokenError on nonce mismatch, revokes issued tokens, and does not touch Firestore" do
       stub_failed_exchange({ id_token: build_id_token({ nonce: "other-nonce" }) },
                            revoke_with: { body: { token: AuthTestHelpers::TEST_REFRESH_TOKEN } },

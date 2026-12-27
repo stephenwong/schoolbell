@@ -147,10 +147,10 @@ module SchoolBell
       end
 
       # A detail that a parent typed on a merged event is still their edit on the
-      # kept one.
+      # kept one. So is one they cleared, if the kept event has none either.
       def merged_edits(sources, kept)
         typed = sources.flat_map do |source|
-          EditedFields.locked(source).select { |field| comparable(source[field]) && source[field] == kept[field] }
+          EditedFields.locked(source).select { |field| comparable(source[field]) == comparable(kept[field]) }
         end
         typed.empty? ? {} : { edited_fields: Array(kept[:edited_fields]) | typed.map(&:to_s) }
       end

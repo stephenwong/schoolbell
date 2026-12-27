@@ -34,12 +34,13 @@ module SchoolBell
     end
 
     def handle_save_children(req)
-      children = children_after_save(req.params)
-      @error = children_error(children)
-      unless @error
-        deps[:repo].save_children(children)
-        req.redirect "/settings"
+      children = nil
+      deps[:repo].save_children do |settings|
+        children = children_after_save(req.params, settings.children || [])
+        @error = children_error(children)
+        children unless @error
       end
+      req.redirect "/settings" unless @error
 
       assign_settings_state
       @children = children
@@ -61,13 +62,13 @@ module SchoolBell
 
     # The other parent may have changed the list since the page was opened, so
     # this parent's changes are applied to the list as it is now.
-    def children_after_save(params)
+    def children_after_save(params, saved)
       submitted = sanitize_children_params(params["children"])
-      shown = params.key?("shown") ? sanitize_children_params(params["shown"]) : saved_children
-      return submitted if shown == saved_children
+      shown = params.key?("shown") ? sanitize_children_params(params["shown"]) : saved
+      return submitted if shown == saved
 
       changed = submitted - shown
-      kept = saved_children - (shown - submitted)
+      kept = saved - (shown - submitted)
       # Both parents can enter the same child, so the later save wins. A child in
       # this form as well stays: one name can have two school years.
       replaced = (kept - submitted).select { |child| changed.any? { |other| other[:name].casecmp?(child[:name]) } }
@@ -75,12 +76,13 @@ module SchoolBell
     end
 
     def handle_save_hidden_words(req)
-      hidden = words_after_save(req.params, "hidden_words", family_settings.hidden_words)
-      keep = words_after_save(req.params, "keep_words", family_settings.keep_words)
-      if [hidden, keep].all? { |list| list.size <= ValidationConstants::MAX_HIDDEN_WORDS }
-        deps[:repo].save_hidden_words(hidden, keep)
-        req.redirect "/settings"
+      hidden = keep = nil
+      saved = deps[:repo].save_hidden_words do |settings|
+        hidden = words_after_save(req.params, "hidden_words", settings.hidden_words)
+        keep = words_after_save(req.params, "keep_words", settings.keep_words)
+        [hidden, keep] if [hidden, keep].all? { |list| list.size <= ValidationConstants::MAX_HIDDEN_WORDS }
       end
+      req.redirect "/settings" if saved
 
       @words_error = "Each list can have up to #{ValidationConstants::MAX_HIDDEN_WORDS} entries. " \
                      "Please remove some and try again."

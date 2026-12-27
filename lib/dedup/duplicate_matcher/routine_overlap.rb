@@ -35,7 +35,8 @@ module SchoolBell
       # A Year 3 routine doesn't tell the other years about an event for everyone.
       def covers_years?(routine, event)
         years = Deduper.named_years(routine)
-        years.empty? || (Deduper.normalized_year_set(event) - years).empty?
+        event_years = Deduper.normalized_year_set(event)
+        years.empty? || (event_years.any? && (event_years - years).empty?)
       end
 
       # The routine that an event reminds of, and how alike the names are.

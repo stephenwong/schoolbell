@@ -9,6 +9,8 @@ RSpec.describe SchoolBell::Ingestion::Pipeline, "with a ticked to-do" do
 
   let(:decisions) { instance_double(SchoolBell::Extraction::OpenRouterDecisionsClient) }
 
+  before { allow(Date).to receive(:today).and_return(Date.new(2030, 4, 1)) }
+
   def form(date)
     { "title" => "Medical Forms Due", "start_date" => date, "all_day" => true, "year_groups" => ["K-6"],
       "action_required" => true, "confidence" => 0.95, "source_quote" => "Medical forms are due",

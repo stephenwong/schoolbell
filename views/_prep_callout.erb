@@ -8,7 +8,7 @@
 <% elsif idea %>
   <div class="prep-callout">
     <span class="prep-callout-label">Bring / wear idea:</span>
-    <span><%= idea %></span>
+    <span<%== ' class="prep-idea-unused"' unless SchoolBell::PrepDetails.used_idea(notice) %>><%= idea %></span>
     <span class="prep-ai-note"><%= SchoolBell::PrepDetails::AI_NOTE %></span>
     <% unless SchoolBell::PrepDetails.used_idea(notice) %>
       <button type="button" class="btn btn-ghost btn-sm prep-callout-use"

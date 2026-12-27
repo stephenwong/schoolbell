@@ -72,11 +72,15 @@ module SchoolBell
           date = Date.iso8601(start_date)
           next_date = shift_date_year(date, date.year + 1)
           long_over = issued_on - date > HALF_YEAR_DAYS && (end_date.nil? || end_date < issued_on.iso8601)
-          unless next_date && long_over && weekdays_in(quote).empty? && prints_without_year?(quote, date)
+          unless next_date && long_over && !names_weekday?(quote, date) && prints_without_year?(quote, date)
             return [start_date, end_date, false]
           end
 
           [next_date.iso8601, end_date && shift_date_year(Date.iso8601(end_date), date.year + 1)&.iso8601, true]
+        end
+
+        def names_weekday?(quote, date)
+          !printed_weekday(quote, date).nil? || weekdays_in(quote).include?(date.wday) || sure_weekdays_in(quote).any?
         end
 
         def prints_without_year?(quote, date)

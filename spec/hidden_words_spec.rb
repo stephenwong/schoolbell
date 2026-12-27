@@ -16,6 +16,15 @@ RSpec.describe SchoolBell::HiddenWords do
       "Masses finds Mass" => [event("End of Year Mass"), ["masses"]],
       "meeting finds meetings" => [event("P&C Meetings"), ["meeting"]],
       "service finds services" => [event("Prayer Services"), ["service"]],
+      "bus finds buses" => [event("School buses cancelled"), ["bus"]],
+      "buses finds bus" => [event("New bus timetable"), ["buses"]],
+      "gas finds gases" => [event("Science: gases"), ["gas"]],
+      "campus finds campuses" => [event("Tour of both campuses"), ["campus"]],
+      "choruses finds chorus" => [event("Chorus rehearsal"), ["choruses"]],
+      "house finds houses" => [event("Houses for sport"), ["house"]],
+      "creche finds creches" => [event("Creches closed"), ["creche"]],
+      "creches finds creche" => [event("Creche open day"), ["creches"]],
+      "lunch finds lunches" => [event("Sausage lunches"), ["lunch"]],
       "P&F finds P and F" => [event("P and F social"), ["P&F"]],
       "P and F finds P&F" => [event("P&F social"), ["P and F"]],
       "section name" => [event("Pancake Afternoon", section_name: "OOSH News"), ["oosh"]],
@@ -28,7 +37,10 @@ RSpec.describe SchoolBell::HiddenWords do
     }
     expected = {
       "Mass finds Masses" => "Mass", "Masses finds Mass" => "masses", "meeting finds meetings" => "meeting",
-      "service finds services" => "service", "P&F finds P and F" => "P&F", "P and F finds P&F" => "P and F",
+      "service finds services" => "service", "bus finds buses" => "bus", "buses finds bus" => "buses",
+      "campus finds campuses" => "campus", "choruses finds chorus" => "choruses", "house finds houses" => "house",
+      "creche finds creches" => "creche", "creches finds creche" => "creches", "lunch finds lunches" => "lunch",
+      "gas finds gases" => "gas", "P&F finds P and F" => "P&F", "P and F finds P&F" => "P and F",
       "section name" => "oosh", "band" => "band", "not massive" => nil, "not headband" => nil,
       "not words apart" => nil, "not the quote" => nil, "& matches nothing" => nil
     }

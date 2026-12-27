@@ -248,6 +248,15 @@ RSpec.describe SchoolBell::Ingestion::UrlFetcher do
       end
     end
 
+    it "follows an address with a space or an accent, as browsers do" do
+      ["/term 4/café%20news", "https://a.example/term 4/caf\xC3\xA9%20news".b].each do |location|
+        stub_redirect("https://a.example/1", location: location)
+        stub_html_get("https://a.example/term%204/caf%C3%A9%20news", body: "<html><body>Hi</body></html>")
+
+        expect(fetcher.fetch("https://a.example/1")).to eq("<html><body>Hi</body></html>")
+      end
+    end
+
     it "raises when exceeding 3 redirect hops" do
       stub_redirect("https://a.example/1", location: "https://a.example/2")
       stub_redirect("https://a.example/2", location: "https://a.example/3")

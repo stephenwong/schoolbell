@@ -318,11 +318,20 @@
     }
   }
 
+  // An error on a button that is no longer on the page never reaches the document.
+  function passOnError(event) {
+    if (event.target.isConnected) return;
+    document.dispatchEvent(new CustomEvent(event.type, { detail: event.detail }));
+  }
+
   // The merge dialog can replace the list while a card is still saving. That
   // card's reply then belongs to its new copy, or to the event it was merged into.
   // An open form is left alone, because the reply would replace what is typed there.
   document.addEventListener("htmx:beforeRequest", function (event) {
     var detail = event.detail;
+    ["htmx:responseError", "htmx:sendError"].forEach(function (name) {
+      detail.elt.addEventListener(name, passOnError);
+    });
     detail.xhr.addEventListener("readystatechange", function () {
       if (detail.target.isConnected) return;
       var sent = /<article id="([^"]+)"/.exec(detail.xhr.responseText);

@@ -42,15 +42,22 @@ module SchoolBell
         records.select { |r| r[:newsletter_sha256] == newsletter_sha256.to_s }
       end
 
-      def upsert(fingerprint, attrs, now: Time.now.utc)
+      # Give a block to check the routine as it would be saved. Nothing is saved, and
+      # nil comes back, if the block refuses it. The same goes for a reminder with no
+      # days of its own, when the routine it repeats was deleted during the scan.
+      # `keep_days` keeps the saved days, unless this is for a later term.
+      def upsert(fingerprint, attrs, keep_days: false, now: Time.now.utc)
         data = symbolize_keys(attrs)
         id = fingerprint.to_s
         payload = build_routine_payload(data, id: id, now: now, source: "extracted", force_state: false)
         doc_ref = col(COLLECTION).doc(id)
         stored = transactional_upsert(doc_ref, payload, now) do |existing_data, base_payload, exists|
-          merge_upsert_payload(existing_data, base_payload, now, existing: exists)
+          next if !exists && Array(base_payload[:days_of_week]).empty?
+
+          merged = merge_upsert_payload(existing_data, base_payload, now, existing: exists, keep_days: keep_days)
+          merged unless block_given? && !yield(normalize(id, existing_data.merge(merged)))
         end
-        normalize(id, stored)
+        normalize(id, stored) if stored
       end
 
       def create(attrs, now: Time.now.utc)
@@ -63,9 +70,11 @@ module SchoolBell
         normalize(id, payload)
       end
 
-      def update_fields(fingerprint, attrs, now: Time.now.utc)
+      # `filled_in` names the fields that the app worked out and no parent chose, so a
+      # later newsletter may still change them.
+      def update_fields(fingerprint, attrs, filled_in: [], now: Time.now.utc)
         updates = symbolize_keys(attrs).slice(*MUTABLE_ROUTINE_FIELDS)
-        update_existing(fingerprint, updates, now: now, by_parent: true)
+        update_existing(fingerprint, updates, now: now, by_parent: MUTABLE_ROUTINE_FIELDS - filled_in.map(&:to_sym))
       end
 
       # `sent` is the copy that Google Calendar was given. If a newsletter changed
@@ -162,7 +171,7 @@ module SchoolBell
         payload[:expires_at] = compute_expires_at(date, now, calendar_linked: calendar_linked)
       end
 
-      def merge_upsert_payload(existing_data, write_payload, now, existing:)
+      def merge_upsert_payload(existing_data, write_payload, now, existing:, keep_days:)
         if existing
           preserve_existing_fields!(write_payload, existing_data, %i[status sync_status cal_event_id])
           incoming_sha = write_payload[:newsletter_sha256]
@@ -174,7 +183,7 @@ module SchoolBell
             write_payload[:newsletter_sha256],
             [*Array(existing_data[:newsletter_sha256s]), incoming_sha, *incoming_shas]
           )
-          merge_saved_routine!(write_payload, existing_data, now)
+          merge_saved_routine!(write_payload, existing_data, now, keep_days: keep_days)
         else
           routine_state_defaults(source: "extracted").each do |field, value|
             write_payload[field] ||= value
@@ -189,12 +198,12 @@ module SchoolBell
         write_payload
       end
 
-      def update_existing(fingerprint, updates, now: Time.now.utc, by_parent: false)
+      def update_existing(fingerprint, updates, now: Time.now.utc, by_parent: [])
         doc_ref = col(COLLECTION).doc(fingerprint.to_s)
         doc_id, merged = transactional_update(
           doc_ref, updates, now: now, not_found_message: "Routine #{fingerprint} not found"
         ) do |existing_data, payload|
-          note_edits!(payload, existing_data, MUTABLE_ROUTINE_FIELDS) if by_parent
+          note_edits!(payload, existing_data, by_parent)
           yield(existing_data, payload) if block_given?
           combined = existing_data.merge(payload)
           apply_routine_ttl!(payload, combined[:end_date], now, calendar_linked: calendar_linked?(combined))

@@ -46,6 +46,35 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       )
     end
 
+    it "asks a parent when a merge would undo a box they ticked, or an answer they gave" do
+      asked = [[:all_day, true, {}], [:no_school, true, { no_school: false }],
+               [:no_school, false, { no_school: true }]].map do |field, typed, others|
+        fresh_repo!
+        seed_notice("a", title: "Swimming Carnival", start_time: "09:15", location: "Aquatic Centre")
+        repo.update_notice_fields(fp("a"), others) if others.any?
+        seed_notice("b", title: "Swimming Carnival", start_time: "09:15")
+        repo.update_notice_fields(fp("b"), field => typed)
+        build_deduper(decisions_client: nil, enabled: false).run
+      end
+
+      expect(asked).to all(eq(expected_counts(flagged: 1)))
+    end
+
+    it "keeps what a parent cleared on a copy cleared after a merge and another scan" do
+      kept = { location: "Oval", action_required: true }.to_h do |field, said|
+        fresh_repo!
+        seed_notice("a", title: "Swimming Carnival", status: "approved")
+        seed_notice("b", title: "Swimming Carnival", field => said)
+        repo.update_notice_fields(fp("b"), field => (false if said == true))
+        build_deduper(decisions_client: nil, enabled: false).run
+        expect(repo.get_notice(fp("b"))[:status]).to eq("merged")
+        seed_notice("b", title: "Swimming Carnival", field => said)
+        [field, repo.get_notice(fp("a"))[field] || nil]
+      end
+
+      expect(kept).to eq(location: nil, action_required: nil)
+    end
+
     it "skips a repeated source entry once it has been merged in the same batch" do
       seed_notice("a", title: "Athletics Carnival", status: "approved")
       seed_notice("b", title: "Track Exhibition Gala")
@@ -90,6 +119,19 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(outcomes).to eq(expected)
     end
 
+    it "keeps a skip that the other parent made while they were being compared" do
+      left = %w[a b].to_h do |char|
+        fresh_repo!
+        seed_notice("a", title: "Swimming Carnival")
+        seed_notice("b", title: "Primary Gala")
+        stub_decisions_pick(decisions_client) { repo.update_notice_sync(fp(char), status: "skipped") }
+        build_deduper.run
+        [char, %w[a b].map { |id| repo.get_notice(fp(id))[:status] }]
+      end
+
+      expect(left).to eq("a" => %w[skipped pending], "b" => %w[pending skipped])
+    end
+
     it "does not merge an event into one that this run has just left out as a reminder" do
       upsert_sport_routine
       seed_notice("a", title: "Sport Uniform Gala", start_date: "2026-12-21", location: "Hall")
@@ -128,6 +170,16 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       end
       expect(build_deduper.run).to eq(expected_counts(incomplete: 1))
       expect(repo.get_notice(fp("b"))[:possible_duplicate_of]).to be_nil
+    end
+
+    it "doesn't merge away an answer about school that a parent gave during the wait" do
+      seed_notice("a", title: "Pupil Free Day", start_date: "2027-05-20")
+      seed_notice("b", title: "Staff development day - pupil free", start_date: "2027-05-20")
+      repo.update_notice_fields(fp("a"), no_school: true)
+      stub_decisions_pick(decisions_client) { repo.update_notice_fields(fp("b"), no_school: false) }
+
+      expect(build_deduper.run).to eq(expected_counts(incomplete: 1))
+      expect(repo.get_notice(fp("b"))).to include(status: "pending", no_school: false)
     end
 
     it "continues past an item failure with a nil logger" do

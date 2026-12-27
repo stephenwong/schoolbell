@@ -367,6 +367,21 @@ RSpec.describe "SchoolBell /events and /notices" do
     end
 
     describe "POST /notices/skip_remaining" do
+      it "leaves out events that the other parent merged or deleted just before the save" do
+        digits = %w[7 8 9]
+        digits.each { |n| seed_notice(n * 64, title: "Sale #{n}", start_date: (Date.today + 7).iso8601) }
+        repo = deps[:repo]
+        allow(repo).to receive(:bulk_update_notice_sync).and_wrap_original do |original, *args, **options|
+          repo.merge_notice_into("7" * 64, "9" * 64)
+          repo.update_notice_sync("8" * 64, status: "skipped")
+          repo.delete_notice("8" * 64)
+          original.call(*args, **options)
+        end
+        post_with_csrf("/notices/skip_remaining", csrf: csrf, htmx: true)
+
+        expect(digits.select { |n| last_response.body.include?("Sale #{n}") }).to eq(["9"])
+      end
+
       let(:future_date) { (Date.today + 7).iso8601 }
 
       it "preserves newsletter chips through the HTMX list funnel (BL-027 code review)" do

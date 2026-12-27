@@ -90,6 +90,7 @@ RSpec.describe SchoolBell::Evals::Command do
   it "sends each newsletter as the app would on the day it came out" do
     add_newsletter("open")
     sent = muse_says(right_answer)
+    today = Date.today
     run("muse-ember-high", "--without-live", "--runs", "1")
 
     expect(sent.with do |request|
@@ -97,7 +98,20 @@ RSpec.describe SchoolBell::Evals::Command do
       user["content"].first["text"].include?("Current date: 2027-05-18\nNewsletter date: 2027-05-18") &&
         user["content"].last["image_url"]["url"].start_with?("data:image/png")
     end).to have_been_made.once
-    expect(Date.today).not_to eq(Date.new(2027, 5, 18))
+    expect(Date.today).to eq(today)
+  end
+
+  it "sends the images that the app would, whatever their file names end in" do
+    images = %w[jpeg JPG gif].to_h do |ending|
+      add_newsletter("open", name: ending)
+      copy = File.join(folder, "newsletters", ending)
+      File.rename(File.join(copy, "images", "00.png"), File.join(copy, "images", "00.#{ending}"))
+      page = File.join(copy, "page.html")
+      File.write(page, File.read(page).gsub("00.png", "00.#{ending}"))
+      [ending, SchoolBell::Evals::Newsletter.new(copy).request[:images].map { |image| image[:mime_type] }]
+    end
+
+    expect(images).to eq("jpeg" => ["image/jpeg"], "JPG" => ["image/jpeg"], "gif" => [])
   end
 
   it "fails a model on each hard rule and names the mistakes" do
@@ -284,6 +298,13 @@ RSpec.describe SchoolBell::Evals::Command do
       expect(run("d1.3", "--duplicates", "--without-live")).to eq(0)
       expect(output.string).to include("Not answered by the model: 0", "Wrongly merged: 0", "Duplicate missed: 0",
                                        "but wasn't compared")
+      # What an event says is sent as its quote, so a pair can't use another name for it.
+      quotes = pairs.flat_map { |pair| pair.values_at("new", "saved") }.compact.map { |event| event["source_quote"] }
+      expect(quotes.compact.size).to be > 5
+      quotes.compact.each do |quote|
+        expect(a_request(:post, decisions).with { |sent| JSON.parse(sent.body)["state"].include?(quote) })
+          .to have_been_made.at_least_once
+      end
     end
 
     it "fails a model that merges two events, drops a real one or doesn't answer" do
@@ -319,6 +340,11 @@ RSpec.describe SchoolBell::Evals::Command do
       stub_request(:post, decisions).to_return(status: 402, body: "")
       expect { run("gemini-decision-2", "--duplicates", "--without-live") }
         .to raise_error(described_class::Stop, /was refused/)
+    end
+
+    it "stops when there is no connection" do
+      stub_request(:post, decisions).to_raise(Faraday::ConnectionFailed.new("no route"))
+      expect { run("d1.3", "--duplicates", "--without-live") }.to raise_error(described_class::Stop)
     end
   end
 end

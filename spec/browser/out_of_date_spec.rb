@@ -71,6 +71,18 @@ RSpec.describe "Updating routines in the calendar" do
     expect(page.has_no_button?("Update all")).to be(true)
   end
 
+  it "leaves out a row whose own update is still being saved" do
+    seed_routines("a", "b")
+    google["Library"] = -> { wait_without_the_lock { nil } }
+    page.visit "/routines/out_of_date"
+    row("a").click_button("Update Calendar")
+    expect(page.has_css?("#routine-#{"a" * 64} .out-of-date-form button[disabled]")).to be(true)
+    page.click_button("Update all 2")
+    expect(page.has_css?("[data-bulk-result]:focus", exact_text: "Updated 1 routine.")).to be(true)
+    held_replies << true
+    expect(row("a").has_text?("Up to date in your calendar.")).to be(true)
+  end
+
   it "stops when asked, and when the sign-in has expired" do
     seed_routines("a", "b")
     google["Library"] = -> { wait_without_the_lock { nil } }

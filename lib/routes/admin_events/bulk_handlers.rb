@@ -28,7 +28,7 @@ module SchoolBell
                  reminders_kept(kept),
                  left_alone(ticked.size - skipped.size - kept, "passed or changed since you opened this page")]
       respond_selected(req, with_saved(notices, wanted, saved), message,
-                       undo: { fingerprints: skipped, skipped_at: skip_time(now) })
+                       changed: wanted + saved, undo: { fingerprints: skipped, skipped_at: skip_time(now) })
     end
 
     # The page said that `staying` would be kept, and left them out of its question,
@@ -54,7 +54,7 @@ module SchoolBell
       left = ticked.size - restored.size
       message = [restored.empty? ? "No events were brought back." : "Brought back #{count_events(restored)}.",
                  left_alone(left, "changed since you skipped #{pluralize(left, "it", "them")}")]
-      respond_selected(req, with_saved(notices, wanted, saved), message)
+      respond_selected(req, with_saved(notices, wanted, saved), message, changed: wanted + saved)
     end
 
     def selected_fingerprints(req)
@@ -88,10 +88,10 @@ module SchoolBell
              .reject { |n| n[:status] == "merged" }
     end
 
-    def respond_selected(req, notices, message, undo: nil)
+    def respond_selected(req, notices, message, changed:, undo: nil)
       render_notice_list_or_redirect(
         req, redirect_to: events_redirect_path(show_all: req.params["all"] == "1"), notices: notices,
-             merge_message: message.compact.join(" "), undo: undo
+             merge_message: message.compact.join(" "), changed: changed, undo: undo
       )
     end
 

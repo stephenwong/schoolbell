@@ -82,6 +82,14 @@ module SchoolBell
         nil
       end
 
+      # Best effort, for a token that Google no longer accepts. The next use of one
+      # that is left behind asks the parent to reconnect.
+      def forget(sub:)
+        @repo&.delete_oauth_token(sub)
+      rescue Store::FirestoreRestClient::Error
+        nil
+      end
+
       private
 
       def blank_value?(value)

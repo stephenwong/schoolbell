@@ -18,10 +18,10 @@ module SchoolBell
       NOISE_CLOSE_REGEXES = %w[script style noscript svg iframe head].to_h do |tag|
         [tag, %r{</#{tag}(?=[\s/>])[^>]*>}i]
       end.merge("!--" => /(?<=<!--)-?>|--!?>/).freeze
-      BLOCK_TAGS = %w[p div li tr h1 h2 h3 h4 h5 h6 section article header footer table thead tbody].freeze
-      BLOCK_BOUNDARY_REGEX = %r{(?:<br\s*/?>|</(?:#{BLOCK_TAGS.join("|")})>)}i
-      CELL_SEPARATOR_REGEX = %r{</(?:td|th)>}i
       REST_OF_TAG = CandidateImageExtractor::REST_OF_TAG
+      BLOCK_TAGS = %w[p div li tr h1 h2 h3 h4 h5 h6 section article header footer table thead tbody].freeze
+      BLOCK_BOUNDARY_REGEX = %r{(?:<br(?=[\s/>])#{REST_OF_TAG}|</(?:#{BLOCK_TAGS.join("|")})>)}i
+      CELL_SEPARATOR_REGEX = %r{</(?:td|th)>}i
       TAG_REGEX = %r{<(?=[a-zA-Z/!?])#{REST_OF_TAG}}
       NAMED_ENTITIES = {
         "nbsp" => "\u00A0", "ensp" => "\u2002", "emsp" => "\u2003", "thinsp" => "\u2009",

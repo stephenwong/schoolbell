@@ -49,6 +49,33 @@ RSpec.describe "No-school dates in Settings" do
     expect(saved).to eq([["2027-03-01", "2027-03-05", "Show day", []]])
   end
 
+  # The other parent's whole save lands just before this one is written.
+  def save_during(method, path, others, mine)
+    token = csrf
+    allow(repo).to receive(method).and_wrap_original do |original, *args, &block|
+      allow(repo).to receive(method).and_call_original
+      post_with_csrf(path, others, csrf: token)
+      original.call(*args, &block)
+    end
+    post_with_csrf(path, mine, csrf: token)
+    expect(last_response.status).to eq(302)
+  end
+
+  it "keeps both parents' changes when they save at the same moment, here and in the other lists" do
+    save_during(:save_no_school_dates, "/settings/no_school_dates",
+                *[row("2027-03-01"), row("2027-04-01")].map { |day| { "no_school_dates" => [day], "shown" => [""] } })
+    save_during(:save_children, "/settings/children", *%w[Mia Jack].map do |name|
+      { "children" => [{ "name" => name, "year_group" => "Year 3" }], "shown" => [""] }
+    end)
+    save_during(:save_hidden_words, "/settings/hidden_words", *%w[mass band].map do |word|
+      { "hidden_words" => word, "keep_words" => "", "shown_hidden_words" => "", "shown_keep_words" => "" }
+    end)
+
+    settings = repo.family_settings
+    expect([settings.no_school_dates.size, settings.children.size, settings.hidden_words.sort])
+      .to eq([2, 2, %w[band mass]])
+  end
+
   it "keeps the other parent's changes" do
     first = row("2027-03-01", "Camp")
     repo.save_no_school_dates([{ start_date: "2027-03-01", label: "Camp" },
@@ -59,6 +86,15 @@ RSpec.describe "No-school dates in Settings" do
     # Both changed the same row, so the later save wins.
     save(row("2027-03-01", "Year 3 camp"), shown: [row("2027-03-01", "Old name")])
     expect(saved.map { |date| date[2] }).to eq(["Year 3 camp", "Fair", "Show day"])
+  end
+
+  it "keeps a date the other parent added for the same first day as an edited one" do
+    camp = row("2027-03-01", "Camp", years: ["Year 5"])
+    repo.save_no_school_dates([{ start_date: "2027-03-01", label: "Camp", year_groups: ["Year 5"] },
+                               { start_date: "2027-03-01", label: "Excursion", year_groups: ["Year 2"] }])
+    save(camp.merge("label" => "Year 5 camp"), shown: [camp])
+
+    expect(saved.map { |date| date[2] }).to contain_exactly("Year 5 camp", "Excursion")
   end
 
   it "saves nothing it can't use, says why and keeps what was typed", :aggregate_failures do

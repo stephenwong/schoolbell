@@ -25,35 +25,41 @@ module SchoolBell
       end
 
       def family_settings
-        data = fetch_family_data || {}
-        FamilySettings.new(
-          children: data.key?(:children) ? sanitize_children(data[:children]) : nil,
-          default_year_groups: year_groups_from(data),
-          guide_finished_by: Array(data[:guide_finished_by]),
-          hidden_words: sanitize_word_list(data[:hidden_words]),
-          keep_words: sanitize_word_list(data[:keep_words]),
-          no_school_dates: sanitize_no_school_dates(data[:no_school_dates]),
-          care_reminders: care_reminders_from(data)
-        )
+        settings_from(fetch_family_data || {})
       end
 
       def save_default_year_groups(groups, now: Time.now.utc)
-        save_family_field(:default_year_groups, sanitize_default_year_groups(groups), now)
+        save_family_fields(now) { { default_year_groups: sanitize_default_year_groups(groups) } }
+          .fetch(:default_year_groups)
       end
 
-      def save_children(children, now: Time.now.utc)
-        save_family_field(:children, sanitize_children(children), now)
+      # The lists that parents edit. Give a list to save it, or a block to work it out
+      # from the settings as they are inside the transaction, so that two parents
+      # saving at the same moment are both kept. The block may run twice, and
+      # nothing is saved if it returns nil.
+      def save_children(children = nil, now: Time.now.utc)
+        saved = save_family_fields(now) do |settings|
+          list = block_given? ? yield(settings) : Array(children)
+          { children: sanitize_children(list) } if list
+        end
+        saved&.fetch(:children)
       end
 
-      # BL-043: both lists in one write.
-      def save_hidden_words(hidden_words, keep_words, now: Time.now.utc)
-        fields = { hidden_words: sanitize_word_list(hidden_words), keep_words: sanitize_word_list(keep_words) }
-        save_family_fields(fields, now)
+      # BL-043: both lists in one write. A block returns the two of them.
+      def save_hidden_words(hidden_words = nil, keep_words = nil, now: Time.now.utc)
+        save_family_fields(now) do |settings|
+          hidden, keep = lists = block_given? ? yield(settings) : [hidden_words, keep_words]
+          { hidden_words: sanitize_word_list(hidden), keep_words: sanitize_word_list(keep) } if lists
+        end
       end
 
       # BL-037: the days off that parents typed, nearest first.
-      def save_no_school_dates(dates, now: Time.now.utc)
-        save_family_field(:no_school_dates, sanitize_no_school_dates(dates), now)
+      def save_no_school_dates(dates = nil, now: Time.now.utc)
+        saved = save_family_fields(now) do |settings|
+          list = block_given? ? yield(settings) : Array(dates)
+          { no_school_dates: sanitize_no_school_dates(list) } if list
+        end
+        saved&.fetch(:no_school_dates)
       end
 
       # BL-034: records who has finished or closed the Getting started card, by
@@ -86,6 +92,18 @@ module SchoolBell
 
       private
 
+      def settings_from(data)
+        FamilySettings.new(
+          children: data.key?(:children) ? sanitize_children(data[:children]) : nil,
+          default_year_groups: year_groups_from(data),
+          guide_finished_by: Array(data[:guide_finished_by]),
+          hidden_words: sanitize_word_list(data[:hidden_words]),
+          keep_words: sanitize_word_list(data[:keep_words]),
+          no_school_dates: sanitize_no_school_dates(data[:no_school_dates]),
+          care_reminders: care_reminders_from(data)
+        )
+      end
+
       def change_care_reminders(now)
         doc_ref = col(COLLECTION).doc(FAMILY_DOC_ID)
         transactional_upsert(doc_ref, { updated_at: now }, now) do |existing, payload, _exists|
@@ -110,14 +128,14 @@ module SchoolBell
         fetch_record(COLLECTION, FAMILY_DOC_ID) { |_id, data| symbolize_keys(data) }
       end
 
-      def save_family_field(field, sanitized, now)
-        save_family_fields({ field => sanitized }, now)
-        sanitized
-      end
-
-      def save_family_fields(fields, now)
+      # Returns the fields that were saved, or nil.
+      def save_family_fields(now)
+        fields = nil
         doc_ref = col(COLLECTION).doc(FAMILY_DOC_ID)
-        transactional_upsert(doc_ref, fields.merge(updated_at: now), now)
+        transactional_upsert(doc_ref, { updated_at: now }, now) do |existing, payload, _exists|
+          fields = yield(settings_from(existing))
+          payload.merge(fields) if fields
+        end
         fields
       end
 

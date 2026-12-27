@@ -211,6 +211,20 @@ RSpec.describe "Getting started card" do
         end
       end
 
+      it "finishes on a reminder, but not on one that Google refuses" do
+        to_do = "3" * 64
+        seed_notice(to_do, start_date: (Date.today + 10).iso8601, action_required: "Return the form")
+        stub_refresh_access_token(mocks[:oauth])
+        allow(mocks[:sync_service]).to receive(:add_reminder).and_raise(SchoolBell::Calendar::SyncError, "boom")
+        htmx_post("/notices/#{to_do}/reminder")
+        expect(deps[:repo].family_settings.guide_finished?("sub-parent-1")).to be(false)
+
+        stub_calendar(:add_reminder)
+        htmx_post("/notices/#{to_do}/reminder")
+        expect(last_response.body).to include("You're set up.")
+        expect(deps[:repo].family_settings.guide_finished?("sub-parent-1")).to be(true)
+      end
+
       it "finishes without HTMX too" do
         stub_calendar(:sync_event)
         post_with_csrf("/notices/#{event_fp}/approve", csrf: csrf)

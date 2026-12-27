@@ -16,12 +16,12 @@ module SchoolBell
     def handle_save_no_school_dates(req)
       rows = typed_no_school_rows(req.params["no_school_dates"])
       shown = no_school_dates_in(typed_no_school_rows(req.params["shown"]))
-      dates = no_school_dates_after_save(no_school_dates_in(rows), shown)
-      @no_school_error = no_school_error(rows, shown, dates)
-      unless @no_school_error
-        deps[:repo].save_no_school_dates(dates)
-        req.redirect "/settings"
+      deps[:repo].save_no_school_dates do |settings|
+        dates = no_school_dates_after_save(no_school_dates_in(rows), shown, settings.no_school_dates)
+        @no_school_error = no_school_error(rows, shown, dates)
+        dates unless @no_school_error
       end
+      req.redirect "/settings" unless @no_school_error
 
       assign_settings_state
       @children = saved_children
@@ -87,12 +87,12 @@ module SchoolBell
     end
 
     # As for children: this parent's changes are applied to the list as it is now.
-    def no_school_dates_after_save(submitted, shown)
-      saved = family_settings.no_school_dates
+    def no_school_dates_after_save(submitted, shown, saved)
       changed = submitted - shown
       gone = shown - submitted
-      # Both parents changed the same row, so the later save wins.
-      changed_days = changed.map { |date| date[:start_date] } & gone.map { |date| date[:start_date] }
+      # Both parents changed the same row if it is no longer saved as this one saw it,
+      # so the later save wins.
+      changed_days = changed.map { |date| date[:start_date] } & (gone - saved).map { |date| date[:start_date] }
       replaced = (saved - shown).select { |date| changed_days.include?(date[:start_date]) }
       (saved - gone - replaced) | changed
     end

@@ -224,6 +224,7 @@ RSpec.describe "This week in a real browser" do
 
   it "shows days off, and sets a reminder to arrange care by keyboard" do
     be_on("2027-06-01")
+    allow(Time).to receive(:now).and_return(Time.new(2027, 6, 1, 9))
     stub_refresh_access_token(mocks[:oauth])
     allow(mocks[:sync_service]).to receive(:add_care_reminder).and_return({ cal_event_id: "care-1" })
     seed_family
@@ -246,6 +247,8 @@ RSpec.describe "This week in a real browser" do
 
     page.find("#week-no-school button", text: "Remind me", match: :first).send_keys(:enter)
     expect(page.has_css?(":focus", text: "Reminder set for Thu 10 Jun at 7:30 PM.")).to be(true)
+    screenshot("week-care-reminder-set")
+    expect(page.find(".alert", text: "Reminder set for").style("margin-bottom")["margin-bottom"]).not_to eq("0px")
     expect(page.has_css?("#week-no-school .week-care", count: 3)).to be(true)
   end
 end

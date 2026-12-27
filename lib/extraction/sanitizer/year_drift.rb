@@ -30,7 +30,7 @@ module SchoolBell
           return [next_date.iso8601, true, next_date.year] if next_date
 
           # A model often writes last year. Anything older may be a placeholder.
-          unsure = unexplained_weekday?(quote, candidate) || date.year < anchor_year - 1
+          unsure = other_weekday?(quote, candidate) || date.year < anchor_year - 1
           candidate ? [candidate.iso8601, unsure, anchor_year] : [date_str, true, date.year]
         end
 
@@ -56,6 +56,16 @@ module SchoolBell
         def unexplained_weekday?(quote, date)
           days = weekdays_in(quote)
           days.any? && !days.include?(date&.wday)
+        end
+
+        # "Sun" and "sat" are also ordinary words, as in "sun hat", so away from the
+        # date they only count when they fit it.
+        def other_weekday?(quote, date)
+          !weekdays_in(quote).include?(date&.wday) && sure_weekdays_in(quote).any?
+        end
+
+        def sure_weekdays_in(text)
+          weekdays_in(text.to_s.gsub(/\b(?:sun|sat)\b/i, " "))
         end
 
         def weekdays_in(text)

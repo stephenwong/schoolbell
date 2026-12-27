@@ -15,7 +15,10 @@ module SchoolBell
     class Newsletter
       # Any address does, as long as the images are on the same site.
       ADDRESS = "https://school.example.edu.au/newsletter"
-      MIME_TYPES = { ".webp" => "image/webp", ".png" => "image/png", ".jpg" => "image/jpeg" }.freeze
+      # The app can't use any other kind, such as a GIF, so it leaves those out.
+      MIME_TYPES = {
+        ".webp" => "image/webp", ".png" => "image/png", ".jpg" => "image/jpeg", ".jpeg" => "image/jpeg"
+      }.freeze
 
       attr_reader :name, :scan_date, :kind, :corrections
 
@@ -60,7 +63,8 @@ module SchoolBell
 
       def image(file)
         path = File.join(@folder, "images", file)
-        { mime_type: MIME_TYPES.fetch(File.extname(file)), data: File.binread(path) } if File.file?(path)
+        mime_type = MIME_TYPES[File.extname(file).downcase]
+        { mime_type: mime_type, data: File.binread(path) } if mime_type && File.file?(path)
       end
     end
   end

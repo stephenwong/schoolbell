@@ -7,6 +7,7 @@ require "resolv"
 require "timeout"
 require "uri"
 require_relative "../validation_constants"
+require_relative "address_escaping"
 require_relative "deadline"
 require_relative "errors"
 require_relative "url_fetcher/charset"
@@ -317,7 +318,7 @@ module SchoolBell
           # Nothing in a redirect's own body is used, so it may be cut off.
           response.ignore_eof = true
           read_bounded_body(response, [profile.max_bytes, MAX_REDIRECT_BODY_BYTES].min, deadline)
-          return [:redirect, URI.join(uri.to_s, location).to_s]
+          return [:redirect, URI.join(uri.to_s, AddressEscaping.escape_address(location)).to_s]
         end
 
         raise UrlFetchError, "Unexpected HTTP status #{response.code}" unless response.is_a?(Net::HTTPSuccess)

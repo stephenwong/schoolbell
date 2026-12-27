@@ -40,6 +40,7 @@ module SchoolBell
         yield(snap.document_id, snap.data)
       end
 
+      # Saves nothing and returns nil if the block returns nil.
       def transactional_upsert(doc_ref, payload, now)
         @client.transaction do |tx|
           existing = tx.get(doc_ref)
@@ -47,6 +48,8 @@ module SchoolBell
           existing_data = exists ? symbolize_keys(existing.data) : {}
           write_payload = payload.merge(created_at: existing_data.fetch(:created_at, now))
           write_payload = yield(existing_data, write_payload, exists) if block_given?
+          next nil unless write_payload
+
           tx.set(doc_ref, write_payload, merge: true)
           existing_data.merge(write_payload)
         end
