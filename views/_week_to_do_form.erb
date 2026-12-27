@@ -1,8 +1,18 @@
 <%# Mark done or Undo. A plain form, so the address says what was ticked and the page
-    needs no script. `name` says which to-do it is, for screen readers. %>
-<% path = "/notices/#{record[:fingerprint]}/#{action}" %>
-<form class="week-to-do-form" method="post" action="<%= path %>" data-busy-form>
-  <%== csrf_tag(path) %>
-  <input type="hidden" name="return_to" value="<%= SchoolBell::AdminEventsReminderHandlers::WEEK_PAGE %>">
-  <button type="submit" class="btn btn-ghost btn-sm" aria-label="<%= name %>"><%= label %></button>
-</form>
+    needs no script. `name` says which to-do it is, for screen readers. The demo saves
+    nothing, so there it only opens the page again, with or without the tick. %>
+<% if demo_mode && action == "to_do_undo" %>
+  <a class="btn btn-ghost btn-sm week-to-do-form" href="/demo/week" aria-label="<%= name %>"><%= label %></a>
+<% elsif demo_mode %>
+  <form class="week-to-do-form" method="get" action="/demo/week" data-busy-form>
+    <input type="hidden" name="done" value="<%= record[:id] %>">
+    <button type="submit" class="btn btn-ghost btn-sm" aria-label="<%= name %>"><%= label %></button>
+  </form>
+<% else %>
+  <% path = "/notices/#{record[:fingerprint]}/#{action}" %>
+  <form class="week-to-do-form" method="post" action="<%= path %>" data-busy-form>
+    <%== csrf_tag(path) %>
+    <input type="hidden" name="return_to" value="<%= SchoolBell::AdminEventsReminderHandlers::WEEK_PAGE %>">
+    <button type="submit" class="btn btn-ghost btn-sm" aria-label="<%= name %>"><%= label %></button>
+  </form>
+<% end %>

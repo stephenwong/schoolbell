@@ -1,0 +1,6 @@
+<% first_day = SchoolBell::DemoSampleData::DEMO_TODAY %>
+<section class="demo-banner">
+  <strong>Demo mode</strong> — This is a sample week for <%= @children.map { |child| child[:name] }.join(" and ") %>, as if today were <%= first_day.strftime("%A %-d %B %Y") %>. Nothing is saved.
+</section>
+
+<%== render("_week", locals: { week: @week, today: first_day, ticked: @ticked, hidden_count: 0, demo_mode: true }) %>

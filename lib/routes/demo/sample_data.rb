@@ -44,6 +44,8 @@ module SchoolBell
 
     SAMPLE_JSON_PATH = File.expand_path("../../../data/sample_extracted.json", __dir__)
     SAMPLE_YEAR_START = Date.new(2030, 1, 1)
+    # The first day of the demo's sample week. Monday 14 October is pupil-free.
+    DEMO_TODAY = Date.new(2030, 10, 15)
 
     def self.sample_json
       @sample_json ||= JSON.parse(File.read(SAMPLE_JSON_PATH)).freeze

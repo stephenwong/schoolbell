@@ -2,7 +2,10 @@
 
 require_relative "../app_helpers"
 require_relative "../item_counts"
+require_relative "../to_dos"
 require_relative "../view_helpers"
+require_relative "../week_handout"
+require_relative "../week_plan"
 require_relative "demo/page_state"
 require_relative "demo/sample_data"
 require_relative "route_params"
@@ -37,9 +40,22 @@ module SchoolBell
       @children = DEMO_CHILDREN
       @newsletters_by_sha = demo_newsletters_by_sha
       req.is { req.get { @notices = sort_notices_by_date(load_demo_events) and view("demo") } }
+      req.get("week") { render_demo_week(req) }
       req.on("notices") { handle_demo_notices(req) }
       req.on("routines") { handle_demo_routines(req) }
       req.on("newsletters") { handle_demo_newsletters(req) }
+    end
+
+    # The same week whatever the date is, so it never runs out of samples (BL-036).
+    # Mark done only opens this page again, with the event's ID in the address.
+    def render_demo_week(req)
+      events = load_demo_events.map do |event|
+        event[:id] == req.params["done"] ? event.merge(DEMO_STATUS_UPDATES["to_do_done"]) : event
+      end
+      @ticked = events.find { |event| ToDos.state(event, today: DEMO_TODAY) == :done }
+      @week = WeekPlan.new(events: events, routines: load_demo_routines, children: DEMO_CHILDREN,
+                           year_groups: DEMO_CHILDREN.map { |child| child[:year_group] }, today: DEMO_TODAY)
+      view("demo_week")
     end
 
     def handle_demo_newsletters(req)

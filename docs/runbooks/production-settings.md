@@ -137,7 +137,7 @@ Everything else updates itself on each build ([ADR-021](../adr/021-latest-versio
 | AI models | When OpenRouter announces that one is going | Scans fail |
 | OpenRouter credit and the key's spending limit | When OpenRouter says it is running low | Scans fail, and duplicates are found with simpler matching |
 | htmx (`public/htmx.min.js`) | When a release fixes something you need. Replace the file, then run `bundle exec rspec spec/browser` | You miss fixes |
-| Demo events (`data/sample_extracted.json`), newsletters (`DEMO_NEWSLETTERS`) and routines (`SAMPLE_YEAR_START`), the last two in `lib/routes/demo/sample_data.rb` | Before 26 September 2030. Change all three together | Demo events move to the Past tab, the routines show a finished term, and the demo specs start to fail, which stops every deploy |
+| Demo events (`data/sample_extracted.json`), newsletters (`DEMO_NEWSLETTERS`), routines (`SAMPLE_YEAR_START`) and the first day of the sample week (`DEMO_TODAY`), the last three in `lib/routes/demo/sample_data.rb` | Before 3 October 2030. Change all four together | Demo events move to the Past tab, the routines show a finished term, and the demo specs start to fail, which stops every deploy |
 
 ### Add school term dates
 

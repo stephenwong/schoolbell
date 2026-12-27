@@ -44,10 +44,9 @@ RSpec.describe "SchoolBell /demo" do
 
       it "groups demo events under term-week dividers including the 2030 sample dates" do
         expect(last_response.status).to eq(200)
-        expect(last_response.body).to include("Term 3 · Week 9")
-        expect(last_response.body).to include("Term 3 · Week 10")
-        expect(last_response.body)
-          .to include('<span class="week-divider-label" role="separator" aria-label="Term 4 · Week 1">')
+        dividers = Nokogiri::HTML5(last_response.body).css(".week-divider-label[role='separator']")
+        expect(dividers.map { |label| label["aria-label"] })
+          .to eq(["Term 4 · Week 2", "Term 4 · Week 1", "School Holidays", "Term 3 · Week 9", "Date TBC"])
       end
 
       it "shows For badges for the hardcoded demo children on demo events" do
@@ -199,7 +198,7 @@ RSpec.describe "SchoolBell /demo" do
       end
 
       it "drops the Double-check badge once a demo event is added, as the real page does" do
-        edits = { title: "Book Fair", start_date: "2030-09-27" }
+        edits = { title: "Book Fair", start_date: "2030-10-18" }
         post_with_csrf("/demo/notices/demo-4/edit", edits, csrf: csrf, htmx: true)
         expect(last_response.body).to include("Double-check</span>")
         post_with_csrf("/demo/notices/demo-4/approve", csrf: csrf, htmx: true)
@@ -382,6 +381,92 @@ RSpec.describe "SchoolBell /demo" do
     end
 
     expect(seen).to eq(paths.to_h { |path| [path, 404] })
+  end
+
+  describe "/demo/week" do
+    # Not a let, which would keep the first of several pages.
+    def page = Nokogiri::HTML5(last_response.body)
+
+    def text(node) = node&.text.to_s.gsub(/[[:space:]]+/, " ").strip
+    def ticked = [text(page.at_css("#week-ticked")), page.css("main form").size]
+
+    # { heading => ["each row"] }, or the section's own words where it has no rows.
+    def sections
+      page.css("main .week-section").to_h do |section|
+        rows = section.css("li").map { |row| text(row) }
+        [text(section.at_css("h3")), rows.empty? ? text(section.at_css("p")) : rows]
+      end
+    end
+
+    it "shows the same full sample week for Mia and Jack, whatever today's date is", :aggregate_failures do
+      week = {
+        "Today, Tuesday 15 Oct" => ["Choir rehearsal To review Jack",
+                                    "Daily fruit and water bottle check To review Mia", "Sports Days To review Jack"],
+        "Tomorrow, Wednesday 16 Oct" => ["Daily fruit and water bottle check To review Mia", "Library Day Mia"],
+        "Thursday 17 Oct" => ["Stage 2 Zoo Excursion Mia Event on Thu 24 Oct Action due Mark done",
+                              "Daily fruit and water bottle check To review Mia"],
+        "Friday 18 Oct" => ["Daily fruit and water bottle check To review Mia", "Sports Days To review Jack",
+                            "Possible Book Fair Afternoon To review Everyone 2:00 PM School Hall"],
+        "Monday 21 Oct" => ["Daily fruit and water bottle check To review Mia"]
+      }
+      zoo_tabs = %w[2026-12-21 2031-01-15].to_h do |day|
+        allow(Date).to receive(:today).and_return(Date.iso8601(day))
+        get "/demo/week"
+        expect(sections).to eq(week), day
+        [day, page.at_css("main li a[href$='-demo-2']")["href"]]
+      end
+      # The card is where Events puts it on the real date.
+      expect(zoo_tabs).to eq("2026-12-21" => "/demo?tab=approved#notice-demo-2",
+                             "2031-01-15" => "/demo?tab=past#notice-demo-2")
+
+      expect(text(page.at_css(".demo-banner"))).to eq(
+        "Demo mode — This is a sample week for Mia and Jack, as if today were Tuesday 15 October 2030. " \
+        "Nothing is saved."
+      )
+      counts = page.css("main p a[href]").to_h { |link| [text(link), link["href"]] }
+      expect(counts).to eq("2 events to review" => "/demo?tab=pending",
+                           "3 routines to review" => "/demo/routines?tab=pending",
+                           "2 more for other year groups" => "/demo")
+      expect(page.at_css("textarea").text)
+        .to include("Library Day (Mia)", "Stage 2 Zoo Excursion (Mia)", "4 items still to review aren't shown.")
+      expect(page.css(".nav-link[aria-current]").map { |link| [text(link), link["href"]] })
+        .to eq([["This week", "/demo/week"]])
+      expect(page.at_css("title").text).to eq("This week · SchoolBell")
+    end
+
+    it "ticks the zoo note through the address alone, with an Undo link back, and saves nothing" do
+      # Long after the note was due.
+      allow(Date).to receive(:today).and_return(Date.new(2031, 1, 15))
+      get "/demo/week"
+      form = page.at_css("main form")
+      expect([form["method"], form.css("input").map { |input| input["name"] }]).to eq(["get", ["done"]])
+
+      %i[family_settings list_notices list_routines list_newsletters].each do |read|
+        expect(deps[:repo]).not_to receive(read)
+      end
+      get form["action"], { "done" => form.at_css("input")["value"] }
+      # The rate limiter keeps its counts there on every page.
+      expect(mocks[:store].reject { |name, _| name.end_with?("rate_limits") }).to eq({})
+      expect(ticked).to eq(["Marked Stage 2 Zoo Excursion done", 0])
+      expect(text(page.at_css(".week-to-do-done"))).to eq("To-do Done")
+      undo = page.at_css(".alert a")
+      expect([text(undo), undo["aria-label"], undo["href"]])
+        .to eq(["Undo", "Undo: Stage 2 Zoo Excursion", "/demo/week"])
+
+      get undo["href"]
+      expect(ticked).to eq(["", 1])
+    end
+
+    it "ignores a tick for anything that isn't a sample to-do" do
+      asked = { "not a to-do" => "demo-4", "a routine" => "demo-r-2", "unknown" => "demo-999", "blank" => "",
+                "a list" => ["demo-2"] }
+      said = asked.transform_values do |done|
+        get "/demo/week", { "done" => done }
+        [last_response.status, *ticked]
+      end
+      expect(said).to eq(asked.transform_values { [200, "", 1] })
+      expect(get("/demo/week/other").status).to eq(404)
+    end
   end
 
   describe "/demo/newsletters" do

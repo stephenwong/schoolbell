@@ -56,7 +56,8 @@ RSpec.describe "Pages in a real browser" do
   newsletters = %w[.nl-tile .nl-title]
   { "/week" => %w[.week-row .week-to-do-form], "/events" => cards, "/routines" => cards,
     "/newsletters" => newsletters, "/settings" => %w[.children-form],
-    "/demo" => cards, "/demo/routines" => cards, "/demo/newsletters" => newsletters }.each do |path, content|
+    "/demo/week" => %w[.demo-banner .week-row .week-to-do-form], "/demo" => cards,
+    "/demo/routines" => cards, "/demo/newsletters" => newsletters }.each do |path, content|
     it "renders #{path} cleanly at every width", :aggregate_failures do
       name = path.delete_prefix("/").tr("/", "-")
       viewport(:phone)

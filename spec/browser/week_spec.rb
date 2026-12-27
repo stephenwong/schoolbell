@@ -84,6 +84,24 @@ RSpec.describe "This week in a real browser" do
     end
   end
 
+  it "fits the demo's sample week on a narrow phone, and ticks and undoes from the keyboard" do
+    page.visit "/demo/week"
+    problems = problems_at([360, 375, 768, 1206]) { |width| screenshot("week-demo-#{width}") }
+    expect(problems.values.flatten).to eq([]), problems.inspect
+    viewport(:phone)
+    tab_to(".week-to-do-form button")
+    page.driver.browser.keyboard.type(:Enter)
+
+    expect(page).to have_css("#week-ticked:focus", exact_text: "Marked Stage 2 Zoo Excursion done")
+    expect(page).to have_current_path("/demo/week?done=demo-2")
+    problems = problems_at([360, 375, 768, 1206]) { |width| screenshot("week-demo-ticked-#{width}") }
+    expect(problems.values.flatten).to eq([]), problems.inspect
+    expect(axe_violations).to eq([])
+    page.driver.browser.keyboard.type(:Tab, :Enter)
+    expect(page).to have_no_css("#week-ticked")
+    expect(page).to have_current_path("/demo/week")
+  end
+
   def seed_quiet_week
     seed_family
     event(1, "Sports Day", "2026-11-06", prep_notes: "Hat")
@@ -163,6 +181,9 @@ RSpec.describe "This week in a real browser" do
 
       page.visit "/events"
       expect(paper_text).to include("Newsletters", "Routines")
+
+      page.visit "/demo/week"
+      expect(paper_text).to start_with("This week, 15–21 Oct 2030").and end_with("Made on Tuesday 15 Oct 2030")
     end
 
     it "prints and copies from the keyboard, and says that it copied" do

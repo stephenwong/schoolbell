@@ -60,7 +60,7 @@ Running only a few specs ends with a coverage warning and a failing exit code. T
    |---|---|
    | `<page>-<width>.png`, such as `events-phone.png` | The page as first seen |
    | `<page>-<width>-open.png` | The same page with its menus, edit forms and newsletters opened |
-   | `week-<state>-<width>.png` | This week when full, quiet, in the holidays, after Mark done and after Copy as text is refused, all at 360 wide too |
+   | `week-<state>-<width>.png` | This week when full, quiet, in the holidays, after Mark done, after Copy as text is refused, and in the demo, all at 360 wide too |
    | `week-print.pdf` | The printout of This week |
    | `guide-*.png` and `search-*.png` | The Getting started card, and search |
 

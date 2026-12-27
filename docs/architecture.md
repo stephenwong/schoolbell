@@ -26,7 +26,7 @@ Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-sec
 - **`admin_routines_handlers.rb`** runs Routines, grouped by school term.
 - **`admin_newsletters_handlers.rb`** runs Newsletters, including Rescan.
 - **`admin_settings_handlers.rb`** runs Settings.
-- **`demo_handlers.rb`** runs the public demo. Its made-up records come from `demo/sample_data.rb` and `data/sample_extracted.json`. Nothing is saved: each card carries what the visitor has done to it, and `demo/page_state.rb` reads that back.
+- **`demo_handlers.rb`** runs the public demo. Its made-up records come from `demo/sample_data.rb` and `data/sample_extracted.json`. Nothing is saved: each card carries what the visitor has done to it, and `demo/page_state.rb` reads that back. Its This week always starts on `DEMO_TODAY`, and a tick there is only an ID in the address.
 - **`auth_handlers.rb`** runs Google sign-in.
 - **Shared modules:**
   - `RouteParams` cleans submitted forms. `RoutineForm` checks the routine form, and fills a routine's missing dates from the term in its label.
@@ -143,7 +143,7 @@ The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `Re
 - **`ItemCounts`:** year filtering, past dates, and tab and newsletter counts.
 - **`PrepDetails`:** whether an event shows stated notes on what to bring or wear, or an AI suggestion, and what the calendar gets (ADR-032, what to bring or wear).
 - **`ToDos`:** which events are to-dos, when they are due or overdue, and which reminder button a card offers.
-- **`WeekPlan`:** what falls on each of the next seven days for the family: events, routines and due dates, overdue to-dos, and Coming up in a quiet week.
+- **`WeekPlan`:** what falls on each of the next seven days for the family: events, routines and due dates, overdue to-dos, and Coming up in a quiet week. This week and its demo both use it.
 - **`WeekHandout`:** what may leave This week, on paper or as copied text.
 - **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::SchoolDays` says which days are school days and when children go back. It doesn't know about public holidays or pupil-free days inside a term. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2", and its weeks, such as "Weeks 5 to 10".
 - **`YearGroups`:** the list of year groups, and matching children to items.

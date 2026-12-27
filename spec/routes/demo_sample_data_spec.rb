@@ -44,6 +44,31 @@ RSpec.describe SchoolBell::DemoSampleData do
     end
   end
 
+  # A later change of dates could otherwise leave the sample week empty.
+  it "fills the sample week with a routine for each child, an event and a due date for a later event" do
+    week = (0..6).map { |days| described_class::DEMO_TODAY + days }
+    days = week.map(&:iso8601)
+    events, routines = [described_class.demo_events_template, described_class.demo_routines_template]
+                       .map { |records| records.reject { |record| record[:status] == "skipped" } }
+    running = routines.select do |routine|
+      week.any? do |day|
+        day.iso8601.between?(routine[:start_date], routine[:end_date]) &&
+          routine[:days_of_week].include?(day.strftime("%^a")[0, 2])
+      end
+    end
+    due_later = events.select { |ev| days.include?(ev[:deadline]) && ev[:start_date].to_s > days.last }
+
+    found = described_class::DEMO_CHILDREN.to_h do |child|
+      [child[:name], running.select { |routine| routine[:year_groups].include?(child[:year_group]) }.map { it[:title] }]
+    end
+    found["events"] = events.select { |ev| days.include?(ev[:start_date]) && ev[:year_groups] == ["K-6"] }
+                            .map { |ev| ev[:title] }
+    found["due"] = due_later.map { |ev| ev[:title] }
+    expect(found).to eq("Mia" => ["Library Day", "Daily fruit and water bottle check"],
+                        "Jack" => ["Sports Days", "Choir rehearsal"],
+                        "events" => ["Possible Book Fair Afternoon"], "due" => ["Stage 2 Zoo Excursion"])
+  end
+
   it "prints the date, term and week that the newsletter really had" do
     described_class::DEMO_NEWSLETTERS.each do |newsletter|
       date = Date.iso8601(newsletter[:newsletter_heading_date])
