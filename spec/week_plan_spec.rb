@@ -9,9 +9,11 @@ RSpec.describe SchoolBell::WeekPlan do
   let(:mia) { { name: "Mia", year_group: "Year 3" } }
   let(:jack) { { name: "Jack", year_group: "Year 1" } }
 
-  def plan(events: [], routines: [], children: [mia, jack], **)
-    described_class.new(events: events, routines: routines, children: children,
-                        year_groups: children.map { |child| child[:year_group] }, today: today, **)
+  def plan(events: [], children: [mia, jack], hidden: [], dates: [], **others)
+    family = { year_groups: children.map { |child| child[:year_group] }, today: today }
+    rule = SchoolBell::NoSchool.new(events: events + hidden, dates: dates, children: children)
+    days_off = SchoolBell::DaysOff.new(rule: rule, events: events, **family)
+    described_class.new(events: events, days_off: days_off, routines: [], **family, **others)
   end
 
   def event(**fields) = { title: "Fete", status: "approved", start_date: "2026-11-12" }.merge(fields)
@@ -202,8 +204,8 @@ RSpec.describe SchoolBell::WeekPlan do
       "the last week of term" => ["2026-09-24", 2, true, "2026-10-12"],
       "the holidays" => ["2026-12-21", 0, true, "2027-02-03"],
       "the week children go back" => ["2027-02-01", 3, true, "2027-02-03"],
-      "the last holiday in the table" => ["2030-12-20", 0, true, nil],
-      "a year outside the table" => ["2031-03-04", 5, false, nil]
+      "the last holiday in the table" => ["#{SchoolBell::TermCalendar::NSW_TERMS.keys.max}-12-23", 0, true, nil],
+      "a year outside the table" => ["2099-03-03", 5, false, nil]
     }
     daily = routine(days_of_week: %w[MO TU WE TH FR])
 
@@ -255,5 +257,61 @@ RSpec.describe SchoolBell::WeekPlan do
                              routines: hidden_routines.map { |record| [record, "library"] })).to eq(2)
     expect(week.days.flat_map(&:printable_rows).map { |row| words(row) })
       .to eq(["11 routine Library", "12 event Fete"])
+  end
+
+  describe "days with no school" do
+    def off(title = "Pupil Free Day", **) = event(title: title, start_date: "2026-11-13", no_school: true, **)
+    def typed(first, last = nil, **) = { start_date: first, end_date: last, label: "Show day", year_groups: [], ** }
+
+    # The rows, with who has the day off where a row says so.
+    def rows_off(**)
+      plan(**).days.flat_map(&:rows).map { |row| [words(row), row.day_off&.who&.join(", ")].compact }
+    end
+
+    it "gives a day one row for its reason, which is the event's own where it has one" do
+      rows = {
+        "an event" => [{ events: [off] }, [["13 event Pupil Free Day", "Everyone"]]],
+        "still to review" => [{ events: [off(status: "pending")] },
+                              [["13 event Pupil Free Day to_review", "Everyone"]]],
+        "for one child" => [{ events: [off(year_groups: ["Year 3"])] }, [["13 event Pupil Free Day", "Mia"]]],
+        "a typed date" => [{ dates: [typed("2026-11-12", "2026-11-13")] },
+                           [["12 day_off Show day until 13", "Everyone"]]],
+        "both" => [{ events: [off], dates: [typed("2026-11-13")] }, [["13 event Pupil Free Day", "Everyone"]]],
+        "an event over a weekend" => [{ events: [off(end_date: "2026-11-16")] },
+                                      [["13 event Pupil Free Day until 16", "Everyone"],
+                                       ["16 day_off Pupil Free Day", "Everyone"]]],
+        "two reasons for two children" =>
+          [{ events: [off(year_groups: ["Year 3"])], dates: [typed("2026-11-13", year_groups: ["Year 1"])] },
+           [["13 day_off Pupil Free Day and Show day", "Everyone"], ["13 event Pupil Free Day"]]],
+        "an event the family's words hide" => [{ hidden: [off("Mass")] }, [["13 day_off No school", "Everyone"]]],
+        "two events, one of them hidden" => [{ hidden: [off("Mass")], events: [off] },
+                                             [["13 event Pupil Free Day", "Everyone"]]],
+        "a typed date and a hidden event" => [{ hidden: [off("Mass")], dates: [typed("2026-11-13")] },
+                                              [["13 day_off Show day", "Everyone"]]],
+        "nobody has said" => [{ events: [off(no_school: nil)] }, [["13 event Pupil Free Day"]]],
+        "over before today" => [{ dates: [typed("2026-11-09")] }, []]
+      }
+
+      expect(rows.transform_values { |(setup, _)| rows_off(**setup) }).to eq(rows.transform_values(&:last))
+    end
+
+    it "takes routines off the page, unless they also run then or another child has school" do
+      wednesday = [typed("2026-11-11")]
+      mias = [typed("2026-11-11", year_groups: ["Year 3"])]
+      shown = [[{}, wednesday], [{ runs_without_school: true }, wednesday], [{}, mias],
+               [{ year_groups: ["Year 3"] }, mias]].map do |changes, dates|
+        week_of(routines: [routine(**changes)], dates: dates).include?("11 routine Library")
+      end
+
+      expect(shown).to eq([false, true, true, false])
+    end
+
+    it "leaves a day off out of Coming up once it is in the list of days off" do
+      later = off(start_date: "2026-11-27")
+      asked = off("Student Free Day", start_date: "2026-11-30", no_school: nil)
+      fete = event(start_date: "2026-11-27")
+
+      expect(plan(events: [later, asked, fete]).coming_up.map { |row| words(row) }).to eq(["27 event Fete"])
+    end
   end
 end

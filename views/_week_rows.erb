@@ -1,6 +1,10 @@
 <%# Safari drops the list for screen readers once its bullets are off, unless it has a role. %>
 <ul class="week-rows" role="list" aria-labelledby="<%= labelled_by %>">
   <% rows.each do |row| %>
-    <%== render("_week_row", locals: { row: row, list: list, demo_mode: demo_mode }) %>
+    <% if row.kind == :day_off %>
+      <%== render("_week_day_off", locals: { day_off: row.day_off, date: row.date, list: list, demo_mode: demo_mode }) %>
+    <% else %>
+      <%== render("_week_row", locals: { row: row, list: list, demo_mode: demo_mode }) %>
+    <% end %>
   <% end %>
 </ul>

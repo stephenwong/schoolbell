@@ -121,6 +121,21 @@
   margin-left: auto;
 }
 
+/* The reminder to arrange care for a day off (BL-037) */
+.week-care,
+.week-care-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+  font-size: var(--text-md);
+}
+
+.week-row-body > .week-care,
+.week-row-body > .week-care-form {
+  margin-top: var(--space-6);
+}
+
 .week-row .week-to-do-done {
   color: var(--text-muted);
   background: var(--surface-muted);

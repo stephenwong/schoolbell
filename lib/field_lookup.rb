@@ -4,6 +4,8 @@ require_relative "text_scrub"
 
 module SchoolBell
   module FieldLookup
+    ADDED_STATUSES = %w[approved synced].freeze
+
     module_function
 
     # Scrub at this boundary so legacy/out-of-band stored values with
@@ -23,6 +25,14 @@ module SchoolBell
 
     def calendar_linked?(record)
       record[:cal_event_id].to_s.strip != "" && record[:sync_status].to_s != "detached"
+    end
+
+    # Where This week says an item is. A demo item has no calendar ID, so this
+    # goes by its status.
+    def calendar_state(record)
+      return :to_review unless ADDED_STATUSES.include?(record[:status].to_s)
+
+      record[:sync_status].to_s == "detached" ? :removed : :added
     end
 
     # A to-do reminder that is saved as being in Google Calendar (BL-003).

@@ -10,6 +10,11 @@
       <% elsif row.status == :removed %>
         <span class="badge badge-review">Removed from Calendar</span>
       <% end %>
+      <% if row.kind == :event && SchoolBell::NoSchool.counts?(record) %>
+        <span class="badge badge-neutral">No school</span>
+      <% elsif row.kind == :event && SchoolBell::NoSchool.unanswered?(record) %>
+        <span class="badge badge-review">No school?</span>
+      <% end %>
     </div>
     <div class="notice-meta">
       <% if list == :coming_up %><strong class="meta-item"><%= week_short_date(row.date) %></strong><% end %>
@@ -35,5 +40,6 @@
         <% end %>
       </div>
     <% end %>
+    <%== render("_care_reminder", locals: { day_off: row.day_off }) if row.day_off && !demo_mode %>
   </div>
 </li>

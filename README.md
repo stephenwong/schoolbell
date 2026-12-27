@@ -48,6 +48,7 @@ flowchart LR
 - 🖼️ **Reads flyers too:** up to 6 images per newsletter, skipping ads, logos and galleries, and putting flyers ahead of photos.
 - 🔁 **Duplicate handling:** repeats are merged, and possible duplicates are flagged for you to decide.
 - 🗓️ **This week:** one page with what is on today and over the next six days, with your children's names on each item, due dates and overdue to-dos. It can be printed for the fridge or copied as text, with only the items you have added. It becomes your first page once you have finished Getting started.
+- 🏖️ **Days with no school:** This week lists pupil-free days and public holidays up to eight weeks ahead, with one tap for a reminder to arrange care. Mark an event as a day off, or type the dates in Settings.
 - 📋 **Review tabs** (Upcoming, To-do, To review, Added, Skipped, Past) with editing and Undo.
 - ☑️ **Select events:** tick a week, a year group or single events, then add up to 25, skip them all or merge duplicates. A bulk skip has Undo, and asks first if another of your children's year groups has the event too.
 - 🎒 **What to bring or wear:** what the newsletter says, or an AI suggestion that is always marked as one and reaches the calendar only when you tap "Use this".
@@ -63,7 +64,7 @@ flowchart LR
 ## 🔏 Privacy & Cost
 
 - **Sent to AI models through OpenRouter:** the newsletter's text and flyer images, plus the titles, dates, start times, weekdays and year groups of saved events and routines, to spot duplicates. The children's names you save in Settings are not sent, but a name that appears in a newsletter, or that you type into a title, can be. OpenRouter passes the text to a company that runs the model. Only companies that don't train on it are used, but they can keep some of it for abuse checks.
-- **Sent to Google Calendar:** only the events and routines you add. Each entry includes the names and school years of the children it applies to. Entries for the whole school, or with no year group, include every child.
+- **Sent to Google Calendar:** only the events, routines and reminders you add. Each entry includes the names and school years of the children it applies to. Entries for the whole school, or with no year group, include every child.
 - **Kept in your own Firestore database:** events and routines for about 180 days after they end, and newsletter records for about a year after they were last processed. Some things have no expiry date:
   - **Children's names and school years** stay until you remove them in Settings.
   - **Hidden words and keep words** stay until you remove them in Settings. They are not sent to the AI models.

@@ -55,8 +55,10 @@ module SchoolBell
         event[:id] == req.params["done"] ? event.merge(DEMO_STATUS_UPDATES["to_do_done"]) : event
       end
       @ticked = events.find { |event| ToDos.state(event, today: DEMO_TODAY) == :done }
-      @week = WeekPlan.new(events: events, routines: load_demo_routines, children: DEMO_CHILDREN,
-                           year_groups: DEMO_CHILDREN.map { |child| child[:year_group] }, today: DEMO_TODAY)
+      family = { year_groups: DEMO_CHILDREN.map { |child| child[:year_group] }, today: DEMO_TODAY }
+      rule = NoSchool.new(events: events, dates: [], children: DEMO_CHILDREN)
+      @week = WeekPlan.new(events: events, routines: load_demo_routines,
+                           days_off: DaysOff.new(rule: rule, events: events, **family), **family)
       view("demo_week")
     end
 

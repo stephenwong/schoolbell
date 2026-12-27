@@ -79,4 +79,46 @@ RSpec.describe SchoolBell::Calendar::SyncService, "to-do reminders" do
 
     expect(service.sync_event(renamed)[:cal_event_id]).to eq("event")
   end
+
+  describe "to arrange care" do
+    let(:care) do
+      { date: "2027-06-11", title: "Arrange care: Pupil Free Day, Fri 11 June (Mia)", remind_on: "2027-05-28" }
+    end
+
+    it "adds a short entry at 7:30pm on the evening it was given, with one alert" do
+      sent = nil
+      allow(client).to receive(:list_events).and_return({ "items" => [] })
+      allow(client).to receive(:insert_event) { |_, event| (sent = event).slice("id") }
+
+      expect(service.add_care_reminder(care)[:cal_event_id]).to eq(sent["id"])
+      expect(sent).to include(
+        "summary" => "Arrange care: Pupil Free Day, Fri 11 June (Mia)", "transparency" => "transparent",
+        "reminders" => { "useDefault" => false, "overrides" => [{ "method" => "popup", "minutes" => 0 }] }
+      )
+      expect(sent.values_at("start", "end").map { |time| time.values_at("dateTime", "timeZone") }).to eq(
+        [["2027-05-28T19:30:00", "Australia/Sydney"], ["2027-05-28T19:45:00", "Australia/Sydney"]]
+      )
+      expect(sent.dig("extendedProperties", "private", "kind")).to eq("care_reminder")
+    end
+
+    it "takes over only its own entry for that day" do
+      stamp = nil
+      allow(client).to receive(:insert_event).and_return({ "id" => "new" })
+      allow(client).to receive(:patch_event) { |_, id, _| { "id" => id } }
+      ids = %w[care_reminder reminder].map do |kind|
+        allow(client).to receive(:list_events) do |_, **options|
+          stamp = options[:private_extended_property].delete_prefix("fingerprint=")
+          { "items" => [stamped("saved", kind).merge(
+            "extendedProperties" => { "private" => { "fingerprint" => stamp, "kind" => kind } }
+          )] }
+        end
+        service.add_care_reminder(care)[:cal_event_id]
+      end
+      other_day = stamp.dup
+      service.add_care_reminder(care.merge(date: "2027-06-14"))
+
+      expect(ids).to eq(%w[saved new])
+      expect(stamp).not_to eq(other_day)
+    end
+  end
 end

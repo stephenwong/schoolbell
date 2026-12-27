@@ -1,0 +1,24 @@
+<%# One DaysOff::Run (BL-037). `list` is :day under its own day, or :coming_up. %>
+<li class="week-row">
+  <img src="<%= event_icon_for({ title: day_off.title }) %>" alt="" width="44" height="44" class="event-icon">
+  <div class="week-row-body">
+    <div class="week-row-head">
+      <h4><% if day_off.event %><a href="<%= newsletter_item_href(day_off.event, kind: :events, demo_mode: demo_mode) %>"><%= day_off.title %></a><% else %><%= day_off.title %><% end %></h4>
+      <% if day_off.unanswered %>
+        <span class="badge badge-review">No school?</span>
+      <% elsif list == :day && day_off.title != "No school" %>
+        <span class="badge badge-neutral">No school</span>
+      <% end %>
+    </div>
+    <div class="notice-meta">
+      <% if list == :coming_up %>
+        <strong class="meta-item"><%= [day_off.first, day_off.last].uniq.map { |date| week_short_date(date) }.join(" to ") %></strong>
+      <% end %>
+      <% day_off.who.each do |name| %>
+        <span class="year-tag"><%= name %></span>
+      <% end %>
+      <% if list == :day && day_off.last > date %><span class="meta-item">Until <%= week_short_date(day_off.last) %></span><% end %>
+    </div>
+    <%== render("_care_reminder", locals: { day_off: day_off }) unless demo_mode %>
+  </div>
+</li>

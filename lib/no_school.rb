@@ -63,6 +63,8 @@ module SchoolBell
       def left_out?(event) = LEFT_OUT_STATUSES.include?(event[:status].to_s)
     end
 
+    attr_reader :children
+
     # `events` is every event, even one that hidden words take off the pages,
     # because a tick was a parent's decision.
     def initialize(events:, dates:, children:)

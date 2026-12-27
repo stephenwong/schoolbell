@@ -10,9 +10,11 @@ RSpec.describe SchoolBell::WeekHandout do
   let(:mia) { { name: "Mia", year_group: "Year 3" } }
   let(:jack) { { name: "Jack", year_group: "Year 5" } }
 
-  def handout(events: [], routines: [], today: self.today)
-    week = SchoolBell::WeekPlan.new(events: events, routines: routines, children: [mia, jack],
-                                    year_groups: ["Year 3", "Year 5"], today: today)
+  def handout(events: [], routines: [], dates: [], today: self.today)
+    family = { year_groups: ["Year 3", "Year 5"], today: today }
+    rule = SchoolBell::NoSchool.new(events: events, dates: dates, children: [mia, jack])
+    days_off = SchoolBell::DaysOff.new(rule: rule, events: events, **family)
+    week = SchoolBell::WeekPlan.new(events: events, routines: routines, days_off: days_off, **family)
     described_class.new(week, today: today)
   end
 
@@ -79,6 +81,46 @@ RSpec.describe SchoolBell::WeekHandout do
       1 item removed from Google Calendar isn't shown.
       Made on Tuesday 3 Nov 2026
     TEXT
+  end
+
+  it "says which days have no school, but not the title of one that isn't in the calendar" do
+    days = [event(title: "Pupil Free Day", start_date: "2026-11-04", no_school: true, year_groups: ["Year 3"]),
+            event(title: "Staff day", start_date: "2026-11-05", no_school: true, status: "pending"),
+            event(title: "Student Free Day", start_date: "2026-11-09")]
+    typed = [{ start_date: "2026-11-06", end_date: "2026-11-06", label: "Show day", year_groups: [] }]
+
+    expect(handout(events: days, dates: typed).text).to include(<<~TEXT)
+      Wednesday 4 Nov
+      - Pupil Free Day (Mia): All day, No school
+
+      Thursday 5 Nov
+      - No school (Everyone)
+
+      Friday 6 Nov
+      - No school (Everyone): Show day
+
+      Monday 9 Nov
+      - Student Free Day (Everyone): All day
+
+      1 item still to review isn't shown.
+    TEXT
+  end
+
+  it "leaves that title out of a second row for the day too" do
+    show_day = [{ start_date: "2026-11-06", label: "Show day", year_groups: ["Year 5"] }]
+    seen = [{ status: "pending" }, { sync_status: "detached" }, {}].map do |state|
+      long = event(title: "Staff days", start_date: "2026-11-05", end_date: "2026-11-09", no_school: true, **state)
+      one_child = event(title: "Year 3 camp", start_date: "2026-11-06", no_school: true, year_groups: ["Year 3"],
+                        **state)
+      [handout(events: [long]), handout(events: [one_child], dates: show_day)].map do |sheet|
+        sheet.text.lines(chomp: true).grep(/\A- No school/)
+      end
+    end
+
+    not_in_calendar = ["- No school (Everyone)", "- No school (Everyone): Show day"]
+    expect(seen.map { |lines| lines.map(&:last) })
+      .to eq([not_in_calendar, not_in_calendar,
+              ["- No school (Everyone): Staff days", "- No school (Everyone): Year 3 camp and Show day"]])
   end
 
   it "says so when there is nothing to list" do

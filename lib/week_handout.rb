@@ -57,18 +57,30 @@ module SchoolBell
       "#{blocks.reject(&:empty?).map { |block| block.join("\n") }.join("\n\n")}\n"
     end
 
+    NO_SCHOOL = "No school"
+
     private
 
     # Not "Today" or "Tomorrow", which would soon be wrong on the fridge.
     def full_date(date) = date.strftime("%A %-d %b")
 
     def item(row)
+      return day_off_item(row) if row.kind == :day_off || !row.added?
+
       record = row.record
       event_date = week_event_date(row)
-      facts = [week_row_time(row), ("Event on #{event_date}" if event_date), place(row), row.label]
+      facts = [week_row_time(row), ("Event on #{event_date}" if event_date), place(row), row.label,
+               (NO_SCHOOL if row.day_off)]
       notes = [(PrepDetails.line(record) if row.kind == :event), to_do_line(row)]
       Item.new(title: tidy(record[:title]), who: row.who.join(", "),
                facts: facts.compact.map { |fact| tidy(fact) }, notes: notes.compact.map { |note| tidy(note) })
+    end
+
+    # Without the title of an event that isn't in the calendar.
+    def day_off_item(row)
+      reason = tidy(row.day_off.print_label) if row.kind == :day_off
+      facts = [reason, ("Until #{week_short_date(row.until_date)}" if row.until_date)]
+      Item.new(title: NO_SCHOOL, who: row.who.join(", "), notes: [], facts: facts.compact.reject(&:empty?))
     end
 
     # A place that is only a link says nothing without it.

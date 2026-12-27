@@ -1,0 +1,10 @@
+<%# The reminder to arrange care for one DaysOff::Run, or its button (BL-037). %>
+<% date = day_off.first.iso8601 %>
+<% if day_off.reminder %>
+  <span class="week-care">
+    <span class="meta-item">Reminder set for <%= week_short_date(Date.iso8601(day_off.reminder[:remind_on])) %></span>
+    <%== render("_care_form", locals: { action: "care_reminder_remove", date: date, label: "Remove", name: "Remove the reminder for #{week_short_date(day_off.first)}" }) %>
+  </span>
+<% elsif day_off.remind_on %>
+  <%== render("_care_form", locals: { action: "care_reminder", date: date, label: "Remind me to arrange care", name: "Remind me to arrange care for #{week_short_date(day_off.first)}" }) %>
+<% end %>

@@ -1,0 +1,15 @@
+<%# Days off in the next eight weeks, and saved reminders whose day has no row (BL-037). %>
+<section class="card week-section" id="week-no-school">
+  <h3 id="week-no-school-title">No school coming up</h3>
+  <ul class="week-rows" role="list" aria-labelledby="week-no-school-title">
+    <% days_off.coming_up.each do |day_off| %>
+      <%== render("_week_day_off", locals: { day_off: day_off, list: :coming_up, demo_mode: demo_mode }) %>
+    <% end %>
+    <% days_off.other_reminders.each do |other| %>
+      <li class="week-row week-care">
+        <span class="meta-item">Reminder about <%= week_short_date(other.date) %>.<% if other.school %> There is school that day now.<% end %></span>
+        <%== render("_care_form", locals: { action: "care_reminder_remove", date: other.date.iso8601, label: "Remove", name: "Remove the reminder for #{week_short_date(other.date)}" }) %>
+      </li>
+    <% end %>
+  </ul>
+</section>

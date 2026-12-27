@@ -221,4 +221,31 @@ RSpec.describe "This week in a real browser" do
       expect(axe_violations).to eq([])
     end
   end
+
+  it "shows days off, and sets a reminder to arrange care by keyboard" do
+    be_on("2027-06-01")
+    stub_refresh_access_token(mocks[:oauth])
+    allow(mocks[:sync_service]).to receive(:add_care_reminder).and_return({ cal_event_id: "care-1" })
+    seed_family
+    repo.save_no_school_dates(
+      [{ start_date: "2027-06-07", label: "Local show day", year_groups: ["Year 3"] },
+       { start_date: "2027-06-24", end_date: "2027-06-25", label: "Building work", year_groups: [] }]
+    )
+    repo.save_care_reminder("2027-06-14", event_id: "e1", remind_on: "2027-06-03", now: Time.utc(2027, 5, 30))
+    repo.save_care_reminder("2027-06-23", event_id: "e2", remind_on: "2027-06-09", now: Time.utc(2027, 5, 30))
+    event(1, "Pupil Free Day", "2027-06-04", no_school: true)
+    event(2, "Student Free Day for a school with a much longer name than usual", "2027-06-18", status: "pending")
+    routine(20, "Library", ["WE"], start_date: "2027-04-27", end_date: "2027-07-02")
+    open_week
+    %i[desktop tablet phone].each do |size|
+      viewport(size)
+      screenshot("week-days-off-#{size}")
+      expect(layout_problems).to eq([])
+      expect(axe_violations).to eq([]) unless size == :tablet
+    end
+
+    page.find("#week-no-school button", text: "Remind me", match: :first).send_keys(:enter)
+    expect(page.has_css?(":focus", text: "Reminder set for Thu 10 Jun at 7:30 PM.")).to be(true)
+    expect(page.has_css?("#week-no-school .week-care", count: 3)).to be(true)
+  end
 end

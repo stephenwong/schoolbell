@@ -1,0 +1,6 @@
+<% path = "/week/#{action}" %>
+<form class="week-care-form" method="post" action="<%= path %>" data-busy-form>
+  <%== csrf_tag(path) %>
+  <input type="hidden" name="date" value="<%= date %>">
+  <button type="submit" class="btn btn-ghost btn-sm" aria-label="<%= name %>"><%= label %></button>
+</form>

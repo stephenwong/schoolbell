@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "days_off"
 require_relative "dedup/deduper"
 require_relative "field_lookup"
 require_relative "item_counts"
@@ -16,14 +17,13 @@ module SchoolBell
     DAYS = 7
     QUIET_BELOW = 5
     COMING_UP = 5
-    EVERYONE = ["Everyone"].freeze
     LEFT_OUT_STATUSES = %w[skipped merged].freeze
-    ADDED_STATUSES = %w[approved synced].freeze
 
-    # One line on the page. `kind` is :due, :routine or :event, and `status` is
-    # :added, :to_review or :removed (from Google Calendar). `to_do` is :open where
-    # Mark done belongs, :done once ticked, and nil on every other row.
-    Row = Data.define(:kind, :record, :date, :who, :status, :until_date, :to_do, :timed) do
+    # One line on the page. `kind` is :due, :routine, :event or :day_off, and `status`
+    # is :added, :to_review or :removed (from Google Calendar). `to_do` is :open where
+    # Mark done belongs, :done once ticked, and nil on every other row. `day_off` is
+    # the DaysOff::Run that this row stands for, on an event's own row or on :day_off.
+    Row = Data.define(:kind, :record, :date, :who, :status, :until_date, :to_do, :timed, :day_off) do
       def added? = status == :added
 
       # False when the start time isn't on this day, such as a camp under way.
@@ -32,7 +32,7 @@ module SchoolBell
       def label = kind == :routine ? TermCalendar::Labels.beyond_term(record[:effective_label]) : nil
 
       def sort_key
-        order = { due: 0, routine: 1, event: 2 }.fetch(kind)
+        order = { due: 0, day_off: 1, routine: 2, event: 3 }.fetch(kind)
         [date, order, timed ? record[:start_time].to_s : "", record[:title].to_s.downcase]
       end
     end
@@ -43,21 +43,26 @@ module SchoolBell
 
       def nothing_on? = rows.empty? && !under_way && TermCalendar.school_day?(date)
 
-      # What may go on paper or in a copied message.
-      def printable_rows = rows.select(&:added?)
+      # What may go on paper or in a copied message. A day off is a parent's own
+      # answer, so it goes even while its event is still to review.
+      def printable_rows = rows.select { |row| row.added? || row.day_off }
     end
 
-    def initialize(events:, routines:, children:, year_groups:, today:)
-      @children = children
+    attr_reader :days_off
+
+    # `days_off` is a DaysOff for the same family and day.
+    def initialize(events:, routines:, days_off:, year_groups:, today:)
+      @children = days_off.rule.children
       @year_groups = year_groups
       @today = today
+      @days_off = days_off
       @events, @other_events = for_family(events)
       @routines, @other_routines = for_family(routines)
     end
 
     def days
       @days ||= begin
-        listed = week_rows(@events, @routines)
+        listed = with_days_off(week_rows(@events, @routines))
         by_date = listed.group_by(&:date)
         dates.map do |date|
           Day.new(date: date, rows: by_date.fetch(date, []).sort_by(&:sort_key),
@@ -81,7 +86,7 @@ module SchoolBell
       return [] unless quiet?
 
       later = @events.flat_map { |event| event_rows(event) }
-                     .select { |row| row.date > dates.last && !ticked_elsewhere?(row) }
+                     .select { |row| row.date > dates.last && !ticked_elsewhere?(row) && !listed_day_off?(row) }
       later.sort_by(&:sort_key).first(COMING_UP)
     end
 
@@ -134,6 +139,24 @@ module SchoolBell
         routines.flat_map { |routine| routine_rows(routine) }
     end
 
+    # A day off is on its event's own row, or else on one more.
+    def with_days_off(rows)
+      others = days_off.this_week.dup
+      rows = rows.map do |row|
+        run = others.find { |other| row.kind == :event && other.event.equal?(row.record) && other.cover?(row.date) }
+        run ? row.with(day_off: others.delete(run)) : row
+      end
+      rows + others.map { |run| day_off_row(run) }
+    end
+
+    def day_off_row(run)
+      date = [run.first, @today].max
+      Row.new(kind: :day_off, record: { title: run.title }, date: date, who: run.who, status: :added, to_do: nil,
+              timed: false, until_date: (run.last if run.last > date), day_off: run)
+    end
+
+    def listed_day_off?(row) = row.kind == :event && days_off.listed?(row.record, row.date)
+
     def in_week?(date) = date.between?(dates.first, dates.last)
 
     # The event's row from today on, and a due row unless both are on one day.
@@ -161,34 +184,19 @@ module SchoolBell
 
       weekdays = FieldLookup.clean_list(routine[:days_of_week]).map(&:upcase)
       on = dates.select do |date|
-        weekdays.include?(ValidationConstants::WDAY_TO_WEEKDAY[date.wday]) && TermCalendar.school_day?(date) &&
+        weekdays.include?(ValidationConstants::WDAY_TO_WEEKDAY[date.wday]) && days_off.on?(routine, date) &&
           Dedup::Deduper.running_on?(routine, date.iso8601)
       end
       on.map { |date| row(:routine, routine, date) }
     end
 
     def row(kind, record, date, **details)
-      Row.new(kind: kind, record: record, date: date, who: who(record), status: status(record),
-              until_date: nil, to_do: nil, timed: false, **details)
+      who = YearGroups.who(@children, record[:year_groups])
+      Row.new(kind: kind, record: record, date: date, who: who, status: FieldLookup.calendar_state(record),
+              until_date: nil, to_do: nil, timed: false, day_off: nil, **details)
     end
 
     def left_out?(record) = LEFT_OUT_STATUSES.include?(record[:status].to_s)
-
-    # Not whether it has a calendar ID, because demo items have none.
-    def status(record)
-      return :to_review unless ADDED_STATUSES.include?(record[:status].to_s)
-
-      record[:sync_status].to_s == "detached" ? :removed : :added
-    end
-
-    def who(record)
-      names = YearGroups.matching_children(@children, record[:year_groups]).map { |child| child[:name] }
-      return EVERYONE if names.size > 1 && names.size == YearGroups.matching_children(@children, []).size
-      return names if names.any?
-
-      years = FieldLookup.clean_list(record[:year_groups])
-      years.empty? ? EVERYONE : years
-    end
 
     # Its first day, or today once it is under way. Nil when it is over or undated.
     def event_day(event)
@@ -198,12 +206,7 @@ module SchoolBell
 
     def start_day(event) = TermCalendar.parse_iso_date(event[:start_date])
 
-    # Midnight is the end of the day before.
-    def last_day(event)
-      last = TermCalendar.parse_iso_date(event[:end_date])
-      last -= 1 if last && timed?(event) && event[:end_time].to_s == ValidationConstants::MIDNIGHT
-      [start_day(event), last].compact.max
-    end
+    def last_day(event) = NoSchool.days_of(event).last
 
     def timed?(event) = !event[:all_day] && !event[:start_time].to_s.strip.empty?
 

@@ -32,6 +32,7 @@ module SchoolBell
         @event_builder = EventBuilder.new(calendar_timezone: calendar_timezone)
         @routine_builder = RoutineBuilder.new(calendar_timezone: calendar_timezone)
         @reminder_builder = ReminderBuilder.new
+        @care_reminder_builder = CareReminderBuilder.new(calendar_timezone: calendar_timezone)
       end
 
       def sync_event(event)

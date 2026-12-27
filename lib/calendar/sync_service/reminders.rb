@@ -1,18 +1,27 @@
 # frozen_string_literal: true
 
+require_relative "../care_reminder_builder"
 require_relative "../reminder_builder"
 
 module SchoolBell
   module Calendar
     class SyncService
-      # The reminder is a second calendar entry for an event (BL-003). It is
-      # only ever matched by its own stamp, because removing it deletes it.
+      # Extra entries that SchoolBell takes out again: a to-do's reminder (BL-003)
+      # and one to arrange care for a day off (BL-037). Each is only ever matched by
+      # its own stamp, because removing it deletes it.
       module Reminders
         KIND = "reminder"
+        CARE_KIND = "care_reminder"
 
         def add_reminder(record)
           gcal_event, fingerprint = reminder_payload(record)
-          adopt_reminder(gcal_event, fingerprint) || insert_reminder(gcal_event, fingerprint)
+          add_stamped(gcal_event, KIND, fingerprint)
+        end
+
+        # `care` has the first day off, the entry's title and the evening it comes.
+        # The day is all it is matched by, because a public holiday has no event.
+        def add_care_reminder(care)
+          add_stamped(@care_reminder_builder.build(care), CARE_KIND, Digest::SHA256.hexdigest("care:#{care[:date]}"))
         end
 
         def update_reminder(record)
@@ -48,20 +57,25 @@ module SchoolBell
           [gcal_event, fingerprint]
         end
 
-        def adopt_reminder(gcal_event, fingerprint)
+        def add_stamped(gcal_event, kind, fingerprint)
+          stamp_extended_properties(gcal_event, kind: kind, fingerprint: fingerprint)
+          adopt_reminder(gcal_event, kind, fingerprint) || insert_reminder(gcal_event, kind, fingerprint)
+        end
+
+        def adopt_reminder(gcal_event, kind, fingerprint)
           items = list_items(private_extended_property: "fingerprint=#{fingerprint}",
                              max_results: LIST_MAX_RESULTS)
           found = items.find do |item|
             !cancelled?(item) && item.dig("extendedProperties", "private")&.values_at("fingerprint", "kind") ==
-              [fingerprint, KIND]
+              [fingerprint, kind]
           end
           found && patch_adopted_event(found["id"], gcal_event.dup)
         rescue CalendarClient::Error => e
           raise_sync_error(e)
         end
 
-        def insert_reminder(gcal_event, fingerprint)
-          id = deterministic_event_id(KIND, fingerprint)
+        def insert_reminder(gcal_event, kind, fingerprint)
+          id = deterministic_event_id(kind, fingerprint)
           perform_insert(gcal_event.merge("id" => id), id)
         end
       end

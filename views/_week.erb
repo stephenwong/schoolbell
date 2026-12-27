@@ -21,6 +21,8 @@
     </section>
   <% end %>
 
+  <%== render("_week_care_message") unless demo_mode %>
+
   <% if to_review.any? %>
     <p class="week-review">
       <% to_review.each do |kind, count| %>
@@ -61,6 +63,11 @@
     </section>
   <% end %>
 
+  <% no_school_coming_up = week.days_off.coming_up.any? || week.days_off.other_reminders.any? %>
+  <% if no_school_coming_up %>
+    <%== render("_week_no_school", locals: { days_off: week.days_off, demo_mode: demo_mode }) %>
+  <% end %>
+
   <% if week.other_years_count.positive? %>
     <p class="week-other-years"><a href="<%= base[:events] %><%= "?all=1" unless demo_mode %>"><%= week.other_years_count %> more for other year groups</a></p>
   <% end %>
@@ -69,7 +76,7 @@
     <section class="card week-section" id="week-coming-up">
       <h3 id="week-coming-up-title">Coming up</h3>
       <% if week.coming_up.empty? %>
-        <p>Nothing yet. <a href="<%= base[:newsletters] %>">Add a school newsletter</a> to find more dates.</p>
+        <p>Nothing<%= " else" if no_school_coming_up %> yet. <a href="<%= base[:newsletters] %>">Add a school newsletter</a> to find more dates.</p>
       <% else %>
         <%== render("_week_rows", locals: { rows: week.coming_up, list: :coming_up, labelled_by: "week-coming-up-title", demo_mode: demo_mode }) %>
       <% end %>

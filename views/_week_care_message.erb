@@ -1,0 +1,11 @@
+<%# What the last care button did. As for Mark done, a screen reader starts from it. %>
+<% if @care_error %>
+  <div class="alert alert-danger">
+    <span class="week-ticked" tabindex="-1" autofocus><%= @care_error[:sync_error] %></span>
+    <% if @care_error[:sync_reconsent] %>
+      <a class="btn btn-secondary btn-sm" href="/auth/login?reconsent=1">Reconnect Google Calendar</a>
+    <% end %>
+  </div>
+<% elsif @care_message %>
+  <p class="alert alert-info week-ticked" tabindex="-1" autofocus><%= @care_message %></p>
+<% end %>

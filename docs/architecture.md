@@ -21,7 +21,7 @@ Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-sec
 
 ## Pages: `lib/routes/` and `views/`
 
-- **`admin_week_handlers.rb`** runs This week. It only reads: Mark done and Undo post to the event's own addresses, which send the parent back here.
+- **`admin_week_handlers.rb`** runs This week. Mark done and Undo post to the event's own addresses, which send the parent back here. `admin_week/care_handlers.rb` adds and removes the reminders to arrange care.
 - **`admin_events_handlers.rb`** runs Events, with six tabs: Upcoming, To-do, To review, Added, Skipped and Past. Merging is in `admin_events/merge_handlers.rb`, ticking and reminders in `admin_events/reminder_handlers.rb`, skipping the selected events, with Undo, in `admin_events/bulk_handlers.rb`, and turning an event into a routine in `admin_events/convert_handlers.rb`.
 - **`admin_routines_handlers.rb`** runs Routines, grouped by school term. `admin_routines/out_of_date_handlers.rb` runs the page that updates the ones out of date in Google Calendar.
 - **`admin_newsletters_handlers.rb`** runs Newsletters, including Rescan.
@@ -106,7 +106,7 @@ Both use plain Ruby rules when the Decisions API is unavailable or time is short
 
 - **`sync_service.rb`** adds or updates an item without creating a second copy. It looks for an existing calendar event first (ADR-020, adopt before insert).
 - **`event_builder.rb`** and **`routine_builder.rb`** build what is sent. Routines become weekly repeating events that skip days with no school.
-- **`reminder_builder.rb`** and **`sync_service/reminders.rb`** handle the reminder for a to-do, the only thing ever deleted from Google Calendar (ADR-031, to-do reminders).
+- **`reminder_builder.rb`** and **`sync_service/reminders.rb`** handle the reminder for a to-do. With `care_reminder_builder.rb` they also handle the one to arrange care. These two are the only things ever deleted from Google Calendar (ADR-031, to-do reminders, and ADR-033).
 - **`calendar_client.rb`** is a small hand-written REST client (ADR-022, REST clients over Google SDKs).
 
 ## Storage: `lib/store/`
@@ -151,6 +151,7 @@ The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `Re
 - **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::SchoolDays` says which days are school days and when children go back. It doesn't know about public holidays or pupil-free days inside a term, which `NoSchool` adds. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2", and its weeks, such as "Weeks 5 to 10".
 - **`NoSchool`:** the one rule for days with no school, from the term table, `PublicHolidays`, the dates typed in Settings and ticked events. `NoSchool::RoutineSkips` lists the days one routine skips.
 - **`CalendarCopy`:** whether Google Calendar still has what a routine says now, and what an update would change.
+- **`DaysOff`:** the days off that This week shows, and their reminders to arrange care.
 - **`YearGroups`:** the list of year groups, and matching children to items.
 - **`GettingStarted`:** which step the guide is on.
 - **`HiddenWords`:** matching the hidden and keep words, and tidying them for saving.

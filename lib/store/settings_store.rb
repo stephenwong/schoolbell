@@ -18,7 +18,7 @@ module SchoolBell
       # `children` key has ever been saved (legacy settings). A missing
       # `guide_finished_by` means nobody has finished the guide.
       FamilySettings = Data.define(:children, :default_year_groups, :guide_finished_by,
-                                   :hidden_words, :keep_words, :no_school_dates) do
+                                   :hidden_words, :keep_words, :no_school_dates, :care_reminders) do
         def guide_finished?(sub)
           guide_finished_by.include?(sub.to_s)
         end
@@ -32,7 +32,8 @@ module SchoolBell
           guide_finished_by: Array(data[:guide_finished_by]),
           hidden_words: sanitize_word_list(data[:hidden_words]),
           keep_words: sanitize_word_list(data[:keep_words]),
-          no_school_dates: sanitize_no_school_dates(data[:no_school_dates])
+          no_school_dates: sanitize_no_school_dates(data[:no_school_dates]),
+          care_reminders: care_reminders_from(data)
         )
       end
 
@@ -65,7 +66,36 @@ module SchoolBell
         end
       end
 
+      # BL-037: the reminders to arrange care that are in Google Calendar, by first
+      # day off. A public holiday has no event to keep one on. Both change the list
+      # inside the transaction, as finish_guide does. Past ones go, and stay in Google.
+      def save_care_reminder(date, event_id:, remind_on:, now: Time.now.utc)
+        change_care_reminders(now) do |reminders|
+          reminders.select { |saved_date, _reminder| saved_date >= now.getlocal.to_date.iso8601 }
+                   .merge(date => { event_id: event_id, remind_on: remind_on, saved_at: now.iso8601(6) })
+        end
+      end
+
+      # Only the one that was read. Taken out and added back, it has the same ID.
+      def clear_care_reminder(date, reminder, now: Time.now.utc)
+        change_care_reminders(now) do |reminders|
+          same = reminders[date]&.slice(:event_id, :saved_at) == reminder.slice(:event_id, :saved_at)
+          same ? reminders.except(date) : reminders
+        end
+      end
+
       private
+
+      def change_care_reminders(now)
+        doc_ref = col(COLLECTION).doc(FAMILY_DOC_ID)
+        transactional_upsert(doc_ref, { updated_at: now }, now) do |existing, payload, _exists|
+          payload.merge(care_reminders: yield(care_reminders_from(existing)))
+        end
+      end
+
+      def care_reminders_from(data)
+        (data[:care_reminders] || {}).to_h { |date, reminder| [date.to_s, symbolize_keys(reminder)] }
+      end
 
       # Derived from the configured children once a `children` key exists on the
       # family document (even when empty); falls back to the legacy stored

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "field_lookup"
+
 module SchoolBell
   module YearGroups
     PRIMARY_YEAR_GROUPS = ["Kindergarten", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6"].freeze
@@ -13,6 +15,8 @@ module SchoolBell
                   (?:\s*(?:-|–|—|to)\s*(?:(?<last_unit>stage|year|yr)s?\.?\s*)?(?<last>\d{1,2}))?\z/x
     # Between ranges: "Yr 3/4", "Years 3, 4 and 5".
     LIST_SEPARATOR = %r{\s*(?:,\s*(?:and\b|&)?|\band\b|[/&])\s*}
+
+    EVERYONE = ["Everyone"].freeze
 
     module_function
 
@@ -119,6 +123,16 @@ module SchoolBell
       return kids if groups.empty? || groups.any? { |g| whole_school_label?(g) }
 
       kids.select { |child| groups.include?(child[:year_group]) }
+    end
+
+    # Who an item is for: the children's names, or its years if it is for none of them.
+    def who(children, year_groups)
+      names = matching_children(children, year_groups).map { |child| child[:name] }
+      return EVERYONE if names.size > 1 && names.size == matching_children(children, []).size
+      return names if names.any?
+
+      years = FieldLookup.clean_list(year_groups)
+      years.empty? ? EVERYONE : years
     end
 
     def normalize_child(child)
