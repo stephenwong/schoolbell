@@ -38,6 +38,7 @@ This directory records the significant architectural, security, and operational 
 | [030-ai-models-through-openrouter.md](030-ai-models-through-openrouter.md) | AI Models Through OpenRouter, Chosen by Tests | Accepted | 2026-12-24 |
 | [031-to-do-reminders-in-google-calendar.md](031-to-do-reminders-in-google-calendar.md) | To-do Reminders in Google Calendar | Accepted | 2026-12-25 |
 | [032-what-to-bring-or-wear.md](032-what-to-bring-or-wear.md) | What to bring or wear, and AI suggestions kept apart | Accepted | 2026-12-25 |
+| [033-days-with-no-school.md](033-days-with-no-school.md) | Days with No School | Accepted | 2026-12-27 |
 
 Start new records from [000-template.md](000-template.md).
 

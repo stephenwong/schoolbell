@@ -280,9 +280,9 @@ RSpec.describe SchoolBell::TermCalendar do
         "the day children start" => ["2027-04-29", true, "2027-04-29"],
         "New Year" => ["2027-01-01", false, "2027-02-03"],
         "the summer before New Year" => ["2026-12-21", false, "2027-02-03"],
-        "the last holiday in the table" => ["2030-12-20", false, nil],
-        "a year outside the table" => ["2031-01-01", true, nil],
-        "a weekend outside the table" => ["2031-01-04", false, nil]
+        "the last holiday in the table" => ["#{described_class::NSW_TERMS.keys.max}-12-23", false, nil],
+        "a year outside the table" => ["2099-01-01", true, nil],
+        "a weekend outside the table" => ["2099-01-03", false, nil]
       }
 
       seen = days.transform_values do |iso, *|

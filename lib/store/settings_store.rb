@@ -18,7 +18,7 @@ module SchoolBell
       # `children` key has ever been saved (legacy settings). A missing
       # `guide_finished_by` means nobody has finished the guide.
       FamilySettings = Data.define(:children, :default_year_groups, :guide_finished_by,
-                                   :hidden_words, :keep_words) do
+                                   :hidden_words, :keep_words, :no_school_dates) do
         def guide_finished?(sub)
           guide_finished_by.include?(sub.to_s)
         end
@@ -31,7 +31,8 @@ module SchoolBell
           default_year_groups: year_groups_from(data),
           guide_finished_by: Array(data[:guide_finished_by]),
           hidden_words: sanitize_word_list(data[:hidden_words]),
-          keep_words: sanitize_word_list(data[:keep_words])
+          keep_words: sanitize_word_list(data[:keep_words]),
+          no_school_dates: sanitize_no_school_dates(data[:no_school_dates])
         )
       end
 
@@ -47,6 +48,11 @@ module SchoolBell
       def save_hidden_words(hidden_words, keep_words, now: Time.now.utc)
         fields = { hidden_words: sanitize_word_list(hidden_words), keep_words: sanitize_word_list(keep_words) }
         save_family_fields(fields, now)
+      end
+
+      # BL-037: the days off that parents typed, nearest first.
+      def save_no_school_dates(dates, now: Time.now.utc)
+        save_family_field(:no_school_dates, sanitize_no_school_dates(dates), now)
       end
 
       # BL-034: records who has finished or closed the Getting started card, by
@@ -126,12 +132,31 @@ module SchoolBell
         sanitized
       end
 
-      def sanitize_child_name(raw_name)
-        scrubbed = TextScrub.scrub_string(raw_name)
+      def sanitize_child_name(raw_name) = clean_line(raw_name, ValidationConstants::MAX_CHILD_NAME_LENGTH)
+
+      def clean_line(raw, max_length)
+        scrubbed = TextScrub.scrub_string(raw)
                             .gsub(TextScrub::CONTROL_AND_BIDI_REGEX, "")
         TextScrub.strip_html_tags(scrubbed)
                  .strip.gsub(/\s+/, " ")
-                 .slice(0, ValidationConstants::MAX_CHILD_NAME_LENGTH).to_s.strip
+                 .slice(0, max_length).to_s.strip
+      end
+
+      # The page has already refused what it can't use, with a message.
+      def sanitize_no_school_dates(raw_dates)
+        dates = Array(raw_dates).grep(Hash).filter_map { |date| sanitize_no_school_date(symbolize_keys(date)) }
+        dates.uniq.sort_by { |date| date[:start_date] }.first(ValidationConstants::MAX_NO_SCHOOL_DATES)
+      end
+
+      def sanitize_no_school_date(date)
+        first, last = date.values_at(:start_date, :end_date).map do |iso|
+          ValidationConstants.normalize_iso_date(iso.to_s)
+        end
+        return unless first
+
+        label = clean_line(date[:label], ValidationConstants::MAX_NO_SCHOOL_LABEL_LENGTH)
+        { start_date: first, end_date: (last if last && last > first), label: (label unless label.empty?),
+          year_groups: sanitize_default_year_groups(date[:year_groups]) }
       end
 
       def child_field(child, key)

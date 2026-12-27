@@ -1,0 +1,66 @@
+<%# The days off that a parent types in, and the public holidays the app knows about (BL-037). %>
+<section class="card no-school-dates" id="no-school-dates">
+  <h2>Days with no school</h2>
+  <p class="card-subtitle">Routines you add to your calendar skip these days, along with public holidays, school holidays and any event marked No school.</p>
+  <% if error %>
+    <div class="alert alert-danger" role="alert"><%= error %></div>
+  <% end %>
+  <form class="no-school-form" method="post" action="/settings/no_school_dates">
+    <%== csrf_tag("/settings/no_school_dates") %>
+    <%# The saved list as this parent first saw it, so that the server can tell what they changed. %>
+    <input type="hidden" name="shown[]" value="">
+    <% shown.each do |date| %>
+      <% %i[start_date end_date label].each do |field| %>
+        <input type="hidden" name="shown[][<%= field %>]" value="<%= date[field] %>">
+      <% end %>
+      <% date[:year_groups].each do |year| %>
+        <input type="hidden" name="shown[][year_groups][]" value="<%= year %>">
+      <% end %>
+    <% end %>
+    <% rows = dates %>
+    <% rows += [{}] if rows.size < SchoolBell::ValidationConstants::MAX_NO_SCHOOL_DATES %>
+    <% rows.each_with_index do |date, index| %>
+      <% id = "no-school-#{index}" %>
+      <fieldset class="no-school-row">
+        <legend class="sr-only"><%= date.empty? ? "New date" : "Date #{index + 1}" %></legend>
+        <div class="form-field">
+          <label for="<%= id %>-start">First day</label>
+          <input id="<%= id %>-start" type="date" min="<%= SchoolBell::ValidationConstants::EARLIEST_TYPED_DATE %>" max="<%= SchoolBell::ValidationConstants::LATEST_TYPED_DATE %>" name="no_school_dates[][start_date]" value="<%= date[:start_date] %>">
+        </div>
+        <div class="form-field">
+          <label for="<%= id %>-end">Last day (optional)</label>
+          <input id="<%= id %>-end" type="date" min="<%= SchoolBell::ValidationConstants::EARLIEST_TYPED_DATE %>" max="<%= SchoolBell::ValidationConstants::LATEST_TYPED_DATE %>" name="no_school_dates[][end_date]" value="<%= date[:end_date] %>">
+        </div>
+        <div class="form-field no-school-label">
+          <label for="<%= id %>-label">What it is</label>
+          <input id="<%= id %>-label" type="text" name="no_school_dates[][label]" value="<%= date[:label] %>" maxlength="<%= SchoolBell::ValidationConstants::MAX_NO_SCHOOL_LABEL_LENGTH %>" placeholder="e.g. Local show day">
+        </div>
+        <div class="day-chips no-school-years" role="group" aria-label="Years that are off">
+          <% SchoolBell::YearGroups::PRIMARY_YEAR_GROUPS.each do |year| %>
+            <label class="day-chip" for="<%= id %>-<%= year.delete(" ") %>">
+              <input id="<%= id %>-<%= year.delete(" ") %>" type="checkbox" name="no_school_dates[][year_groups][]" value="<%= year %>"<%= " checked" if Array(date[:year_groups]).include?(year) %>>
+              <span><% if year.start_with?("Year ") %><span class="sr-only">Year </span><% end %><%= year.delete_prefix("Year ") %></span>
+            </label>
+          <% end %>
+        </div>
+      </fieldset>
+    <% end %>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">Save Dates</button>
+    </div>
+  </form>
+  <p class="settings-note">Tick years only when some of the school is off. No ticks means everyone. To remove a date, clear its first day and save. Your calendar changes only when you press <strong>Update Calendar</strong>.</p>
+
+  <% holidays = SchoolBell::PublicHolidays.all.select { |date, _name| date >= Date.today } %>
+  <% if holidays.any? %>
+    <details class="public-holidays">
+      <summary>Public holidays already included</summary>
+      <p class="settings-note">Holidays marked expected are worked out from the usual rules, because the NSW Government hasn't confirmed them yet.</p>
+      <ul>
+        <% holidays.each do |date, name| %>
+          <li><strong><%= date.strftime("%a %-d %b %Y") %></strong> <%= name %><%= " (expected)" if SchoolBell::PublicHolidays.calculated?(date) %></li>
+        <% end %>
+      </ul>
+    </details>
+  <% end %>
+</section>

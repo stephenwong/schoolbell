@@ -67,6 +67,7 @@ flowchart LR
 - **Kept in your own Firestore database:** events and routines for about 180 days after they end, and newsletter records for about a year after they were last processed. Some things have no expiry date:
   - **Children's names and school years** stay until you remove them in Settings.
   - **Hidden words and keep words** stay until you remove them in Settings. They are not sent to the AI models.
+  - **Days with no school that you type in Settings** stay until you remove them, and are not sent to the AI models.
   - **A routine in your calendar with no end date** stays until you give it one.
   - **Your Google access (stored encrypted) and email address** stay until you press **Disconnect Google Calendar**.
   - **A Google account ID** stays for each person who has finished or closed the Getting started card. It isn't their email address, and the app has no button to remove it.

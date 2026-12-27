@@ -20,6 +20,10 @@ module SchoolBell
     MAX_CHILD_NAME_LENGTH = 30
     MAX_HIDDEN_WORDS = 30
     MAX_HIDDEN_WORD_LENGTH = 40
+    MAX_NO_SCHOOL_DATES = 30
+    # So that a mistyped year can't silence a whole year of reminders.
+    MAX_NO_SCHOOL_DAYS = 60
+    MAX_NO_SCHOOL_LABEL_LENGTH = 60
     MAX_MENTIONS = 5
     ISO_DATE_REGEX = /\A\d{4}-\d{2}-\d{2}\z/
     # What the date boxes accept, so that a year typed as "27" isn't saved as 0027.

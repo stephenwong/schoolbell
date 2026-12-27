@@ -44,10 +44,16 @@
           <span class="prep-ai-note prep-box-note"><%= SchoolBell::PrepDetails::AI_NOTE %></span>
         <% end %>
       </div>
-      <div class="form-field checkbox-group">
+      <div class="form-field form-field-wide checkbox-group">
         <label class="checkbox-label"><input type="checkbox" name="all_day" value="1" <%= "checked" if notice[:all_day] %>> All day</label>
         <label class="checkbox-label"><input type="checkbox" name="action_required" value="1" <%= "checked" if notice[:action_required] %>> Action needed</label>
+        <%# A browser sends nothing for an empty box, so the 0 says that it was there. %>
+        <input type="hidden" name="no_school" value="0">
+        <label class="checkbox-label"><input type="checkbox" name="no_school" value="1" <%= "checked" if notice[:no_school] %>> No school this day</label>
       </div>
+      <% if SchoolBell::NoSchool.unanswered?(notice) && notice[:status] == "pending" %>
+        <p class="form-note form-field-wide">This will count as no school once you add it.</p>
+      <% end %>
       <div class="form-actions">
         <button type="submit" class="btn btn-primary btn-sm">Save changes</button>
       </div>

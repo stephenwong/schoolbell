@@ -2,6 +2,7 @@
 
 require_relative "../app_helpers"
 require_relative "../item_counts"
+require_relative "../no_school"
 require_relative "../to_dos"
 require_relative "../view_helpers"
 require_relative "../week_handout"
@@ -21,11 +22,12 @@ module SchoolBell
     include RoutineForm
     include ViewHelpers
 
+    DEMO_ADDED = { status: "approved", sync_status: ADDED }.freeze
     DEMO_STATUS_UPDATES = {
-      "approve" => { status: "approved", sync_status: ADDED }.freeze,
       "skip" => { status: "skipped" }.freeze,
       "to_do_done" => { to_do_done_at: DemoPageState::TICKED }.freeze,
-      "to_do_undo" => { to_do_done_at: nil }.freeze
+      "to_do_undo" => { to_do_done_at: nil }.freeze,
+      "there_is_school" => { no_school: false }.freeze
     }.freeze
 
     DEMO_ROUTINE_UPDATES = {
@@ -123,7 +125,7 @@ module SchoolBell
     end
 
     def handle_demo_notice_post(req, notice)
-      req.post("approve") { refuse_undated_demo_notice(notice) } if notice[:start_date].to_s.empty?
+      req.post("approve") { add_demo_notice(notice) }
       DEMO_STATUS_UPDATES.each { |action, updates| req.post(action) { render_demo_notice(notice.merge(updates)) } }
       req.post("restore") { render_demo_notice(undone(notice, added: "approved")) }
       req.post("use_idea") do
@@ -137,6 +139,12 @@ module SchoolBell
         updates = only_changed(attrs, changed).transform_keys(&:to_sym)
         render_demo_notice(notice.merge(PrepDetails.parent_change(notice, updates)))
       end
+    end
+
+    def add_demo_notice(notice)
+      return refuse_undated_demo_notice(notice) if notice[:start_date].to_s.empty?
+
+      render_demo_notice(notice.merge(DEMO_ADDED, no_school: NoSchool.answer_once_added(notice)))
     end
 
     # Google Calendar can't take an event without a date either (EventBuilder).

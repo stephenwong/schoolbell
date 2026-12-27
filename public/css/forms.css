@@ -18,8 +18,53 @@
 }
 
 .children-form .form-actions,
-.words-form .form-actions {
+.words-form .form-actions,
+.no-school-form .form-actions {
   margin-top: var(--space-16);
+}
+
+.no-school-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-10);
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--space-12) 0;
+  border: 0;
+  border-bottom: 1px dashed var(--border-soft);
+}
+
+.no-school-row:last-of-type {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.no-school-row .form-field {
+  flex: 1 1 9.5rem;
+}
+
+.no-school-row .no-school-label {
+  flex: 2 1 14rem;
+}
+
+.no-school-years {
+  flex-basis: 100%;
+}
+
+.public-holidays {
+  margin-top: var(--space-12);
+}
+
+.public-holidays summary {
+  cursor: pointer;
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.public-holidays ul {
+  margin: 0;
+  padding-left: var(--space-20);
+  font-size: var(--text-md);
 }
 
 .hidden-now ul {

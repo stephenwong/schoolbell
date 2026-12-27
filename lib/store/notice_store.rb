@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../newsletter_provenance"
+require_relative "../no_school"
 require_relative "../validation_constants"
 require_relative "collection_helpers"
 require_relative "edited_fields"
@@ -31,8 +32,10 @@ module SchoolBell
 
       MUTABLE_NOTICE_FIELDS = %i[
         title start_date end_date start_time end_time all_day
-        year_groups location action_required deadline own_action prep_notes
+        year_groups location action_required deadline own_action prep_notes no_school
       ].freeze
+      # What Google Calendar is given.
+      CALENDAR_FIELDS = (MUTABLE_NOTICE_FIELDS - %i[no_school]).freeze
       UPSERTABLE_NOTICE_FIELDS = (MUTABLE_NOTICE_FIELDS + %i[
         status cal_event_id newsletter_sha256 newsletter_sha256s sync_status confidence source_quote section_name
         needs_review
@@ -301,6 +304,7 @@ module SchoolBell
           combined = apply_edit_guards!(payload, existing_data)
           note_edits!(payload, existing_data, MUTABLE_NOTICE_FIELDS) if by_parent
           recalculate_notice_ttl!(payload, combined, now) if recalculate_ttl
+          payload[:no_school] = NoSchool.answer_once_added(existing_data.merge(payload)) if updates[:cal_event_id]
           payload[:details_updated] = true if sent && changed_since?(sent, existing_data)
           tx.update(doc_ref, payload)
           normalize(id, existing_data.merge(payload))
@@ -338,7 +342,7 @@ module SchoolBell
       def changed_since?(sent, existing_data)
         current = normalize(sent[:fingerprint], existing_data)
         PrepDetails.line(sent) != PrepDetails.line(current) ||
-          MUTABLE_NOTICE_FIELDS.any? { |field| comparable(sent[field]) != comparable(current[field]) }
+          CALENDAR_FIELDS.any? { |field| comparable(sent[field]) != comparable(current[field]) }
       end
 
       def recalculate_notice_ttl!(dest, state, now)
@@ -406,7 +410,7 @@ module SchoolBell
           doc_ref, updates, now: Time.now.utc, not_found_message: "Notice #{fingerprint} not found"
         ) do |data|
           next false unless pending_unlinked?(data)
-          next false if updates[:status] == "skipped" && FieldLookup.reminder?(data)
+          next false if updates[:status] == "skipped" && (FieldLookup.reminder?(data) || NoSchool.counts?(data))
 
           assert_unchanged!([compared].compact, { fingerprint.to_s => data })
           true

@@ -48,6 +48,7 @@
       "all_day": true,
       "year_groups": ["K-6"],
       "location": "School Campus",
+      "no_school": true,
       "action_required": false,
       "deadline": null,
       "confidence": 0.97,

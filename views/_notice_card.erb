@@ -65,6 +65,15 @@
             <% if notice[:needs_review] %>
               <span class="badge badge-review">Double-check</span>
             <% end %>
+            <% if SchoolBell::NoSchool.counts?(notice) %>
+              <span class="badge badge-neutral">No school</span>
+            <% elsif SchoolBell::NoSchool.unanswered?(notice) %>
+              <span class="badge badge-review">No school?</span>
+              <button type="button" class="btn btn-ghost btn-sm"
+                      hx-post="<%= base_path %>/there_is_school"
+                      hx-target="#notice-<%= card_id %>"
+                      hx-swap="outerHTML">There is school</button>
+            <% end %>
             <% if notice[:likely_routine] %>
               <span class="badge badge-review">Looks like a routine</span>
             <% end %>

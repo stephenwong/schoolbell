@@ -102,7 +102,8 @@ module SchoolBell
           target_updates.merge!(updates)
           combined = combined.merge(updates)
         end
-        edits = merged_edits(sources, combined).merge(merged_tick(sources, combined))
+        edits = merged_edits(sources, combined)
+        edits.merge!(merged_tick(sources, combined), merged_no_school(sources, combined))
         edits.merge!(merged_idea(sources, target_data, combined))
         edits.merge!(released_note(combined.merge(edits))) if edits[:prep_idea_used]
         [combined.merge(edits), target_updates.merge(edits)]
@@ -128,6 +129,14 @@ module SchoolBell
       def merged_tick(sources, kept)
         done_at = sources.filter_map { |source| source[:to_do_done_at] }.first
         done_at && blank_value?(kept[:to_do_done_at]) ? { to_do_done_at: done_at } : {}
+      end
+
+      # A yes from an event that a parent skipped had stopped counting.
+      def merged_no_school(sources, kept)
+        return {} unless kept[:no_school].nil?
+
+        answers = sources.map { |source| source[:status] == "skipped" && source[:no_school] ? nil : source[:no_school] }
+        answers.compact.empty? ? {} : { no_school: answers.include?(true) }
       end
 
       def assert_reminder_kept_open!(sources, target_data)

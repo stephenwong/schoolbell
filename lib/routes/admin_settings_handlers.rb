@@ -3,11 +3,13 @@
 require_relative "../hidden_words"
 require_relative "../item_counts"
 require_relative "../validation_constants"
+require_relative "admin_settings/no_school_handlers"
 require_relative "route_params"
 require_relative "route_responses"
 
 module SchoolBell
   module AdminSettingsHandlers
+    include AdminSettingsNoSchoolHandlers
     include RouteParams
     include RouteResponses
 
@@ -27,6 +29,8 @@ module SchoolBell
       req.get("children") { req.redirect "/settings" }
       req.post("hidden_words") { handle_save_hidden_words(req) }
       req.get("hidden_words") { req.redirect "/settings" }
+      req.post("no_school_dates") { handle_save_no_school_dates(req) }
+      req.get("no_school_dates") { req.redirect "/settings" }
     end
 
     def handle_save_children(req)
@@ -112,6 +116,7 @@ module SchoolBell
     def assign_settings_state
       @hidden_words = family_settings.hidden_words
       @keep_words = family_settings.keep_words
+      @no_school_dates = family_settings.no_school_dates
       assign_hidden_now
       @token_record = deps[:oauth].oauth_token_record(sub: current_sub)
       @calendar_id = deps[:config].default_calendar_id

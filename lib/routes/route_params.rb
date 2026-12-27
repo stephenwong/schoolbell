@@ -35,13 +35,17 @@ module SchoolBell
         "deadline" => valid_iso_date(params["deadline"])
       }
       # Left out rather than blanked for a form that has no such box.
-      attrs["own_action"] = own_action(params["own_action"]) if params.key?("own_action")
-      attrs["prep_notes"] = prep_notes(params["prep_notes"]) if params.key?("prep_notes")
+      %w[own_action prep_notes no_school].each { |name| attrs[name] = send(name, params[name]) if params.key?(name) }
       attrs
     end
 
     def prep_notes(value)
       empty_to_nil(clean_notice_text(value, ValidationConstants::MAX_PREP_NOTES_LENGTH))
+    end
+
+    # Blank is no answer yet, which only a demo card sends.
+    def no_school(value)
+      TRUTHY_VALUES.include?(value) unless value.to_s.empty?
     end
 
     def own_action(value)

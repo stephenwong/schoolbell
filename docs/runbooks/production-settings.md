@@ -9,7 +9,7 @@ Use this guide to change who can sign in, which schools can be scanned, a key or
 | Use a different Google Calendar | Secret `DEFAULT_CALENDAR_ID` | When the app restarts |
 | Replace a key or password | The matching secret | When the app restarts |
 | Switch AI model, or lower the daily scan limit | [`terraform/prod.tfvars`](#change-a-terraform-setting) | On deploy |
-| Add school term dates, or refresh Google's addresses | [A file in the repository](#regular-upkeep) | On deploy |
+| Add school term dates and public holidays, or refresh Google's addresses | [A file in the repository](#regular-upkeep) | On deploy |
 
 [terraform/README.md](../../terraform/README.md) covers how deploys work and the first-time setup.
 
@@ -132,7 +132,7 @@ Everything else updates itself on each build ([ADR-021](../adr/021-latest-versio
 
 | What | When | If you forget |
 |---|---|---|
-| [School term dates](#add-school-term-dates) | Before 2031 | Events say "Week of 3 Feb" instead of "Term 1 · Week 1", and This week shows routines in the holidays |
+| [School term dates and public holidays](#add-school-term-dates) | Every January, and new years before 2031 | Events say "Week of 3 Feb" instead of "Term 1 · Week 1", and routine reminders go off on days off, or stay silent on school days |
 | [Google's proxy addresses](#refresh-googles-proxy-addresses) | Every few months, or when every page says `Forbidden` | The whole site can be blocked |
 | AI models | When OpenRouter announces that one is going | Scans fail |
 | OpenRouter credit and the key's spending limit | When OpenRouter says it is running low | Scans fail, and duplicates are found with simpler matching |
@@ -141,11 +141,14 @@ Everything else updates itself on each build ([ADR-021](../adr/021-latest-versio
 
 ### Add school term dates
 
+Each January, check the years already listed too. The days when only staff attend are published late, so from 2028 on they are missing until you add them. For the public holidays, do step 4.
+
 1. In `spec/term_calendar_spec.rb`, find the `NSW_TERMS data` examples. Update the range of years in the first and the number of years (`* 6`) in the second, and check that both fail.
 2. Add the year to `NSW_TERMS` in `lib/term_calendar.rb`. Use the **Eastern division** dates from the NSW Department of Education's [calendar page](https://education.nsw.gov.au/schooling/calendars/future-and-past-nsw-term-and-vacation-dates).
    - Start each term on the first day the page gives, even if only staff attend: schools count Week 1 from it.
    - If the page lists school development days at the start of a term, add the first day after them as a third date. Weekly routines start then.
 3. Run `bundle exec rspec spec/term_calendar_spec.rb`.
+4. Compare `lib/public_holidays.rb` with the NSW Government's [public holidays page](https://www.nsw.gov.au/about-nsw/public-holidays), and set `OFFICIAL_UNTIL` to the last year it lists. Leave out the August Bank Holiday and dates at a weekend. Then run `bundle exec rspec spec/public_holidays_spec.rb`.
 
 ### Refresh Google's proxy addresses
 

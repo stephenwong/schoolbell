@@ -22,10 +22,10 @@ Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-sec
 ## Pages: `lib/routes/` and `views/`
 
 - **`admin_week_handlers.rb`** runs This week. It only reads: Mark done and Undo post to the event's own addresses, which send the parent back here.
-- **`admin_events_handlers.rb`** runs Events, with six tabs: Upcoming, To-do, To review, Added, Skipped and Past. Merging is in `admin_events/merge_handlers.rb`, ticking and reminders in `admin_events/reminder_handlers.rb`, and skipping the selected events, with Undo, in `admin_events/bulk_handlers.rb`.
+- **`admin_events_handlers.rb`** runs Events, with six tabs: Upcoming, To-do, To review, Added, Skipped and Past. Merging is in `admin_events/merge_handlers.rb`, ticking and reminders in `admin_events/reminder_handlers.rb`, skipping the selected events, with Undo, in `admin_events/bulk_handlers.rb`, and turning an event into a routine in `admin_events/convert_handlers.rb`.
 - **`admin_routines_handlers.rb`** runs Routines, grouped by school term.
 - **`admin_newsletters_handlers.rb`** runs Newsletters, including Rescan.
-- **`admin_settings_handlers.rb`** runs Settings.
+- **`admin_settings_handlers.rb`** runs Settings. `admin_settings/no_school_handlers.rb` checks the typed days with no school.
 - **`demo_handlers.rb`** runs the public demo. Its made-up records come from `demo/sample_data.rb` and `data/sample_extracted.json`. Nothing is saved: each card carries what the visitor has done to it, and `demo/page_state.rb` reads that back. Its This week always starts on `DEMO_TODAY`, and a tick there is only an ID in the address.
 - **`auth_handlers.rb`** runs Google sign-in. Its `first_page` opens This week for a person who has finished Getting started, and Events before that or if the settings can't be read.
 - **Shared modules:**
@@ -145,7 +145,8 @@ The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `Re
 - **`ToDos`:** which events are to-dos, when they are due or overdue, and which reminder button a card offers.
 - **`WeekPlan`:** what falls on each of the next seven days for the family: events, routines and due dates, overdue to-dos, and Coming up in a quiet week. This week and its demo both use it.
 - **`WeekHandout`:** what may leave This week, on paper or as copied text.
-- **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::SchoolDays` says which days are school days and when children go back. It doesn't know about public holidays or pupil-free days inside a term. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2", and its weeks, such as "Weeks 5 to 10".
+- **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::SchoolDays` says which days are school days and when children go back. It doesn't know about public holidays or pupil-free days inside a term, which `NoSchool` adds. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2", and its weeks, such as "Weeks 5 to 10".
+- **`NoSchool`:** the one rule for days with no school, from the term table, `PublicHolidays`, the dates typed in Settings and ticked events.
 - **`YearGroups`:** the list of year groups, and matching children to items.
 - **`GettingStarted`:** which step the guide is on.
 - **`HiddenWords`:** matching the hidden and keep words, and tidying them for saving.

@@ -69,6 +69,8 @@
   <p class="settings-note">You can save up to <%= SchoolBell::ValidationConstants::MAX_CHILDREN %> children. To remove one, clear the name and save. Whole-school events include every child's name. For events already in your calendar, use <strong>Update Calendar</strong> to refresh the names.</p>
 </section>
 
+<%== render("_no_school_dates", locals: { dates: @no_school_dates, shown: @no_school_shown || family_settings.no_school_dates, error: @no_school_error }) %>
+
 <section class="card">
   <h2>Hidden events</h2>
   <p class="card-subtitle">Events and routines whose title or newsletter section has one of these words are hidden for the whole family. Nothing is deleted, and anything in Google Calendar still shows.</p>

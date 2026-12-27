@@ -66,6 +66,7 @@ module SchoolBell
       def_delegator :@settings, :save_default_year_groups
       def_delegator :@settings, :save_children
       def_delegator :@settings, :save_hidden_words
+      def_delegator :@settings, :save_no_school_dates
       def_delegator :@settings, :finish_guide
 
       def_delegator :@session_revocations, :min_version, :session_min_version

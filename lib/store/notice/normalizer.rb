@@ -41,6 +41,7 @@ module SchoolBell
             possible_duplicate_title: data[:possible_duplicate_title],
             merged_into: data[:merged_into],
             **TO_DO_FIELDS.to_h { |field| [field, data[field]] },
+            no_school: data[:no_school],
             category: data[:category],
             likely_routine: data[:likely_routine] == true,
             edited_fields: Array(data[:edited_fields]),
