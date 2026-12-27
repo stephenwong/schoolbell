@@ -7,6 +7,8 @@
   <div class="alert alert-info" role="status" aria-live="polite"><%= @dedup_summary %></div>
 <% end %>
 
+<%== render("_calendar_prompt", locals: { count: @out_of_date_count, oob: false }) %>
+
 <% if @guide %>
   <%== render("_getting_started", locals: { guide: @guide, oob: false }) %>
 <% end %>

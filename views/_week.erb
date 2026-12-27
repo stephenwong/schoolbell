@@ -29,13 +29,15 @@
     </p>
   <% end %>
 
+  <%== render("_calendar_prompt", locals: { count: out_of_date_count, oob: false }) unless demo_mode %>
+
   <%== render("_hidden_count", locals: { count: hidden_count }) %>
 
   <% if week.holiday? %>
     <p class="alert alert-info week-holidays">
       <span><strong>School holidays.</strong>
       <% if week.back_on %>Children go back on <%= week.back_on.strftime("%A %-d %B") %>.<% end %>
-      Routines aren't shown on days off, but Google Calendar may still send reminders for them.</span>
+      Routines aren't shown on days off<% if !demo_mode && out_of_date_count.positive? %>, but Google Calendar may still send reminders for them until you update it<% end %>.</span>
     </p>
   <% end %>
 

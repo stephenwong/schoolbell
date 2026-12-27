@@ -19,8 +19,11 @@ module SchoolBell
     end
 
     def render_week(req)
-      events, hidden_events = split_by_words(deps[:repo].list_notices)
-      routines, hidden_routines = split_by_words(deps[:repo].list_routines)
+      all_events = deps[:repo].list_notices
+      all_routines = deps[:repo].list_routines
+      events, hidden_events = split_by_words(all_events)
+      routines, hidden_routines = split_by_words(all_routines)
+      @out_of_date_count = out_of_date_count(all_events, all_routines)
       @today = Date.today
       @week = WeekPlan.new(events: events, routines: routines, children: saved_children,
                            year_groups: family_settings.default_year_groups, today: @today)

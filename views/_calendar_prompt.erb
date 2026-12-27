@@ -1,0 +1,7 @@
+<%# How many routines are out of date in Google Calendar (BL-037). It is on the page even when
+    empty, so that a refreshed copy can be sent beside an event (`oob`). %>
+<div id="calendar-prompt" class="calendar-prompt" role="status"<% if oob %> hx-swap-oob="true"<% end %>>
+  <% if count.positive? %>
+    <p class="alert alert-warn"><span><%= count %> <%= count == 1 ? "routine in your calendar is" : "routines in your calendar are" %> out of date.</span> <a class="btn btn-secondary btn-sm" href="/routines/out_of_date">Check and update</a></p>
+  <% end %>
+</div>

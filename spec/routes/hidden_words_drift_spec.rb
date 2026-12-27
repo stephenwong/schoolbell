@@ -16,7 +16,7 @@ RSpec.describe "Hidden words, compared with items that never existed" do
   # A Tuesday in Term 4, so that This week has routines and Monday's events.
   let(:today) { Date.new(2026, 11, 3) }
   let(:monday) { today + 6 }
-  let(:pages) { %w[/week /events /events?all=1 /routines /routines?all=1 /newsletters] }
+  let(:pages) { %w[/week /events /events?all=1 /routines /routines?all=1 /routines/out_of_date /newsletters] }
   let(:first) { fingerprint(0) }
   let(:routine) { fingerprint(100) }
   let(:now) { Time.now.utc.floor(6) }
@@ -144,9 +144,10 @@ RSpec.describe "Hidden words, compared with items that never existed" do
     end
 
     expect(reads.select { |_file, count| count.positive? }).to eq(
-      "admin_events_handlers.rb" => 1, "admin_newsletters_handlers.rb" => 2, "admin_routines_handlers.rb" => 1,
+      "admin_events_handlers.rb" => 2, "admin_newsletters_handlers.rb" => 2,
+      "admin_routines/out_of_date_handlers.rb" => 1, "admin_routines_handlers.rb" => 2,
       "admin_settings_handlers.rb" => 2, "admin_week_handlers.rb" => 2, "guide_responses.rb" => 2,
-      "request_records.rb" => 2, "route_responses.rb" => 1
+      "request_records.rb" => 5, "route_responses.rb" => 1
     ), "A page reads a whole list in a new place. Pass it through visible_notices, visible_routines or " \
        "split_by_words, add the page to this spec, then update these counts. Found: #{reads}"
   end

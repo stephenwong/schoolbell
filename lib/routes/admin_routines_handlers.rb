@@ -3,12 +3,14 @@
 require_relative "../app_helpers"
 require_relative "../item_counts"
 require_relative "../year_groups"
+require_relative "admin_routines/out_of_date_handlers"
 require_relative "calendar_sync_action"
 require_relative "route_responses"
 require_relative "routine_form"
 
 module SchoolBell
   module AdminRoutinesHandlers
+    include AdminRoutinesOutOfDateHandlers
     include CalendarSyncAction
     include RouteResponses
     include RoutineForm
@@ -21,6 +23,7 @@ module SchoolBell
         req.get { render_routines_index(req) }
         req.post { handle_create_routine(req) }
       end
+      req.on("out_of_date") { handle_out_of_date(req) }
       req.on(String) { |fingerprint| handle_admin_routine_action(req, fingerprint) }
     end
 
@@ -31,7 +34,10 @@ module SchoolBell
       all_routines = Array(deps[:repo].list_routines)
       assign_shown_routines(all_routines)
       @newsletters_by_sha = newsletters_by_sha_map
-      @guide = load_guide("/routines", routines: all_routines, newsletters: @newsletters_by_sha.values)
+      notices = deps[:repo].list_notices
+      @out_of_date_count = out_of_date_count(notices, all_routines)
+      @guide = load_guide("/routines", notices: notices, routines: all_routines,
+                                       newsletters: @newsletters_by_sha.values)
       view("admin/routines")
     end
 
@@ -85,13 +91,18 @@ module SchoolBell
       end
     end
 
+    # The days to skip are worked out first, so that Google isn't called when they
+    # can't be: sending none would bring every skipped day back.
     def sync_routine_to_calendar(routine)
+      skips = no_school_rule.skips_for(routine)
+      routine = routine.merge(skip_dates: skips.dates.map(&:iso8601), covered_until: skips.covered_until.iso8601)
       sync_record_to_calendar(routine, sync_method: :sync_routine, success_status: "synced") do |fingerprint, updates|
         deps[:repo].update_routine_sync(fingerprint, **updates, sent: routine)
       rescue Store::NotFoundError
         raise unless updates[:cal_event_id]
 
-        deps[:repo].upsert_routine(fingerprint, routine.merge(updates, needs_review: false))
+        copy = Store::RoutineStore.calendar_copy(routine)
+        deps[:repo].upsert_routine(fingerprint, routine.merge(updates, needs_review: false, calendar_copy: copy))
       end
     end
   end

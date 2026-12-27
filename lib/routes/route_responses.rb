@@ -5,20 +5,18 @@ require_relative "../item_counts"
 require_relative "../newsletter_provenance"
 require_relative "../prep_details"
 require_relative "../view_helpers"
+require_relative "calendar_prompts"
 require_relative "guide_responses"
 require_relative "request_records"
 
 module SchoolBell
   module RouteResponses
     include ViewHelpers
+    include CalendarPrompts
     include GuideResponses
     include RequestRecords
 
     private
-
-    def saved_children
-      family_settings.children || []
-    end
 
     def halt_unless_valid_fingerprint!(value, status:, message:)
       request.halt status, message unless AppHelpers::FINGERPRINT_REGEX.match?(value)
@@ -82,17 +80,18 @@ module SchoolBell
     def respond_card(req, record, template:, locals:, redirect_to:)
       guide = guide_update(redirect_to)
       return "#{render(template, locals: locals)}#{guide}" if htmx_request?
+
       return req.redirect "/auth/login?reconsent=1" if record[:sync_reconsent]
 
       req.redirect redirect_to
     end
 
     def respond_notice(req, notice, prep_message: nil)
-      respond_card(req, notice, template: "_notice_card",
-                                locals: { notice: notice, demo_mode: false, children: saved_children,
-                                          newsletters_by_sha: card_newsletters_by_sha(notice),
-                                          offer_merge: offer_merge?(notice), prep_message: prep_message },
-                                redirect_to: "/events")
+      locals = { notice: notice, demo_mode: false, children: saved_children,
+                 newsletters_by_sha: card_newsletters_by_sha(notice),
+                 offer_merge: offer_merge?(notice), prep_message: prep_message }
+      card = respond_card(req, notice, template: "_notice_card", locals: locals, redirect_to: "/events")
+      "#{card}#{calendar_prompt_update(@notice_before, notice)}"
     end
 
     # BL-043: with words set, a card only offers a merge into an event that can
@@ -111,7 +110,8 @@ module SchoolBell
     def respond_routine(req, routine)
       respond_card(req, routine, template: "_routine_card",
                                  locals: { routine: routine, demo_mode: false, children: saved_children,
-                                           newsletters_by_sha: card_newsletters_by_sha(routine) },
+                                           newsletters_by_sha: card_newsletters_by_sha(routine),
+                                           calendar_out_of_date: card_out_of_date?(routine) },
                                  redirect_to: "/routines")
     end
 

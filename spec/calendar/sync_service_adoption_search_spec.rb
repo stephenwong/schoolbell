@@ -261,17 +261,20 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         "same days" => [%w[TU FR], "05", "RRULE:FREQ=WEEKLY;BYDAY=TU,FR", "updated"],
         "same days in another order" => [%w[TU FR], "05", "RRULE:FREQ=WEEKLY;BYDAY=FR,TU", "updated"],
         "different days" => [%w[MO], "04", "RRULE:FREQ=WEEKLY;BYDAY=TU,FR", "synced"],
-        "rule with a missing value" => [%w[MO], "04", "WEEKLY", "synced"]
+        "rule with a missing value" => [%w[MO], "04", "WEEKLY", "synced"],
+        "same days, saved without skipping any" => [%w[TU FR], "05", "RRULE:FREQ=WEEKLY;BYDAY=TU,FR", "updated",
+                                                    { skip_dates: ["2026-05-08"] }]
       }
 
-      statuses = rows.transform_values do |(days, day, rule, _)|
+      statuses = rows.transform_values do |(days, day, rule, _, skips)|
         stub_window_list([legacy_event(id: "gcal-old", summary: "Sport Uniform (Year 3)",
                                        date_time: "2026-05-#{day}T07:00:00+10:00", recurrence: [rule])])
         sync_service.sync_routine(fingerprint: "c" * 64, title: "Sport Uniform", year_groups: ["Year 3"],
-                                  days_of_week: days, start_date: "2026-05-04", reminder_time: "07:00")[:sync_status]
+                                  days_of_week: days, start_date: "2026-05-04", reminder_time: "07:00",
+                                  **skips.to_h)[:sync_status]
       end
 
-      expect(statuses).to eq(rows.transform_values(&:last))
+      expect(statuses).to eq(rows.transform_values { |row| row[3] })
     end
 
     it "retry after a lost insert response adopts the committed event (no second insert)" do

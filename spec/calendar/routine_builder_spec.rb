@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require_relative "../../lib/calendar/routine_builder"
+require_relative "../../lib/no_school"
 require_relative "../support/matching_children_examples"
 require_relative "../support/children_fixtures"
 
@@ -175,5 +176,38 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     expect do
       timed.build(minimal_routine.merge(start_date: nil, end_date: "2026-05-01"))
     end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
+  end
+
+  describe "days with no school" do
+    let(:routine) { minimal_routine.merge(end_date: "2026-05-18") }
+
+    it "skips them on one line after the rule, at the routine's own time" do
+      skipped = { skip_dates: %w[2026-05-04 2026-05-11] }
+      seven, half_past_eight = [{}, { reminder_time: "08:30" }].map do |time|
+        builder.build(routine.merge(skipped, time))
+      end
+
+      expect(seven["recurrence"]).to eq(["RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20260518T135959Z",
+                                         "EXDATE;TZID=Australia/Sydney:20260504T070000,20260511T070000"])
+      # The first day is skipped without moving the start.
+      expect(seven["start"]["dateTime"]).to eq("2026-05-04T07:00:00")
+      expect(half_past_eight["recurrence"].last).to end_with(":20260504T083000,20260511T083000")
+      expect(builder.build(routine.merge(skip_dates: []))["recurrence"].size).to eq(1)
+    end
+
+    it "fits the longest list that Google takes" do
+      dates = Array.new(SchoolBell::NoSchool::MAX_SKIPS) { |i| (Date.new(2027, 1, 1) + i).iso8601 }
+      event = builder.build(routine.merge(days_of_week: %w[MO TU WE TH FR], end_date: "2030-12-20", skip_dates: dates))
+
+      expect(event["recurrence"].join.length).to be_between(3950, 3999)
+    end
+
+    it "refuses a routine with no day left, but not one without an end" do
+      all = %w[2026-05-04 2026-05-11 2026-05-18]
+
+      expect { builder.build(routine.merge(skip_dates: all)) }
+        .to raise_error(SchoolBell::Calendar::NothingLeftError, /no school/)
+      expect(builder.build(minimal_routine.merge(skip_dates: all))).to include("recurrence")
+    end
   end
 end

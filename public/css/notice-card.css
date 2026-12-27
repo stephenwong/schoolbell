@@ -611,3 +611,46 @@
 .action-callout-tick {
   align-self: center;
 }
+
+/* Routines that are out of date in Google Calendar (BL-037) */
+.update-all {
+  margin-bottom: var(--space-14);
+}
+
+/* While routines are being updated, only the progress and Stop can be used. */
+.update-all-controls:has(+ .merge-bar-run:not([hidden])) {
+  display: none;
+}
+
+.out-of-date-row {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.out-of-date-row .notice-title,
+.out-of-date-row p,
+.out-of-date-row .notice-alert {
+  margin: 0;
+}
+
+.out-of-date-schedule {
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.out-of-date-message {
+  font-weight: 700;
+}
+
+.out-of-date-changes {
+  margin: 0;
+  padding-left: var(--space-20);
+}
+
+.out-of-date-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
+}

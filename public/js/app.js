@@ -5,7 +5,7 @@
   var filters = window.SchoolBellFilters;
   var routines = window.SchoolBellRoutines;
   var bulk = window.SchoolBellBulkSelect;
-  var bulkAdd = window.SchoolBellBulkAdd;
+  var queue = window.SchoolBellOneAtATime;
   var merge = window.SchoolBellMerge;
 
   function isPlainTextResponse(text) {
@@ -374,7 +374,7 @@
   function showHtmxError(message, target, signedOut) {
     var banner = filters.createAlert(message, "data-htmx-error", "true");
     if (signedOut) banner.append(" ", signInLink());
-    if (bulkAdd.holdError(banner, target)) return;
+    if (queue.holdError(banner, target)) return;
     clearHtmxErrors();
     var dialog = document.getElementById("merge-dialog");
     var dialogBody = dialog && dialog.open ? dialog.querySelector("[data-merge-dialog-body]") : null;

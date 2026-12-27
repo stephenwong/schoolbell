@@ -3,6 +3,8 @@
   <p>Manage weekly recurring reminders like library day, sport uniform, or music lessons.</p>
 </section>
 
+<%== render("_calendar_prompt", locals: { count: @out_of_date_count, oob: false }) %>
+
 <% if @guide %>
   <%== render("_getting_started", locals: { guide: @guide, oob: false }) %>
 <% end %>

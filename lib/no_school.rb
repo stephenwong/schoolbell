@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "no_school/routine_skips"
 require_relative "no_school/titles"
 require_relative "public_holidays"
 require_relative "term_calendar"
@@ -13,6 +14,10 @@ module SchoolBell
   # records with symbol keys, and changes nothing.
   class NoSchool
     extend Titles
+
+    # Google takes about 4,096 characters for the whole repeat list, which it
+    # doesn't document (tested on 2026-12-27). This many stay under 4,000.
+    MAX_SKIPS = 244
 
     LEFT_OUT_STATUSES = %w[skipped merged].freeze
     EVERYONE = [].freeze
@@ -71,6 +76,8 @@ module SchoolBell
     def reasons_on(date)
       @reasons[date] ||= TermCalendar.weekday?(date) ? [*from_parents(date), *built_in(date)] : []
     end
+
+    def skips_for(routine, today: Date.today) = RoutineSkips.new(self, routine, today)
 
     # Whether everyone that an item for these year groups is for has the day off.
     def off?(date, year_groups)

@@ -46,7 +46,10 @@ module SchoolBell
       @show_all = req.params["all"] == "1"
       @children = saved_children
       @newsletters_by_sha = newsletters_by_sha_map
-      @guide = load_guide("/events", notices: all_notices, newsletters: @newsletters_by_sha.values)
+      routines = deps[:repo].list_routines
+      @out_of_date_count = out_of_date_count(all_notices, routines)
+      @guide = load_guide("/events", notices: all_notices, routines: routines,
+                                     newsletters: @newsletters_by_sha.values)
       @dedup_summary = parse_dedup_summary(req.params)
       view("admin/events")
     end
@@ -59,6 +62,7 @@ module SchoolBell
       req.halt 404, "Notice not found" if notice[:status] == "merged"
 
       load_family_settings!
+      @notice_before = notice
       dispatch_notice_action(req, fingerprint, notice)
     rescue Store::NotFoundError
       req.halt 404, "Notice not found"

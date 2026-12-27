@@ -106,9 +106,14 @@ module SchoolBell
           end
         end
 
+        # Skipped days can differ, and Google lists them before the rule.
         def recurrence_match?(candidate, built)
-          Array(candidate).map { |rule| normalize_rrule(rule) } ==
-            Array(built).map { |rule| normalize_rrule(rule) }
+          repeat_rules(candidate) == repeat_rules(built)
+        end
+
+        def repeat_rules(recurrence)
+          rules = Array(recurrence).map(&:to_s).reject { |line| line.start_with?("EXDATE") }
+          rules.map { |rule| normalize_rrule(rule) }
         end
 
         def normalize_rrule(rule)

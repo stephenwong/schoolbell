@@ -4,6 +4,7 @@ require "date"
 require "tzinfo"
 require_relative "../validation_constants"
 require_relative "../field_lookup"
+require_relative "errors"
 require_relative "matching_children"
 require_relative "text_cleaner"
 require_relative "wall_clock"
@@ -38,6 +39,9 @@ module SchoolBell
           raise InvalidEventError, "Routine end_date is before first occurrence: #{end_date_str}"
         end
 
+        skips = parse_skip_dates(data)
+        raise NothingLeftError if parsed_end && nothing_left?(first_date, parsed_end, days, skips)
+
         reminder_time = FieldLookup.non_empty_str(data, :reminder_time) || DEFAULT_REMINDER_TIME
         hour, minute = WallClock.parse_hour_minute(reminder_time)
         start_dt, end_dt = build_times(first_date, hour, minute)
@@ -47,7 +51,7 @@ module SchoolBell
           "summary" => build_summary(data, children),
           "start" => start_dt,
           "end" => end_dt,
-          "recurrence" => [build_rrule(days, parsed_end)],
+          "recurrence" => [build_rrule(days, parsed_end), *build_exdate(skips, hour, minute)],
           "transparency" => TRANSPARENCY,
           "colorId" => COLOR_ID,
           "reminders" => build_reminders(hour, minute)
@@ -112,6 +116,25 @@ module SchoolBell
 
         until_utc = calendar_timezone.local_time(parsed_end.year, parsed_end.month, parsed_end.day, 23, 59, 59).utc
         "#{rule};UNTIL=#{until_utc.strftime("%Y%m%dT%H%M%SZ")}"
+      end
+
+      # NoSchool works the days out (NoSchool#skips_for).
+      def parse_skip_dates(data)
+        Array(FieldLookup.field(data, :skip_dates)).map { |iso| Date.iso8601(iso) }
+      end
+
+      def nothing_left?(first_date, last_date, days, skips)
+        wdays = days.map { |day| WEEKDAY_TO_WDAY.fetch(day) }
+        (first_date..last_date).select { |date| wdays.include?(date.wday) }.all? { |date| skips.include?(date) }
+      end
+
+      # One line, because Google limits the length of the whole repeat list. It
+      # skips nothing for a date without a time (tested on 2026-12-27).
+      def build_exdate(skips, hour, minute)
+        return [] if skips.empty?
+
+        time = format("T%<hour>02d%<minute>02d00", hour: hour, minute: minute)
+        ["EXDATE;TZID=#{@calendar_timezone}:#{skips.map { |date| date.strftime("%Y%m%d") + time }.join(",")}"]
       end
 
       def build_reminders(hour, minute)

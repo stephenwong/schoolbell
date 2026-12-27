@@ -117,21 +117,24 @@ module SchoolBell
       @hidden_words = family_settings.hidden_words
       @keep_words = family_settings.keep_words
       @no_school_dates = family_settings.no_school_dates
-      assign_hidden_now
+      notices = deps[:repo].list_notices
+      routines = deps[:repo].list_routines
+      @out_of_date_count = out_of_date_count(notices, routines)
+      assign_hidden_now(notices, routines)
       @token_record = deps[:oauth].oauth_token_record(sub: current_sub)
       @calendar_id = deps[:config].default_calendar_id
       @timezone = deps[:config].calendar_timezone
     end
 
     # What the saved words hide, by the same rule as the counts on the pages.
-    def assign_hidden_now
+    def assign_hidden_now(notices, routines)
       @hidden_events = []
       @hidden_routines = []
       @any_hidden = false
       return if family_settings.hidden_words.empty?
 
-      events = split_by_words(sort_notices_by_date(deps[:repo].list_notices)).last
-      routines = split_by_words(sort_routines_by_term(deps[:repo].list_routines)).last
+      events = split_by_words(sort_notices_by_date(notices)).last
+      routines = split_by_words(sort_routines_by_term(routines)).last
       @any_hidden = events.any? || routines.any?
       years = family_settings.default_year_groups
       @hidden_events = ItemCounts.countable_hidden_notices(events, default_year_groups: years)

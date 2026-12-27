@@ -73,7 +73,7 @@ module SchoolBell
     def sanitize_routine_params(params)
       start_date, end_date = normalize_date_range(params)
 
-      {
+      attrs = {
         "title" => clean_notice_text(params["title"], ValidationConstants::MAX_TITLE_LENGTH),
         "year_groups" => sanitize_year_groups(params["year_groups"]),
         "days_of_week" => sanitize_days_of_week(params["days_of_week"]),
@@ -84,6 +84,9 @@ module SchoolBell
         "end_date" => end_date,
         "reminder_time" => valid_time(params["reminder_time"]) || ValidationConstants::DEFAULT_REMINDER_TIME
       }
+      box = "runs_without_school"
+      attrs[box] = TRUTHY_VALUES.include?(params[box]) if params.key?(box)
+      attrs
     end
 
     # Drops the fields that weren't changed on the page (public/js/own-changes.js),

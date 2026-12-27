@@ -187,6 +187,31 @@ RSpec.describe SchoolBell::Calendar::SyncService do
       result = sync_service.sync_routine(existing)
       expect(result).to eq(sync_status: "detached", cal_event_id: "gcal-rt-99")
     end
+
+    describe "with every day skipped" do
+      let(:empty) do
+        routine_data.merge(days_of_week: ["TU"], end_date: "2026-05-12", skip_dates: %w[2026-05-05 2026-05-12],
+                           fingerprint: "b" * 64)
+      end
+      let(:refusal) { SchoolBell::Calendar::NothingLeftError }
+
+      it "only checks that the calendar still has it, and changes nothing there" do
+        stamp = { "extendedProperties" => { "private" => { "fingerprint" => "b" * 64, "kind" => "routine" } } }
+        expect(calendar_client).to receive(:patch_event).twice.with(anything, "gcal-rt-9", stamp)
+                                                        .and_return({ "id" => "gcal-rt-9", "status" => "confirmed" },
+                                                                    { "id" => "gcal-rt-9", "status" => "cancelled" })
+        linked = empty.merge(cal_event_id: "gcal-rt-9")
+
+        expect { sync_service.sync_routine(linked) }.to raise_error(refusal, /delete it in Google Calendar/)
+        expect(sync_service.sync_routine(linked)).to include(sync_status: "detached")
+      end
+
+      it "makes no call for one that was never added" do
+        %i[patch_event insert_event].each { |call| expect(calendar_client).not_to receive(call) }
+
+        expect { sync_service.sync_routine(empty) }.to raise_error(refusal, /Also on days with no school/)
+      end
+    end
   end
 
   # Findings #19/#65: adopt-before-insert. SyncService stamps

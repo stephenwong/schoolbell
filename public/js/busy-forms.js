@@ -41,10 +41,10 @@
     }
 
     // The reply replaces the whole page, so nothing new can be typed on a card or
-    // done to the ticked events until then. Nor while events are being added, if
+    // done to the ticked events until then. Nor while cards are being sent one at a time, if
     // the parent chose to stay on the page.
     document.querySelectorAll(".notice-list, [data-bulk-controls]").forEach(function (area) {
-      area.inert = active || window.SchoolBellBulkAdd.isRunning();
+      area.inert = active || window.SchoolBellOneAtATime.isRunning();
     });
 
     var banner = document.querySelector("[data-ingest-status]");

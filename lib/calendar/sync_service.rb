@@ -40,6 +40,13 @@ module SchoolBell
 
       def sync_routine(routine)
         upsert(routine, @routine_builder, kind: "routine")
+      rescue NothingLeftError
+        calendar_id = FieldLookup.non_empty_str(routine, :cal_event_id)
+        raise unless calendar_id
+
+        gone_from_calendar(routine, calendar_id) || raise(NothingLeftError, <<~TEXT.tr("\n", " ").strip)
+          #{NothingLeftError::REASON}, or delete it in Google Calendar and press Update again.
+        TEXT
       end
 
       private
@@ -56,6 +63,14 @@ module SchoolBell
         else
           insert_new_event(gcal_event, kind: kind, fingerprint: fingerprint)
         end
+      end
+
+      # Sends only the stamp, which changes nothing that a parent would see.
+      def gone_from_calendar(routine, calendar_id)
+        stamp = {}
+        stamp_extended_properties(stamp, kind: "routine", fingerprint: record_fingerprint(routine, "routine"))
+        result = patch_existing_event(calendar_id, stamp)
+        result if result[:sync_status] == "detached"
       end
 
       # Prefer the stored document fingerprint (stable across edits); fall

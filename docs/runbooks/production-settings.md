@@ -149,6 +149,7 @@ Each January, check the years already listed too. The days when only staff atten
    - If the page lists school development days at the start of a term, add the first day after them as a third date. Weekly routines start then.
 3. Run `bundle exec rspec spec/term_calendar_spec.rb`.
 4. Compare `lib/public_holidays.rb` with the NSW Government's [public holidays page](https://www.nsw.gov.au/about-nsw/public-holidays), and set `OFFICIAL_UNTIL` to the last year it lists. Leave out the August Bank Holiday and dates at a weekend. Then run `bundle exec rspec spec/public_holidays_spec.rb`.
+5. After the deploy, any routine that this changes is listed as out of date. Press **Update all** on that page.
 
 ### Refresh Google's proxy addresses
 

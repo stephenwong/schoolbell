@@ -1,0 +1,3 @@
+<%# A browser sends nothing for an empty box, so the 0 says that it was there. %>
+<input type="hidden" name="runs_without_school" value="0">
+<label class="checkbox-label"><input type="checkbox" name="runs_without_school" value="1"<%= " checked" if routine[:runs_without_school] %>> Also on days with no school</label>

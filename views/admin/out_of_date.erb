@@ -1,0 +1,26 @@
+<section class="page-intro">
+  <h2>Routines to update in your calendar</h2>
+  <p>These have changed since you added them to Google Calendar. Check what is different, then update them.</p>
+</section>
+
+<% if @routines.empty? %>
+  <section class="card empty-state">
+    <p>Every routine in your calendar is up to date. <a href="/routines">Go to Routines</a></p>
+  </section>
+<% else %>
+  <%# public/js/update-all.js presses each row's button, one at a time. %>
+  <div class="update-all">
+    <div class="update-all-controls" data-bulk-controls>
+      <button type="button" class="btn btn-primary" data-update-all>Update all <%= @routines.size %></button>
+    </div>
+    <div class="merge-bar-run" data-bulk-run hidden>
+      <p class="merge-bar-status" id="bulk-progress" role="status" data-bulk-progress></p>
+      <button type="button" class="btn btn-secondary btn-sm" data-bulk-stop aria-describedby="bulk-progress">Stop</button>
+    </div>
+  </div>
+  <section class="notice-list" aria-label="Routines to update" data-out-of-date-list>
+    <% @routines.each do |routine| %>
+      <%== render("_out_of_date_row", locals: out_of_date_row(routine)) %>
+    <% end %>
+  </section>
+<% end %>

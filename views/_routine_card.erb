@@ -53,7 +53,9 @@
         <div class="notice-title-row">
           <h3 class="notice-title"><%= routine[:title] %></h3>
           <div class="badges">
-            <% if sync_label %>
+            <% if defined?(calendar_out_of_date) && calendar_out_of_date %>
+              <span class="badge badge-review">Calendar out of date</span>
+            <% elsif sync_label %>
               <span class="badge <%= routine[:sync_status] == "detached" ? "badge-review" : "badge-added" %>"><%= sync_label %></span>
             <% elsif routine[:status] == "synced" %>
               <span class="badge badge-added">In Calendar</span>

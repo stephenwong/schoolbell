@@ -61,7 +61,8 @@ module SchoolBell
       deps[:repo].finish_guide(current_sub) if @calendar_saved
       return "" unless htmx_request?
 
-      render("_getting_started", locals: { guide: guide_state(page).merge(finished: @calendar_saved), oob: true })
+      guide = guide_state(page, **lists_after_saving)
+      render("_getting_started", locals: { guide: guide.merge(finished: @calendar_saved), oob: true })
     rescue StandardError => e
       deps[:logger].warn(event: "guide_update_failed", message: e.message, error_class: e.class.name)
       ""

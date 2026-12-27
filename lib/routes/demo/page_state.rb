@@ -17,7 +17,7 @@ module SchoolBell
     CARRIED_FIELDS = %i[
       title start_date end_date start_time end_time all_day year_groups location action_required deadline
       own_action no_school prep_notes prep_idea_used to_do_done_at days_of_week effective_label reminder_time
-      status sync_status
+      runs_without_school status sync_status
     ].freeze
     ADDED = "demo_synced"
     SYNC_STATUSES = ["unsynced", ADDED].freeze

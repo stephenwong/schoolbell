@@ -135,9 +135,10 @@ RSpec.describe "This week page" do
   end
 
   it "explains the holidays, with the day children go back when it is known" do
-    routines = "Routines aren't shown on days off, but Google Calendar may still send reminders for them."
+    routines = "Routines aren't shown on days off."
+    last_holidays = "#{SchoolBell::TermCalendar::NSW_TERMS.keys.max}-12-23"
     notes = { "2026-12-29" => "School holidays. Children go back on Wednesday 3 February. #{routines}",
-              "2030-12-23" => "School holidays. #{routines}", "2026-11-07" => "" }
+              last_holidays => "School holidays. #{routines}", "2026-11-07" => "" }
     shown = notes.keys.to_h do |day|
       allow(Date).to receive(:today).and_return(Date.iso8601(day))
       get "/week"

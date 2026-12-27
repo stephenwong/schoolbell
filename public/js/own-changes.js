@@ -31,7 +31,7 @@
   document.addEventListener("htmx:configRequest", function (event) {
     var source = event.detail.elt;
     var parameters = event.detail.parameters;
-    if (source.matches("[data-edit-drawer] form.form-grid")) parameters.changed = changedFields(source);
+    if (source.matches("[data-edit-drawer] form.form-grid, [data-names-changes]")) parameters.changed = changedFields(source);
     if (source.matches("[data-skip-remaining]")) parameters.shown = shownEvents("pending");
     if (source.matches("[data-clear-skipped]")) parameters.shown = shownEvents("skipped");
   });
@@ -50,7 +50,7 @@
 
   document.addEventListener("htmx:confirm", function (event) {
     // Adding several events asks once, before it starts.
-    if (window.SchoolBellBulkAdd.isSending(event.detail.elt)) return;
+    if (window.SchoolBellOneAtATime.isSending(event.detail.elt)) return;
     if (keepTyping([event.detail.target], event.detail.elt)) event.preventDefault();
   });
 

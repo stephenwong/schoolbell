@@ -373,6 +373,45 @@ RSpec.describe "SchoolBell /routines routes" do
           .to include(status: "synced", sync_status: "created", cal_event_id: "cal-r-1")
       end
 
+      it "sends the days to skip, and remembers what it sent", :aggregate_failures do
+        # Tuesdays in Term 2, 2026, from today on.
+        allow(Date).to receive(:today).and_return(Date.new(2026, 5, 1))
+        stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+        seed_notice("e" * 64, title: "Pupil Free Day", start_date: "2026-06-09", status: "approved", no_school: true)
+        deps[:repo].save_no_school_dates([{ start_date: "2026-05-04", end_date: "2026-05-05" }])
+        # A day off counts even when the family's words hide the event.
+        deps[:repo].save_hidden_words(["Pupil"], [])
+        sent = []
+        allow(mocks[:sync_service]).to receive(:sync_routine) do |payload|
+          sent << payload[:skip_dates]
+          { sync_status: "synced", cal_event_id: "cal-r-1" }
+        end
+        post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+
+        expect(sent.last).to eq(%w[2026-05-05 2026-06-09])
+        expect(deps[:repo].get_routine(routine_fp)[:calendar_copy]).to eq(
+          days_of_week: ["TU"], start_date: "2026-04-20", end_date: "2026-06-26", reminder_time: "07:00",
+          skip_dates: %w[2026-05-05 2026-06-09], covered_until: "2026-06-26"
+        )
+
+        form = { "title" => "Library Day", "days_of_week" => ["TU"], "runs_without_school" => "1",
+                 "changed" => "runs_without_school" }
+        post_with_csrf("/routines/#{routine_fp}/edit", form, csrf: csrf, htmx: true)
+        post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: csrf, htmx: true)
+        expect(sent.last).to eq([])
+        expect(deps[:repo].get_routine(routine_fp)).to include(runs_without_school: true)
+      end
+
+      it "doesn't call Google when the days with no school can't be read" do
+        stub_refresh_access_token(mocks[:oauth], access_token: "tok")
+        token = csrf
+        allow(deps[:repo]).to receive(:list_notices).and_raise("Firestore is down")
+        expect(mocks[:sync_service]).not_to receive(:sync_routine)
+
+        post_with_csrf("/routines/#{routine_fp}/sync", {}, csrf: token, htmx: true)
+        expect(last_response.status).to eq(500)
+      end
+
       it "clears stale cal_event_id when syncing a detached routine so it inserts a new event" do
         deps[:repo].update_routine_sync(routine_fp, sync_status: "detached", cal_event_id: "cal-old")
         stub_refresh_access_token(mocks[:oauth], access_token: "tok")
@@ -446,6 +485,7 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.status).to eq(200)
         expect(deps[:repo].get_routine(routine_fp)).to include(
           status: "synced", sync_status: "synced", cal_event_id: "cal-r-1", edited_fields: ["days_of_week"],
+          calendar_copy: hash_including(days_of_week: ["TH"], skip_dates: []),
           needs_review: false,
           **saved.slice(:title, :days_of_week, :year_groups, :start_date, :end_date, :source)
         )

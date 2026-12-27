@@ -23,7 +23,7 @@ Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-sec
 
 - **`admin_week_handlers.rb`** runs This week. It only reads: Mark done and Undo post to the event's own addresses, which send the parent back here.
 - **`admin_events_handlers.rb`** runs Events, with six tabs: Upcoming, To-do, To review, Added, Skipped and Past. Merging is in `admin_events/merge_handlers.rb`, ticking and reminders in `admin_events/reminder_handlers.rb`, skipping the selected events, with Undo, in `admin_events/bulk_handlers.rb`, and turning an event into a routine in `admin_events/convert_handlers.rb`.
-- **`admin_routines_handlers.rb`** runs Routines, grouped by school term.
+- **`admin_routines_handlers.rb`** runs Routines, grouped by school term. `admin_routines/out_of_date_handlers.rb` runs the page that updates the ones out of date in Google Calendar.
 - **`admin_newsletters_handlers.rb`** runs Newsletters, including Rescan.
 - **`admin_settings_handlers.rb`** runs Settings. `admin_settings/no_school_handlers.rb` checks the typed days with no school.
 - **`demo_handlers.rb`** runs the public demo. Its made-up records come from `demo/sample_data.rb` and `data/sample_extracted.json`. Nothing is saved: each card carries what the visitor has done to it, and `demo/page_state.rb` reads that back. Its This week always starts on `DEMO_TODAY`, and a tick there is only an ID in the address.
@@ -31,7 +31,8 @@ Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-sec
 - **Shared modules:**
   - `RouteParams` cleans submitted forms. `RoutineForm` checks the routine form, and fills a routine's missing dates from the term in its label.
   - `RouteResponses` renders cards and errors.
-  - `RequestRecords` reads family settings and newsletters once per request.
+  - `RequestRecords` reads family settings and newsletters once per request, and builds the rule for days with no school.
+  - `CalendarPrompts` counts the routines that are out of date in Google Calendar, for the prompt and the mark on a card.
   - `CalendarSyncAction` saves the result of a calendar sync.
   - `GuideResponses` runs the Getting started card. A failure while refreshing the card is logged, and never hides a save that worked.
 
@@ -45,6 +46,7 @@ Some behaviour is easy to miss:
 - **Shared views:** Events and Routines use the same toolbar (`_list_toolbar.erb`) and card parts (`_card_*.erb`). Real and demo newsletters share `_newsletters_page.erb`.
 - **This week and the full cards:** each row is a short summary that opens the full card on Events or Routines. If a tick is saved but its calendar reminder can't be removed, the parent goes to that event's card, which offers Remove reminder.
 - **Print and Copy as text** use the same words, made by `WeekHandout`. `_week_handout.erb` replaces the whole page on paper. Items still to review, or removed from Google Calendar, are left out and counted at the end.
+- **Days with no school:** only a parent's tick or adding the event makes it count. Routines in the calendar change only when a parent presses Update, so the prompt says how many are out of date (ADR-033, days with no school).
 - **Scanning banner:** a form shows it by carrying `data-busy-scan`.
 - **While something is saving,** `hx-disabled-elt` holds back that card's other buttons and the ones that change the whole list. Otherwise a second press could finish first and leave the page showing the wrong state.
 - **Bulk actions:** the bar (`_select_bar.erb`) sends one request to skip any number of events, but adds them one at a time through each card's own address, because each needs its own Google call. Undo after a bulk skip covers only the events that request changed. It sends the time of the skip, so an event changed since then is left alone, even if the other parent skipped it again.
@@ -59,7 +61,8 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
 - **`filters.js`** owns tabs, year filtering, sorting, past dates and week dividers for Events.
 - **`routines.js`** does the same for Routines, using the `filters.js` functions.
 - **`bulk-select.js`** owns ticking events, the week and year shortcuts, and which ticked events the bar's Add and Skip buttons change. The shortcuts pass over events marked "Double-check" or "Possible duplicate".
-- **`bulk-add.js`** adds the ticked events one at a time, with progress and a Stop button. The list and toolbar are locked until it ends. An event that fails stays ticked with its reason and the rest carry on, but a problem that would stop them all, such as an expired sign-in or a lost connection, ends the run.
+- **`one-at-a-time.js`** presses the button on each chosen card in turn, with progress and a Stop button. The list is locked until it ends. A card that fails keeps its reason and the rest carry on, but a problem that would stop them all, such as an expired sign-in or a lost connection, ends the run.
+- **`bulk-add.js`** uses it to add the ticked events, and **`update-all.js`** to update the routines that are out of date.
 - **`merge-dialog.js`** owns comparing and merging the ticked events.
 - **`week.js`** runs the Print and Copy as text buttons on This week. If the browser won't copy, it shows the text selected.
 - **`busy-forms.js`** shows progress on slow forms.
@@ -102,7 +105,7 @@ Both use plain Ruby rules when the Decisions API is unavailable or time is short
 ## Google Calendar: `lib/calendar/`
 
 - **`sync_service.rb`** adds or updates an item without creating a second copy. It looks for an existing calendar event first (ADR-020, adopt before insert).
-- **`event_builder.rb`** and **`routine_builder.rb`** build what is sent. Routines become weekly repeating events.
+- **`event_builder.rb`** and **`routine_builder.rb`** build what is sent. Routines become weekly repeating events that skip days with no school.
 - **`reminder_builder.rb`** and **`sync_service/reminders.rb`** handle the reminder for a to-do, the only thing ever deleted from Google Calendar (ADR-031, to-do reminders).
 - **`calendar_client.rb`** is a small hand-written REST client (ADR-022, REST clients over Google SDKs).
 
@@ -146,7 +149,8 @@ The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `Re
 - **`WeekPlan`:** what falls on each of the next seven days for the family: events, routines and due dates, overdue to-dos, and Coming up in a quiet week. This week and its demo both use it.
 - **`WeekHandout`:** what may leave This week, on paper or as copied text.
 - **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::SchoolDays` says which days are school days and when children go back. It doesn't know about public holidays or pupil-free days inside a term, which `NoSchool` adds. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2", and its weeks, such as "Weeks 5 to 10".
-- **`NoSchool`:** the one rule for days with no school, from the term table, `PublicHolidays`, the dates typed in Settings and ticked events.
+- **`NoSchool`:** the one rule for days with no school, from the term table, `PublicHolidays`, the dates typed in Settings and ticked events. `NoSchool::RoutineSkips` lists the days one routine skips.
+- **`CalendarCopy`:** whether Google Calendar still has what a routine says now, and what an update would change.
 - **`YearGroups`:** the list of year groups, and matching children to items.
 - **`GettingStarted`:** which step the guide is on.
 - **`HiddenWords`:** matching the hidden and keep words, and tidying them for saving.

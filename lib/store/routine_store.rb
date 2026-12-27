@@ -19,12 +19,16 @@ module SchoolBell
       DEFAULT_REMINDER_TIME = ValidationConstants::DEFAULT_REMINDER_TIME
 
       MUTABLE_ROUTINE_FIELDS = %i[
-        title year_groups days_of_week effective_label start_date end_date reminder_time
+        title year_groups days_of_week effective_label start_date end_date reminder_time runs_without_school
       ].freeze
       UPSERTABLE_ROUTINE_FIELDS = (MUTABLE_ROUTINE_FIELDS + %i[
         status cal_event_id sync_status source newsletter_sha256 newsletter_sha256s source_quote confidence
-        needs_review edited_fields issued_on
+        needs_review edited_fields issued_on calendar_copy
       ]).freeze
+      CALENDAR_COPY_FIELDS = %i[days_of_week start_date end_date reminder_time skip_dates covered_until].freeze
+
+      # What Google Calendar was given, to notice when it is out of date (BL-037).
+      def self.calendar_copy(sent) = sent.slice(*CALENDAR_COPY_FIELDS)
 
       def get(fingerprint)
         fetch_record(COLLECTION, fingerprint) { |id, data| normalize(id, data) }
@@ -70,6 +74,7 @@ module SchoolBell
       def update_sync(fingerprint, status: nil, cal_event_id: nil, sync_status: nil, sent: nil, now: Time.now.utc)
         updates = { status: status, cal_event_id: cal_event_id, sync_status: sync_status }.compact
         updates[:needs_review] = false if status == "synced"
+        updates[:calendar_copy] = self.class.calendar_copy(sent) if sent && cal_event_id
         update_existing(fingerprint, updates, now: now) do |existing_data, payload|
           next unless sent && rescheduled?(sent, existing_data)
 
@@ -117,11 +122,17 @@ module SchoolBell
           edited_fields: Array(data[:edited_fields]),
           expires_at: data[:expires_at],
           created_at: data[:created_at],
-          updated_at: data[:updated_at]
+          updated_at: data[:updated_at],
+          **no_school_fields(data)
         }
       end
 
       private
+
+      def no_school_fields(data)
+        { runs_without_school: data[:runs_without_school] == true,
+          calendar_copy: (symbolize_keys(data[:calendar_copy]) if data[:calendar_copy]) }
+      end
 
       def reassignable_records
         list

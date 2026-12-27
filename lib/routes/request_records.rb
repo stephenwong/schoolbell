@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../hidden_words"
+require_relative "../no_school"
 
 module SchoolBell
   # Records several parts of one page need, read from Firestore once per
@@ -29,6 +30,24 @@ module SchoolBell
     def visible_notices(notices = deps[:repo].list_notices) = split_by_words(notices).first
 
     def visible_routines(routines = deps[:repo].list_routines) = split_by_words(routines).first
+
+    # BL-037: reads every event, even one that the family's words hide, because
+    # marking it No school was a parent's decision.
+    # Kept for the request, so in one that changes an event, call it only afterwards.
+    def no_school_rule(notices = nil)
+      @no_school_rule ||= NoSchool.new(events: notices || deps[:repo].list_notices,
+                                       dates: family_settings.no_school_dates, children: saved_children)
+    end
+
+    # Every event and routine as they are once a change is saved, for what goes
+    # back beside the card.
+    def lists_after_saving
+      @lists_after_saving ||= { notices: deps[:repo].list_notices, routines: deps[:repo].list_routines }
+    end
+
+    def saved_children
+      family_settings.children || []
+    end
 
     def newsletters_by_sha_map
       @newsletters_by_sha_map ||= Array(deps[:repo].list_newsletters).to_h { |nl| [nl[:sha256].to_s, nl] }

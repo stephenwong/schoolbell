@@ -18,6 +18,20 @@ RSpec.describe "Firestore reads per request" do
     end
   end
 
+  # The prompt about routines that are out of date needs both lists (BL-037).
+  %w[/events /routines /routines/out_of_date /settings].each do |path|
+    it "reads events and routines once for #{path}" do
+      2.times do |number|
+        seed_routine(number.to_s * 64, title: "Library", days_of_week: ["MO"], status: "synced", sync_status: "synced",
+                                       cal_event_id: "cal-#{number}")
+      end
+      get path
+
+      expect(last_response.status).to eq(200)
+      %i[family_settings list_notices list_routines].each { |read| expect(repo).to have_received(read).once }
+    end
+  end
+
   %w[/events /routines /newsletters].each do |path|
     it "reads family settings and newsletters once for #{path}" do
       get path
