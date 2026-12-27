@@ -47,7 +47,7 @@ flowchart LR
 - 🧭 **Getting started card** that walks new users through the three steps.
 - 🖼️ **Reads flyers too:** up to 6 images per newsletter, skipping ads, logos and galleries, and putting flyers ahead of photos.
 - 🔁 **Duplicate handling:** repeats are merged, and possible duplicates are flagged for you to decide.
-- 🗓️ **This week:** one page with what is on today and over the next six days, with your children's names on each item, due dates and overdue to-dos.
+- 🗓️ **This week:** one page with what is on today and over the next six days, with your children's names on each item, due dates and overdue to-dos. It can be printed for the fridge or copied as text, with only the items you have added.
 - 📋 **Review tabs** (Upcoming, To-do, To review, Added, Skipped, Past) with editing and Undo.
 - ☑️ **Select events:** tick a week, a year group or single events, then add up to 25, skip them all or merge duplicates. A bulk skip has Undo, and asks first if another of your children's year groups has the event too.
 - 🎒 **What to bring or wear:** what the newsletter says, or an AI suggestion that is always marked as one and reaches the calendar only when you tap "Use this".

@@ -109,4 +109,93 @@ RSpec.describe "This week in a real browser" do
     expect(page).to have_no_css("#week-ticked")
     expect(page).to have_css("button[aria-label=\"Mark done: Zoo Excursion, due Thu 5 Nov\"]")
   end
+
+  describe "Print and Copy as text" do
+    def chrome = page.driver.browser
+
+    # Everything a reader would see on paper.
+    def paper_text
+      chrome.page.command("Emulation.setEmulatedMedia", media: "print")
+      page.find("body").text
+    ensure
+      chrome.page.command("Emulation.setEmulatedMedia", media: "")
+    end
+
+    # Chrome refuses the clipboard until it is told otherwise.
+    def allow_clipboard
+      chrome.command("Browser.grantPermissions", origin: page.evaluate_script("location.origin"),
+                                                 browserContextId: chrome.page.context_id,
+                                                 permissions: %w[clipboardReadWrite clipboardSanitizedWrite])
+    end
+
+    # On top of the full week, with something for each child on most days.
+    def seed_busy_week
+      seed_full_week
+      event(30, "Swimming Lessons", "2026-11-04", year_groups: ["Kindergarten"], all_day: false, start_time: "10:00",
+                                                  end_time: "11:30", location: "Lakeside Pool",
+                                                  prep_notes: "Swimmers, towel, goggles and a plastic bag for the bus")
+      event(31, "Choir Concert", "2026-11-05", year_groups: ["Year 3"], all_day: false, start_time: "18:00",
+                                               end_time: "19:30", location: "School Hall", prep_idea: "White shirt",
+                                               prep_idea_used: true)
+      event(32, "Parent Information Evening", "2026-11-04", all_day: false, start_time: "19:00")
+      event(33, "Year 5 Leadership Speeches", "2026-11-09", year_groups: ["Year 5"], all_day: false,
+                                                            start_time: "09:15", action_required: "Practise at home")
+      routine(40, "News Day", ["WE"], year_groups: ["Kindergarten"])
+      routine(41, "Chess Club", %w[MO WE], year_groups: ["Year 5"])
+      routine(42, "Home Reading", %w[MO TU WE TH FR], year_groups: ["Kindergarten"])
+      routine(43, "Library Bag", ["FR"], year_groups: ["Kindergarten"])
+    end
+
+    it "prints a busy week for three children on one A4 page, with only what was added" do
+      seed_busy_week
+      open_week
+      pdf = chrome.pdf(format: :A4, encoding: :base64).unpack1("m")
+      if ENV["SCREENSHOTS"]
+        FileUtils.mkdir_p(BrowserHarness::SCREENSHOT_DIR)
+        File.binwrite(File.join(BrowserHarness::SCREENSHOT_DIR, "week-print.pdf"), pdf)
+      end
+
+      expect(pdf.scan(%r{/Type\s*/Page\b}).size).to eq(1)
+      copied = page.find("[data-week-text]", visible: :all).value
+      expect(paper_text.split).to eq(copied.gsub(/^ *- /, "").split)
+      expect(copied).to include("Stage 3 Camp (Jack)", "1 item removed from Google Calendar", "2 items still to review")
+      expect(copied).not_to match(/Medical|Kindergarten Orientation|Book Fair|Swim School|Mass|Band|https/)
+
+      page.visit "/events"
+      expect(paper_text).to include("Newsletters", "Routines")
+    end
+
+    it "prints and copies from the keyboard, and says that it copied" do
+      seed_quiet_week
+      open_week
+      page.execute_script("window.print = () => { document.body.dataset.printed = 'yes'; }")
+      allow_clipboard
+      tab_to("[data-week-print]")
+      chrome.keyboard.type(:Enter)
+      expect(page).to have_css("body[data-printed]")
+      chrome.keyboard.type(:Tab, :Enter)
+
+      expect(page).to have_css("[role=status]", exact_text: "Copied. You can now paste it into a message.")
+      clipboard = page.evaluate_async_script("navigator.clipboard.readText().then(arguments[0])")
+      expect(clipboard).to eq(page.find("[data-week-text]", visible: :all).value)
+      expect(clipboard).to include("Sports Day (Everyone): All day\n  Bring / wear: Hat\n")
+      expect(page).to have_no_css("[data-week-text]")
+    end
+
+    it "selects the text when the browser won't copy it" do
+      seed_full_week
+      open_week
+      page.click_button("Copy as text")
+
+      expect(page).to have_css("[role=status]", exact_text: "Your browser didn't copy it. The text is selected " \
+                                                            "below, so you can copy it yourself.")
+      box = page.find("[data-week-text]:focus")
+      selected = page.evaluate_script("document.activeElement.value.slice(document.activeElement.selectionStart, " \
+                                      "document.activeElement.selectionEnd)")
+      expect(selected).to eq(box.value)
+      problems = problems_at([360, 1206]) { |width| screenshot("week-copy-#{width}") }
+      expect(problems.values.flatten).to eq([]), problems.inspect
+      expect(axe_violations).to eq([])
+    end
+  end
 end

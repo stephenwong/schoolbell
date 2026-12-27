@@ -84,6 +84,19 @@ RSpec.describe "This week page" do
       .to eq(["Mark done: Forms night, due Fri 30 Oct", "Mark done: Concert, due Thu 5 Nov"])
   end
 
+  # spec/week_handout_spec.rb covers the words. Here, only that the page passes them on.
+  it "puts the same words on the printout and in the text to copy, with no buttons until the script runs" do
+    event(1, title: "Fun <b>run</b>", start_date: "2026-11-05", prep_notes: "Hat")
+    event(2, title: "Concert", start_date: "2026-11-06", status: "pending")
+    open_week
+
+    copied = page.at_css("textarea[readonly]").text
+    expect(copied).to include("Fun <b>run</b>", "Bring / wear: Hat", "Made on Tuesday 3 Nov 2026",
+                              "1 item still to review isn't shown.")
+    expect(text(page.at_css(".week-handout"))).to eq(copied.gsub(/^ *- /, "").gsub(/\s+/, " ").strip)
+    expect(page.at_css("[data-week-share]").key?("hidden")).to be(true)
+  end
+
   it "counts what still needs a look, and what the filters and year groups leave out" do
     repo.save_children([mia])
     repo.save_hidden_words(["Mass"], [])

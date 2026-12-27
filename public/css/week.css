@@ -150,3 +150,104 @@
   color: var(--primary);
   font-weight: 700;
 }
+
+/* Print and Copy as text */
+.week-share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-14);
+}
+
+.week-copy-status {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.week-text {
+  width: 100%;
+  padding: var(--space-8) var(--space-10);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--text-lg); /* iPhones zoom the page for anything smaller */
+}
+
+.week-handout {
+  display: none;
+}
+
+/* Every page loads this file, so each rule here must name something only This week has. */
+@media print {
+  body:has(.week-page) {
+    background: none;
+    color: #000000;
+  }
+
+  body:has(.week-page) .container {
+    max-width: none;
+    padding: 0;
+  }
+
+  body:has(.week-page) .container > :not(main),
+  body:has(.week-page) main > :not(.week-page),
+  .week-page > :not(.week-handout) {
+    display: none;
+  }
+
+  .week-page > .week-handout {
+    display: block;
+    font-size: var(--text-lg);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  .week-handout h2 {
+    margin: 0 0 var(--space-10);
+    font-size: var(--text-2xl);
+  }
+
+  /* The day on the left and its items on the right, so that a full week fits a page. */
+  .week-handout-day {
+    display: grid;
+    grid-template-columns: 12.5rem 1fr;
+    padding: var(--space-8) 0;
+    border-top: 1px solid #000000;
+  }
+
+  .week-handout h3 {
+    margin: 0;
+    font-size: var(--text-lg);
+  }
+
+  .week-handout p {
+    margin: 0;
+  }
+
+  .week-handout ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .week-handout li {
+    break-inside: avoid;
+  }
+
+  .week-handout li + li {
+    margin-top: var(--space-6);
+  }
+
+  .week-handout li p {
+    padding-left: var(--space-16);
+  }
+
+  .week-handout-notes {
+    padding-top: var(--space-10);
+    border-top: 1px solid #000000;
+    font-size: var(--text-md);
+  }
+}

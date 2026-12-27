@@ -3,11 +3,14 @@
 <% count_label = ->(count, noun) { "#{count} #{noun}#{"s" unless count == 1}" } %>
 <% base = demo_mode ? { events: "/demo", routines: "/demo/routines", newsletters: "/demo/newsletters" } : { events: "/events", routines: "/routines", newsletters: "/newsletters" } %>
 <% to_review = week.review_counts.select { |_kind, count| count.positive? } %>
+<% handout = SchoolBell::WeekHandout.new(week, today: today) %>
 <div class="week-page">
   <section class="page-intro">
     <h2>This week</h2>
     <p>Today and the next six days, <%= SchoolBell::TermCalendar.format_date_range(today, today + SchoolBell::WeekPlan::DAYS - 1) %></p>
   </section>
+
+  <%== render("_week_share", locals: { handout: handout }) %>
 
   <% if ticked %>
     <%# The page has just loaded, and a screen reader starts from whatever has the focus.
@@ -70,4 +73,6 @@
       <% end %>
     </section>
   <% end %>
+
+  <%== render("_week_handout", locals: { handout: handout }) %>
 </div>

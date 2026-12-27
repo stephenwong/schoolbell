@@ -1,0 +1,28 @@
+<%# What prints (BL-036). On screen it is hidden, and on paper it replaces the page. %>
+<div class="week-handout">
+  <h2><%= handout.title %></h2>
+  <% handout.days.each do |day| %>
+    <div class="week-handout-day">
+      <h3><%= day.heading %></h3>
+      <% if day.items.empty? %>
+        <p><%= SchoolBell::WeekHandout::NOTHING_ON %></p>
+      <% else %>
+        <ul>
+          <% day.items.each do |item| %>
+            <li>
+              <strong><%= item.title %></strong> (<%= item.who %>)<%= ": #{item.facts.join(", ")}" if item.facts.any? %>
+              <% item.notes.each do |note| %>
+                <p><%= note %></p>
+              <% end %>
+            </li>
+          <% end %>
+        </ul>
+      <% end %>
+    </div>
+  <% end %>
+  <div class="week-handout-notes">
+    <% [handout.empty_note, *handout.left_out_notes, handout.made_on].compact.each do |note| %>
+      <p><%= note %></p>
+    <% end %>
+  </div>
+</div>

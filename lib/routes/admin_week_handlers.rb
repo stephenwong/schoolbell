@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../to_dos"
+require_relative "../week_handout"
 require_relative "../week_plan"
 require_relative "route_responses"
 

@@ -44,6 +44,7 @@ Some behaviour is easy to miss:
 - **"Found" counts** include only items whose main source is that newsletter.
 - **Shared views:** Events and Routines use the same toolbar (`_list_toolbar.erb`) and card parts (`_card_*.erb`). Real and demo newsletters share `_newsletters_page.erb`.
 - **This week and the full cards:** each row is a short summary that opens the full card on Events or Routines. If a tick is saved but its calendar reminder can't be removed, the parent goes to that event's card, which offers Remove reminder.
+- **Print and Copy as text** use the same words, made by `WeekHandout`. `_week_handout.erb` replaces the whole page on paper. Items still to review, or removed from Google Calendar, are left out and counted at the end.
 - **Scanning banner:** a form shows it by carrying `data-busy-scan`.
 - **While something is saving,** `hx-disabled-elt` holds back that card's other buttons and the ones that change the whole list. Otherwise a second press could finish first and leave the page showing the wrong state.
 - **Bulk actions:** the bar (`_select_bar.erb`) sends one request to skip any number of events, but adds them one at a time through each card's own address, because each needs its own Google call. Undo after a bulk skip covers only the events that request changed. It sends the time of the skip, so an event changed since then is left alone, even if the other parent skipped it again.
@@ -60,6 +61,7 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
 - **`bulk-select.js`** owns ticking events, the week and year shortcuts, and which ticked events the bar's Add and Skip buttons change. The shortcuts pass over events marked "Double-check" or "Possible duplicate".
 - **`bulk-add.js`** adds the ticked events one at a time, with progress and a Stop button. The list and toolbar are locked until it ends. An event that fails stays ticked with its reason and the rest carry on, but a problem that would stop them all, such as an expired sign-in or a lost connection, ends the run.
 - **`merge-dialog.js`** owns comparing and merging the ticked events.
+- **`week.js`** runs the Print and Copy as text buttons on This week. If the browser won't copy, it shows the text selected.
 - **`busy-forms.js`** shows progress on slow forms.
 - **`own-changes.js`** tells the server which fields a parent changed, or which events the page shows. An old page then can't undo what the other parent has saved since. It also asks before a button throws away changes that haven't been saved.
 - **`app.js`** connects clicks and HTMX events to the others, so it loads last.
@@ -142,6 +144,7 @@ The rules are in [AGENTS.md](../AGENTS.md#security-invariants-never-weaken). `Re
 - **`PrepDetails`:** whether an event shows stated notes on what to bring or wear, or an AI suggestion, and what the calendar gets (ADR-032, what to bring or wear).
 - **`ToDos`:** which events are to-dos, when they are due or overdue, and which reminder button a card offers.
 - **`WeekPlan`:** what falls on each of the next seven days for the family: events, routines and due dates, overdue to-dos, and Coming up in a quiet week.
+- **`WeekHandout`:** what may leave This week, on paper or as copied text.
 - **`TermCalendar`:** NSW Eastern term dates for 2025 to 2030, and week labels. `TermCalendar::SchoolDays` says which days are school days and when children go back. It doesn't know about public holidays or pupil-free days inside a term. `TermCalendar::Labels` reads the terms a label names, such as "Terms 2 and 3" or "Semester 2", and its weeks, such as "Weeks 5 to 10".
 - **`YearGroups`:** the list of year groups, and matching children to items.
 - **`GettingStarted`:** which step the guide is on.

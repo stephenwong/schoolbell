@@ -1,0 +1,10 @@
+<%# Print and Copy as text. week.js shows them, because neither works without it. %>
+<div class="week-share" hidden data-week-share>
+  <button type="button" class="btn btn-secondary btn-sm" data-week-print>Print</button>
+  <button type="button" class="btn btn-secondary btn-sm" data-week-copy>Copy as text</button>
+  <p id="week-copy-status" class="week-copy-status" role="status" data-week-copy-status></p>
+  <%# Only shown when the browser won't copy. Without autocomplete="off", Firefox keeps the
+      old text here after a refresh. %>
+  <textarea class="week-text" rows="12" readonly hidden autocomplete="off" aria-label="This week as text"
+            aria-describedby="week-copy-status" data-week-text><%= handout.text %></textarea>
+</div>
