@@ -27,7 +27,7 @@ Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-sec
 - **`admin_newsletters_handlers.rb`** runs Newsletters, including Rescan.
 - **`admin_settings_handlers.rb`** runs Settings.
 - **`demo_handlers.rb`** runs the public demo. Its made-up records come from `demo/sample_data.rb` and `data/sample_extracted.json`. Nothing is saved: each card carries what the visitor has done to it, and `demo/page_state.rb` reads that back. Its This week always starts on `DEMO_TODAY`, and a tick there is only an ID in the address.
-- **`auth_handlers.rb`** runs Google sign-in.
+- **`auth_handlers.rb`** runs Google sign-in. Its `first_page` opens This week for a person who has finished Getting started, and Events before that or if the settings can't be read.
 - **Shared modules:**
   - `RouteParams` cleans submitted forms. `RoutineForm` checks the routine form, and fills a routine's missing dates from the term in its label.
   - `RouteResponses` renders cards and errors.

@@ -2,10 +2,12 @@
 
 require_relative "../auth/errors"
 require_relative "../session_keys"
+require_relative "request_records"
 require_relative "route_params"
 
 module SchoolBell
   module AuthHandlers
+    include RequestRecords
     include RouteParams
 
     OAUTH_CALLBACK_MAX_AGE_SECONDS = 300
@@ -91,7 +93,7 @@ module SchoolBell
       return redirect_to_reconsent(req) if reconsent_needed
 
       establish_session(result)
-      req.redirect "/events"
+      req.redirect first_page
     rescue Auth::UnauthorizedEmailError
       reject_auth(req, "auth_rejected", "Allowlist rejected login", "Forbidden: account is not allowlisted")
     rescue Auth::InsufficientScopeError
@@ -117,6 +119,15 @@ module SchoolBell
       session[SessionKeys::SUB] = result[:sub]
       session[SessionKeys::EMAIL] = result[:email]
       session[SessionKeys::VERSION] = version
+    end
+
+    # Where a signed-in person starts: This week once they have finished Getting
+    # started (BL-036). Events doubles as the fallback, so sign-in still works.
+    def first_page
+      family_settings.guide_finished?(current_sub) ? "/week" : "/events"
+    rescue StandardError => e
+      deps[:logger].warn(event: "first_page_failed", message: e.message, error_class: e.class.name)
+      "/events"
     end
 
     def redirect_to_reconsent(req)

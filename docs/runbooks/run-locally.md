@@ -70,7 +70,7 @@ You can't sign in yet, because `.env.example` holds a dummy Google client.
 
 5. **Open <http://localhost:8080/auth/login>.** Use `localhost`, not `127.0.0.1`: Google sends you back to `localhost`, and the browser treats them as different sites, so sign-in fails.
 
-Verify: after signing in you land on the Events page.
+Verify: after signing in you land on the Events page, or on This week if you have already finished Getting started.
 
 Settings are only read at startup, so restart the app after changing `.env`.
 

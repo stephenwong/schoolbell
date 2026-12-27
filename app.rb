@@ -152,7 +152,7 @@ module SchoolBell
 
     route do |r|
       r.public if Security::StaticAssets.serve_path?(r.remaining_path)
-      r.root { r.redirect(authenticated_session? ? "/events" : "/demo") }
+      r.root { r.redirect(authenticated_session? ? first_page : "/demo") }
       r.get("healthz") { { "status" => "ok" } }
       r.on("demo") { handle_demo_routes(r) }
       r.on("auth") { handle_auth_routes(r) }

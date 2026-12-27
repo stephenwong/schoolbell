@@ -170,7 +170,7 @@ RSpec.describe SchoolBell::App do
   end
 
   describe "GET /" do
-    it "redirects unauthenticated visitors to /demo and signed-in users to /events" do
+    it "redirects unauthenticated visitors to /demo and signed-in users to their first page" do
       get "/"
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/demo")
@@ -179,6 +179,24 @@ RSpec.describe SchoolBell::App do
       get "/"
       expect(last_response.status).to eq(302)
       expect(last_response.headers["location"]).to end_with("/events")
+
+      deps[:repo].finish_guide("sub-parent-2")
+      get "/"
+      expect(last_response.headers["location"]).to eq("/events")
+
+      deps[:repo].finish_guide("sub-parent-1")
+      get "/"
+      expect(last_response.headers["location"]).to eq("/week")
+    end
+
+    it "opens Events when the settings can't be read" do
+      deps[:repo].finish_guide("sub-parent-1")
+      sign_in_via_callback(mocks[:oauth])
+      allow(deps[:repo]).to receive(:family_settings).and_raise(StandardError, "firestore boom")
+      expect(deps[:logger]).to receive(:warn).with(hash_including(event: "first_page_failed"))
+
+      get "/"
+      expect([last_response.status, last_response.headers["location"]]).to eq([302, "/events"])
     end
   end
 end

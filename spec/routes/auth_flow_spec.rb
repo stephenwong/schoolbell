@@ -79,6 +79,29 @@ RSpec.describe SchoolBell::App do
       expect(last_response.headers["set-cookie"]).not_to include("ya29.test")
     end
 
+    it "opens This week for the person signing in, if they have finished Getting started" do
+      deps[:repo].finish_guide("sub-1")
+      # The second and third sign in over the session before them.
+      pages = %w[sub-1 sub-2 sub-1].map do |sub|
+        sign_in_via_callback(mocks[:oauth], sub: sub)
+        last_response.headers["location"]
+      end
+      expect(pages).to eq(%w[/week /events /week])
+    end
+
+    it "still signs in, and opens Events, when the settings can't be read" do
+      deps[:repo].finish_guide("sub-parent-1")
+      allow(deps[:repo]).to receive(:family_settings).and_raise(StandardError, "firestore boom")
+      expect(deps[:logger]).to receive(:warn)
+        .with(hash_including(event: "first_page_failed", error_class: "StandardError"))
+      sign_in_via_callback(mocks[:oauth])
+      expect([last_response.status, last_response.headers["location"]]).to eq([302, "/events"])
+
+      allow(deps[:repo]).to receive(:family_settings).and_call_original
+      get "/events"
+      expect(last_response.status).to eq(200)
+    end
+
     it "triggers 2-step reconsent when refresh_token is missing and none is stored in Firestore" do
       stub_oauth_callback(
         mocks[:oauth], sub: "sub-new", email: "parent1@household.test",
