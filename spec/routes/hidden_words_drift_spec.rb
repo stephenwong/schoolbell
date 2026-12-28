@@ -28,6 +28,8 @@ RSpec.describe "Hidden words, compared with items that never existed" do
      ["/notices/#{first}/skip"], ["/notices/#{first}/restore"],
      ["/routines/#{routine}/edit", { "title" => "Library 0", "days_of_week" => ["TU"] }],
      ["/routines/#{routine}/skip"], ["/routines/#{routine}/restore"],
+     ["/notices/#{fingerprint(18)}/calendar_remove", { "remove_entry" => "1" }],
+     ["/routines/#{fingerprint(106)}/calendar_remove", { "remove_entry" => "1" }],
      ["/notices/#{first}/approve"], ["/routines/#{routine}/sync"], ["/notices/#{first}/use_idea"],
      ["/notices/#{fingerprint(2)}/convert_to_routine"],
      ["/notices/#{fingerprint(1)}/merge", { "target_fingerprint" => first }],
@@ -60,7 +62,7 @@ RSpec.describe "Hidden words, compared with items that never existed" do
     stub_refresh_access_token(mocks[:oauth])
     allow(mocks[:sync_service]).to receive_messages(
       sync_event: { sync_status: "synced", cal_event_id: "cal-1" },
-      sync_routine: { sync_status: "synced", cal_event_id: "cal-2" }
+      sync_routine: { sync_status: "synced", cal_event_id: "cal-2" }, remove_entry: nil
     )
   end
 
@@ -84,6 +86,13 @@ RSpec.describe "Hidden words, compared with items that never existed" do
   def seed_flagged
     seed_notice(fingerprint(50), title: "Flagged", start_date: monday.iso8601,
                                  possible_duplicate_of: fingerprint(1000), possible_duplicate_title: "Parish Mass 0")
+  end
+
+  # Skipped before Skip took the entry out as well.
+  def seed_skipped_in_calendar
+    linked = { status: "skipped", sync_status: "synced", cal_event_id: "cal-3", year_groups: ["Year 2"] }
+    seed_notice(fingerprint(18), title: "Old Fair", start_date: monday.iso8601, **linked)
+    seed_routine(fingerprint(106), title: "Old Choir", **linked)
   end
 
   # Everything the family sees, without form tokens and the count of hidden items.
@@ -115,6 +124,7 @@ RSpec.describe "Hidden words, compared with items that never existed" do
     seed_items("Sports", "Library")
     seed_items("Parish Mass", "Choir Mass", from: 1000)
     seed_flagged
+    seed_skipped_in_calendar
     before = hidden_items
     expect(before.size).to eq(24)
     filtered = responses
@@ -124,11 +134,13 @@ RSpec.describe "Hidden words, compared with items that never existed" do
     start_family(hidden_words: ["Nothing has this"])
     seed_items("Sports", "Library")
     seed_flagged
+    seed_skipped_in_calendar
     without = responses
 
     expect(filtered.values.map(&:first).uniq).to eq([200])
     expect(filtered["POST /notices/restore_selected"].last).to include("Brought back 2 events. Left 1 event alone")
-    expect(filtered["/events"].last).to include("Flagged", 'data-possible-duplicate="false"')
+    expect(filtered["POST /routines/#{fingerprint(106)}/calendar_remove"].last).not_to include("Remove from Calendar")
+    expect(filtered["/events"].last).to include("Remove from Calendar", "Flagged", 'data-possible-duplicate="false"')
     expect(filtered["/events"].last).not_to include("Possible duplicate", 'data-possible-duplicate="true"')
     # Without these, two empty pages would match.
     expect(filtered["/week"].last).to include("Sports 0", "Sports 6", "Library 0", "Library 2", "Mark done")

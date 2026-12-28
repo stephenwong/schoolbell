@@ -184,6 +184,7 @@
         </button>
         <button type="button" class="btn btn-ghost btn-sm"
                 hx-post="<%= base_path %>/skip"
+                <% if linked_to_calendar && !demo_mode %>data-remove-question="<%= calendar_remove_question(notice, skip: true) %>"<% end %>
                 hx-target="#notice-<%= card_id %>"
                 hx-swap="outerHTML">
           Skip

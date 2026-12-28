@@ -90,6 +90,14 @@ module SchoolBell
           "data-has-reminder" => FieldLookup.reminder?(record).to_s }
       end
 
+      # What the page asks before an entry is removed (public/js/own-changes.js).
+      def calendar_remove_question(record, skip: false)
+        named = "“#{record[:title]}”"
+        removed = skip ? "Skip #{named} and remove it" : "Remove #{named}"
+        removed = "#{removed} and its reminder" if FieldLookup.reminder?(record)
+        "#{removed} from Google Calendar for everyone who shares it? Anything typed there by hand is lost."
+      end
+
       def sort_notices_by_date(notices)
         Array(notices).sort_by { |notice| notice_sort_key(notice) }
       end

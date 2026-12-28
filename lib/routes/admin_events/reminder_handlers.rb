@@ -2,18 +2,16 @@
 
 require_relative "../../field_lookup"
 require_relative "../../to_dos"
-require_relative "../calendar_sync_action"
+require_relative "../calendar_removal"
 require_relative "../route_responses"
 
 module SchoolBell
-  # The buttons for a to-do and its calendar reminder (BL-003). A tick or a skip
-  # is saved before Google is called, so a failure there can't lose it.
+  # The buttons for a to-do and its calendar reminder (BL-003).
   module AdminEventsReminderHandlers
-    include CalendarSyncAction
+    include CalendarRemoval
     include RouteResponses
 
     REMINDER_NOT_OFFERED = "A reminder can't be added or updated for this to-do. Refresh the page and try again."
-    REMOVE_FAILED = "Saved, but the reminder is still in Google Calendar. Use Remove reminder to try again."
     WEEK_PAGE = "/week"
 
     private
@@ -27,20 +25,13 @@ module SchoolBell
         reopened = deps[:repo].set_notice_to_do_done(fingerprint, nil)
         from_week?(req) ? req.redirect(WEEK_PAGE) : respond_notice(req, reopened)
       end
-      req.post("skip") { close_to_do(req, deps[:repo].update_notice_sync(fingerprint, status: "skipped")) }
       req.post("reminder") { handle_reminder(req, notice) }
-      req.post("reminder_remove") { respond_notice(req, remove_reminder(notice)) }
+      req.post("reminder_remove") { respond_notice(req, take_reminder_out(notice)) }
     end
 
-    # Ticking or skipping takes the reminder out of Google Calendar.
-    def close_to_do(req, notice)
-      return respond_notice(req, notice) unless FieldLookup.reminder?(notice)
-
-      # Read again, so that the check on updated_at sees this save.
-      event = deps[:repo].get_notice(notice[:fingerprint])
-      req.halt 404, "Notice not found" unless event
-
-      respond_notice(req, remove_reminder(event, failed: REMOVE_FAILED))
+    def close_to_do(req, ticked)
+      ticked = take_reminder_out(ticked, lead: SAVED) if FieldLookup.reminder?(ticked)
+      respond_notice(req, ticked)
     end
 
     # The plain forms on This week (BL-036).
@@ -75,23 +66,6 @@ module SchoolBell
     def saved_with_reminder(notice)
       event = deps[:repo].get_notice(notice[:fingerprint])
       event if event && FieldLookup.reminder?(event)
-    end
-
-    def remove_reminder(notice, failed: nil)
-      return notice unless FieldLookup.reminder?(notice)
-
-      result = with_calendar_sync(notice) do |calendar|
-        calendar.remove_reminder(notice[:reminder_event_id])
-        deps[:repo].clear_notice_reminder(notice[:fingerprint], event_id: notice[:reminder_event_id],
-                                                                updated_at: notice[:updated_at])
-      end
-      result[:sync_error] && failed ? result.merge(sync_error: remove_failed_message(result)) : result
-    end
-
-    def remove_failed_message(result)
-      return REMOVE_FAILED unless result[:sync_reconsent]
-
-      "#{REMOVE_FAILED} #{CalendarSyncAction::CALENDAR_AUTH_EXPIRED_MESSAGE}"
     end
 
     def handle_reminder(req, notice)
@@ -143,19 +117,8 @@ module SchoolBell
 
       deps[:logger].warn(event: "calendar_sync_failed", message: error.message, error_class: error.class.name,
                          status_code: error.status_code)
-      calendar_sync_error(current_event(fingerprint), error.status_code == 401 ? 401 : 502,
-                          remove_failed_message(sync_reconsent: error.status_code == 401))
-    end
-
-    # The event, or the one it has been merged into.
-    def current_event(fingerprint)
-      event = deps[:repo].get_notice(fingerprint)
-      seen = [fingerprint]
-      while event && event[:status] == "merged" && !seen.include?(event[:merged_into])
-        seen << event[:merged_into]
-        event = deps[:repo].get_notice(event[:merged_into])
-      end
-      event
+      still_in_calendar(current_event(fingerprint), ["the reminder"], [{ sync_reconsent: error.status_code == 401 }],
+                        SAVED)
     end
   end
 end

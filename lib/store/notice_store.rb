@@ -3,6 +3,7 @@
 require_relative "../newsletter_provenance"
 require_relative "../no_school"
 require_relative "../validation_constants"
+require_relative "calendar_links"
 require_relative "collection_helpers"
 require_relative "edited_fields"
 require_relative "notice/detail_dates"
@@ -18,6 +19,7 @@ module SchoolBell
   module Store
     class NoticeStore # rubocop:disable Metrics/ClassLength
       include CollectionHelpers
+      include CalendarLinks
       include EditedFields
       include NewsletterReassignment
       include NoticeStoreMergeOps
@@ -347,10 +349,12 @@ module SchoolBell
 
       def recalculate_notice_ttl!(dest, state, now)
         dest[:expires_at] = compute_expires_at(
-          state[:end_date] || state[:start_date], now,
+          last_date(state), now,
           calendar_linked: calendar_linked?(state)
         )
       end
+
+      def last_date(data) = data[:end_date] || data[:start_date]
 
       def apply_edit_guards!(payload, base)
         guard_action_required_text!(payload, base)

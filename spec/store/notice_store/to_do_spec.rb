@@ -54,7 +54,7 @@ RSpec.describe SchoolBell::Store::NoticeStore, "to-dos and reminders" do
     expect(notices.save_reminder("gone", **reminder)).to be_nil
   end
 
-  it "clears a reminder only if nothing changed since it was read" do
+  it "clears a reminder if nothing changed since it was read, or the to-do is closed by now" do
     seed
     read = notices.save_reminder(fp, **reminder)
     notices.save_reminder(fp, **reminder)
@@ -63,6 +63,17 @@ RSpec.describe SchoolBell::Store::NoticeStore, "to-dos and reminders" do
 
     notices.clear_reminder(fp, event_id: "r1", updated_at: notices.get(fp)[:updated_at])
     expect(linked.values).to eq([nil] * 3)
+
+    { "ticked" => -> { notices.set_to_do_done("ticked", Time.now.utc) },
+      "skipped" => -> { notices.update_sync("skipped", status: "skipped") } }.each do |name, close|
+      seed(name)
+      read = notices.save_reminder(name, **reminder)
+      close.call
+      notices.clear_reminder(name, event_id: "r2", updated_at: read[:updated_at])
+      expect(linked(name)).to include(reminder_event_id: "r1")
+      notices.clear_reminder(name, event_id: "r1", updated_at: read[:updated_at])
+      expect(linked(name).values).to eq([nil] * 3)
+    end
   end
 
   it "keeps the link of a reminder it couldn't remove, on the event or the one it was merged into" do

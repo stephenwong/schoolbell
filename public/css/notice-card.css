@@ -71,8 +71,7 @@
   text-decoration: line-through;
 }
 
-.skipped-date,
-.skipped-note {
+.skipped-date {
   font-size: var(--text-sm);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;

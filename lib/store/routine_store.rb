@@ -3,6 +3,7 @@
 require "securerandom"
 require_relative "../newsletter_provenance"
 require_relative "../validation_constants"
+require_relative "calendar_links"
 require_relative "collection_helpers"
 require_relative "newsletter_reassignment"
 require_relative "routine_store/merge_policy"
@@ -11,6 +12,7 @@ module SchoolBell
   module Store
     class RoutineStore
       include CollectionHelpers
+      include CalendarLinks
       include MergePolicy
       include NewsletterReassignment
 
@@ -142,6 +144,11 @@ module SchoolBell
         { runs_without_school: data[:runs_without_school] == true,
           calendar_copy: (symbolize_keys(data[:calendar_copy]) if data[:calendar_copy]) }
       end
+
+      def last_date(data) = data[:end_date]
+
+      # The copy describes an entry that has gone.
+      def no_link = super.merge(calendar_copy: nil)
 
       def reassignable_records
         list

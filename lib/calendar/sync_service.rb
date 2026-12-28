@@ -46,8 +46,19 @@ module SchoolBell
         raise unless calendar_id
 
         gone_from_calendar(routine, calendar_id) || raise(NothingLeftError, <<~TEXT.tr("\n", " ").strip)
-          #{NothingLeftError::REASON}, or delete it in Google Calendar and press Update again.
+          #{NothingLeftError::REASON}, or take it out of Google Calendar with Skip on the Routines page.
         TEXT
+      end
+
+      # Takes an entry out of the calendar (BL-044). One that has already gone counts
+      # as removed.
+      def remove_entry(event_id)
+        @client.delete_event(@calendar_id, event_id)
+        nil
+      rescue CalendarClient::Error => e
+        raise_sync_error(e) unless DETACHED_STATUS_CODES.include?(e.status_code)
+
+        confirm_calendar_opens
       end
 
       private
@@ -150,14 +161,19 @@ module SchoolBell
         sync_result("updated", result, fallback_cal_event_id: existing_id)
       end
 
-      # Google gives the same answer for a deleted event and for a calendar that
-      # this parent can't open, so check the calendar before calling it deleted.
       def patch_existing_event(cal_event_id, gcal_event)
         result = patch_with_detached(cal_event_id, gcal_event)
         return sync_result("updated", result, fallback_cal_event_id: cal_event_id) unless result == :detached
 
-        @client.list_events(@calendar_id, max_results: 1)
+        confirm_calendar_opens
         { sync_status: "detached", cal_event_id: cal_event_id }
+      end
+
+      # Google gives the same answer for a deleted event and for a calendar that
+      # this parent can't open, so check the calendar before calling it deleted.
+      def confirm_calendar_opens
+        @client.list_events(@calendar_id, max_results: 1)
+        nil
       rescue CalendarClient::Error => e
         raise_sync_error(e)
       end

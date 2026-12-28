@@ -7,7 +7,7 @@ require_relative "admin_events/bulk_handlers"
 require_relative "admin_events/convert_handlers"
 require_relative "admin_events/merge_handlers"
 require_relative "admin_events/reminder_handlers"
-require_relative "calendar_sync_action"
+require_relative "calendar_removal"
 require_relative "route_params"
 require_relative "route_responses"
 
@@ -17,7 +17,7 @@ module SchoolBell
     include AdminEventsConvertHandlers
     include AdminEventsMergeHandlers
     include AdminEventsReminderHandlers
-    include CalendarSyncAction
+    include CalendarRemoval
     include RouteParams
     include RouteResponses
 
@@ -86,13 +86,20 @@ module SchoolBell
       req.post("use_idea") { handle_use_idea(req, fingerprint, notice) }
       dispatch_to_do_action(req, fingerprint, notice)
       req.post("there_is_school") { handle_there_is_school(req, fingerprint, notice) }
-      req.post("restore") do
-        status = calendar_linked?(notice) ? "approved" : "pending"
-        respond_notice(req, deps[:repo].update_notice_sync(fingerprint, status: status))
-      end
+      req.post("skip") { respond_notice(req, skip_item(:event, notice)) }
+      req.post("calendar_remove") { respond_notice(req, remove_from_calendar(:event, notice)) }
+      req.post("restore") { handle_restore(req, fingerprint) }
       req.post("merge") { handle_notice_merge(req, notice) }
       req.post("delete") { handle_notice_delete(req, notice) }
       req.post("convert_to_routine") { handle_convert_to_routine(req, notice) }
+    end
+
+    def handle_restore(req, fingerprint)
+      notice = deps[:repo].bring_back_notice(fingerprint)
+      # The other parent merged it while this was being saved.
+      req.halt 404, "Notice not found" if notice[:status] == "merged"
+
+      respond_notice(req, notice)
     end
 
     # The other parent may have answered since the page was opened. Theirs stays.
@@ -117,13 +124,12 @@ module SchoolBell
     def handle_notice_delete(req, notice)
       req.halt 422, "Only skipped events can be deleted" unless notice[:status] == "skipped"
 
-      if FieldLookup.reminder?(notice)
+      if FieldLookup.reminder?(notice) && !calendar_linked?(notice)
         req.halt 422, "Remove this event's reminder from Google Calendar before deleting it"
       end
 
-      handle_record_delete(req, notice,
-                           linked_message: "Remove this event from Google Calendar before deleting it",
-                           redirect_to: "/events", not_found_message: "Notice not found") do
+      handle_record_delete(req, notice, linked_message: linked_refusal(:event, notice),
+                                        redirect_to: "/events", not_found_message: "Notice not found") do
         deps[:repo].delete_notice(notice[:fingerprint])
       end
     end
@@ -158,7 +164,18 @@ module SchoolBell
                 end
       render_notice_list_or_redirect(req, redirect_to: events_redirect_path(show_all: show_all),
                                           notices: with_saved(notices, wanted, updated),
-                                          changed: wanted + updated, merge_message: kept_for_reminders(show_all))
+                                          changed: wanted + updated,
+                                          merge_message: [kept_for_reminders(show_all),
+                                                          skipped_but_linked(updated)].compact.join(" "))
+    end
+
+    # Undo or a merge can leave an event to review with its entry still in the calendar.
+    def skipped_but_linked(events)
+      left = events.count { |notice| notice[:status] == "skipped" && calendar_linked?(notice) }
+      return if left.zero?
+
+      "#{left} of the events just skipped #{pluralize(left, "is", "are")} still in Google Calendar. " \
+        "Use Remove from Calendar in the Skipped tab to take #{pluralize(left, "it", "them")} out."
     end
 
     def kept_for_reminders(show_all)

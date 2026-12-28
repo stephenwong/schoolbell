@@ -44,13 +44,14 @@ module SchoolBell
         end
       end
 
-      # Clears the link only if the event is as it was before Google was called,
-      # so it can't lose a reminder that the other parent has just added back.
+      # An open to-do must be as it was before Google was called, so this can't lose
+      # a reminder that the other parent has just added back. A closed one can't be
+      # given a reminder, so an edit or a scan meanwhile doesn't matter.
       def clear_reminder(fingerprint, event_id:, updated_at:)
         result = conditional_transactional_update(
           col(NoticeStore::COLLECTION).doc(fingerprint.to_s), NO_REMINDER,
           now: Time.now.utc, not_found_message: "Notice #{fingerprint} not found"
-        ) { |data| data[:reminder_event_id] == event_id && data[:updated_at] == updated_at }
+        ) { |data| data[:reminder_event_id] == event_id && (data[:updated_at] == updated_at || !ToDos.open?(data)) }
         result ? normalize(result[0], result[1]) : get(fingerprint)
       end
     end

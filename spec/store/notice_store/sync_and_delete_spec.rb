@@ -37,6 +37,51 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
     end
   end
 
+  it "clears a calendar link only for the entry that was removed, and not once the event is added back" do
+    allow(Time).to receive(:now).and_return(Time.utc(2026, 5, 1))
+    { "skipped" => "gone", "pending" => "gone", "approved" => "gone", "other" => "newer" }.each do |id, event_id|
+      notices.upsert(id, title: id, cal_event_id: event_id, sync_status: "synced",
+                         status: id == "other" ? "skipped" : id)
+    end
+
+    results = %w[skipped pending approved other].to_h do |id|
+      returned = notices.clear_calendar_link(id, event_id: "gone")
+      expect(returned).to eq(notices.get(id))
+      [id, returned.values_at(:cal_event_id, :sync_status, :status, :expires_at)]
+    end
+
+    expires = Time.utc(2026, 5, 1) + (180 * 86_400)
+    expect(results).to eq(
+      "skipped" => [nil, "unsynced", "skipped", expires], "pending" => [nil, "unsynced", "pending", expires],
+      "approved" => ["gone", "synced", "approved", nil], "other" => ["newer", "synced", "skipped", nil]
+    )
+    expect { notices.clear_calendar_link("missing", event_id: "gone") }
+      .to raise_error(SchoolBell::Store::NotFoundError)
+  end
+
+  it "brings a skipped event back to review, and changes nothing if it is no longer skipped" do
+    { "linked" => "synced", "detached" => "detached", "added" => "synced" }.each do |id, sync_status|
+      notices.upsert(id, title: id, cal_event_id: "gcal-1", sync_status: sync_status,
+                         status: id == "added" ? "approved" : "skipped")
+    end
+    notices.upsert("plain", title: "plain", status: "skipped")
+    notices.upsert("merged", title: "merged", status: "merged", merged_into: "plain")
+
+    results = %w[linked detached plain added merged].to_h do |id|
+      returned = notices.bring_back(id)
+      expect(returned).to eq(notices.get(id))
+      [id, returned.values_at(:status, :sync_status, :cal_event_id)]
+    end
+
+    expect(results).to eq(
+      "linked" => %w[pending unsynced gcal-1], "detached" => %w[pending detached gcal-1],
+      "plain" => ["pending", "unsynced", nil], "added" => %w[approved synced gcal-1],
+      "merged" => ["merged", "unsynced", nil]
+    )
+    expect(notices.get("linked")[:expires_at]).to be_nil
+    expect { notices.bring_back("missing") }.to raise_error(SchoolBell::Store::NotFoundError)
+  end
+
   describe "conditional deduper-only writes (#15)" do
     def calendar(id, sync_status)
       notices.update_sync(id, cal_event_id: "gcal-1", sync_status: sync_status)

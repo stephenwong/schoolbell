@@ -44,6 +44,10 @@ module SchoolBell
         NoticeRoutinePresenter.notice_card_data_attrs(notice, possible_duplicate: possible_duplicate)
       end
 
+      def calendar_remove_question(record, skip: false)
+        NoticeRoutinePresenter.calendar_remove_question(record, skip: skip)
+      end
+
       def event_search_text(notice, children: [], newsletters_by_sha: {})
         CardSearchText.event(notice, children: children, newsletters_by_sha: newsletters_by_sha)
       end

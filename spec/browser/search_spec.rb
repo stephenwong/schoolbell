@@ -387,12 +387,12 @@ RSpec.describe "Search in a real browser" do
       expect(page.current_url).to end_with("/events?tab=past#notice-#{fp("1")}")
     end
 
-    it "doesn't highlight the note on a skipped event that is still in the calendar" do
+    it "doesn't highlight the button on a skipped event that is still in the calendar" do
       seed_notice(fp("9"), title: "Calendar Sale", start_date: day(5), status: "skipped", cal_event_id: "cal-1",
                            sync_status: "synced")
       page.visit "/events?q=calendar"
       tab("skipped").click
-      expect(page.has_css?(".skipped-note")).to be(true)
+      expect(page.has_button?("Remove from Calendar")).to be(true)
       expect(highlighted).to eq(["Calendar"])
     end
 

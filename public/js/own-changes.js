@@ -28,12 +28,18 @@
     if (note) note.hidden = isChanged(field);
   });
 
+  // The button whose question has just been answered with yes (BL-044). htmx sends
+  // straight after, so this lasts for that one request.
+  var agreedToRemove = null;
+
   document.addEventListener("htmx:configRequest", function (event) {
     var source = event.detail.elt;
     var parameters = event.detail.parameters;
     if (source.matches("[data-edit-drawer] form.form-grid, [data-names-changes]")) parameters.changed = changedFields(source);
     if (source.matches("[data-skip-remaining]")) parameters.shown = shownEvents("pending");
     if (source.matches("[data-clear-skipped]")) parameters.shown = shownEvents("skipped");
+    if (agreedToRemove === source) parameters.remove_entry = "1";
+    agreedToRemove = null;
   });
 
   // A reply replaces a card, the list or the page, along with anything typed
@@ -49,9 +55,16 @@
   }
 
   document.addEventListener("htmx:confirm", function (event) {
-    // Adding several events asks once, before it starts.
-    if (window.SchoolBellOneAtATime.isSending(event.detail.elt)) return;
-    if (keepTyping([event.detail.target], event.detail.elt)) event.preventDefault();
+    var source = event.detail.elt;
+    var question = source.getAttribute("data-remove-question");
+    agreedToRemove = null;
+    // A run over several events asks once, before it starts.
+    if (!window.SchoolBellOneAtATime.isSending(source) &&
+        (keepTyping([event.detail.target], source) || (question && !window.confirm(question)))) {
+      event.preventDefault();
+      return;
+    }
+    if (question) agreedToRemove = source;
   });
 
   // Before busy-forms.js, which would leave the button saying "Checking…".

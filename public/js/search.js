@@ -22,7 +22,7 @@
   var ALIASES = new Map([["wk", "week"], ["yr", "year"], ["years", "year"]]);
   // On the card but not searched, so never highlighted.
   var UNSEARCHED = ".badge, .meta-time, .meta-kept, .mentions-toggle, .action-callout-label, .newsletter-source-prefix, " +
-    ".skipped-note, .btn, .prep-callout-label, .prep-ai-note, .prep-message, .prep-idea-unused";
+    ".btn, .prep-callout-label, .prep-ai-note, .prep-message, .prep-idea-unused";
   // "Term 4 Wk 1 \u00b7 12 Oct": only the date is searched. An undated newsletter
   // shows its title, which isn't searched at all.
   var SOURCE_LABELS = ".newsletter-source-link, .skipped-source-link, .mention-newsletter";

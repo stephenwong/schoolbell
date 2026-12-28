@@ -171,7 +171,7 @@ module SchoolBell
       def bring_back_skipped!(target_updates, target_data, sources)
         return unless target_data[:status] == "skipped" && sources.any? { |data| data[:status] != "skipped" }
 
-        target_updates[:status] = calendar_linked?(target_data) ? "approved" : "pending"
+        target_updates.merge!(to_review(target_data))
       end
 
       # Only a clean-up compares the events. Nobody chose between their details then,

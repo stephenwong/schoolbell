@@ -59,16 +59,9 @@ RSpec.describe SchoolBell::Calendar::SyncService, "to-do reminders" do
     expect(service.update_reminder(record.merge(reminder_event_id: "old"))[:cal_event_id]).to eq("again")
   end
 
-  it "removes an entry, counting a missing one as removed only if the calendar opens" do
+  it "removes a reminder by its ID" do
     expect(client).to receive(:delete_event).with(anything, "r1")
     service.remove_reminder("r1")
-
-    allow(client).to receive(:delete_event).and_raise(error.new("gone", status_code: 410))
-    allow(client).to receive(:list_events).and_return({ "items" => [] })
-    expect { service.remove_reminder("r1") }.not_to raise_error
-
-    allow(client).to receive(:list_events).and_raise(error.new("no calendar", status_code: 404))
-    expect { service.remove_reminder("r1") }.to raise_error(SchoolBell::Calendar::SyncError)
   end
 
   it "doesn't let an event pick up its own reminder" do

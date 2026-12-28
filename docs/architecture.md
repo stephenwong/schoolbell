@@ -34,6 +34,7 @@ Steps 1 to 6 share one 50-second limit (`Ingestion::Deadline`), below the 60-sec
   - `RequestRecords` reads family settings and newsletters once per request, and builds the rule for days with no school.
   - `CalendarPrompts` counts the routines that are out of date in Google Calendar, for the prompt and the mark on a card.
   - `CalendarSyncAction` saves the result of a calendar sync.
+  - `CalendarRemoval` takes an event, a routine or a to-do reminder out of Google Calendar, for Skip, Remove from Calendar, Mark done and Remove reminder.
   - `GuideResponses` runs the Getting started card. A failure while refreshing the card is logged, and never hides a save that worked.
 
 Some behaviour is easy to miss:
@@ -47,12 +48,14 @@ Some behaviour is easy to miss:
 - **This week and the full cards:** each row is a short summary that opens the full card on Events or Routines. If a tick is saved but its calendar reminder can't be removed, the parent goes to that event's card, which offers Remove reminder.
 - **Print and Copy as text** use the same words, made by `WeekHandout`. `_week_handout.erb` replaces the whole page on paper. Items still to review, or removed from Google Calendar, are left out and counted at the end.
 - **Days with no school:** only a parent's tick or adding the event makes it count. Routines in the calendar change only when a parent presses Update, so the prompt says how many are out of date (ADR-033, days with no school). Adding, editing, skipping or bringing back such an event refreshes the prompt, for one event or several. Other changes show on the next page load.
+- **Skip takes the item out of Google Calendar** (ADR-034, taking items out of Google Calendar). It asks first if the item has its own entry there, and any reminder goes too. The skip is saved before Google is called. If Google fails, the skipped card offers Remove from Calendar. The entry goes only if the request says that the parent was asked, so an old page can't remove one by surprise.
 - **Convert to routine** joins a routine that is already saved, and keeps that routine's own days and dates. If those leave out the event's day, it refuses and saves nothing.
 - **Dates the app fills in** on a routine aren't treated as a parent's own, so a later newsletter can still change them.
 - **Both parents in Settings:** each save sends what the page showed, and `SettingsStore` applies the changes to the list inside its transaction. Two saves at the same moment are both kept.
 - **Scanning banner:** a form shows it by carrying `data-busy-scan`.
 - **While something is saving,** `hx-disabled-elt` holds back that card's other buttons and the ones that change the whole list. Otherwise a second press could finish first and leave the page showing the wrong state.
 - **Bulk actions:** the bar (`_select_bar.erb`) sends one request to skip any number of events, but adds them one at a time through each card's own address, because each needs its own Google call. Undo after a bulk skip covers only the events that request changed. It sends the time of the skip, so an event changed since then is left alone, even if the other parent skipped it again.
+- **Skip remaining** covers only events to review, and still keeps those with a reminder. It never removes an entry, so it says how many of the events it skipped are still in Google Calendar.
 
 ## Display helpers: `lib/view_helpers/`
 
@@ -69,7 +72,7 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
 - **`merge-dialog.js`** owns comparing and merging the ticked events.
 - **`week.js`** runs the Print and Copy as text buttons on This week. If the browser won't copy, it shows the text selected.
 - **`busy-forms.js`** shows progress on slow forms.
-- **`own-changes.js`** tells the server which fields a parent changed, or which events the page shows. An old page then can't undo what the other parent has saved since. It also asks before a button throws away changes that haven't been saved.
+- **`own-changes.js`** tells the server which fields a parent changed, or which events the page shows. An old page then can't undo what the other parent has saved since. It also asks before a button throws away changes that haven't been saved, or takes an item out of Google Calendar. A button asks the second question by carrying `data-remove-question`, and the request says so only after a yes.
 - **`app.js`** connects clicks and HTMX events to the others, so it loads last.
 - **Stylesheets** each cover one part of the page. Sizes come from `base.css`, and the order in `layout.erb` matters.
 
@@ -107,9 +110,9 @@ Both use plain Ruby rules when the Decisions API is unavailable or time is short
 
 ## Google Calendar: `lib/calendar/`
 
-- **`sync_service.rb`** adds or updates an item without creating a second copy. It looks for an existing calendar event first (ADR-020, adopt before insert).
+- **`sync_service.rb`** adds or updates an item without creating a second copy. It looks for an existing calendar event first (ADR-020, adopt before insert). It also removes an entry by its saved ID, and only when a parent skips the item or presses Remove from Calendar (ADR-034).
 - **`event_builder.rb`** and **`routine_builder.rb`** build what is sent. Routines become weekly repeating events that skip days with no school.
-- **`reminder_builder.rb`** and **`sync_service/reminders.rb`** handle the reminder for a to-do. With `care_reminder_builder.rb` they also handle the one to arrange care. These two are the only things ever deleted from Google Calendar (ADR-031, to-do reminders, and ADR-033).
+- **`reminder_builder.rb`** and **`sync_service/reminders.rb`** handle the reminder for a to-do. With `care_reminder_builder.rb` they also handle the one to arrange care. Both are deleted only by saved ID or by their own stamp (ADR-031, to-do reminders, and ADR-033).
 - **`calendar_client.rb`** is a small hand-written REST client (ADR-022, REST clients over Google SDKs).
 
 ## Storage: `lib/store/`
@@ -134,8 +137,10 @@ Both use plain Ruby rules when the Decisions API is unavailable or time is short
   - **An end date or time** only comes from a mention with the same start, or when one of the two gives no start time. A later newsletter can change an event's last day. A mention without a time never makes a timed event all day.
   - **A repeat of a merged-away event** can't undo the details that were chosen in the merge (`notice/overruled_details.rb`).
   - **No year groups means every child**, so naming one year later doesn't narrow it.
-  - **A routine repeated in a later term** moves to the new dates. If it is on the calendar, it goes back to To review, because Google still has the old dates. A skipped one does so when it is brought back.
-- **Items on the calendar** are never merged away or deleted automatically, and Undo puts them back under Added. An event with a reminder can't be deleted, merged away or made a routine.
+  - **A routine repeated in a later term** moves to the new dates. If it is on the calendar, it goes back to To review, because Google still has the old dates.
+- **Items on the calendar** are never merged away or deleted automatically.
+- **A skipped item that is brought back** goes to To review, even if it is still on the calendar, because its entry may have been deleted there. `calendar_links.rb` holds this rule, and clears the link once an entry is removed.
+- **An event with a reminder** can't be deleted, merged away or made a routine.
 - **To-dos:** scans never write the tick or the reminder link (`notice_store/to_do_ops.rb`).
 - **What to bring:** a scan only fills a blank AI suggestion, and "Use this" is saved by `notice_store/prep_ops.rb`.
 - **Newsletter sources:** each item keeps up to 20 newsletter IDs, main one first (`NewsletterProvenance`). `NewsletterReassignment` moves items from one newsletter to another.

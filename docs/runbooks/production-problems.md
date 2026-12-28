@@ -83,6 +83,8 @@ The page says why a scan failed. The same reason is in the `newsletter_ingest_fa
 | The same message every 7 days | The Google sign-in client is still in *Testing*, where [access lasts 7 days](https://developers.google.com/identity/protocols/oauth2#expiration) | Publish it in the Google Cloud console, then reconnect |
 | `Google Calendar rejected this event …` | Its details don't make sense to Google | Press **Edit**, check the dates and times, then try again |
 | `Could not sync to Google Calendar …` | Look at `status_code` in the `calendar_sync_failed` log event. `403`: this person may not be allowed to change the calendar. `404`: the calendar wasn't found, or isn't shared with this person. Anything else: a Google fault | For 403 or 404, check `DEFAULT_CALENDAR_ID` and who the calendar is shared with. Otherwise try again |
+| `… still in Google Calendar. Use Remove from Calendar to try again.`, or `Use Remove reminder` | Google couldn't remove the entry or the reminder. The `calendar_sync_failed` log event has the `status_code`, as above. A skip or a tick is still saved | Press the button that the message names. If the message also says that authorization expired, reconnect first |
+| A routine was skipped, but its later weeks are still in Google Calendar | Someone changed it there with "This and following events", which made a second entry for those weeks. Skip removes only the first (ADR-034, taking items out of Google Calendar) | Delete the later weeks in Google Calendar: open one, then choose "This and following events" |
 | `This event was deleted from Google Calendar.` | Someone deleted it there, or `DEFAULT_CALENDAR_ID` changed | Press **Add back to Calendar** |
 
 ## Events that are missing, wrong or doubled

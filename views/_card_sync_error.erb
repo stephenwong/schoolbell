@@ -6,3 +6,8 @@
     <% end %>
   </div>
 <% end %>
+<% if record[:calendar_note] %>
+  <div class="alert alert-info notice-alert" role="status">
+    <span><%= record[:calendar_note] %></span>
+  </div>
+<% end %>

@@ -104,7 +104,10 @@ RSpec.describe "Adding several events" do
       expect(card(6).has_css?(".alert", count: 1)).to be(true), text
     end
     # It stays through a success on another card.
-    page.execute_script("document.querySelector('#notice-#{"1" * 64} [hx-post$=\"/skip\"]').click()")
+    allow(mocks[:sync_service]).to receive(:remove_entry)
+    page.accept_confirm do
+      page.execute_script("document.querySelector('#notice-#{"1" * 64} [hx-post$=\"/skip\"]').click()")
+    end
     expect(page.has_css?("#notice-#{"1" * 64}.status-skipped", visible: :all)).to be(true)
     expect(card(6).has_css?(".alert", text: "Busy again")).to be(true)
     replies.clear

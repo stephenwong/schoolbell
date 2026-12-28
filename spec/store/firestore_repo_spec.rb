@@ -37,6 +37,16 @@ RSpec.describe SchoolBell::Store::FirestoreRepo do
   end
 
   describe "delegation" do
+    it "delegates bringing an item back and clearing its calendar link" do
+      saved = { title: "Swimming", status: "skipped", cal_event_id: "cal-1", sync_status: "synced" }
+      repo.upsert_notice("fp", saved)
+      repo.upsert_routine("fp", saved.merge(days_of_week: ["FR"]))
+
+      expect([repo.bring_back_notice("fp"), repo.bring_back_routine("fp")]).to all(include(status: "pending"))
+      expect([repo.clear_notice_calendar_link("fp", event_id: "cal-1"),
+              repo.clear_routine_calendar_link("fp", event_id: "cal-1")]).to all(include(cal_event_id: nil))
+    end
+
     it "delegates merge_notices_batch, delete_notice, and delete_skipped_notices" do
       repo.upsert_notice("fp-t", title: "T", start_date: "2026-12-01")
       repo.upsert_notice("fp-s", title: "S", start_date: "2026-12-01", location: "Hall")

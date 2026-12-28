@@ -186,7 +186,8 @@ RSpec.describe "To-do reminders" do
     let(:card) { [302, "/events?tab=pending#notice-#{fp1}"] }
     let(:expired) { SchoolBell::Calendar::SyncError.new("no", status_code: 401) }
 
-    it "comes back once the reminder is gone" do
+    it "comes back once the reminder is gone, even if the event was edited meanwhile" do
+      while_removing { repo.update_notice_fields(fp1, title: "New forms") }
       expect([tick, saved[:reminder_event_id]]).to eq([back, nil])
     end
 
@@ -196,10 +197,6 @@ RSpec.describe "To-do reminders" do
         "sign-in expired" => -> { while_removing(error: expired) },
         "no calendar access" => lambda do
           allow(mocks[:oauth]).to receive(:refresh_access_token).and_raise(SchoolBell::Auth::InvalidGrantError, "no")
-        end,
-        "changed meanwhile" => lambda do
-          allow(mocks[:oauth]).to receive(:refresh_access_token).and_return({ access_token: "ya29.refreshed" })
-          while_removing { repo.update_notice_fields(fp1, title: "New forms") }
         end
       }
       went = cases.transform_values do |set_up|
@@ -287,8 +284,8 @@ RSpec.describe "To-do reminders" do
     end
   end
 
-  it "offers no reminder buttons in the demo" do
+  it "offers no reminder buttons in the demo, and never asks about Google Calendar" do
     get "/demo"
-    expect(last_response.body).not_to include("reminder_remove", "Add reminder")
+    expect(last_response.body).not_to include("reminder_remove", "Add reminder", "data-remove-question")
   end
 end

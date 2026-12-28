@@ -542,19 +542,18 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(deps[:repo].get_routine(routine_fp)[:status]).to eq("pending")
       end
 
-      it "puts a routine that is still in the calendar back under Added" do
+      # Its entry may have been deleted in Google Calendar since.
+      it "puts a routine that is still in the calendar back under To review, once" do
         deps[:repo].update_routine_sync(routine_fp, status: "skipped", sync_status: "synced", cal_event_id: "gcal-1")
-
         post_with_csrf("/routines/#{routine_fp}/restore", {}, csrf: csrf, htmx: true)
-        expect(deps[:repo].get_routine(routine_fp)[:status]).to eq("synced")
-      end
-
-      it "asks for a routine to be added again when a newsletter moved it while it was skipped" do
-        deps[:repo].update_routine_sync(routine_fp, status: "skipped", sync_status: "unsynced", cal_event_id: "gcal-1")
-
-        post_with_csrf("/routines/#{routine_fp}/restore", {}, csrf: csrf, htmx: true)
-        expect(deps[:repo].get_routine(routine_fp)[:status]).to eq("pending")
+        expect(deps[:repo].get_routine(routine_fp)).to include(status: "pending", sync_status: "unsynced",
+                                                               cal_event_id: "gcal-1")
         expect(last_response.body).to include("Add to Calendar")
+
+        # The other parent has added it by the time an old page sends Undo.
+        added = deps[:repo].update_routine_sync(routine_fp, status: "synced", sync_status: "updated")
+        post_with_csrf("/routines/#{routine_fp}/restore", {}, csrf: csrf, htmx: true)
+        expect(deps[:repo].get_routine(routine_fp)).to eq(added)
       end
 
       it "returns 404 when routine fingerprint does not exist" do
@@ -563,7 +562,7 @@ RSpec.describe "SchoolBell /routines routes" do
       end
 
       it "returns 404 when the routine vanishes before an edit, skip or restore lands" do
-        %i[update_routine_fields update_routine_sync].each do |write|
+        %i[update_routine_fields update_routine_sync bring_back_routine].each do |write|
           allow(deps[:repo]).to receive(write).and_raise(SchoolBell::Store::NotFoundError, "gone")
         end
 
@@ -595,7 +594,9 @@ RSpec.describe "SchoolBell /routines routes" do
 
         post_with_csrf("/routines/#{routine_fp}/delete", {}, csrf: csrf, htmx: true)
         expect(last_response.status).to eq(422)
-        expect(last_response.body).to include("Google Calendar")
+        expect(last_response.body).to eq(
+          "This routine is in Google Calendar. Press Skip to take it out, then Undo, and try again."
+        )
       end
 
       it "deletes a routine, by form or by card" do

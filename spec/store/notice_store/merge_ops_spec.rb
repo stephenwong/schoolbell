@@ -49,7 +49,7 @@ RSpec.describe SchoolBell::Store::NoticeStore do
 
     expect(notices.merge_into("fp-new-1", "fp-skipped")[:status]).to eq("pending")
     expect(notices.merge_batch(["fp-new-2"], "fp-linked", field_overrides: { location: "Oval" }))
-      .to include(status: "approved", details_updated: true)
+      .to include(status: "pending", sync_status: "unsynced", cal_event_id: "gcal-1", details_updated: true)
     expect(notices.merge_into("fp-also-skipped", "fp-still-skipped")[:status]).to eq("skipped")
   end
 

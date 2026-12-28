@@ -32,23 +32,9 @@ module SchoolBell
           add_reminder(record)
         end
 
-        def remove_reminder(event_id)
-          @client.delete_event(@calendar_id, event_id)
-          nil
-        rescue CalendarClient::Error => e
-          raise_sync_error(e) unless DETACHED_STATUS_CODES.include?(e.status_code)
-
-          confirm_calendar_opens
-        end
+        def remove_reminder(event_id) = remove_entry(event_id)
 
         private
-
-        def confirm_calendar_opens
-          @client.list_events(@calendar_id, max_results: 1)
-          nil
-        rescue CalendarClient::Error => e
-          raise_sync_error(e)
-        end
 
         def reminder_payload(record)
           gcal_event = @reminder_builder.build(record)

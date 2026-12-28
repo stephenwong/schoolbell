@@ -1,0 +1,10 @@
+<%# For a skipped item whose entry is still in Google Calendar (BL-044). %>
+<% if calendar_linked?(record) %>
+  <button type="button" class="btn btn-ghost btn-sm"
+          hx-post="<%= base_path %>/calendar_remove"
+          hx-target="<%= target %>"
+          hx-swap="outerHTML"
+          data-remove-question="<%= calendar_remove_question(record) %>">
+    Remove from Calendar
+  </button>
+<% end %>

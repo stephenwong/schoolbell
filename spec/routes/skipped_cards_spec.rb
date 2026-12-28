@@ -19,18 +19,17 @@ RSpec.describe "Skipped event and routine cards" do
     last_response.body
   end
 
-  it "say when the item is still in Google Calendar, because skipping leaves it there" do
-    note = "Still in Google Calendar"
-    expect(press("skip", "/notices")).not_to include(note)
-    expect(press("skip", "/routines")).not_to include(note)
+  it "offer Remove from Calendar while the item is still in Google Calendar" do
+    button = "Remove from Calendar"
+    expect(press("skip", "/notices")).not_to include(button)
+    expect(press("skip", "/routines")).not_to include(button)
 
-    deps[:repo].update_notice_sync(id, status: "approved", cal_event_id: "cal-1", sync_status: "synced")
-    deps[:repo].update_routine_sync(id, status: "synced", cal_event_id: "cal-2", sync_status: "synced")
-    expect(press("skip", "/notices")).to include(note)
-    expect(press("skip", "/routines")).to include(note)
+    deps[:repo].update_notice_sync(id, status: "skipped", cal_event_id: "cal-1", sync_status: "synced")
+    deps[:repo].update_routine_sync(id, status: "skipped", cal_event_id: "cal-2", sync_status: "synced")
+    ["/events", "/routines"].each { |path| expect((get path) && last_response.body).to include(button) }
 
     deps[:repo].update_notice_sync(id, sync_status: "detached")
-    expect(press("skip", "/notices")).not_to include(note)
+    expect((get "/events") && last_response.body).not_to include(button)
   end
 
   it "say why adding failed when the other parent has skipped the item since the page opened" do

@@ -23,17 +23,13 @@ module SchoolBell
         newsletter_sha256s: Array(notice[:newsletter_sha256s]), needs_review: false
       }
       saved = save_converted_routine(req, routine, day_code)
-      if saved[:status] == "skipped"
-        deps[:repo].update_routine_sync(saved[:fingerprint], status: restored_routine_status(saved))
-      end
+      deps[:repo].bring_back_routine(saved[:fingerprint]) if saved[:status] == "skipped"
       skip_converted_notice(req, notice)
       render_notice_list_or_redirect(req, redirect_to: "/routines", changed: [notice])
     end
 
     def refuse_linked_convert!(req, notice)
-      if calendar_linked?(notice)
-        req.halt 422, "Remove this event from Google Calendar before converting it to a routine"
-      end
+      req.halt 422, linked_refusal(:event, notice) if calendar_linked?(notice)
       return unless FieldLookup.reminder?(notice)
 
       req.halt 422, "Remove this event's reminder from Google Calendar before converting it to a routine"

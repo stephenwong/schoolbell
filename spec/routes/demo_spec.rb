@@ -163,6 +163,8 @@ RSpec.describe "SchoolBell /demo" do
         expect(last_response.status).to eq(200)
         expect(last_response.body).to include("status-skipped")
         expect(last_response.body).to include("Undo")
+        # It has no calendar, so there is nothing to ask about (BL-044).
+        expect(last_response.body).not_to include("Google Calendar", "Remove from Calendar")
         expect(last_response.body).not_to include("data-merge-fp")
         expect(last_response.body).not_to include("data-merge-select")
         expect(last_response.body).not_to include("data-merge-source-quote")

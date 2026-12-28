@@ -30,9 +30,9 @@
       <% if primary_nl %>
         <a class="skipped-source-link" href="<%= primary_nl[:href] %>" title="Main source: <%= primary_nl[:full_label] %>"><%= primary_nl[:short_label] %></a>
       <% end %>
-      <%== render("_skipped_note", locals: { record: notice }) %>
     </div>
     <div class="skipped-actions">
+      <%== render("_calendar_remove_button", locals: { record: notice, base_path: base_path, target: "#notice-#{card_id}" }) unless demo_mode %>
       <button type="button" class="btn btn-ghost btn-sm"
               hx-post="<%= base_path %>/restore"
               hx-target="#notice-<%= card_id %>"
@@ -52,6 +52,7 @@
     </div>
   </div>
   <%== render("_card_sync_error", locals: { record: notice }) %>
-  <%== render("_reminder_row", locals: { notice: notice, card_id: card_id, base_path: base_path }) unless demo_mode %>
+  <%# Remove from Calendar takes the reminder out too. %>
+  <%== render("_reminder_row", locals: { notice: notice, card_id: card_id, base_path: base_path }) unless demo_mode || calendar_linked?(notice) %>
   <%== render("_demo_state", locals: { record: notice }) if demo_mode %>
 </article>

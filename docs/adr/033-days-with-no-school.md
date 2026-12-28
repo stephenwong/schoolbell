@@ -25,6 +25,8 @@ Options considered: stop the reminders automatically after each scan; split a ro
 5. **A parent can add a reminder to arrange care**, a short evening entry two weeks before the day off. It is stamped `kind: "care_reminder"`, and saved on the family document because a public holiday has no event.
 6. **SchoolBell now deletes two kinds of entry:** to-do reminders (ADR-031) and care reminders. Both are found only by saved ID or by their own stamp, and a link is cleared only once Google confirms and only if it is unchanged.
 
+> **Amendment note (2026-12-28, ADR-034):** Decision 6's two kinds are no longer the only ones. Skip now removes an event's or routine's own entry too, after asking. See ADR-034 (taking items out of Google Calendar).
+
 ## Rationale
 
 - One entry per routine keeps its colour, notes and hand-made changes. Entries for each term would lose them.

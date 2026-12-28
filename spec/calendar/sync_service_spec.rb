@@ -202,7 +202,8 @@ RSpec.describe SchoolBell::Calendar::SyncService do
                                                                     { "id" => "gcal-rt-9", "status" => "cancelled" })
         linked = empty.merge(cal_event_id: "gcal-rt-9")
 
-        expect { sync_service.sync_routine(linked) }.to raise_error(refusal, /delete it in Google Calendar/)
+        expect { sync_service.sync_routine(linked) }
+          .to raise_error(refusal, /keep it, or take it out of Google Calendar with Skip on the Routines page\./)
         expect(sync_service.sync_routine(linked)).to include(sync_status: "detached")
       end
 
@@ -361,5 +362,24 @@ RSpec.describe SchoolBell::Calendar::SyncService do
         SchoolBell::Calendar::SyncError, "Calendar sync failed: SchoolBell::Calendar::CalendarClient::Error"
       ) { |error| expect(error.status_code).to eq(400) }
     end
+  end
+
+  it "removes an entry, counting a missing one as removed only if the calendar opens" do
+    error = SchoolBell::Calendar::CalendarClient::Error
+    expect(calendar_client).to receive(:delete_event).with("shared-family@group.calendar.google.com", "e1")
+    sync_service.remove_entry("e1")
+
+    allow(calendar_client).to receive(:list_events).and_return({ "items" => [] })
+    [404, 410].each do |code|
+      allow(calendar_client).to receive(:delete_event).and_raise(error.new("gone", status_code: code))
+      expect { sync_service.remove_entry("e1") }.not_to raise_error
+    end
+
+    allow(calendar_client).to receive(:list_events).and_raise(error.new("no calendar", status_code: 404))
+    expect { sync_service.remove_entry("e1") }.to raise_error(SchoolBell::Calendar::SyncError)
+
+    allow(calendar_client).to receive(:delete_event).and_raise(error.new("expired", status_code: 401))
+    expect { sync_service.remove_entry("e1") }
+      .to raise_error(SchoolBell::Calendar::SyncError) { |raised| expect(raised.status_code).to eq(401) }
   end
 end

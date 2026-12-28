@@ -22,6 +22,8 @@ An event can ask a parent to do something by a date. A reminder for it needs its
 - A saved link is cleared only if the event is unchanged since just before Google was called.
 - Editing and scanning never call Google. The card offers Update instead.
 
+> **Amendment note (2026-12-28, ADR-034):** SchoolBell no longer deletes only reminder entries. Skip now removes an event's or routine's own entry too, after asking. The rules for reminders here still stand, except that the link of a skipped or ticked event is now cleared even if the event was edited while Google was answering. See ADR-034 (taking items out of Google Calendar).
+
 ## Rationale
 
 - A wrongly deleted entry is the worst outcome, so matching is exact.

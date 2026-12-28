@@ -4,14 +4,14 @@ require_relative "../app_helpers"
 require_relative "../item_counts"
 require_relative "../year_groups"
 require_relative "admin_routines/out_of_date_handlers"
-require_relative "calendar_sync_action"
+require_relative "calendar_removal"
 require_relative "route_responses"
 require_relative "routine_form"
 
 module SchoolBell
   module AdminRoutinesHandlers
     include AdminRoutinesOutOfDateHandlers
-    include CalendarSyncAction
+    include CalendarRemoval
     include RouteResponses
     include RoutineForm
 
@@ -78,17 +78,15 @@ module SchoolBell
                                                                filled_in: dates_filled_in(req, edits)))
       end
       req.post("sync") { respond_routine(req, track_calendar_save(sync_routine_to_calendar(routine))) }
-      req.post("skip") { respond_routine(req, deps[:repo].update_routine_sync(fingerprint, status: "skipped")) }
-      req.post("restore") do
-        respond_routine(req, deps[:repo].update_routine_sync(fingerprint, status: restored_routine_status(routine)))
-      end
+      req.post("skip") { respond_routine(req, skip_item(:routine, routine)) }
+      req.post("calendar_remove") { respond_routine(req, remove_from_calendar(:routine, routine)) }
+      req.post("restore") { respond_routine(req, deps[:repo].bring_back_routine(fingerprint)) }
       req.post("delete") { handle_delete_routine(req, routine) }
     end
 
     def handle_delete_routine(req, routine)
-      handle_record_delete(req, routine,
-                           linked_message: "Remove this routine from Google Calendar before deleting it",
-                           redirect_to: "/routines", not_found_message: "Routine not found") do
+      handle_record_delete(req, routine, linked_message: linked_refusal(:routine, routine),
+                                         redirect_to: "/routines", not_found_message: "Routine not found") do
         deps[:repo].delete_routine(routine[:fingerprint])
       end
     end

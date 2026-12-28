@@ -24,14 +24,16 @@
         <% if primary_nl %>
           <a class="skipped-source-link" href="<%= primary_nl[:href] %>" title="Main source: <%= primary_nl[:full_label] %>"><%= primary_nl[:short_label] %></a>
         <% end %>
-        <%== render("_skipped_note", locals: { record: routine }) %>
       </div>
-      <button type="button" class="btn btn-ghost btn-sm"
-              hx-post="<%= base_path %>/restore"
-              hx-target="#routine-<%= card_id %>"
-              hx-swap="outerHTML">
-        Undo
-      </button>
+      <div class="skipped-actions">
+        <%== render("_calendar_remove_button", locals: { record: routine, base_path: base_path, target: "#routine-#{card_id}" }) unless demo_mode %>
+        <button type="button" class="btn btn-ghost btn-sm"
+                hx-post="<%= base_path %>/restore"
+                hx-target="#routine-<%= card_id %>"
+                hx-swap="outerHTML">
+          Undo
+        </button>
+      </div>
     </div>
     <%== render("_card_sync_error", locals: { record: routine }) %>
     <%== render("_demo_state", locals: { record: routine }) if demo_mode %>
@@ -117,6 +119,7 @@
 
         <button type="button" class="btn btn-ghost btn-sm"
                 hx-post="<%= base_path %>/skip"
+                <% if calendar_linked?(routine) && !demo_mode %>data-remove-question="<%= calendar_remove_question(routine, skip: true) %>"<% end %>
                 hx-target="#routine-<%= card_id %>"
                 hx-swap="outerHTML">
           Skip

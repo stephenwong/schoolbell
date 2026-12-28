@@ -35,9 +35,10 @@ RSpec.describe "Pressing something else while a save is running" do
     held_replies << true
     expect(page.has_button?("Skip remaining", disabled: false, visible: :all)).to be(true)
     expect(page.find(event_card).has_button?("Update Calendar", disabled: false)).to be(true)
-    page.find(event_card).click_button("Skip")
+    expect(deps[:repo].get_notice("1" * 64)).to include(status: "approved", cal_event_id: "cal-1")
+    allow(mocks[:sync_service]).to receive(:remove_entry)
+    page.accept_confirm { page.find(event_card).click_button("Skip") }
     expect(page.find(event_card).has_button?("Undo")).to be(true)
-    expect(deps[:repo].get_notice("1" * 64)).to include(status: "skipped", cal_event_id: "cal-1")
   end
 
   it "holds back a routine's open form until Google has answered" do

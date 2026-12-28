@@ -301,14 +301,19 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(deps[:repo].get_notice(fp1)[:status]).to eq("pending")
       end
 
-      it "puts an event that is still in the calendar back under Added" do
-        seed_notice(fp1, status: "approved", sync_status: "synced", cal_event_id: "gcal-1", details_updated: true)
-
-        post_with_csrf("/notices/#{fp1}/skip", csrf: csrf)
+      # Its entry may have been deleted in Google Calendar since.
+      it "puts an event that is still in the calendar back under To review, once" do
+        seed_notice(fp1, status: "skipped", sync_status: "synced", cal_event_id: "gcal-1")
         post_with_csrf("/notices/#{fp1}/restore", csrf: csrf, htmx: true)
+        expect(deps[:repo].get_notice(fp1)).to include(status: "pending", sync_status: "unsynced",
+                                                       cal_event_id: "gcal-1")
+        expect(last_response.body).to include("Add to Calendar")
 
-        expect(deps[:repo].get_notice(fp1)[:status]).to eq("approved")
-        expect(last_response.body).to include("Update Calendar", "Updated in newsletter")
+        # The other parent has added it by the time an old page sends Undo.
+        added = deps[:repo].update_notice_sync(fp1, status: "approved", sync_status: "updated")
+        post_with_csrf("/notices/#{fp1}/restore", csrf: csrf, htmx: true)
+        expect(deps[:repo].get_notice(fp1)).to eq(added)
+        expect(last_response.body).to include("Update Calendar")
       end
 
       it "preserves the compact source link on HTMX skip and the chip on HTMX restore (BL-027)" do
@@ -337,7 +342,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
       it "returns 404 when the notice vanishes before an edit, skip or restore lands" do
         seed_notice
-        %i[update_notice_fields update_notice_sync].each do |write|
+        %i[update_notice_fields update_notice_sync bring_back_notice].each do |write|
           allow(deps[:repo]).to receive(write).and_raise(SchoolBell::Store::NotFoundError, "gone")
         end
 
@@ -512,7 +517,7 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(deps[:repo].get_routine(routine_id)[:status]).to eq("pending")
       end
 
-      it "brings a skipped routine back as added while Google Calendar still has it" do
+      it "brings a skipped routine back to review while Google Calendar still has it" do
         seed_notice(fp1, title: "Library Day", start_date: "2026-11-17", year_groups: ["Year 3"], likely_routine: true)
         routine = { title: "Library Day", year_groups: ["Year 3"], days_of_week: ["TU"],
                     start_date: "2026-10-13", end_date: "2026-12-18" }
@@ -522,7 +527,8 @@ RSpec.describe "SchoolBell /events and /notices" do
 
         post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: true)
 
-        expect(deps[:repo].get_routine(routine_id)).to include(status: "synced", cal_event_id: "gcal-1")
+        expect(deps[:repo].get_routine(routine_id)).to include(status: "pending", sync_status: "unsynced",
+                                                               cal_event_id: "gcal-1")
       end
 
       it "redirects to /routines on non-HTMX convert_to_routine" do
@@ -558,7 +564,9 @@ RSpec.describe "SchoolBell /events and /notices" do
         expect(deps[:repo]).not_to receive(:upsert_routine)
         post_with_csrf("/notices/#{fp1}/convert_to_routine", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(422)
-        expect(last_response.body).to include("Google Calendar")
+        expect(last_response.body).to eq(
+          "This event is in Google Calendar. Press Skip to take it out, then Undo, and try again."
+        )
         expect(deps[:repo].get_notice(fp1)[:status]).to eq("approved")
         expect(deps[:repo].list_routines).to be_empty
       end
@@ -608,7 +616,7 @@ RSpec.describe "SchoolBell /events and /notices" do
 
         post_with_csrf("/notices/#{fp1}/delete", csrf: csrf, htmx: true)
         expect(last_response.status).to eq(422)
-        expect(last_response.body).to include("Google Calendar")
+        expect(last_response.body).to eq("This event is still in Google Calendar. Press Remove from Calendar first.")
         expect(deps[:repo].get_notice(fp1)).not_to be_nil
       end
 

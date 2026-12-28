@@ -309,6 +309,50 @@ RSpec.describe SchoolBell::Store::RoutineStore do
     end
   end
 
+  it "clears a calendar link only for the entry that was removed, and then gives the routine an expiry date" do
+    { "skipped" => "gone", "pending" => "gone", "synced" => "gone", "other" => "newer" }.each do |id, event_id|
+      sent = routines.upsert(id, { title: id, days_of_week: ["FR"] }, now: now)
+      routines.update_sync(id, status: "synced", cal_event_id: event_id, sync_status: "synced", sent: sent, now: now)
+      routines.update_sync(id, status: id == "other" ? "skipped" : id, now: now)
+    end
+
+    results = %w[skipped pending synced other].to_h do |id|
+      returned = routines.clear_calendar_link(id, event_id: "gone", now: now)
+      expect(returned).to eq(routines.get(id))
+      [id, [*returned.values_at(:cal_event_id, :sync_status, :status, :expires_at), returned[:calendar_copy].nil?]]
+    end
+
+    expires = now + ttl_seconds
+    expect(results).to eq(
+      "skipped" => [nil, "unsynced", "skipped", expires, true],
+      "pending" => [nil, "unsynced", "pending", expires, true],
+      "synced" => ["gone", "synced", "synced", nil, false], "other" => ["newer", "synced", "skipped", nil, false]
+    )
+    expect { routines.clear_calendar_link("missing", event_id: "gone") }
+      .to raise_error(SchoolBell::Store::NotFoundError)
+  end
+
+  it "brings a skipped routine back to review, and changes nothing if it is no longer skipped" do
+    { "linked" => %w[skipped synced], "detached" => %w[skipped detached],
+      "added" => %w[synced synced] }.each do |id, (status, sync_status)|
+      seed_routine(id, attrs: { title: id, days_of_week: ["FR"] }, cal_event_id: "cal-1",
+                       status: status, sync_status: sync_status)
+    end
+
+    results = %w[linked detached added].to_h do |id|
+      returned = routines.bring_back(id, now: now)
+      expect(returned).to eq(routines.get(id))
+      [id, returned.values_at(:status, :sync_status, :cal_event_id, :expires_at)]
+    end
+
+    expect(results).to eq(
+      "linked" => ["pending", "unsynced", "cal-1", nil],
+      "detached" => ["pending", "detached", "cal-1", now + ttl_seconds],
+      "added" => ["synced", "synced", "cal-1", nil]
+    )
+    expect { routines.bring_back("missing") }.to raise_error(SchoolBell::Store::NotFoundError)
+  end
+
   it "asks for a routine to be added again when its days changed before Google answered" do
     sent = routines.upsert("fp-1", { title: "Sport", days_of_week: ["FR"] })
     link = { status: "synced", cal_event_id: "cal-1", sync_status: "synced", sent: sent }
