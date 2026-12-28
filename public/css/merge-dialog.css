@@ -100,7 +100,7 @@ html:has(body.is-merge-mode) {
   gap: var(--space-8);
 }
 
-/* While events are being added, only the progress and Stop can be used. */
+/* While events are being added or removed, only the progress and Stop can be used. */
 .merge-bar-controls:has(+ .merge-bar-run:not([hidden])) {
   display: none;
 }

@@ -581,6 +581,14 @@
     if (!target.hidden) scrollAndHighlight(target);
   }
 
+  // For a card that a search or another tab has hidden.
+  function showCard(card) {
+    if (!search.matches(card)) document.querySelector("[data-search-clear]").click();
+    if (!card.hidden) return;
+    var past = isPastEvent(card.getAttribute("data-start-date"), card.getAttribute("data-end-date"));
+    search.pillFor(past ? "past" : card.getAttribute("data-status")).click();
+  }
+
   function initFilters() {
     selectedYears = serverSelectedYears(document.querySelector("[data-default-years]"));
     var initialStatus = readTabParam(STATUS_FILTERS);
@@ -606,6 +614,7 @@
     scrollAndHighlight: scrollAndHighlight,
     serverSelectedYears: serverSelectedYears,
     setStatusFilter: setStatusFilter,
+    showCard: showCard,
     showPastSkipped: showPastSkipped,
     syncPillGroup: syncPillGroup,
     toggleHidePastSkipped: toggleHidePastSkipped,

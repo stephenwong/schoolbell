@@ -40,6 +40,9 @@ module SchoolBell
       !record[:reminder_event_id].to_s.strip.empty?
     end
 
+    # Its own entry, its reminder or both.
+    def in_calendar?(record) = calendar_linked?(record) || reminder?(record)
+
     def clean_list(value)
       Array(value).map { |item| scrub_string(item).strip }.reject(&:empty?)
     end

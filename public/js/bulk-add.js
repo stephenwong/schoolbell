@@ -7,7 +7,6 @@
   var bulk = window.SchoolBellBulkSelect;
   var filters = window.SchoolBellFilters;
   var queue = window.SchoolBellOneAtATime;
-  var search = window.SchoolBellSearch;
 
   function start(cards) {
     if (queue.isRunning() || window.SchoolBellOwnChanges.keepTyping(cards)) return;
@@ -23,7 +22,7 @@
       hasProblem: function (card) { return card.getAttribute("data-status") === "pending" || wasDeleted(card); },
       resultText: resultText,
       ended: endSelecting,
-      reveal: reveal
+      reveal: filters.showCard
     });
   }
 
@@ -48,14 +47,6 @@
     var text = run.done === 0 ? "No events were added." :
       "Added " + run.done + (run.done === 1 ? " event." : " events.");
     return run.failed.length > 0 ? text + " " + run.failed.length + " couldn't be added." : text;
-  }
-
-  // A search or another tab may have hidden the card since the run.
-  function reveal(card) {
-    if (!search.matches(card)) document.querySelector("[data-search-clear]").click();
-    if (!card.hidden) return;
-    var past = filters.isPastEvent(card.getAttribute("data-start-date"), card.getAttribute("data-end-date"));
-    search.pillFor(past ? "past" : card.getAttribute("data-status")).click();
   }
 
   window.SchoolBellBulkAdd = { start: start };

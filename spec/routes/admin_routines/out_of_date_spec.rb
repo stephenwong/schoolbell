@@ -275,6 +275,8 @@ RSpec.describe "Routines whose calendar entry is out of date" do
     it "comes with a list when a button changes several events", :aggregate_failures do
       day_off("2027-03-01")
       id = "e" * 64
+      # Added, then deleted by hand in Google Calendar, so that Undo covers it.
+      repo.update_notice_sync(id, status: "approved", cal_event_id: "cal-9", sync_status: "detached")
       press("/notices/skip_selected", { "fingerprints" => id })
       expect([page.at_css("#calendar-prompt")&.[]("hx-swap-oob"), prompt]).to eq(["true", ""])
       skipped_at = repo.get_notice(id)[:updated_at].getutc.iso8601(6)

@@ -14,6 +14,8 @@
   //   succeeded   the card in a reply with status 200 -> whether it worked
   //   hasProblem  card -> whether it still has something to look at
   //   resultText  run -> the sentence at the end
+  //   countsWaiting  optional, true if resultText counts the ones not tried too
+  //   values      optional, sent with each request
   //   ended       optional, before the result is shown
   //   reveal      optional, shows a card that a filter has hidden
 
@@ -35,6 +37,7 @@
       total: job.cards.length,
       done: 0,
       failed: [],
+      unsure: [], // the failed ones that no card came back for
       errors: {},
       button: null,
       stopping: false
@@ -79,7 +82,7 @@
       // After an error of its own, htmx never settles its promise. By then the
       // button may be off the page, where the document wouldn't hear of it.
       source.addEventListener("htmx:onLoadError", end, { once: true });
-      window.htmx.ajax("POST", source.getAttribute("hx-post"), { source: source }).then(end, end);
+      window.htmx.ajax("POST", source.getAttribute("hx-post"), { source: source, values: run.job.values }).then(end, end);
     });
   }
 
@@ -92,7 +95,9 @@
     }
     run.failed.push(id);
     // A card that comes back shows the reason itself.
-    if (!reply && !run.errors[id]) run.errors[id] = filters.createAlert(run.job.unsure, "data-htmx-error", "true");
+    if (reply) return;
+    run.unsure.push(id);
+    if (!run.errors[id]) run.errors[id] = filters.createAlert(run.job.unsure, "data-htmx-error", "true");
   }
 
   function cardIn(html) {
@@ -141,14 +146,14 @@
     message.setAttribute("tabindex", "-1");
     message.setAttribute("data-bulk-result", "");
     message.textContent = resultText(ended);
-    if (ended.failed.some(cardFor)) message.appendChild(buildReasonButton(ended));
+    if (cardWithProblem(ended)) message.appendChild(buildReasonButton(ended));
     ended.job.list.insertBefore(message, ended.job.list.firstChild);
     message.focus();
   }
 
   function resultText(ended) {
     var parts = [ended.job.resultText(ended)];
-    if (ended.waiting.length > 0) parts.push("Stopped with " + ended.waiting.length + " not tried yet.");
+    if (ended.waiting.length > 0 && !ended.job.countsWaiting) parts.push("Stopped with " + ended.waiting.length + " not tried yet.");
     return parts.join(" ");
   }
 
@@ -158,15 +163,19 @@
     button.className = "btn btn-secondary btn-sm";
     button.textContent = "Show why";
     button.addEventListener("click", function () {
-      // The parent may have dealt with some of them since the run.
-      var card = ended.failed.map(cardFor).filter(function (failed) {
-        return failed && (failed.querySelector(".alert-danger") || ended.job.hasProblem(failed));
-      })[0];
+      var card = cardWithProblem(ended);
       if (card) return showReason(ended.job, card);
       button.closest("[data-bulk-result]").focus();
       button.remove();
     });
     return button;
+  }
+
+  // The parent may have dealt with some of them since the run.
+  function cardWithProblem(ended) {
+    return ended.failed.map(cardFor).filter(function (card) {
+      return card && (card.querySelector(".alert-danger") || ended.job.hasProblem(card));
+    })[0];
   }
 
   function cardFor(id) {

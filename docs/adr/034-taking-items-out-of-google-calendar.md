@@ -16,8 +16,8 @@ ADR-031 (to-do reminders in Google Calendar) and ADR-033 (days with no school) l
 
 ## Decision
 
-1. **Skip removes the item's own entry,** for events and routines, with any to-do reminder. Past events follow the same rule, and a routine's whole entry goes, past weeks included.
-2. **It asks first.** The question names the item, and says that it goes for everyone who shares the calendar and that anything typed there by hand is lost.
+1. **Skip removes the item's own entry,** for events and routines, with any to-do reminder. Past events follow the same rule on their own cards, and a routine's whole entry goes, past weeks included.
+2. **It asks first.** On a card, the question names the item, and says that it goes for everyone who shares the calendar and that anything typed there by hand is lost. A card with only a reminder is skipped without a question.
 3. **The server removes an entry only if the request says the parent was asked.** The page adds `remove_entry` only after a yes. Skip without it, on an item that is in the calendar, saves nothing and says why. Remove from Calendar without it does nothing, and asks the parent to refresh the page.
 4. **The skip is saved before Google is called.** If Google fails, the item stays skipped and linked, and its card offers **Remove from Calendar** to try again. Items skipped before this change get the same button.
 5. **The item is read again just before each removal,** which stops if the item is no longer skipped.
@@ -26,7 +26,16 @@ ADR-031 (to-do reminders in Google Calendar) and ADR-033 (days with no school) l
 8. **Whatever brings a skipped item back gives To review** and never calls Google. This covers Undo, merging into a skipped event, and Convert to routine when it matches a skipped routine. Add to Calendar then updates the entry or makes a new one, or says that it was deleted.
 9. **Nothing else deletes these entries.** A scan, an edit, a merge, a tick, a clean-up and Skip remaining never do. Skip remaining can skip an event that Undo or a merge put back in To review with its entry still there, so it says how many are still in Google Calendar.
 
-`lib/routes/calendar_removal.rb` holds these steps for both kinds of item.
+The bar for several ticked events (Events only) follows the same rules, with these differences:
+
+10. **Skip covers added events and those with a reminder too.** The bar used to keep events with a reminder, to avoid many Google calls in one request. Past events are still left out, and Skip remaining still keeps events with a reminder.
+11. **It asks once, for all of them.** The question says how many will be removed from Google Calendar for everyone who shares it. An event with only a reminder counts, so the bar asks even when only those are ticked.
+12. **It skips first, then removes.** One request skips every ticked event and never calls Google. The page then presses Remove from Calendar, or Remove reminder, on each card in turn. If the parent presses Stop or the Google sign-in has expired, the rest are already skipped, and their cards still have the button.
+13. **The skip request names the events that the question counted.** It says which had an entry and which had only a reminder. The server leaves alone an event with an entry or a reminder that the question didn't count, such as an entry added since to an event that had only a reminder. It checks this inside the transaction that saves the skip. There is one exception: if the question counted an event for its entry, a reminder added since goes too, because Skip removes both.
+14. **At most 25 of the events can be in Google Calendar,** the same limit as Add. With more ticked, Skip is switched off and the bar says why.
+15. **The bar's Undo covers only events that had nothing to remove.** The others have Undo on their own cards.
+
+`lib/routes/calendar_removal.rb` holds the removal steps for both kinds of item. `lib/routes/admin_events/bulk_handlers.rb` skips the ticked events, and `public/js/bulk-remove.js` runs the removals.
 
 ## Rationale
 
@@ -39,6 +48,9 @@ These options were rejected:
 - **Refusing the skip when Google fails.** Parents couldn't skip anything while Google can't be reached.
 - **Keeping the entries of past events as a record.**
 - **One action that removes every leftover entry.**
+- **Skipping the ticked events one by one.** Those that a stopped run hadn't reached would still be to review or added.
+- **No removing from the bar, or a separate button for it.** Skip means the same thing on the bar as on a card.
+- **A bar for Routines, or a button in Settings that removes everything.**
 
 ## Consequences
 

@@ -66,6 +66,7 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         "data-action-required" => "true",
         "data-needs-review" => "true", "data-possible-duplicate" => "false",
         "data-todo-state" => "open", "data-due-date" => "2026-09-18", "data-has-reminder" => "false",
+        "data-calendar-linked" => "false",
         "data-week-key" => "2026-09-14",
         "data-week-label" => "Term 3 · Week 9",
         "data-week-range" => "14–20 Sep 2026"
@@ -75,6 +76,14 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
     it "includes data-end-date when provided" do
       expect(presenter.notice_card_data_attrs({ status: "pending", start_date: "2026-09-18", end_date: "2026-09-20" }))
         .to include("data-start-date" => "2026-09-18", "data-end-date" => "2026-09-20")
+    end
+
+    it "says whether the event is in Google Calendar, whatever its status" do
+      added = { status: "approved", cal_event_id: "cal-1", sync_status: "synced" }
+      rows = { "added" => added, "to review" => { **added, status: "pending", sync_status: "unsynced" },
+               "skipped" => { **added, status: "skipped" }, "deleted there" => { **added, sync_status: "detached" } }
+      expect(rows.transform_values { |event| presenter.notice_card_data_attrs(event)["data-calendar-linked"] })
+        .to eq("added" => "true", "to review" => "true", "skipped" => "true", "deleted there" => "false")
     end
 
     it "normalizes missing optional fields" do
@@ -88,6 +97,7 @@ RSpec.describe SchoolBell::ViewHelpers::NoticeRoutinePresenter do
         "data-action-required" => "false",
         "data-needs-review" => "false", "data-possible-duplicate" => "false",
         "data-todo-state" => "none", "data-due-date" => "", "data-has-reminder" => "false",
+        "data-calendar-linked" => "false",
         "data-week-key" => "tbd",
         "data-week-label" => "Date TBC",
         "data-week-range" => ""

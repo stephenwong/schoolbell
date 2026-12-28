@@ -38,7 +38,9 @@ RSpec.describe "Hidden words, compared with items that never existed" do
      ["/notices/#{fingerprint(14)}/restore"], ["/notices/skip_remaining?all=1"],
      ["/notices/restore_selected", { "fingerprints" => [12, 14, 1012].map { |n| fingerprint(n) }.join(","),
                                      "skipped_at" => now.iso8601(6) }],
-     ["/notices/skip_selected", { "fingerprints" => [12, 14, 1000].map { |n| fingerprint(n) }.join(",") }],
+     ["/notices/skip_selected", { "fingerprints" => [0, 12, 14, 1000].map { |n| fingerprint(n) }.join(","),
+                                  "removing" => [0, 1000].map { |n| fingerprint(n) }.join(","),
+                                  "removing_entries" => [0, 1000].map { |n| fingerprint(n) }.join(",") }],
      ["/notices/clear_skipped"], ["/notices/clear_skipped?all=1"]]
   end
 
@@ -139,6 +141,7 @@ RSpec.describe "Hidden words, compared with items that never existed" do
 
     expect(filtered.values.map(&:first).uniq).to eq([200])
     expect(filtered["POST /notices/restore_selected"].last).to include("Brought back 2 events. Left 1 event alone")
+    expect(filtered["POST /notices/skip_selected"].last).to include("Skipped 3 events. Left 1 event alone")
     expect(filtered["POST /routines/#{fingerprint(106)}/calendar_remove"].last).not_to include("Remove from Calendar")
     expect(filtered["/events"].last).to include("Remove from Calendar", "Flagged", 'data-possible-duplicate="false"')
     expect(filtered["/events"].last).not_to include("Possible duplicate", 'data-possible-duplicate="true"')

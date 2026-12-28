@@ -176,6 +176,32 @@ RSpec.describe SchoolBell::Store::NoticeStore, "calendar sync and deletes" do
       expect(by_fp["fp-exp-merged"][:status]).to eq("merged")
     end
 
+    it "with may_be_linked, changes an event with an entry or a reminder only if it's listed for that" do
+      link = { cal_event_id: "cal-1", sync_status: "synced" }
+      events = {
+        "plain" => {}, "added" => { status: "approved", **link }, "removed-by-hand" =>
+          { status: "approved", **link, sync_status: "detached" }, "back-to-review" => link,
+        "reminder" => { reminder_event_id: "r1" }, "both" => { reminder_event_id: "r2", **link },
+        "merged" => { status: "merged", merged_into: "plain" },
+        "skipped" => { status: "skipped" }
+      }
+      skip_all = lambda do |**options|
+        store["custom_notices"] = events.to_h { |id, event| [id, { title: id, status: "pending", **event }] }
+        saved = notices.bulk_update_sync(events.keys, status: "skipped", expected_status: %w[pending approved],
+                                                      now: Time.utc(2026, 6, 1), **options)
+        expect(saved.map { |event| event[:fingerprint] }).to eq(events.keys)
+        saved.select { |event| event[:updated_at] == Time.utc(2026, 6, 1) }.map { |event| event[:fingerprint] }
+      end
+
+      listed = %w[added reminder both merged skipped]
+      expect(skip_all.call(may_be_linked: { entry: [], reminder: [] })).to eq(%w[plain removed-by-hand])
+      expect(skip_all.call(may_be_linked: { entry: listed, reminder: listed }))
+        .to eq(%w[plain added removed-by-hand reminder both])
+      # Listed only for a reminder, so an entry added since stays.
+      expect(skip_all.call(may_be_linked: { entry: [], reminder: listed })).to eq(%w[plain removed-by-hand reminder])
+      expect(skip_all.call).to eq(%w[plain added removed-by-hand back-to-review])
+    end
+
     it "applies explicit details_updated true/false in bulk_update_sync" do
       notices.upsert("fp-bulk-details", title: "Bulk", status: "approved", details_updated: false)
       kept = notices.bulk_update_sync(["fp-bulk-details"], status: "approved", details_updated: true).first

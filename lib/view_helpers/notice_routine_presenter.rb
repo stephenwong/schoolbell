@@ -87,7 +87,8 @@ module SchoolBell
       def to_do_data_attrs(record, today)
         { "data-todo-state" => ToDos.state(record, today: today).to_s,
           "data-due-date" => ToDos.due_date(record)&.iso8601.to_s,
-          "data-has-reminder" => FieldLookup.reminder?(record).to_s }
+          "data-has-reminder" => FieldLookup.reminder?(record).to_s,
+          "data-calendar-linked" => FieldLookup.calendar_linked?(record).to_s }
       end
 
       # What the page asks before an entry is removed (public/js/own-changes.js).

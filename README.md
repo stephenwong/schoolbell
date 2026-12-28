@@ -50,7 +50,7 @@ flowchart LR
 - 🗓️ **This week:** one page with what is on today and over the next six days, with your children's names on each item, due dates and overdue to-dos. It can be printed for the fridge or copied as text, with only the items you have added. It becomes your first page once you have finished Getting started.
 - 🏖️ **Days with no school:** This week lists pupil-free days and public holidays up to eight weeks ahead, with one tap for a reminder to arrange care. Mark an event as a day off, or type the dates in Settings.
 - 📋 **Review tabs** (Upcoming, To-do, To review, Added, Skipped, Past) with editing and Undo.
-- ☑️ **Select events:** tick a week, a year group or single events, then add up to 25, skip them all or merge duplicates. A bulk skip has Undo, and asks first if another of your children's year groups has the event too.
+- ☑️ **Select events:** tick a week, a year group or single events, then add up to 25, skip them all or merge duplicates. Skip asks first if another of your children's year groups has an event too, or if any will be taken out of Google Calendar (up to 25 at a time). One Undo brings back the events that weren't in the calendar, and the others have Undo on their own cards.
 - 🎒 **What to bring or wear:** what the newsletter says, or an AI suggestion that is always marked as one and reaches the calendar only when you tap "Use this".
 - ✅ **To-do list:** what is due soonest, one tick for the whole family, your own wording, and an optional calendar reminder with an alert at 9pm the night before.
 - 🔎 **Search** titles, places, notes, dates, year groups and children's names, such as "gold coin" or "term 4 week 3".

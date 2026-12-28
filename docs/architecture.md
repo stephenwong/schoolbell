@@ -48,13 +48,17 @@ Some behaviour is easy to miss:
 - **This week and the full cards:** each row is a short summary that opens the full card on Events or Routines. If a tick is saved but its calendar reminder can't be removed, the parent goes to that event's card, which offers Remove reminder.
 - **Print and Copy as text** use the same words, made by `WeekHandout`. `_week_handout.erb` replaces the whole page on paper. Items still to review, or removed from Google Calendar, are left out and counted at the end.
 - **Days with no school:** only a parent's tick or adding the event makes it count. Routines in the calendar change only when a parent presses Update, so the prompt says how many are out of date (ADR-033, days with no school). Adding, editing, skipping or bringing back such an event refreshes the prompt, for one event or several. Other changes show on the next page load.
-- **Skip takes the item out of Google Calendar** (ADR-034, taking items out of Google Calendar). It asks first if the item has its own entry there, and any reminder goes too. The skip is saved before Google is called. If Google fails, the skipped card offers Remove from Calendar. The entry goes only if the request says that the parent was asked, so an old page can't remove one by surprise.
+- **Skip takes the item out of Google Calendar** (ADR-034, taking items out of Google Calendar). It asks first if the item has its own entry there, and any reminder goes too. The Events bar also asks when there is only a reminder. The skip is saved before Google is called. If Google fails, the skipped card offers Remove from Calendar. The entry goes only if the request says that the parent was asked, so an old page can't remove one by surprise.
 - **Convert to routine** joins a routine that is already saved, and keeps that routine's own days and dates. If those leave out the event's day, it refuses and saves nothing.
 - **Dates the app fills in** on a routine aren't treated as a parent's own, so a later newsletter can still change them.
 - **Both parents in Settings:** each save sends what the page showed, and `SettingsStore` applies the changes to the list inside its transaction. Two saves at the same moment are both kept.
 - **Scanning banner:** a form shows it by carrying `data-busy-scan`.
 - **While something is saving,** `hx-disabled-elt` holds back that card's other buttons and the ones that change the whole list. Otherwise a second press could finish first and leave the page showing the wrong state.
-- **Bulk actions:** the bar (`_select_bar.erb`) sends one request to skip any number of events, but adds them one at a time through each card's own address, because each needs its own Google call. Undo after a bulk skip covers only the events that request changed. It sends the time of the skip, so an event changed since then is left alone, even if the other parent skipped it again.
+- **Bulk actions:** the bar (`_select_bar.erb`) adds events one at a time through each card's own address, because each needs its own Google call. Skip works in two steps, for events to review and added ones that haven't passed:
+  - **One request skips them all,** and never calls Google. It names the events that the question said would be removed from Google Calendar. `removing` has all of them, and `removing_entries` those that had an entry, not just a reminder. An event with an entry or a reminder that the question didn't count is left alone. But if it was counted for its entry, a reminder added since goes too.
+  - **The page then removes them one at a time,** with the button on each skipped card. If the run stops early, the rest are already skipped, and their cards still have the button.
+  - **At most 25 at a time** can be in Google Calendar, the same limit as Add. An event with only a reminder counts.
+- **Undo after a bulk skip** covers only the events that request changed and that had nothing in Google Calendar. The others have Undo on their own cards. It sends the time of the skip, so an event changed since then is left alone, even if the other parent skipped it again.
 - **Skip remaining** covers only events to review, and still keeps those with a reminder. It never removes an entry, so it says how many of the events it skipped are still in Google Calendar.
 
 ## Display helpers: `lib/view_helpers/`
@@ -66,9 +70,9 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
 - **`search.js`** owns the search box, matching, highlights and the `?q=` and `?tab=` address.
 - **`filters.js`** owns tabs, year filtering, sorting, past dates and week dividers for Events.
 - **`routines.js`** does the same for Routines, using the `filters.js` functions.
-- **`bulk-select.js`** owns ticking events, the week and year shortcuts, and which ticked events the bar's Add and Skip buttons change. The shortcuts pass over events marked "Double-check" or "Possible duplicate".
+- **`bulk-select.js`** owns ticking events, the week and year shortcuts, and which ticked events the bar's Add and Skip buttons change. It also writes the one question that Skip asks, and sends the events it counted. The shortcuts tick only events to review, and pass over events marked "Double-check" or "Possible duplicate".
 - **`one-at-a-time.js`** presses the button on each chosen card in turn, with progress and a Stop button. The list is locked until it ends. A card that fails keeps its reason and the rest carry on, but a problem that would stop them all, such as an expired sign-in or a lost connection, ends the run.
-- **`bulk-add.js`** uses it to add the ticked events, and **`update-all.js`** to update the routines that are out of date.
+- **`bulk-add.js`** uses it to add the ticked events, **`bulk-remove.js`** to take the events that the bar has just skipped out of Google Calendar, and **`update-all.js`** to update the routines that are out of date.
 - **`merge-dialog.js`** owns comparing and merging the ticked events.
 - **`week.js`** runs the Print and Copy as text buttons on This week. If the browser won't copy, it shows the text selected.
 - **`busy-forms.js`** shows progress on slow forms.

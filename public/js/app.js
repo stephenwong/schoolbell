@@ -269,10 +269,13 @@
   var tickedCard = null;
   // Likewise a card just ticked done, which stays on the To-do tab.
   var doneCard = null;
+  // A card that isn't showing, as in most of a run, doesn't appear once it is skipped.
+  var hiddenCard = null;
 
   document.addEventListener("htmx:beforeSwap", function (event) {
     var box = event.detail.target.querySelector(":scope.notice-card [data-merge-select]:checked");
     tickedCard = box && box.closest(".notice-card").id;
+    hiddenCard = event.detail.target.hidden ? event.detail.target.id : null;
     doneCard = event.detail.target.hasAttribute("data-session-done") ? event.detail.target.id : null;
   });
 
@@ -301,7 +304,7 @@
     keepTick(target);
     dropOlderCopies(target);
     // Only a card just skipped by its own button stays in place with Undo.
-    if (target && target.classList && isSkippedCard(target)) {
+    if (target && target.classList && isSkippedCard(target) && target.id !== hiddenCard) {
       target.setAttribute("data-session-skipped", "true");
     }
     var path = event.detail.pathInfo && event.detail.pathInfo.requestPath;

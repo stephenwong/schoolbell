@@ -26,7 +26,9 @@ module SchoolBell
         from_week?(req) ? req.redirect(WEEK_PAGE) : respond_notice(req, reopened)
       end
       req.post("reminder") { handle_reminder(req, notice) }
-      req.post("reminder_remove") { respond_notice(req, take_reminder_out(notice)) }
+      req.post("reminder_remove") do
+        respond_notice(req, take_reminder_out(notice, skipped_only: req.params["skipped_only"] == "1"))
+      end
     end
 
     def close_to_do(req, ticked)

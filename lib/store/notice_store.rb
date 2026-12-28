@@ -90,17 +90,22 @@ module SchoolBell
       # re-reading its documents inside the transaction: missing documents
       # are skipped (never aborting their chunk), and when the opt-in
       # `expected_status:` is given only documents still carrying that
-      # status are changed — the rest are returned with their current
+      # status, or one of those, are changed — the rest are returned with their current
       # normalized data so callers cannot render a stale ghost. Returns the
       # current normalized documents for every existing id, in input order.
-      def bulk_update_sync(fingerprints, status:, details_updated: :omit, now: Time.now.utc, expected_status: nil)
+      # A skip leaves events with a reminder alone. `may_be_linked:` replaces that
+      # rule: an event with a calendar entry is changed only if its ID is in `entry`,
+      # and one with only a reminder only if it is in `reminder`.
+      # rubocop:disable-next Metrics/ParameterLists
+      def bulk_update_sync(fingerprints, status:, details_updated: :omit, now: Time.now.utc, expected_status: nil,
+                           may_be_linked: nil)
         ids = Array(fingerprints).map(&:to_s).uniq.reject(&:empty?)
         return [] if ids.empty?
 
         updates = { status: status, updated_at: now }
         apply_details_updated!(updates, status: status, details_updated: details_updated)
         ids.each_slice(FIREWRITE_BATCH_LIMIT).flat_map do |slice_ids|
-          bulk_update_chunk(slice_ids, updates, expected_status)
+          bulk_update_chunk(slice_ids, updates, expected_status, may_be_linked)
         end
       end
 
@@ -389,7 +394,7 @@ module SchoolBell
         payload
       end
 
-      def bulk_update_chunk(ids, updates, expected_status)
+      def bulk_update_chunk(ids, updates, expected_status, may_be_linked)
         @client.transaction do |tx|
           ids.filter_map do |id|
             doc_ref = col(COLLECTION).doc(id)
@@ -397,8 +402,8 @@ module SchoolBell
             next nil unless snap.exists?
 
             existing_data = symbolize_keys(snap.data)
-            kept = updates[:status] == "skipped" && FieldLookup.reminder?(existing_data)
-            if kept || (expected_status && existing_data[:status] != expected_status)
+            unexpected = expected_status && !Array(expected_status).include?(existing_data[:status])
+            if unexpected || kept_in_bulk?(id, existing_data, updates, may_be_linked)
               normalize(snap.document_id, existing_data)
             else
               tx.update(doc_ref, updates)
@@ -406,6 +411,13 @@ module SchoolBell
             end
           end
         end
+      end
+
+      def kept_in_bulk?(id, saved, updates, may_be_linked)
+        return updates[:status] == "skipped" && FieldLookup.reminder?(saved) if may_be_linked.nil?
+
+        kind = calendar_linked?(saved) ? :entry : :reminder
+        FieldLookup.in_calendar?(saved) && !may_be_linked.fetch(kind).include?(id)
       end
 
       def conditional_notice_update(fingerprint, updates, compared:)

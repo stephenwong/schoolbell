@@ -281,6 +281,31 @@ RSpec.describe "Removing an event or routine from Google Calendar" do
     expect([seen, called]).to eq([rows, []])
   end
 
+  # The bar skips the ticked events first, then presses Remove reminder on each card.
+  it "keeps the reminder of an event brought back before the bar's run reaches it" do
+    sent = { "skipped_only" => "1" }
+    repo.bring_back_notice(id)
+    press("reminder_remove", sent)
+    seen = { "brought back before" => [last_response.status, message, called.dup, links] }
+
+    repo.update_notice_sync(id, status: "skipped")
+    reads = 0
+    allow(repo).to receive(:get_notice).and_wrap_original do |read, *args|
+      reads += 1
+      repo.bring_back_notice(id) if reads == 2
+      read.call(*args)
+    end
+    press("reminder_remove", sent)
+    seen["brought back after the first read"] = [last_response.status, message, called.dup, links]
+
+    repo.update_notice_sync(id, status: "skipped")
+    press("reminder_remove", sent)
+    seen["still skipped"] = [last_response.status, message, called.dup, links]
+    expect(seen).to eq("brought back before" => [200, nil, [], %w[cal-1 r1]],
+                       "brought back after the first read" => [200, nil, [], %w[cal-1 r1]],
+                       "still skipped" => [200, nil, ["r1"], ["cal-1", nil]])
+  end
+
   it "never removes the event's own entry for a tick" do
     google(reminder: refuse(500))
     press("to_do_done")

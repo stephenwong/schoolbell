@@ -53,7 +53,7 @@ module SchoolBell
     # Reads the item again before each call, because the other parent may bring it back.
     # `tried` has each calendar ID it called Google for, with nil or what went wrong.
     def take_out(kind, item, lead: "")
-      return item unless calendar_linked?(item) || FieldLookup.reminder?(item)
+      return item unless FieldLookup.in_calendar?(item)
 
       tried = {}
       if FieldLookup.reminder?(item)
@@ -69,8 +69,12 @@ module SchoolBell
 
     # For a tick, or Remove reminder. The event's own entry stays. Reads the event
     # again, so that the check on updated_at sees a tick that was just saved.
-    def take_reminder_out(event, lead: "")
+    # `skipped_only` is for the Events bar, which presses Remove reminder on events
+    # it has just skipped. The other parent may have brought one back.
+    def take_reminder_out(event, lead: "", skipped_only: false)
       saved = saved_item(:event, event)
+      return event_now(event) if skipped_only && saved[:status] != "skipped"
+
       tried = { saved[:reminder_event_id] => remove_reminder(saved) }
       now = event_now(event)
       return removed(now) unless FieldLookup.reminder?(now) && same_item?(now, event)

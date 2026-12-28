@@ -2,12 +2,16 @@
   "use strict";
 
   // Choosing several events, and the bar that acts on them (BL-005). The bar's
-  // numbers cover only events that are showing and still to review, because a
-  // tick stays on when the tab changes.
+  // numbers cover only events that are showing, because a tick stays on when the
+  // tab changes. Add is for events to review, and Skip for added ones too.
 
+  // Each is a Google call of its own, one after another.
   var MAX_ADD = 25;
+  var MAX_REMOVE = 25;
   var filters = window.SchoolBellFilters;
   var unticked = [];
+  // What the Skip button counts, and its question asks about.
+  var toSkip = { fingerprints: "", removing: "", removing_entries: "" };
 
   function each(selector, action) {
     Array.prototype.forEach.call(document.querySelectorAll(selector), action);
@@ -76,17 +80,19 @@
     });
   }
 
-  function cardsToSkip() {
-    return tickedCards().filter(function (card) { return isToReview(card) && !isPast(card); });
-  }
-
-  function hasReminder(card) {
-    return card.getAttribute("data-has-reminder") === "true";
-  }
-
-  // The server keeps the ones with a reminder.
   function skippableCards() {
-    return cardsToSkip().filter(function (card) { return !hasReminder(card); });
+    return tickedCards().filter(function (card) {
+      return !card.hidden && !isPast(card) && ["pending", "approved"].indexOf(card.getAttribute("data-status")) !== -1;
+    });
+  }
+
+  function hasEntry(card) {
+    return card.getAttribute("data-calendar-linked") === "true";
+  }
+
+  // With an entry, a to-do reminder or both.
+  function isInCalendar(card) {
+    return hasEntry(card) || card.getAttribute("data-has-reminder") === "true";
   }
 
   function isDoubtful(card) {
@@ -153,30 +159,44 @@
     select.value = years.indexOf(chosen) === -1 ? "" : chosen;
   }
 
+  // One question, however many reasons there are to ask it.
+  function skipQuestion(cards, removing) {
+    var reasons = [sharedReason(cards), removalReason(cards, removing)].filter(Boolean);
+    if (reasons.length === 0) return null;
+    return ["Skip " + cards.length + (cards.length === 1 ? " event?" : " events?")].concat(reasons).join(" ");
+  }
+
   // Skipping for one child can skip something another child needs.
-  function skipQuestion(cards) {
+  function sharedReason(cards) {
     var years = familyYears();
     var shared = cards.filter(function (card) {
       return years.filter(function (year) { return filters.cardMatchesYears(card, [year]); }).length > 1;
     }).length;
     if (shared === 0) return null;
-    if (cards.length === 1) return "Skip 1 event? It is also for other year groups.";
-    return "Skip " + cards.length + " events? " + shared + " of them " + (shared === 1 ? "is" : "are") +
-      " also for other year groups.";
+    if (cards.length === 1) return "It is also for other year groups.";
+    return shared + " of them " + (shared === 1 ? "is" : "are") + " also for other year groups.";
+  }
+
+  function removalReason(cards, removing) {
+    if (removing.length === 0) return null;
+    return (cards.length === 1 ? "It" : removing.length) +
+      " will be removed from Google Calendar for everyone who shares it.";
   }
 
   function refreshSkip() {
     var cards = skippableCards();
+    var removing = cards.filter(isInCalendar);
     var button = document.querySelector("[data-bulk-skip]");
-    var question = skipQuestion(cards);
-    var kept = cardsToSkip().length - cards.length;
+    var question = skipQuestion(cards, removing);
+    var tooMany = removing.length > MAX_REMOVE;
+    toSkip = { fingerprints: idsOf(cards), removing: idsOf(removing), removing_entries: idsOf(removing.filter(hasEntry)) };
     button.textContent = "Skip " + cards.length;
     // htmx switches it off, and back on, around a save elsewhere in the list.
-    button.disabled = cards.length === 0 || button.hasAttribute("data-disabled-by-htmx");
+    button.disabled = cards.length === 0 || tooMany || button.hasAttribute("data-disabled-by-htmx");
     if (question) button.setAttribute("hx-confirm", question);
     else button.removeAttribute("hx-confirm");
-    setText("[data-bulk-reminders]", kept === 0 ? "" :
-      kept + (kept === 1 ? " has a reminder, so it" : " have a reminder, so they") + " can't be skipped.");
+    setText("[data-bulk-skip-limit]", !tooMany ? "" :
+      removing.length + " are in Google Calendar. Skip up to " + MAX_REMOVE + " of those at a time.");
   }
 
   function refreshAdd() {
@@ -250,9 +270,8 @@
 
   document.addEventListener("htmx:configRequest", function (event) {
     if (!event.detail.elt.matches("[data-bulk-skip]")) return;
-    // With the ones it will keep, so that its message says how many.
-    event.detail.parameters.fingerprints = idsOf(cardsToSkip());
-    event.detail.parameters.with_reminder = idsOf(cardsToSkip().filter(hasReminder));
+    // As counted when the question was written, so nothing goes that it didn't mention.
+    Object.keys(toSkip).forEach(function (name) { event.detail.parameters[name] = toSkip[name]; });
   });
 
   function idsOf(cards) {
@@ -279,6 +298,8 @@
 
   window.SchoolBellBulkSelect = {
     forgetUnticked: forgetUnticked,
+    hasEntry: hasEntry,
+    isInCalendar: isInCalendar,
     keepMatching: keepMatching,
     refreshBar: refreshBar,
     setMode: setMode,

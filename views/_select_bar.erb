@@ -4,7 +4,7 @@
     <div class="merge-bar-top">
       <div>
         <p class="merge-bar-status" role="status"><strong><span data-merge-count>0</span> selected.</strong> <span data-bulk-note></span></p>
-        <p class="merge-bar-hints" role="status" aria-atomic="false"><span data-bulk-limit></span> <span data-bulk-ideas></span> <span data-bulk-reminders></span> <span data-merge-hint></span></p>
+        <p class="merge-bar-hints" role="status" aria-atomic="false"><span data-bulk-limit></span> <span data-bulk-ideas></span> <span data-bulk-skip-limit></span> <span data-merge-hint></span></p>
       </div>
       <button type="button" class="btn btn-ghost btn-sm" data-merge-cancel>Cancel</button>
     </div>
@@ -24,7 +24,7 @@
       <button type="button" class="btn btn-ghost btn-sm" data-merge-open disabled>Compare &amp; merge</button>
     </div>
   </div>
-  <%# In place of the controls while events are being added (public/js/one-at-a-time.js). %>
+  <%# In place of the controls while events are being added or removed (public/js/one-at-a-time.js). %>
   <div class="merge-bar-run" data-bulk-run hidden>
     <p class="merge-bar-status" id="bulk-progress" role="status" data-bulk-progress></p>
     <button type="button" class="btn btn-secondary btn-sm" data-bulk-stop aria-describedby="bulk-progress">Stop</button>
