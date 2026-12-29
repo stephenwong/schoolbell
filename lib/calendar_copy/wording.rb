@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../validation_constants"
 require_relative "../view_helpers"
 
 module SchoolBell
@@ -11,7 +12,7 @@ module SchoolBell
       LISTED_DAYS = 3
 
       def changes
-        [*(timetable_changes if resets_single_days?),
+        [*(timetable_changes if resets_single_days?), (evening_change if evening_differs?),
          skip_change("Will skip", newly_skipped), skip_change("Will remind you again on", back_on)].compact
       end
 
@@ -28,6 +29,13 @@ module SchoolBell
         words = ["New days: #{days_phrase}", date_change("first day", :start_date),
                  date_change("end date", :end_date), "New time: #{clock_time}"]
         words.zip(timetable(routine), timetable(saved)).filter_map { |text, now, before| text if now != before }
+      end
+
+      def evening_change
+        time = evening_of(routine)
+        return "No evening reminder" if time == ValidationConstants::NO_EVENING_REMINDER
+
+        "New evening reminder: #{clock.format_clock_time(time)}"
       end
 
       def days_phrase = sentence(DAY_NAMES.values_at(*(DAY_NAMES.keys & Array(routine[:days_of_week]))))

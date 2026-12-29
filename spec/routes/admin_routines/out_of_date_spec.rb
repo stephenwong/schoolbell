@@ -73,6 +73,17 @@ RSpec.describe "Routines whose calendar entry is out of date" do
     expect(rows).to eq({})
   end
 
+  it "asks about a new evening reminder without warning about single days", :aggregate_failures do
+    expect(rows).to eq({})
+    repo.update_routine_fields(fp, { evening_time: "none" })
+
+    expect(rows).to eq("Library" => ["No evening reminder"])
+    expect(text(page.at_css(".out-of-date-row"))).not_to include("may go back to normal")
+    expect(update(form)).to eq(["true", "Up to date in your calendar."])
+    expect(repo.get_routine(fp)).to include(evening_time: "none")
+    expect(rows).to eq({})
+  end
+
   it "shows a new list first, and sends it on the second press" do
     day_off("2027-03-01")
     rows

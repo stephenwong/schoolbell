@@ -18,8 +18,6 @@ module SchoolBell
       WEEKDAY_TO_WDAY = ValidationConstants::WEEKDAY_TO_WDAY
       DEFAULT_REMINDER_TIME = ValidationConstants::DEFAULT_REMINDER_TIME
       DURATION_SECONDS = 15 * 60
-      NIGHT_BEFORE_HOUR = 19
-      NIGHT_BEFORE_MINUTE = 30
       MINUTES_PER_DAY = 24 * 60
       TRANSPARENCY = "transparent"
       COLOR_ID = "2" # Google Calendar "Sage" green
@@ -54,7 +52,7 @@ module SchoolBell
           "recurrence" => [build_rrule(days, parsed_end), *build_exdate(skips, hour, minute)],
           "transparency" => TRANSPARENCY,
           "colorId" => COLOR_ID,
-          "reminders" => build_reminders(hour, minute)
+          "reminders" => build_reminders((hour * 60) + minute, data)
         }
         # Always present (even when empty): on PATCH an omitted description
         # means "leave unchanged" in the Calendar API, while "" clears it —
@@ -137,18 +135,17 @@ module SchoolBell
         ["EXDATE;TZID=#{@calendar_timezone}:#{skips.map { |date| date.strftime("%Y%m%d") + time }.join(",")}"]
       end
 
-      def build_reminders(hour, minute)
-        reminder_minutes = (hour * 60) + minute
-        night_before_minutes = (NIGHT_BEFORE_HOUR * 60) + NIGHT_BEFORE_MINUTE
-        offset_minutes = reminder_minutes + (MINUTES_PER_DAY - night_before_minutes)
+      # One at the routine's own time, and one the evening before unless it has none.
+      def build_reminders(reminder_minutes, data)
+        offsets = [0]
+        evening = FieldLookup.non_empty_str(data, :evening_time) || ValidationConstants::DEFAULT_EVENING_TIME
+        unless evening == ValidationConstants::NO_EVENING_REMINDER
+          hour, minute = WallClock.parse_hour_minute(evening)
+          offsets << (reminder_minutes + MINUTES_PER_DAY - ((hour * 60) + minute))
+        end
 
-        {
-          "useDefault" => false,
-          "overrides" => [
-            { "method" => "popup", "minutes" => 0 },
-            { "method" => "popup", "minutes" => offset_minutes }
-          ]
-        }
+        { "useDefault" => false,
+          "overrides" => offsets.map { |minutes| { "method" => "popup", "minutes" => minutes } } }
       end
 
       def build_summary(data, children)

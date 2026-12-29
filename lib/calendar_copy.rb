@@ -29,9 +29,11 @@ module SchoolBell
       routine[:status] == "synced" && FieldLookup.calendar_linked?(routine)
     end
 
-    # A routine added before copies were saved only asks if it has days to skip.
+    # A routine added before copies were saved only asks if it has days to skip, or
+    # another evening reminder than the usual one that it was added with.
     def out_of_date?
       return false unless in_calendar?
+      return true if evening_differs?
       return skips.upcoming.any? unless saved
 
       reschedules? || skips_differ? || more_days_soon?
@@ -46,7 +48,7 @@ module SchoolBell
 
     # Changes whenever the row on the update page would say something else.
     def version
-      Digest::SHA256.hexdigest([*timetable(routine), *skips.upcoming.map(&:iso8601)].join("|"))
+      Digest::SHA256.hexdigest([*timetable(routine), evening_of(routine), *skips.upcoming.map(&:iso8601)].join("|"))
     end
 
     private
@@ -54,6 +56,15 @@ module SchoolBell
     def saved = routine[:calendar_copy]
 
     def reschedules? = !saved.nil? && timetable(routine) != timetable(saved)
+
+    # Not part of the timetable, because Google leaves single days alone for this
+    # (tested on 2026-12-27).
+    def evening_differs? = evening_of(routine) != evening_of(saved || {})
+
+    def evening_of(record)
+      time = record[:evening_time].to_s
+      time.empty? ? ValidationConstants::DEFAULT_EVENING_TIME : time
+    end
 
     def timetable(record)
       [Array(record[:days_of_week]).sort.join(","), record[:start_date].to_s, record[:end_date].to_s, time_of(record)]

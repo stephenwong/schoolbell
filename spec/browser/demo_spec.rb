@@ -78,6 +78,7 @@ RSpec.describe "Trying the demo in a real browser" do
     page.find("##{card}").check("Fri")
     page.find("##{card}").fill_in("Term / label", with: "Summer term")
     page.find("##{card}").fill_in("Morning reminder", with: "06:30")
+    page.find("##{card}").check("No evening reminder")
     page.find("##{card}").click_button("Save changes")
     page.find("##{card}").click_button("Add to Calendar")
 
@@ -89,5 +90,6 @@ RSpec.describe "Trying the demo in a real browser" do
     page.find("##{card}").click_button("Edit")
     expect(["Term / label", "Morning reminder"].map { |label| page.find("##{card}").find_field(label).value })
       .to eq(["Summer term", "06:30"])
+    expect(page.find("##{card}").has_checked_field?("No evening reminder")).to be(true)
   end
 end

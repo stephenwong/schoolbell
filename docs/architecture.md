@@ -69,7 +69,7 @@ Presenters hold the logic and the helper modules pass calls to them. `CardSearch
 
 - **`search.js`** owns the search box, matching, highlights and the `?q=` and `?tab=` address.
 - **`filters.js`** owns tabs, year filtering, sorting, past dates and week dividers for Events.
-- **`routines.js`** does the same for Routines, using the `filters.js` functions.
+- **`routines.js`** does the same for Routines, using the `filters.js` functions. It also keeps the evening reminder's time and its "No evening reminder" box in step on the routine form.
 - **`bulk-select.js`** owns ticking events, the week and year shortcuts, and which ticked events the bar's Add and Skip buttons change. It also writes the one question that Skip asks, and sends the events it counted. The shortcuts tick only events to review, and pass over events marked "Double-check" or "Possible duplicate".
 - **`one-at-a-time.js`** presses the button on each chosen card in turn, with progress and a Stop button. The list is locked until it ends. A card that fails keeps its reason and the rest carry on, but a problem that would stop them all, such as an expired sign-in or a lost connection, ends the run.
 - **`bulk-add.js`** uses it to add the ticked events, **`bulk-remove.js`** to take the events that the bar has just skipped out of Google Calendar, and **`update-all.js`** to update the routines that are out of date.
@@ -115,7 +115,7 @@ Both use plain Ruby rules when the Decisions API is unavailable or time is short
 ## Google Calendar: `lib/calendar/`
 
 - **`sync_service.rb`** adds or updates an item without creating a second copy. It looks for an existing calendar event first (ADR-020, adopt before insert). It also removes an entry by its saved ID, and only when a parent skips the item or presses Remove from Calendar (ADR-034).
-- **`event_builder.rb`** and **`routine_builder.rb`** build what is sent. Routines become weekly repeating events that skip days with no school.
+- **`event_builder.rb`** and **`routine_builder.rb`** build what is sent. Routines become weekly repeating events that skip days with no school. Each has an alert at its own time, and one the evening before (7:30pm unless a parent changes it or turns it off).
 - **`reminder_builder.rb`** and **`sync_service/reminders.rb`** handle the reminder for a to-do. With `care_reminder_builder.rb` they also handle the one to arrange care. Both are deleted only by saved ID or by their own stamp (ADR-031, to-do reminders, and ADR-033).
 - **`calendar_client.rb`** is a small hand-written REST client (ADR-022, REST clients over Google SDKs).
 

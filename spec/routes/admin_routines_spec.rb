@@ -301,6 +301,32 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(last_response.body).to include("weekday")
       end
 
+      it "saves the evening reminder's time, the usual one if it's blank, or none" do
+        saved = {
+          "a page without the box" => {}, "blank" => { "evening_time" => "" },
+          "a time" => { "evening_time" => "20:15" }, "noon" => { "evening_time" => "12:00" },
+          "ticked" => { "evening_time" => "", "no_evening_reminder" => "1" },
+          "ticked with an old time" => { "evening_time" => "09:00", "no_evening_reminder" => "1" }
+        }.to_h do |name, fields|
+          post_with_csrf("/routines", { "title" => name, "days_of_week" => ["MO"] }.merge(fields), csrf: csrf)
+          [name, deps[:repo].list_routines.find { |routine| routine[:title] == name }[:evening_time]]
+        end
+
+        expect(saved).to eq("a page without the box" => "19:30", "blank" => "19:30", "a time" => "20:15",
+                            "noon" => "12:00", "ticked" => "none", "ticked with an old time" => "none")
+      end
+
+      it "refuses an evening reminder before noon, or one that isn't a time" do
+        expect(deps[:repo]).not_to receive(:create_routine)
+
+        seen = %w[11:59 00:00 25:00].map do |time|
+          post_with_csrf("/routines", { "title" => "Band", "days_of_week" => ["MO"], "evening_time" => time },
+                         csrf: csrf)
+          [last_response.status, last_response.body]
+        end
+        expect(seen.uniq).to eq([[422, "The evening reminder must be between noon and 11:59 PM"]])
+      end
+
       it "rejects creating a routine whose name is blank once cleaned" do
         expect(deps[:repo]).not_to receive(:create_routine)
 
@@ -391,7 +417,7 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(sent.last).to eq(%w[2026-05-05 2026-06-09])
         expect(deps[:repo].get_routine(routine_fp)[:calendar_copy]).to eq(
           days_of_week: ["TU"], start_date: "2026-04-20", end_date: "2026-06-26", reminder_time: "07:00",
-          skip_dates: %w[2026-05-05 2026-06-09], covered_until: "2026-06-26"
+          evening_time: "19:30", skip_dates: %w[2026-05-05 2026-06-09], covered_until: "2026-06-26"
         )
 
         form = { "title" => "Library Day", "days_of_week" => ["TU"], "runs_without_school" => "1",

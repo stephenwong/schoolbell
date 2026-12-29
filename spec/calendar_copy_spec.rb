@@ -21,7 +21,7 @@ RSpec.describe SchoolBell::CalendarCopy do
   def updated(routine, rule, today: self.today)
     skips = rule.skips_for(routine, today: today)
     routine.merge(calendar_copy: {
-                    **routine.slice(:days_of_week, :start_date, :end_date, :reminder_time),
+                    **routine.slice(:days_of_week, :start_date, :end_date, :reminder_time, :evening_time),
                     skip_dates: skips.dates.map(&:iso8601), covered_until: skips.covered_until.iso8601
                   })
   end
@@ -33,6 +33,9 @@ RSpec.describe SchoolBell::CalendarCopy do
     seen = {
       "nothing changed" => [{}, "2027-03-08"], "days in another order" => [{ days_of_week: ["MO"] }, "2027-03-08"],
       "new time" => [{ reminder_time: "08:00" }, "2027-03-08"], "new day" => [{ days_of_week: ["TU"] }, "2027-03-08"],
+      "new evening time" => [{ evening_time: "20:00" }, "2027-03-08"],
+      "no evening reminder" => [{ evening_time: "none" }, "2027-03-08"],
+      "the usual evening time" => [{ evening_time: "19:30" }, "2027-03-08"],
       "new first day" => [{ start_date: "2027-02-15" }, "2027-03-08"], "no end" => [{ end_date: nil }, "2027-03-08"],
       "another day off" => [{}, "2027-03-08", "2027-03-15"], "a day off taken back" => [{}],
       "runs without school" => [{ runs_without_school: true }, "2027-03-08"],
@@ -42,8 +45,8 @@ RSpec.describe SchoolBell::CalendarCopy do
     }.transform_values { |(changes, *days_off)| copy(before.merge(changes), rule(*days_off)).out_of_date? }
 
     expect(seen.select { |_name, out| out }.keys).to eq(
-      ["new time", "new day", "new first day", "no end", "another day off", "a day off taken back",
-       "runs without school"]
+      ["new time", "new day", "new evening time", "no evening reminder", "new first day", "no end", "another day off",
+       "a day off taken back", "runs without school"]
     )
   end
 
@@ -61,12 +64,26 @@ RSpec.describe SchoolBell::CalendarCopy do
     expect(kept.map(&:settled?)).to eq([false, false])
   end
 
+  it "asks about a new evening reminder on a routine added before this was saved" do
+    # Its end leaves no day to skip, so only the evening reminder can differ.
+    older = routine.merge(end_date: "2027-03-22")
+    seen = [{}, { evening_time: "19:30" }, { evening_time: "20:00" }, { evening_time: "none" },
+            { reminder_time: "08:00" }].map do |changes|
+      now = copy(older.merge(changes), rule)
+      [now.out_of_date?, now.changes]
+    end
+
+    expect(seen).to eq([[false, []], [false, []], [true, ["New evening reminder: 8:00 PM"]],
+                        [true, ["No evening reminder"]], [false, []]])
+  end
+
   it "is up to date straight after an update", :aggregate_failures do
     off = { start_date: "2099-06-01", title: "Pupil Free Day", status: "approved", no_school: true, year_groups: [] }
     late_rule = SchoolBell::NoSchool.new(events: [off], dates: [], children: [])
     [
       [routine, rule], [routine.merge(runs_without_school: true), rule("2027-03-08")],
-      [routine, rule("2027-02-08")], [routine.merge(end_date: nil), rule], [routine.merge(end_date: nil), late_rule]
+      [routine, rule("2027-02-08")], [routine.merge(end_date: nil), rule], [routine.merge(end_date: nil), late_rule],
+      [routine.merge(evening_time: "none"), rule]
     ].each { |saved, days| expect(copy(updated(saved, days), days)).to be_settled }
   end
 
@@ -103,14 +120,17 @@ RSpec.describe SchoolBell::CalendarCopy do
       [{ start_date: "2027-02-15", end_date: "2027-03-22" }, "2027-03-08"] => [
         "New first day: Mon 15 Feb", "New end date: Mon 22 Mar"
       ],
-      [{ days_of_week: %w[WE MO] }, "2027-03-08"] => ["New days: Mon and Wed"]
+      [{ days_of_week: %w[WE MO] }, "2027-03-08"] => ["New days: Mon and Wed"],
+      [{ reminder_time: "08:00", evening_time: "20:15" }] => [
+        "New time: 8:00 AM", "New evening reminder: 8:15 PM", "Will remind you again on Mon 8 Mar"
+      ]
     }
     seen = changes.keys.to_h { |key| [key, copy(before.merge(key.first), rule(*key.drop(1))).changes] }
 
     expect(seen).to eq(changes)
     expect(copy(before.merge(end_date: nil), rule("2027-03-08")).changes.first).to eq("No end date")
     expect(copy(before.merge(reminder_time: "08:00"), rule("2027-03-08")).resets_single_days?).to be(true)
-    expect(copy(before, rule).resets_single_days?).to be(false)
+    expect(copy(before.merge(evening_time: "none"), rule).resets_single_days?).to be(false)
   end
 
   it "doesn't say that a day off which no longer fits is a school day" do
@@ -143,10 +163,11 @@ RSpec.describe SchoolBell::CalendarCopy do
 
   it "has a new version whenever the row would say something else" do
     before = updated(routine, rule)
-    versions = [[{}], [{ runs_without_school: true }], [{ reminder_time: "08:00" }], [{}, "2027-03-15"], [{}]]
+    versions = [[{}], [{ runs_without_school: true }], [{ reminder_time: "08:00" }], [{}, "2027-03-15"],
+                [{ evening_time: "none" }], [{}]]
                .map { |changes, *off| copy(before.merge(changes), rule(*off)).version }
 
-    expect(versions.uniq.size).to eq(4)
+    expect(versions.uniq.size).to eq(5)
     expect(versions.first).to eq(versions.last)
   end
 end

@@ -55,7 +55,7 @@ flowchart LR
 - ✅ **To-do list:** what is due soonest, one tick for the whole family, your own wording, and an optional calendar reminder with an alert at 9pm the night before.
 - 🔎 **Search** titles, places, notes, dates, year groups and children's names, such as "gold coin" or "term 4 week 3".
 - 🙈 **Hidden words:** hide events your family never goes to, such as Mass or band, with keep words for exceptions. Nothing is deleted.
-- 🎒 **Weekly routines** such as sport and library day, added as morning reminders that skip holidays and days with no school. When those days change, one page lists the routines to update.
+- 🎒 **Weekly routines** such as sport and library day, added as reminders in the morning and the evening before, at times you choose. They skip holidays and days with no school. When those days change, one page lists the routines to update.
 - 🔗 **Links back to the source:** every event shows which newsletter it came from.
 - 🗑️ **Skip clears the calendar too:** skipping something you have added asks first, then takes it out of Google Calendar.
 - 📅 **Safe to repeat:** scanning or adding something again updates it instead of creating a copy.

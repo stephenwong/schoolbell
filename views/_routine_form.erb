@@ -1,6 +1,9 @@
 <% weekdays = [["MO", "Mon"], ["TU", "Tue"], ["WE", "Wed"], ["TH", "Thu"], ["FR", "Fri"]] %>
 <% selected_days = Array(routine[:days_of_week]).map { |d| d.to_s.upcase } %>
 <% reminder_time = routine[:reminder_time].to_s.empty? ? SchoolBell::ValidationConstants::DEFAULT_REMINDER_TIME : routine[:reminder_time] %>
+<% usual_evening = SchoolBell::ValidationConstants::DEFAULT_EVENING_TIME %>
+<% no_evening = routine[:evening_time] == SchoolBell::ValidationConstants::NO_EVENING_REMINDER %>
+<% evening_time = routine[:evening_time].to_s.empty? ? usual_evening : routine[:evening_time] %>
 
 <div class="form-field form-field-wide">
   <label for="<%= id_prefix %>-title">Routine name</label>
@@ -22,6 +25,13 @@
   <input id="<%= id_prefix %>-reminder-time" type="time" name="reminder_time" value="<%= reminder_time %>">
 </div>
 
+<%# routines.js keeps the time and the box in step. %>
+<div class="form-field">
+  <label for="<%= id_prefix %>-evening-time">Evening reminder</label>
+  <input id="<%= id_prefix %>-evening-time" type="time" min="<%= SchoolBell::ValidationConstants::EARLIEST_EVENING_TIME %>" name="evening_time" value="<%= evening_time unless no_evening %>" data-usual-time="<%= usual_evening %>">
+  <label class="checkbox-label"><input type="checkbox" name="no_evening_reminder" value="1"<%= " checked" if no_evening %>> No evening reminder</label>
+</div>
+
 <div class="form-field">
   <label for="<%= id_prefix %>-start-date">Start date</label>
   <input id="<%= id_prefix %>-start-date" type="date" min="<%= SchoolBell::ValidationConstants::EARLIEST_TYPED_DATE %>" max="<%= SchoolBell::ValidationConstants::LATEST_TYPED_DATE %>" name="start_date" value="<%= routine[:start_date] %>">
@@ -31,7 +41,7 @@
   <label for="<%= id_prefix %>-end-date">End date</label>
   <input id="<%= id_prefix %>-end-date" type="date" min="<%= SchoolBell::ValidationConstants::EARLIEST_TYPED_DATE %>" max="<%= SchoolBell::ValidationConstants::LATEST_TYPED_DATE %>" name="end_date" value="<%= routine[:end_date] %>">
 </div>
-<p class="form-note form-field-wide">Leave a date blank to use the term above. A routine you don't add to your calendar is kept at least 180 days after it ends, or after the last change if it has no end.</p>
+<p class="form-note form-field-wide">The evening reminder comes the day before. Leave a date blank to use the term above. A routine you don't add to your calendar is kept at least 180 days after it ends, or after the last change if it has no end.</p>
 
 <fieldset class="form-field form-field-wide day-picker-fieldset">
   <legend>Days of week</legend>

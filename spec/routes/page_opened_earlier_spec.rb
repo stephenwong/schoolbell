@@ -68,6 +68,26 @@ RSpec.describe "Saving from a page that was opened earlier" do
     expect(repo.get_routine(fp1)).to include(reminder_time: "07:30", days_of_week: ["WE"], start_date: day)
   end
 
+  it "saves the evening reminder when only its box or its time was changed, and otherwise leaves it" do
+    seed_routine(fp1, title: "Library Day", days_of_week: ["WE"], start_date: day)
+    save = lambda do |changed, **fields|
+      form = { "title" => "Library Day", "days_of_week" => ["WE"], "evening_time" => "19:30", "changed" => changed }
+      post_with_csrf("/routines/#{fp1}/edit", form.merge(fields.transform_keys(&:to_s)), csrf: csrf, htmx: true)
+      repo.get_routine(fp1)[:evening_time]
+    end
+
+    expect(save.call("no_evening_reminder", no_evening_reminder: "1")).to eq("none")
+    expect(save.call("title")).to eq("none")
+    expect(save.call("evening_time", evening_time: "20:15")).to eq("20:15")
+    expect(save.call("reminder_time")).to eq("20:15")
+    expect(save.call("no_evening_reminder")).to eq("19:30")
+
+    # A page from before the evening reminder, whose form doesn't say what changed.
+    repo.update_routine_fields(fp1, { evening_time: "none" })
+    post_with_csrf("/routines/#{fp1}/edit", { "title" => "Library", "days_of_week" => ["WE"] }, csrf: csrf, htmx: true)
+    expect(repo.get_routine(fp1)).to include(title: "Library", evening_time: "none")
+  end
+
   describe "a button for the whole list" do
     before { [fp1, fp2].each { |fingerprint| seed_notice(fingerprint, title: "Cake Stall", start_date: day) } }
 

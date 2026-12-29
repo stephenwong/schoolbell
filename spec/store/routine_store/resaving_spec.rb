@@ -105,12 +105,12 @@ RSpec.describe SchoolBell::Store::RoutineStore, "saving the same routine again" 
 
   it "keeps what a parent typed for a routine they added, and fills in what they left out" do
     typed = routines.create({ title: "Library day", year_groups: ["Year 3"], days_of_week: ["TH"],
-                              start_date: "2026-08-04", reminder_time: "07:30" })
+                              start_date: "2026-08-04", reminder_time: "07:30", evening_time: "none" })
 
     saved = routines.upsert(typed[:fingerprint], term_three)
 
     expect(saved).to include(title: "Library day", days_of_week: ["TH"], start_date: "2026-08-04",
-                             end_date: "2026-09-25", effective_label: "Term 3")
+                             evening_time: "none", end_date: "2026-09-25", effective_label: "Term 3")
   end
 
   it "takes nothing from the next term while the dates a parent typed are still running" do

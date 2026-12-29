@@ -204,6 +204,40 @@ RSpec.describe "Interactions in a real browser" do
     expect(page.has_no_css?("#routine-#{"a" * 64}")).to be(true)
   end
 
+  it "keeps the evening time and its No evening reminder box in step, and sends no time before noon",
+     :aggregate_failures do
+    seed_routine("a" * 64, title: "Library Day", year_groups: [], evening_time: "20:15")
+    page.visit "/routines"
+    card = page.find("#routine-#{"a" * 64}")
+    card.click_button("Edit")
+    time = -> { card.find_field("Evening reminder").value }
+    tick_and_untick = lambda do
+      card.check("No evening reminder")
+      ticked = time.call
+      card.uncheck("No evening reminder")
+      [ticked, time.call]
+    end
+    expect(tick_and_untick.call).to eq(["", "20:15"])
+    card.fill_in("Evening reminder", with: "21:00")
+    expect(tick_and_untick.call).to eq(["", "21:00"])
+    card.check("No evening reminder")
+    card.fill_in("Evening reminder", with: "09:00")
+    expect(card.has_unchecked_field?("No evening reminder")).to be(true)
+    card.click_button("Save changes")
+    expect(page.has_css?("#routine-#{"a" * 64} input[name=evening_time]:focus:invalid")).to be(true)
+    page.driver.browser.network.wait_idle
+    expect(page.driver.browser.network.traffic.map(&:url).grep(%r{/edit\z})).to eq([])
+
+    card.check("No evening reminder")
+    card.click_button("Save changes")
+    expect(page.has_no_css?("#routine-edit-#{"a" * 64}")).to be(true)
+    expect(deps[:repo].get_routine("a" * 64)[:evening_time]).to eq("none")
+    page.find("#routine-#{"a" * 64}").click_button("Edit")
+    expect(page.has_checked_field?("No evening reminder")).to be(true)
+    page.find("#routine-#{"a" * 64}").uncheck("No evening reminder")
+    expect(page.find("#routine-#{"a" * 64}").find_field("Evening reminder").value).to eq("19:30")
+  end
+
   it "sends nothing when a routine's edit form is saved with no day ticked" do
     seed_routine("a" * 64, title: "Library Day", year_groups: [])
     page.visit "/routines"

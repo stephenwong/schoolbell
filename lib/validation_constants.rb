@@ -34,6 +34,10 @@ module SchoolBell
     WEEKDAY_TO_WDAY = { "MO" => 1, "TU" => 2, "WE" => 3, "TH" => 4, "FR" => 5 }.freeze
     WDAY_TO_WEEKDAY = { 1 => "MO", 2 => "TU", 3 => "WE", 4 => "TH", 5 => "FR" }.freeze
     DEFAULT_REMINDER_TIME = "07:00"
+    # A routine's evening reminder, the day before (BL-008).
+    DEFAULT_EVENING_TIME = "19:30"
+    EARLIEST_EVENING_TIME = "12:00"
+    NO_EVENING_REMINDER = "none"
     MIDNIGHT = "00:00"
     REVIEW_THRESHOLD = 0.7
     # Extracted AI output allows longer labels than the manual admin form.

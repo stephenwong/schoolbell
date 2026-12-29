@@ -158,10 +158,17 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     )
   end
 
-  it "computes reminder offsets from a non-default reminder_time" do
-    event = builder.build(minimal_routine.merge(reminder_time: "06:30"))
+  it "reminds at the routine's time, and at its own evening time the day before" do
+    minutes = {
+      "earlier morning" => { reminder_time: "06:30" }, "later evening" => { evening_time: "20:15" },
+      "noon" => { evening_time: "12:00" }, "last minute" => { evening_time: "23:59" },
+      "blank evening" => { evening_time: "" }, "no evening" => { evening_time: "none" }
+    }.transform_values do |attrs|
+      builder.build(minimal_routine.merge(attrs))["reminders"]["overrides"].map { |popup| popup["minutes"] }
+    end
 
-    expect(event["reminders"]["overrides"].map { |o| o["minutes"] }).to contain_exactly(0, 660)
+    expect(minutes).to eq("earlier morning" => [0, 660], "later evening" => [0, 645], "noon" => [0, 1140],
+                          "last minute" => [0, 421], "blank evening" => [0, 690], "no evening" => [0])
   end
 
   it "builds when the snapped first occurrence equals end_date (#4 boundary)" do

@@ -37,7 +37,16 @@ module SchoolBell
       req.halt 422, "Select at least one weekday for the routine" if attrs["days_of_week"].empty?
       ensure_dates!(req)
       ensure_ends_after_start!(req)
+      ensure_evening_time!(req, attrs)
       attrs
+    end
+
+    # A blank time means the usual one, and the box wins over any time.
+    def ensure_evening_time!(req, attrs)
+      typed = safe_utf8(req.params["evening_time"]).strip
+      return if typed.empty? || [typed, ValidationConstants::NO_EVENING_REMINDER].include?(attrs["evening_time"])
+
+      req.halt 422, "The evening reminder must be between noon and 11:59 PM"
     end
 
     # Without its end, the routine would repeat for ever.

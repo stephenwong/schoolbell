@@ -21,13 +21,16 @@ module SchoolBell
       DEFAULT_REMINDER_TIME = ValidationConstants::DEFAULT_REMINDER_TIME
 
       MUTABLE_ROUTINE_FIELDS = %i[
-        title year_groups days_of_week effective_label start_date end_date reminder_time runs_without_school
+        title year_groups days_of_week effective_label start_date end_date reminder_time evening_time
+        runs_without_school
       ].freeze
       UPSERTABLE_ROUTINE_FIELDS = (MUTABLE_ROUTINE_FIELDS + %i[
         status cal_event_id sync_status source newsletter_sha256 newsletter_sha256s source_quote confidence
         needs_review edited_fields issued_on calendar_copy
       ]).freeze
-      CALENDAR_COPY_FIELDS = %i[days_of_week start_date end_date reminder_time skip_dates covered_until].freeze
+      CALENDAR_COPY_FIELDS = %i[
+        days_of_week start_date end_date reminder_time evening_time skip_dates covered_until
+      ].freeze
 
       # What Google Calendar was given, to notice when it is out of date (BL-037).
       def self.calendar_copy(sent) = sent.slice(*CALENDAR_COPY_FIELDS)
@@ -121,6 +124,7 @@ module SchoolBell
           start_date: data[:start_date],
           end_date: data[:end_date],
           reminder_time: data[:reminder_time] || DEFAULT_REMINDER_TIME,
+          evening_time: data[:evening_time] || ValidationConstants::DEFAULT_EVENING_TIME,
           source: data[:source] || "extracted",
           status: data[:status] || "pending",
           cal_event_id: data[:cal_event_id],

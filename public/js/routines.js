@@ -166,6 +166,19 @@
     revealRoutineHashTarget();
   }
 
+  // A blank time with the box unticked would mean the usual time, so show it. Typing
+  // a time unticks the box, which would otherwise win over it (BL-008).
+  document.addEventListener("input", function (event) {
+    var form = event.target.form;
+    var time = form && form.elements.evening_time;
+    if (!time) return;
+    var none = form.elements.no_evening_reminder;
+    if (event.target === time && time.value) none.checked = false;
+    if (event.target !== none) return;
+    if (none.checked) time.beforeTick = time.value;
+    time.value = none.checked ? "" : time.beforeTick || time.defaultValue || time.getAttribute("data-usual-time");
+  });
+
   window.SchoolBellRoutines = {
     applyRoutineStatusFilter: applyRoutineStatusFilter,
     initRoutines: initRoutines,

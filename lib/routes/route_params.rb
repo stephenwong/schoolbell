@@ -12,6 +12,7 @@ module SchoolBell
     MAX_CHILD_ROWS = 20
     SAVED_TOGETHER = [%w[start_date end_date], %w[start_time end_time]].freeze
     DATE_FIELDS = %w[start_date end_date deadline].freeze
+    NO_EVENING_BOX = "no_evening_reminder"
 
     private
 
@@ -86,7 +87,17 @@ module SchoolBell
       }
       box = "runs_without_school"
       attrs[box] = TRUTHY_VALUES.include?(params[box]) if params.key?(box)
+      attrs["evening_time"] = evening_time(params) if params.key?("evening_time") || params.key?(NO_EVENING_BOX)
       attrs
+    end
+
+    # A demo card sends back "none" as the time.
+    def evening_time(params)
+      none = ValidationConstants::NO_EVENING_REMINDER
+      return none if TRUTHY_VALUES.include?(params[NO_EVENING_BOX]) || params["evening_time"] == none
+
+      time = valid_time(params["evening_time"])
+      time && time >= ValidationConstants::EARLIEST_EVENING_TIME ? time : ValidationConstants::DEFAULT_EVENING_TIME
     end
 
     # Drops the fields that weren't changed on the page (public/js/own-changes.js),
@@ -98,6 +109,7 @@ module SchoolBell
       SAVED_TOGETHER.each { |pair| names |= pair if names.intersect?(pair) }
       # A typed start time doesn't show while the event is saved as all day.
       names |= ["all_day"] if names.include?("start_time") && attrs["start_time"]
+      names |= ["evening_time"] if names.include?(NO_EVENING_BOX)
       attrs.slice(*names)
     end
 
