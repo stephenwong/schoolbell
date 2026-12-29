@@ -66,6 +66,14 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       expect(fallback.decide_event(event, [], term.call("2026-10-12", "2026-12-18"))[:action]).to eq(:routine_overlap)
       expect(fallback.decide_event(event, [], term.call("2026-07-21", "2026-09-25"))[:action]).to eq(:new)
       expect(fallback.decide_event(event, [], term.call("2027-02-02", nil))[:action]).to eq(:new)
+
+      # 10 November 2026 is the second Tuesday, in the week from Monday the 9th.
+      patterns = [
+        { repeats: "fortnightly", fortnight_from: "2026-10-26" },
+        { repeats: "fortnightly", fortnight_from: "2026-11-02" },
+        { repeats: "fortnightly" }, { repeats: "monthly", month_week: 2 }, { repeats: "monthly", month_week: 1 }
+      ].map { |pattern| fallback.decide_event(event, [], [routine.merge(pattern)])[:action] }
+      expect(patterns).to eq(%i[routine_overlap new new routine_overlap new])
     end
 
     it "returns zero similarity when either token list is empty" do

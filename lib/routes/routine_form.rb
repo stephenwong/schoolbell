@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "../routine_days"
 require_relative "../term_calendar"
 require_relative "route_params"
 
@@ -12,18 +13,55 @@ module SchoolBell
     private
 
     def routine_from_form(req)
-      with_term_dates(checked_routine_params(req))
+      with_term_dates(with_fortnight(req, checked_routine_params(req)))
     end
 
     def routine_edits(req, routine)
-      with_term_dates(only_changed(checked_routine_params(req), req.params["changed"]), saved: routine)
+      edits = only_changed(checked_routine_params(req), req.params["changed"])
+      with_term_dates(with_fortnight(req, edits, saved: routine), saved: routine)
+    end
+
+    # The week of a fortnightly routine comes from a start date that a parent typed,
+    # never from one that the term fills in. Another choice forgets the old week.
+    def with_fortnight(req, edits, saved: {})
+      repeats = edits.fetch("repeats") { RoutineDays.new(saved).repeats }
+      edits = edits.merge("fortnight_from" => nil) if repeats != RoutineDays.new(saved).repeats
+      start = typed_start_date(req, saved) if repeats == RoutineDays::FORTNIGHTLY
+      return edits unless start
+
+      weekdays = edits.fetch("days_of_week") { saved[:days_of_week] }
+      first = RoutineDays.new({ days_of_week: weekdays }).first_from(start)
+      first ? edits.merge("fortnight_from" => RoutineDays.monday_of(first).iso8601) : edits
+    end
+
+    # What a week button on a card saves. Nil if its page showed something else.
+    def week_chosen(req, routine)
+      date = valid_iso_date(req.params["date"])
+      req.halt 422, "Choose one of the weeks shown" unless date
+
+      saved = RoutineDays.new(routine)
+      shown = RoutineDays.new({ repeats: RoutineDays::FORTNIGHTLY, fortnight_from: safe_utf8(req.params["shown"]) })
+      return unless saved.fortnightly? && saved.week == shown.week
+
+      { fortnight_from: RoutineDays.monday_of(Date.iso8601(date)).iso8601 }
+    end
+
+    # Changing only the end date sends both dates, so this looks for the start itself.
+    def typed_start_date(req, saved)
+      changed = req.params["changed"]
+      return if changed.is_a?(String) && !safe_utf8(changed).split(",").include?("start_date")
+
+      typed = valid_iso_date(req.params["start_date"])
+      Date.iso8601(typed) if typed && typed != saved[:start_date]
     end
 
     # The dates in `edits` that come from the term and not from the parent, who may
     # have left one of the two blank. Changing the label chooses its dates too.
     def dates_filled_in(req, edits)
       typed = only_changed(edits, req.params["changed"])
-      typed.key?("effective_label") ? [] : (edits.keys - typed.keys) | dates_left_blank(req, typed)
+      return [] if typed.key?("effective_label")
+
+      (edits.keys & %w[start_date end_date]).difference(typed.keys) | dates_left_blank(req, typed)
     end
 
     def dates_left_blank(req, typed)
@@ -38,6 +76,7 @@ module SchoolBell
       ensure_dates!(req)
       ensure_ends_after_start!(req)
       ensure_evening_time!(req, attrs)
+      ensure_monthly_choice!(req, attrs)
       attrs
     end
 
@@ -47,6 +86,14 @@ module SchoolBell
       return if typed.empty? || [typed, ValidationConstants::NO_EVENING_REMINDER].include?(attrs["evening_time"])
 
       req.halt 422, "The evening reminder must be between noon and 11:59 PM"
+    end
+
+    # public/js/busy-forms.js asks for these first, in the same words.
+    def ensure_monthly_choice!(req, attrs)
+      return unless attrs["repeats"] == RoutineDays::MONTHLY
+
+      req.halt 422, "Choose which week of the month the routine is on" unless attrs["month_week"]
+      req.halt 422, "Choose only one weekday for a monthly routine" unless attrs["days_of_week"].one?
     end
 
     # Without its end, the routine would repeat for ever.

@@ -4,6 +4,7 @@ require "date"
 require "tzinfo"
 require_relative "../validation_constants"
 require_relative "../field_lookup"
+require_relative "../routine_days"
 require_relative "errors"
 require_relative "matching_children"
 require_relative "text_cleaner"
@@ -15,7 +16,6 @@ module SchoolBell
       include MatchingChildren
 
       WEEKDAYS = ValidationConstants::WEEKDAYS
-      WEEKDAY_TO_WDAY = ValidationConstants::WEEKDAY_TO_WDAY
       DEFAULT_REMINDER_TIME = ValidationConstants::DEFAULT_REMINDER_TIME
       DURATION_SECONDS = 15 * 60
       MINUTES_PER_DAY = 24 * 60
@@ -28,13 +28,15 @@ module SchoolBell
       end
 
       def build(data)
-        days = parse_days_of_week!(data)
-        start_date = parse_start_date!(data)
-        first_date = snap_to_weekday(start_date, days)
+        codes = parse_days_of_week!(data)
+        days = RoutineDays.new(data)
+        raise UnsettledError, days.repeats unless days.settled?
+
+        first_date = days.first_from(parse_start_date!(data))
         end_date_str = FieldLookup.non_empty_str(data, :end_date)
         parsed_end = parse_end_date(end_date_str, label: "Routine")
         if parsed_end && first_date > parsed_end
-          raise InvalidEventError, "Routine end_date is before first occurrence: #{end_date_str}"
+          raise InvalidEventError, "This routine has no dates before it ends. Edit its dates."
         end
 
         skips = parse_skip_dates(data)
@@ -49,7 +51,7 @@ module SchoolBell
           "summary" => build_summary(data, children),
           "start" => start_dt,
           "end" => end_dt,
-          "recurrence" => [build_rrule(days, parsed_end), *build_exdate(skips, hour, minute)],
+          "recurrence" => [build_rrule(days, codes, parsed_end), *build_exdate(skips, hour, minute)],
           "transparency" => TRANSPARENCY,
           "colorId" => COLOR_ID,
           "reminders" => build_reminders((hour * 60) + minute, data)
@@ -90,13 +92,6 @@ module SchoolBell
         days
       end
 
-      def snap_to_weekday(start_date, days)
-        target_wdays = days.map { |d| WEEKDAY_TO_WDAY.fetch(d) }
-        date = start_date
-        date += 1 until target_wdays.include?(date.wday)
-        date
-      end
-
       # Clears any all-day date, because Google refuses an entry with both kinds.
       def build_times(first_date, hour, minute)
         [0, DURATION_SECONDS].map do |offset|
@@ -108,12 +103,19 @@ module SchoolBell
         end
       end
 
-      def build_rrule(days, parsed_end)
-        rule = "RRULE:FREQ=WEEKLY;BYDAY=#{days.join(",")}"
+      # Google counts every second week from the week of the first date.
+      def build_rrule(days, codes, parsed_end)
+        rule = "RRULE:#{frequency(days)};BYDAY=#{days.month_week}#{codes.join(",")}"
         return rule unless parsed_end
 
         until_utc = calendar_timezone.local_time(parsed_end.year, parsed_end.month, parsed_end.day, 23, 59, 59).utc
         "#{rule};UNTIL=#{until_utc.strftime("%Y%m%dT%H%M%SZ")}"
+      end
+
+      def frequency(days)
+        return "FREQ=MONTHLY" if days.monthly?
+
+        days.fortnightly? ? "FREQ=WEEKLY;INTERVAL=2;WKST=MO" : "FREQ=WEEKLY"
       end
 
       # NoSchool works the days out (NoSchool#skips_for).
@@ -122,8 +124,7 @@ module SchoolBell
       end
 
       def nothing_left?(first_date, last_date, days, skips)
-        wdays = days.map { |day| WEEKDAY_TO_WDAY.fetch(day) }
-        (first_date..last_date).select { |date| wdays.include?(date.wday) }.all? { |date| skips.include?(date) }
+        days.between(first_date, last_date).all? { |date| skips.include?(date) }
       end
 
       # One line, because Google limits the length of the whole repeat list. It

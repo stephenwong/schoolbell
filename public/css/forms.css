@@ -188,19 +188,23 @@
   margin: 0;
 }
 
-.day-picker-fieldset {
+.chips-fieldset {
   border: 0;
   margin: 0;
   padding: 0;
   min-inline-size: 0;
 }
 
-.day-picker-fieldset > legend {
+.chips-fieldset > legend {
   font-size: var(--text-sm);
   font-weight: 700;
   color: var(--text);
   padding: 0;
   margin-bottom: var(--space-6);
+}
+
+form:not(:has([name="repeats"][value="monthly"]:checked)) .month-week-fieldset {
+  display: none;
 }
 
 .day-chips {
@@ -230,7 +234,7 @@
   box-shadow: 1px 1px 0 var(--border);
 }
 
-.day-chip input[type="checkbox"] {
+.day-chip input {
   width: 0.95rem;
   height: 0.95rem;
   margin: 0;
@@ -244,7 +248,7 @@
   box-shadow: var(--shadow-riso-sm);
 }
 
-.day-chip:has(input:checked) input[type="checkbox"] {
+.day-chip:has(input:checked) input {
   accent-color: var(--surface);
 }
 

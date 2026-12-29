@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 require_relative "../calendar_copy"
+require_relative "../fortnight_choice"
 require_relative "../no_school"
+require_relative "../routine_days"
 require_relative "request_records"
 
 module SchoolBell
@@ -29,6 +31,19 @@ module SchoolBell
     rescue StandardError => e
       deps[:logger].warn(event: "card_out_of_date_failed", message: e.message, error_class: e.class.name)
       false
+    end
+
+    # Which of its two weeks a fortnightly routine is on. Nil for any other routine.
+    def fortnight_choice(routine)
+      FortnightChoice.new(routine, no_school_rule) if RoutineDays.new(routine).fortnightly?
+    end
+
+    # As above, a failed read just leaves the dates out.
+    def card_fortnight_choice(routine)
+      fortnight_choice(routine) if htmx_request?
+    rescue StandardError => e
+      deps[:logger].warn(event: "card_fortnight_failed", message: e.message, error_class: e.class.name)
+      nil
     end
 
     # The new prompt to send beside events whose days off count, or did. Pass each

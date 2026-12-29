@@ -179,6 +179,23 @@
     time.value = none.checked ? "" : time.beforeTick || time.defaultValue || time.getAttribute("data-usual-time");
   });
 
+  // The week button just pressed is replaced along with its card, so go on from what
+  // the new card says about its week (BL-008).
+  var weekPressed = null;
+
+  document.addEventListener("htmx:beforeRequest", function (event) {
+    weekPressed = event.detail.elt.matches(".routine-week button") ? event.detail.target.id : null;
+  });
+
+  document.addEventListener("htmx:afterSettle", function (event) {
+    if (!weekPressed || event.detail.elt.id !== weekPressed) return;
+    weekPressed = null;
+    var words = event.detail.elt.querySelector(".routine-week p, .routine-week span");
+    if (!words) return;
+    words.setAttribute("tabindex", "-1");
+    words.focus();
+  });
+
   window.SchoolBellRoutines = {
     applyRoutineStatusFilter: applyRoutineStatusFilter,
     initRoutines: initRoutines,

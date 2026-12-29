@@ -322,6 +322,27 @@
   grid-column: 1 / -1;
 }
 
+/* No calendar button while the card asks which week a routine is on (BL-008). */
+[data-routine-status] .notice-quick-actions > [data-edit-toggle]:first-child {
+  grid-column: auto;
+}
+
+/* Which week a fortnightly routine is on. */
+.routine-week {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6) var(--space-8);
+  margin-top: var(--space-6);
+  font-size: var(--text-md);
+}
+
+.routine-week p {
+  flex-basis: 100%;
+  margin: 0;
+  font-weight: 700;
+}
+
 /* Collapsible mentions drawer */
 .mentions-drawer {
   margin-top: var(--space-8);
@@ -539,6 +560,7 @@
   }
 
   .notice-meta,
+  .routine-week,
   .year-tags,
   .action-callout,
   .prep-callout,

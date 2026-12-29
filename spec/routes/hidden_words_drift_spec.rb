@@ -26,7 +26,8 @@ RSpec.describe "Hidden words, compared with items that never existed" do
   let(:buttons) do
     [["/notices/#{first}/edit", { "title" => "Sports 0", "start_date" => monday.iso8601 }],
      ["/notices/#{first}/skip"], ["/notices/#{first}/restore"],
-     ["/routines/#{routine}/edit", { "title" => "Library 0", "days_of_week" => ["TU"] }],
+     ["/routines/#{routine}/edit", { "title" => "Library 0", "days_of_week" => ["TU"], "repeats" => "fortnightly" }],
+     ["/routines/#{routine}/week", { "date" => today.iso8601, "shown" => "" }],
      ["/routines/#{routine}/skip"], ["/routines/#{routine}/restore"],
      ["/notices/#{fingerprint(18)}/calendar_remove", { "remove_entry" => "1" }],
      ["/routines/#{fingerprint(106)}/calendar_remove", { "remove_entry" => "1" }],
@@ -145,6 +146,7 @@ RSpec.describe "Hidden words, compared with items that never existed" do
     expect(filtered["POST /routines/#{fingerprint(106)}/calendar_remove"].last).not_to include("Remove from Calendar")
     expect(filtered["/events"].last).to include("Remove from Calendar", "Flagged", 'data-possible-duplicate="false"')
     expect(filtered["/events"].last).not_to include("Possible duplicate", 'data-possible-duplicate="true"')
+    expect(filtered["POST /routines/#{routine}/week"].last).to include("Next: Tue 3 Nov")
     # Without these, two empty pages would match.
     expect(filtered["/week"].last).to include("Sports 0", "Sports 6", "Library 0", "Library 2", "Mark done")
     expect(filtered.reject { |path, seen| seen == without[path] }.keys).to eq([])

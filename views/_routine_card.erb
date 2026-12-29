@@ -1,9 +1,8 @@
 <% card_id = routine[:fingerprint] %>
 <% base_path = demo_mode ? "/demo/routines/#{card_id}" : "/routines/#{card_id}" %>
-<% day_labels = { "MO" => "Mon", "TU" => "Tue", "WE" => "Wed", "TH" => "Thu", "FR" => "Fri" } %>
-<% day_names = Array(routine[:days_of_week]).map { |d| day_labels[d.to_s.upcase] || d } %>
-<% days_display = day_names.join(", ") %>
-<% tile_days = day_names.empty? ? "—" : day_names.join(" ") %>
+<% pattern = SchoolBell::RoutineDays.new(routine) %>
+<% schedule = SchoolBell::RoutineWords.schedule(routine) %>
+<% tile_days = pattern.weekdays.empty? ? "—" : SchoolBell::RoutineWords::DAY_NAMES.values_at(*pattern.weekdays).join(" ") %>
 <% reminder_time = routine[:reminder_time].to_s.empty? ? SchoolBell::ValidationConstants::DEFAULT_REMINDER_TIME : routine[:reminder_time] %>
 <% time_display = format_clock_time(reminder_time) || reminder_time %>
 <% sync_label = friendly_sync_status(routine[:sync_status]) %>
@@ -17,8 +16,8 @@
       <div class="skipped-info">
         <span class="badge badge-neutral">Skipped</span>
         <span class="skipped-title"><%= routine[:title] %></span>
-        <% unless days_display.empty? %>
-          <span class="skipped-date"><%= days_display %></span>
+        <% if schedule %>
+          <span class="skipped-date"><%= SchoolBell::RoutineWords.short_schedule(routine) %></span>
         <% end %>
         <% primary_nl = record_newsletter_links(routine, defined?(newsletters_by_sha) ? newsletters_by_sha : {}, demo_mode: demo_mode).find { |link| link[:primary] } %>
         <% if primary_nl %>
@@ -43,7 +42,7 @@
     <div class="notice-row">
       <div class="notice-media">
         <div class="date-tile date-tile-<%= date_tile_tone(routine) %>" aria-hidden="true">
-          <span class="date-month">WEEKLY</span>
+          <span class="date-month"><%= SchoolBell::RoutineWords.tile(routine) %></span>
           <span class="date-day routine-tile-days"><%= tile_days %></span>
           <span class="date-weekday routine-tile-time"><%= time_display %></span>
         </div>
@@ -69,7 +68,7 @@
         </div>
 
         <div class="notice-meta">
-          <span class="meta-item meta-time"><%= days_display.empty? ? "Days TBC" : "Every #{days_display}" %> · <%= time_display %></span>
+          <span class="meta-item meta-time"><%= schedule || "Days TBC" %> · <%= time_display %></span>
           <% if routine[:start_date] && !routine[:start_date].to_s.empty? %>
             <span class="meta-item">
               <%= format_short_date(routine[:start_date]) %><%= " – #{format_short_date(routine[:end_date])}" if routine[:end_date] && !routine[:end_date].to_s.empty? %>
@@ -88,13 +87,17 @@
           <% end %>
         </div>
 
+        <%== render("_routine_week", locals: { routine: routine, pattern: pattern, fortnight: fortnight, base_path: base_path }) %>
+
         <%== render("_card_tags", locals: { record: routine, children: (defined?(children) ? children : []) }) %>
 
         <%== render("_card_newsletter_links", locals: { links: record_newsletter_links(routine, defined?(newsletters_by_sha) ? newsletters_by_sha : {}, demo_mode: demo_mode) }) %>
       </div>
 
       <div class="notice-quick-actions">
-        <% if routine[:status] == "synced" && routine[:sync_status] != "detached" %>
+        <% if !pattern.settled? %>
+          <%# _routine_week.erb asks first. %>
+        <% elsif routine[:status] == "synced" && routine[:sync_status] != "detached" %>
           <button type="button" class="btn btn-secondary btn-sm"
                   hx-post="<%= base_path %>/sync"
                   hx-target="#routine-<%= card_id %>"

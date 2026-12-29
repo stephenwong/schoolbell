@@ -262,6 +262,19 @@ RSpec.describe SchoolBell::Store::RoutineStore do
       expect(updated[:source]).to eq("extracted")
     end
 
+    it "marks the pattern as a parent's own only when it really changes" do
+      routines.upsert("fp-1", { title: "Library", days_of_week: ["MO"] }, now: now)
+      expect(routines.get("fp-1")).to include(repeats: "weekly", month_week: nil, fortnight_from: nil)
+
+      edits = [{ repeats: "weekly" }, { repeats: "fortnightly", fortnight_from: "2026-10-12" },
+               { fortnight_from: "2026-10-26" }].map do |changes|
+        routines.update_fields("fp-1", changes, now: now)[:edited_fields]
+      end
+      expect(edits).to eq([[], %w[repeats fortnight_from], %w[repeats fortnight_from]])
+      expect(routines.create({ title: "Band", days_of_week: ["MO"], repeats: "weekly" }, now: now)[:edited_fields])
+        .not_to include("repeats")
+    end
+
     it "raises NotFoundError when missing" do
       expect { routines.update_fields("missing", { title: "X" }) }
         .to raise_error(SchoolBell::Store::NotFoundError)

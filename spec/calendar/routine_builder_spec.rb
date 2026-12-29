@@ -114,7 +114,7 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
 
     expect(last_week.build(linked)["start"]["dateTime"]).to eq("2026-05-04T07:00:00")
     expect { last_week.build(linked.merge(cal_event_id: nil)) }
-      .to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/)
+      .to raise_error(SchoolBell::Calendar::InvalidEventError, /no dates before it ends/)
   end
 
   it "converts local end-of-day UNTIL in the calendar timezone to UTC (AEDT)" do
@@ -153,7 +153,7 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
       "no days" => match(/days_of_week/),
       "only a weekend day" => match(/days_of_week/),
       "unreadable end date" => match(/Routine end_date is invalid/),
-      "ends before its first day (#4)" => match(/end_date/),
+      "ends before its first day (#4)" => "This routine has no dates before it ends. Edit its dates.",
       "impossible reminder time (#86)" => match(/time: 25:99/)
     )
   end
@@ -171,6 +171,84 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
                           "last minute" => [0, 421], "blank evening" => [0, 690], "no evening" => [0])
   end
 
+  describe "every second week, or one weekday a month" do
+    # 1 February 2027 is a Monday.
+    let(:from) { { start_date: "2027-02-03", end_date: "2028-01-31" } }
+    let(:patterns) do
+      {
+        "fortnightly" => { days_of_week: ["MO"], repeats: "fortnightly", fortnight_from: "2027-02-08" },
+        "fortnightly, starting mid-week" => { days_of_week: %w[MO FR], repeats: "fortnightly",
+                                              fortnight_from: "2027-02-01" },
+        "first Tuesday" => { days_of_week: ["TU"], repeats: "monthly", month_week: 1 },
+        "last Friday" => { days_of_week: ["FR"], repeats: "monthly", month_week: -1 }
+      }
+    end
+
+    def build(**routine) = builder.build(minimal_routine.merge(from, routine))
+
+    # Reads the rule as Google does: every second week is counted from the week of the
+    # first date, with weeks starting on Monday.
+    def google_dates(event)
+      rule = event["recurrence"].first.delete_prefix("RRULE:").split(";").to_h { |part| part.split("=") }
+      first = Date.iso8601(event["start"]["dateTime"][0, 10])
+      codes = rule["BYDAY"].split(",")
+      (first..Date.new(2028, 1, 31)).select do |date|
+        next codes.intersect?(month_codes(date)) unless rule["INTERVAL"] == "2"
+
+        codes.include?(day_code(date)) && (((date - first).to_i + first.cwday - 1) / 7).even?
+      end
+    end
+
+    def day_code(date) = %w[SU MO TU WE TH FR SA][date.wday]
+
+    # Such as 4FR and -1FR for a fourth Friday that is also the last.
+    def month_codes(date)
+      month = (Date.new(date.year, date.month, 1)..Date.new(date.year, date.month, -1))
+      same_day = month.select { |day| day.wday == date.wday }
+      [same_day.index(date) + 1, same_day.index(date) - same_day.size].map { |number| "#{number}#{day_code(date)}" }
+    end
+
+    it "gives Google the same dates as the rest of the app, from the first real one", :aggregate_failures do
+      events = patterns.transform_values { |routine| build(**routine) }
+
+      expect(events.transform_values { |event| [event["start"]["dateTime"][0, 10], event["recurrence"].first] }).to eq(
+        "fortnightly" => ["2027-02-08", "RRULE:FREQ=WEEKLY;INTERVAL=2;WKST=MO;BYDAY=MO;UNTIL=20280131T125959Z"],
+        "fortnightly, starting mid-week" =>
+          ["2027-02-05", "RRULE:FREQ=WEEKLY;INTERVAL=2;WKST=MO;BYDAY=MO,FR;UNTIL=20280131T125959Z"],
+        "first Tuesday" => ["2027-03-02", "RRULE:FREQ=MONTHLY;BYDAY=1TU;UNTIL=20280131T125959Z"],
+        "last Friday" => ["2027-02-26", "RRULE:FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20280131T125959Z"]
+      )
+      patterns.each do |name, routine|
+        ours = SchoolBell::RoutineDays.new(routine).between(Date.new(2027, 2, 3), Date.new(2028, 1, 31))
+        expect(google_dates(events[name])).to eq(ours), name
+      end
+    end
+
+    it "refuses one with no date before its end, or with only days that have no school" do
+      ends = { "2027-03-01" => [], "2027-03-31" => ["2027-03-02"] }.map do |end_date, skip_dates|
+        build(**patterns["first Tuesday"], end_date: end_date, skip_dates: skip_dates)
+      rescue SchoolBell::Calendar::InvalidEventError => e
+        e.class
+      end
+
+      expect(ends).to eq([SchoolBell::Calendar::InvalidEventError, SchoolBell::Calendar::NothingLeftError])
+    end
+
+    it "refuses one whose week isn't settled, before it looks at the dates" do
+      refusals = [{ repeats: "fortnightly" }, { repeats: "monthly", month_week: 1, days_of_week: %w[MO TU] }]
+                 .map do |routine|
+        build(**routine, start_date: "2027-03-01", end_date: "2027-02-01")
+      rescue SchoolBell::Calendar::InvalidEventError => e
+        [e.class, e.message]
+      end
+
+      expect(refusals).to eq(
+        [[SchoolBell::Calendar::UnsettledError, "Choose which week this routine is on first."],
+         [SchoolBell::Calendar::UnsettledError, "Edit this routine to choose one weekday and which week of the month."]]
+      )
+    end
+  end
+
   it "builds when the snapped first occurrence equals end_date (#4 boundary)" do
     event = builder.build(minimal_routine.merge(days_of_week: ["FR"], end_date: "2026-05-08"))
 
@@ -182,7 +260,7 @@ RSpec.describe SchoolBell::Calendar::RoutineBuilder do
     timed = sydney_clock(Time.utc(2026, 5, 3, 15, 0, 0))
     expect do
       timed.build(minimal_routine.merge(start_date: nil, end_date: "2026-05-01"))
-    end.to raise_error(SchoolBell::Calendar::InvalidEventError, /end_date/i)
+    end.to raise_error(SchoolBell::Calendar::InvalidEventError, /no dates before it ends/)
   end
 
   describe "days with no school" do

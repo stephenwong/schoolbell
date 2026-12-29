@@ -28,6 +28,7 @@ module SchoolBell
               mentions: FieldLookup.field(item, :mentions),
               days_of_week: @fallback.normalize_days(FieldLookup.field(item, :days_of_week)),
               year_groups: @fallback.normalize_years(FieldLookup.field(item, :year_groups)),
+              **RoutineDays::PATTERN_FIELDS.to_h { |field| [field, FieldLookup.field(item, field)] },
               edited: Array(FieldLookup.field(item, :edited_fields)).intersect?(%w[year_groups days_of_week]),
               matched_items: []
             }

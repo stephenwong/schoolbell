@@ -3,6 +3,7 @@
 require "digest"
 require_relative "../year_groups"
 require_relative "../field_lookup"
+require_relative "../routine_days"
 require_relative "../text_scrub"
 
 module SchoolBell
@@ -142,10 +143,18 @@ module SchoolBell
         [start, FieldLookup.non_empty_str(item, :end_date) || start]
       end
 
-      # A routine that has ended, or hasn't started, can't explain an event.
+      # A routine that has ended, or hasn't started, can't explain an event. Nor can a
+      # fortnightly or monthly one that isn't on that day. The weekday of a weekly one
+      # doesn't matter here, because the AI may match it anyway (ADR-029).
       def self.running_on?(routine, date)
+        return true if date.to_s.empty?
+
         start, finish = %i[start_date end_date].map { |field| FieldLookup.non_empty_str(routine, field) }
-        date.to_s.empty? || ((start.nil? || start <= date) && (finish.nil? || date <= finish))
+        return false unless (start.nil? || start <= date) && (finish.nil? || date <= finish)
+
+        days = RoutineDays.new(routine)
+        day = TermCalendar.parse_iso_date(date) unless days.weekly?
+        days.weekly? || (!day.nil? && days.on?(day))
       end
 
       def self.canonical_key(event)

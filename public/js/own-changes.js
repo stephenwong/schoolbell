@@ -6,7 +6,7 @@
   // whole list names the events shown here. The server leaves the rest alone.
 
   function isChanged(field) {
-    return field.type === "checkbox" ? field.checked !== field.defaultChecked : field.value !== field.defaultValue;
+    return field.type === "checkbox" || field.type === "radio" ? field.checked !== field.defaultChecked : field.value !== field.defaultValue;
   }
 
   function changedFields(form) {

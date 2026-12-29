@@ -2,6 +2,7 @@
 
 require "securerandom"
 require_relative "../newsletter_provenance"
+require_relative "../routine_days"
 require_relative "../validation_constants"
 require_relative "calendar_links"
 require_relative "collection_helpers"
@@ -22,7 +23,7 @@ module SchoolBell
 
       MUTABLE_ROUTINE_FIELDS = %i[
         title year_groups days_of_week effective_label start_date end_date reminder_time evening_time
-        runs_without_school
+        runs_without_school repeats month_week fortnight_from
       ].freeze
       UPSERTABLE_ROUTINE_FIELDS = (MUTABLE_ROUTINE_FIELDS + %i[
         status cal_event_id sync_status source newsletter_sha256 newsletter_sha256s source_quote confidence
@@ -30,6 +31,7 @@ module SchoolBell
       ]).freeze
       CALENDAR_COPY_FIELDS = %i[
         days_of_week start_date end_date reminder_time evening_time skip_dates covered_until
+        repeats month_week fortnight_from
       ].freeze
 
       # What Google Calendar was given, to notice when it is out of date (BL-037).
@@ -138,11 +140,21 @@ module SchoolBell
           expires_at: data[:expires_at],
           created_at: data[:created_at],
           updated_at: data[:updated_at],
-          **no_school_fields(data)
+          **no_school_fields(data), **pattern_fields(data)
         }
       end
 
       private
+
+      def pattern_fields(data)
+        { repeats: RoutineDays.new(data).repeats, month_week: data[:month_week], fortnight_from: data[:fortnight_from] }
+      end
+
+      # Saving "weekly" on a routine that never said so isn't a change.
+      def note_edits!(payload, existing_data, fields)
+        patterns = [existing_data, existing_data.merge(payload)].map { |data| RoutineDays.new(data).pattern }
+        super(payload, existing_data, patterns.uniq.one? ? fields - RoutineDays::PATTERN_FIELDS : fields)
+      end
 
       def no_school_fields(data)
         { runs_without_school: data[:runs_without_school] == true,

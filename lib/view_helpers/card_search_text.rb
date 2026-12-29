@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "../routine_words"
 require_relative "../term_calendar"
 require_relative "../prep_details"
 require_relative "../year_groups"
@@ -77,7 +78,12 @@ module SchoolBell
       end
 
       def weekdays(record)
-        Array(record[:days_of_week]).map { |day| WEEKDAY_NAMES.fetch(day.to_s.upcase, day) }
+        days = RoutineDays.new(record)
+        names = WEEKDAY_NAMES.values_at(*days.weekdays)
+        # Every card would match "weekly", so only the other choices are said.
+        return names if days.weekly?
+
+        [names, RoutineWords.how_often(record), RoutineWords.schedule(record, names: WEEKDAY_NAMES)]
       end
 
       def term_label(record)

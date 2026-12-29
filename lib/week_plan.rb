@@ -5,9 +5,9 @@ require_relative "days_off"
 require_relative "dedup/deduper"
 require_relative "field_lookup"
 require_relative "item_counts"
+require_relative "routine_days"
 require_relative "term_calendar"
 require_relative "to_dos"
-require_relative "validation_constants"
 require_relative "year_groups"
 
 module SchoolBell
@@ -182,9 +182,9 @@ module SchoolBell
     def routine_rows(routine)
       return [] if left_out?(routine)
 
-      weekdays = FieldLookup.clean_list(routine[:days_of_week]).map(&:upcase)
+      days = RoutineDays.new(routine)
       on = dates.select do |date|
-        weekdays.include?(ValidationConstants::WDAY_TO_WEEKDAY[date.wday]) && days_off.on?(routine, date) &&
+        days.on?(date) && days_off.on?(routine, date) &&
           Dedup::Deduper.running_on?(routine, date.iso8601)
       end
       on.map { |date| row(:routine, routine, date) }

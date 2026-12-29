@@ -52,8 +52,7 @@ RSpec.describe SchoolBell::DemoSampleData do
                        .map { |records| records.reject { |record| record[:status] == "skipped" } }
     running = routines.select do |routine|
       week.any? do |day|
-        day.iso8601.between?(routine[:start_date], routine[:end_date]) &&
-          routine[:days_of_week].include?(day.strftime("%^a")[0, 2])
+        day.iso8601.between?(routine[:start_date], routine[:end_date]) && SchoolBell::RoutineDays.new(routine).on?(day)
       end
     end
     due_later = events.select { |ev| days.include?(ev[:deadline]) && ev[:start_date].to_s > days.last }
@@ -65,7 +64,7 @@ RSpec.describe SchoolBell::DemoSampleData do
                             .map { |ev| ev[:title] }
     found["due"] = due_later.map { |ev| ev[:title] }
     expect(found).to eq("Mia" => ["Library Day", "Daily fruit and water bottle check"],
-                        "Jack" => ["Sports Days", "Choir rehearsal"],
+                        "Jack" => ["Sports Days", "Choir rehearsal", "Chess club"],
                         "events" => ["Possible Book Fair Afternoon"], "due" => ["Stage 2 Zoo Excursion"])
   end
 
@@ -78,7 +77,7 @@ RSpec.describe SchoolBell::DemoSampleData do
     end
   end
 
-  it "links demo events and routines to demo newsletters (except the manual routine) with valid statuses" do
+  it "links demo events and routines to demo newsletters (except the ones a parent added) with valid statuses" do
     events = described_class.demo_events_template
     routines = described_class.demo_routines_template
     newsletter_ids = described_class::DEMO_NEWSLETTERS.map { |nl| nl[:sha256] }

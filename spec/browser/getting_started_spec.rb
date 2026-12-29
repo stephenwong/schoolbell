@@ -130,7 +130,7 @@ RSpec.describe "Getting started card in a real browser" do
       hold_submits
       page.click_button("+ Add Routine")
       page.fill_in("title", with: "Library Day", match: :first)
-      page.find("#add-routine-drawer .day-chip", match: :first).click
+      page.find("#add-routine-drawer .day-picker-fieldset .day-chip", match: :first).click
       page.click_button("Save Routine")
       expect(page.has_button?("Saving…", disabled: true)).to be(true)
       expect(page.has_css?("[data-ingest-status]", visible: :hidden)).to be(true)

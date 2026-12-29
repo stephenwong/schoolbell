@@ -122,7 +122,7 @@
         <h4>Routines</h4>
         <ul>
           <% @hidden_routines.each do |routine, word| %>
-            <li><strong><%= routine[:title] %></strong> <span>Every <%= routine[:days_of_week].map { |day| SchoolBell::ViewHelpers::NewsletterLinkingPresenter::DAY_LABELS.fetch(day, day) }.join(", ") %> · Hidden by “<%= word %>”</span></li>
+            <li><strong><%= routine[:title] %></strong> <span><%= SchoolBell::RoutineWords.schedule(routine) %> · Hidden by “<%= word %>”</span></li>
           <% end %>
         </ul>
       <% end %>

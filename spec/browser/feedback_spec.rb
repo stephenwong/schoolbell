@@ -206,8 +206,8 @@ RSpec.describe "What the page says after a button is pressed" do
     page.find("summary, button", text: "Add Routine", match: :first).click
     page.fill_in("title", with: "Library Day", match: :first)
     page.click_button("Save Routine")
-    expect(page.has_css?("[data-routine-weekday-error]", text: "Select at least one weekday")).to be(true)
-    expect(in_view?("[data-routine-weekday-error]")).to be(true)
+    expect(page.has_css?("[data-routine-choice-error]", text: "Select at least one weekday")).to be(true)
+    expect(in_view?("[data-routine-choice-error]")).to be(true)
     expect(page.has_button?("Save Routine", disabled: false)).to be(true)
   end
 
@@ -222,7 +222,7 @@ RSpec.describe "What the page says after a button is pressed" do
                return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()
     JS
     2.times { page.driver.browser.mouse.click(**spot.transform_keys(&:to_sym)) }
-    expect(page.has_css?("[data-routine-weekday-error]")).to be(true)
+    expect(page.has_css?("[data-routine-choice-error]")).to be(true)
     expect(page.has_no_checked_field?("days_of_week[]", wait: 0)).to be(true)
   end
 end

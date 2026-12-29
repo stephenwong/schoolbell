@@ -136,6 +136,24 @@ RSpec.describe SchoolBell::Dedup::NoticeDeduplicator do
       expect(build_deduper.run).to eq(expected_counts)
     end
 
+    it "does not hide an event on a week that a fortnightly routine is off" do
+      routine = { title: "Sports Day", days_of_week: %w[MO], year_groups: [], repeats: "fortnightly" }
+      stub_decisions_pick(decisions_client, prefix: "x")
+      # On the other week, with no date, and with no known week either.
+      [%w[2026-12-14 2026-12-21], ["2026-12-14", nil], [nil, nil]].each do |week, date|
+        fresh_repo!
+        upsert_sport_routine("r", **routine, fortnight_from: week)
+        seed_notice("a", title: "Sports Day Reminder", start_date: date)
+        runs = [build_deduper(decisions_client: nil, enabled: false), build_deduper].map(&:run)
+        expect(runs).to all(eq(expected_counts)), "week #{week.inspect}, event on #{date.inspect}"
+      end
+
+      fresh_repo!
+      seed_notice("a", title: "Sports Day Reminder", start_date: "2026-12-21")
+      upsert_sport_routine("r", **routine, fortnight_from: "2026-12-07")
+      expect(build_deduper(decisions_client: nil, enabled: false).run).not_to eq(expected_counts)
+    end
+
     it "flags borderline duplicates (0.45..0.75) without auto-skipping" do
       target_fp = seed_notice("a", title: "Athletics Day", status: "approved")
       maybe_fp = seed_notice("b", title: "School Sports Fun")

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../routine_days"
 require_relative "../text_scrub"
 require_relative "../validation_constants"
 require_relative "../year_groups"
@@ -10,7 +11,7 @@ module SchoolBell
     MAX_RAW_TEXT_CHARS = 2048
     MAX_YEAR_GROUP_SPLITS = 100
     MAX_CHILD_ROWS = 20
-    SAVED_TOGETHER = [%w[start_date end_date], %w[start_time end_time]].freeze
+    SAVED_TOGETHER = [%w[start_date end_date], %w[start_time end_time], %w[repeats month_week]].freeze
     DATE_FIELDS = %w[start_date end_date deadline].freeze
     NO_EVENING_BOX = "no_evening_reminder"
 
@@ -88,7 +89,13 @@ module SchoolBell
       box = "runs_without_school"
       attrs[box] = TRUTHY_VALUES.include?(params[box]) if params.key?(box)
       attrs["evening_time"] = evening_time(params) if params.key?("evening_time") || params.key?(NO_EVENING_BOX)
-      attrs
+      attrs.merge(params.key?("repeats") ? repeat_choice(params) : {})
+    end
+
+    # Weekly unless it is one of the other choices.
+    def repeat_choice(params)
+      days = RoutineDays.new(%i[repeats month_week].to_h { |name| [name, safe_utf8(params[name.to_s])] })
+      { "repeats" => days.repeats, "month_week" => days.month_week }
     end
 
     # A demo card sends back "none" as the time.
@@ -106,6 +113,8 @@ module SchoolBell
       return attrs unless changed.is_a?(String)
 
       names = safe_utf8(changed).split(",")
+      # Its buttons stay ticked, but hidden, when a parent tries Monthly and goes back.
+      names -= ["month_week"] unless names.include?("repeats") || attrs["repeats"] == RoutineDays::MONTHLY
       SAVED_TOGETHER.each { |pair| names |= pair if names.intersect?(pair) }
       # A typed start time doesn't show while the event is saved as all day.
       names |= ["all_day"] if names.include?("start_time") && attrs["start_time"]

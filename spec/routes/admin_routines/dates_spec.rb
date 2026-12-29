@@ -263,6 +263,20 @@ RSpec.describe "Routine dates" do
       expect(deps[:repo].get_routine(id)).to eq(before)
     end
 
+    it "keeps the event when the saved routine is on the other week, or its week isn't known" do
+      library = { title: "Swimming Lessons", year_groups: ["Year 2"], days_of_week: ["FR"] }
+      id = SchoolBell::Dedup::Deduper.routine_fingerprint(library)
+      answers = [{ repeats: "fortnightly", fortnight_from: "2026-10-12" }, { repeats: "fortnightly" },
+                 { repeats: "monthly", month_week: 3 }, { repeats: "monthly", month_week: 4 }].map do |pattern|
+        mocks[:store]["test_routines"]&.clear
+        seed_routine(id, **library, start_date: "2026-10-12", end_date: "2026-12-18", **pattern)
+        convert(start_date: "2026-10-23", status: "pending")
+        last_response.status
+      end
+
+      expect(answers).to eq([422, 422, 422, 200])
+    end
+
     it "keeps the event when the saved routine leaves out its date" do
       library = { title: "Swimming Lessons", year_groups: ["Year 2"], days_of_week: ["FR"] }
       id = SchoolBell::Dedup::Deduper.routine_fingerprint(library)

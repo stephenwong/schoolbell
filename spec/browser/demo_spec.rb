@@ -92,4 +92,25 @@ RSpec.describe "Trying the demo in a real browser" do
       .to eq(["Summer term", "06:30"])
     expect(page.find("##{card}").has_checked_field?("No evening reminder")).to be(true)
   end
+
+  it "keeps the week chosen for a fortnightly routine, and forgets it for another choice", :aggregate_failures do
+    page.visit "/demo/routines"
+    card = page.find("#routine-demo-r-7")
+    expect(card.has_text?("Next: Thu 17 Oct 2030")).to be(true)
+    card.click_button("Change to Thu 24 Oct 2030")
+    expect(page.has_css?("#routine-demo-r-7", text: "Next: Thu 24 Oct 2030")).to be(true)
+    page.find("#routine-demo-r-7").click_button("Skip")
+    page.find("#routine-demo-r-7").click_button("Undo")
+    expect(page.has_css?("#routine-demo-r-7", text: "Next: Thu 24 Oct 2030")).to be(true)
+
+    %w[Monthly Fortnightly].each do |choice|
+      card = page.find("#routine-demo-r-7")
+      card.click_button("Edit")
+      card.choose(choice)
+      card.choose("Third") if choice == "Monthly"
+      card.click_button("Save changes")
+      words = choice == "Monthly" ? "Third Thu of the month" : "Which week is it on?"
+      expect(page.has_css?("#routine-demo-r-7", text: words)).to be(true)
+    end
+  end
 end

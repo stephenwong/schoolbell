@@ -56,7 +56,7 @@ module SchoolBell
       end
       @ticked = events.find { |event| ToDos.state(event, today: DEMO_TODAY) == :done }
       family = { year_groups: DEMO_CHILDREN.map { |child| child[:year_group] }, today: DEMO_TODAY }
-      rule = NoSchool.new(events: events, dates: [], children: DEMO_CHILDREN)
+      rule = demo_no_school_rule(events)
       @week = WeekPlan.new(events: events, routines: load_demo_routines,
                            days_off: DaysOff.new(rule: rule, events: events, **family), **family)
       view("demo_week")
@@ -122,6 +122,7 @@ module SchoolBell
     def handle_demo_routine_post(req, routine)
       DEMO_ROUTINE_UPDATES.each { |action, updates| req.post(action) { render_demo_routine(routine.merge(updates)) } }
       req.post("restore") { render_demo_routine(undone(routine, added: "synced")) }
+      req.post("week") { render_demo_routine(routine.merge(week_chosen(req, routine) || {})) }
       req.post("edit") { render_demo_routine(routine.merge(routine_edits(req, routine).transform_keys(&:to_sym))) }
       req.post("delete") { htmx_request? ? "" : req.redirect("/demo/routines") }
     end
@@ -162,7 +163,17 @@ module SchoolBell
 
     def render_demo_routine(routine)
       render("_routine_card", locals: { routine: with_review_flag(routine), demo_mode: true, children: DEMO_CHILDREN,
-                                        newsletters_by_sha: demo_newsletters_by_sha })
+                                        newsletters_by_sha: demo_newsletters_by_sha,
+                                        fortnight: demo_fortnight_choice(routine) })
     end
+
+    # The same rule and day as the demo of This week, so the two pages agree.
+    def demo_fortnight_choice(routine)
+      return unless RoutineDays.new(routine).fortnightly?
+
+      FortnightChoice.new(routine, demo_no_school_rule(load_demo_events), today: DEMO_TODAY)
+    end
+
+    def demo_no_school_rule(events) = NoSchool.new(events: events, dates: [], children: DEMO_CHILDREN)
   end
 end

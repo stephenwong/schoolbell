@@ -1,6 +1,6 @@
 <section class="page-intro">
   <h2>Routines</h2>
-  <p>Manage weekly recurring reminders like library day, sport uniform, or music lessons.</p>
+  <p>Manage recurring reminders like library day, sport uniform, or music lessons.</p>
 </section>
 
 <%== render("_calendar_prompt", locals: { count: @out_of_date_count, oob: false }) %>
@@ -19,7 +19,7 @@
     <% if @any_hidden || @has_routines %>
       <p>Nothing to show here. Some are hidden by your filters.</p>
     <% else %>
-      <p>No routines yet. Use <strong>+ Add Routine</strong> above to add a weekly reminder.</p>
+      <p>No routines yet. Use <strong>+ Add Routine</strong> above to add a recurring reminder.</p>
     <% end %>
   </section>
 <% end %>

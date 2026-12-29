@@ -3,6 +3,7 @@
 require "date"
 require "json"
 require_relative "../../item_counts"
+require_relative "../../routine_days"
 require_relative "../../term_calendar"
 require_relative "../../validation_constants"
 
@@ -46,6 +47,9 @@ module SchoolBell
     SAMPLE_YEAR_START = Date.new(2030, 1, 1)
     # The first day of the demo's sample week. Monday 14 October is pupil-free.
     DEMO_TODAY = Date.new(2030, 10, 15)
+
+    ROUTINE_FIELDS_AS_PRINTED = [*RoutineDays::PATTERN_FIELDS, :confidence, :section_name, :source_quote,
+                                 :newsletter_sha256].freeze
 
     def self.sample_json
       @sample_json ||= JSON.parse(File.read(SAMPLE_JSON_PATH)).freeze
@@ -103,9 +107,7 @@ module SchoolBell
         start_date: entry["start_date"] || term_info[:start_date],
         end_date: entry["end_date"] || term_info[:end_date],
         reminder_time: entry["reminder_time"] || ValidationConstants::DEFAULT_REMINDER_TIME,
-        confidence: entry["confidence"],
-        section_name: entry["section_name"],
-        source_quote: entry["source_quote"], newsletter_sha256: entry["newsletter_sha256"],
+        **ROUTINE_FIELDS_AS_PRINTED.to_h { |field| [field, entry[field.to_s]] },
         newsletter_sha256s: Array(entry["newsletter_sha256s"]).freeze,
         status: demo_status(entry["status"], ItemCounts::ROUTINE_STATUSES),
         sync_status: entry["status"] == "synced" ? "demo_synced" : "unsynced"

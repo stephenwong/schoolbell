@@ -27,6 +27,13 @@ RSpec.describe "Pages in a real browser" do
     deps[:repo].upsert_notice("3" * 64, action_required: true)
     deps[:repo].set_notice_to_do_done("3" * 64, Time.now.utc)
     seed_routine("a" * 64, newsletter_sha256: newsletter_sha, end_date: (Date.today + 60).iso8601)
+    # One card for each way a routine repeats, and one that asks for its week (BL-008).
+    patterns = [{ repeats: "monthly", month_week: 1 }, { repeats: "monthly", month_week: -1 }, { repeats: "monthly" },
+                { repeats: "fortnightly", fortnight_from: "2026-11-02" }, { repeats: "fortnightly" }]
+    patterns.each_with_index do |fields, i|
+      seed_routine("c#{i}" * 32, title: "Chess club", start_date: Date.today.iso8601,
+                                 end_date: (Date.today + 60).iso8601, **fields)
+    end
     deps[:repo].save_newsletter(newsletter_sha, source_url: "https://school.example.edu.au/enews?nid=1", status: "ok",
                                                 newsletter_title: "Term 4 Week 10 Newsletter",
                                                 newsletter_date: Date.today.iso8601)

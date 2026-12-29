@@ -12,6 +12,16 @@ module SchoolBell
       def initialize(message = "#{REASON}.") = super
     end
 
+    # Nobody has said which week a fortnightly or monthly routine is on (BL-008).
+    class UnsettledError < InvalidEventError
+      REASONS = {
+        "fortnightly" => "Choose which week this routine is on first.",
+        "monthly" => "Edit this routine to choose one weekday and which week of the month."
+      }.freeze
+
+      def initialize(repeats = "fortnightly") = super(REASONS.fetch(repeats, repeats))
+    end
+
     class SyncError < StandardError
       attr_reader :status_code
 

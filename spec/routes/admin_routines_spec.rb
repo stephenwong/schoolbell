@@ -417,7 +417,8 @@ RSpec.describe "SchoolBell /routines routes" do
         expect(sent.last).to eq(%w[2026-05-05 2026-06-09])
         expect(deps[:repo].get_routine(routine_fp)[:calendar_copy]).to eq(
           days_of_week: ["TU"], start_date: "2026-04-20", end_date: "2026-06-26", reminder_time: "07:00",
-          evening_time: "19:30", skip_dates: %w[2026-05-05 2026-06-09], covered_until: "2026-06-26"
+          evening_time: "19:30", skip_dates: %w[2026-05-05 2026-06-09], covered_until: "2026-06-26",
+          repeats: "weekly", month_week: nil, fortnight_from: nil
         )
 
         form = { "title" => "Library Day", "days_of_week" => ["TU"], "runs_without_school" => "1",

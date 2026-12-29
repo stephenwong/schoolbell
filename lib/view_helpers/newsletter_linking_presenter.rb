@@ -3,6 +3,7 @@
 require "date"
 require_relative "../item_counts"
 require_relative "../newsletter_provenance"
+require_relative "../routine_words"
 require_relative "../term_calendar"
 require_relative "../year_groups"
 require_relative "newsletter_presenter"
@@ -14,8 +15,6 @@ module SchoolBell
     # dropdown groupings with status badges, and filter-aware deep links.
     # Pure presenter logic — no I/O; callers pass already-fetched records.
     module NewsletterLinkingPresenter
-      DAY_LABELS = { "MO" => "Mon", "TU" => "Tue", "WE" => "Wed", "TH" => "Thu",
-                     "FR" => "Fri" }.freeze
       SHORT_LABEL_MAX = 32
 
       module_function
@@ -160,16 +159,11 @@ module SchoolBell
       end
 
       def routine_date_label(record, date)
-        days = weekday_summary(record_value(record, :days_of_week))
-        return "#{days} · from #{date.strftime("%-d %b")}" if !days.empty? && date
-        return "Every #{days}" unless days.empty?
-        return "From #{date.strftime("%-d %b")}" if date
+        return RoutineWords.schedule(record) || RoutineWords.how_often(record) unless date
 
-        "Weekly"
-      end
-
-      def weekday_summary(days)
-        Array(days).map { |d| DAY_LABELS[d.to_s.upcase] || d.to_s }.reject(&:empty?).join(", ")
+        from = date.strftime("%-d %b")
+        days = RoutineWords.short_schedule(record)
+        days ? "#{days} · from #{from}" : "From #{from}"
       end
 
       def item_base(kind, demo_mode)
@@ -213,7 +207,7 @@ module SchoolBell
                 :newsletter_for_sha,
                 :add_grouped_item, :grouped_item, :sort_bucket!, :event_sort_key,
                 :routine_sort_key, :item_date_label, :event_date_label,
-                :routine_date_label, :weekday_summary, :item_base, :item_tab,
+                :routine_date_label, :item_base, :item_tab,
                 :record_anchor_id, :past_event_badge, :status_badge, :added_status?
       end
     end # rubocop:enable Metrics/ModuleLength

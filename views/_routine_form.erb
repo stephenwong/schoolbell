@@ -43,7 +43,33 @@
 </div>
 <p class="form-note form-field-wide">The evening reminder comes the day before. Leave a date blank to use the term above. A routine you don't add to your calendar is kept at least 180 days after it ends, or after the last change if it has no end.</p>
 
-<fieldset class="form-field form-field-wide day-picker-fieldset">
+<% pattern = SchoolBell::RoutineDays.new(routine) %>
+<fieldset class="form-field form-field-wide chips-fieldset">
+  <legend>How often</legend>
+  <div class="day-chips">
+    <% SchoolBell::RoutineWords::HOW_OFTEN.each do |value, label| %>
+      <label class="day-chip" for="<%= id_prefix %>-repeats-<%= value %>">
+        <input id="<%= id_prefix %>-repeats-<%= value %>" type="radio" name="repeats" value="<%= value %>"<%= " checked" if pattern.repeats == value %>>
+        <span><%= label %></span>
+      </label>
+    <% end %>
+  </div>
+</fieldset>
+
+<%# Shown only for Monthly (forms.css). %>
+<fieldset class="form-field form-field-wide chips-fieldset month-week-fieldset">
+  <legend>Week of the month</legend>
+  <div class="day-chips">
+    <% SchoolBell::RoutineWords::MONTH_WEEKS.each do |value, label| %>
+      <label class="day-chip" for="<%= id_prefix %>-month-week-<%= value %>">
+        <input id="<%= id_prefix %>-month-week-<%= value %>" type="radio" name="month_week" value="<%= value %>"<%= " checked" if pattern.month_week == value %>>
+        <span><%= label %></span>
+      </label>
+    <% end %>
+  </div>
+</fieldset>
+
+<fieldset class="form-field form-field-wide chips-fieldset day-picker-fieldset">
   <legend>Days of week</legend>
   <div class="day-chips">
     <% weekdays.each do |code, label| %>

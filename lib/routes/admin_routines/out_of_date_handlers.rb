@@ -34,7 +34,9 @@ module SchoolBell
       req.halt 404, "Routine not found" unless routine
 
       load_family_settings!
-      respond_out_of_date(req, update_out_of_date(req, routine))
+      # Its row says why it has to wait, so a button on an older page changes nothing.
+      routine = update_out_of_date(req, routine) unless calendar_copy(routine).unsettled_reason
+      respond_out_of_date(req, routine)
     rescue Store::NotFoundError
       req.halt 404, "Routine not found"
     end
@@ -67,7 +69,7 @@ module SchoolBell
     def out_of_date_row(routine, pressed: false)
       copy = calendar_copy(routine)
       message = if !copy.in_calendar? then LEFT_ALONE
-                elsif routine[:sync_error] then nil
+                elsif routine[:sync_error] || copy.unsettled_reason then nil
                 elsif !copy.out_of_date? then @tick_dropped ? LEFT_ALONE : UP_TO_DATE
                 elsif pressed then CHECK_AGAIN
                 end

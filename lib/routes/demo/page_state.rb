@@ -17,7 +17,7 @@ module SchoolBell
     CARRIED_FIELDS = %i[
       title start_date end_date start_time end_time all_day year_groups location action_required deadline
       own_action no_school prep_notes prep_idea_used to_do_done_at days_of_week effective_label reminder_time
-      evening_time runs_without_school status sync_status
+      evening_time runs_without_school repeats month_week fortnight_from status sync_status
     ].freeze
     ADDED = "demo_synced"
     SYNC_STATUSES = ["unsynced", ADDED].freeze
@@ -39,8 +39,13 @@ module SchoolBell
 
     def demo_routines(req)
       load_demo_routines.map do |routine|
-        carried(req, routine, ItemCounts::ROUTINE_STATUSES) { |fields| sanitize_routine_params(fields) }
+        carried(req, routine, ItemCounts::ROUTINE_STATUSES) { |fields| routine_fields(fields) }
       end
+    end
+
+    # The week of a fortnightly routine isn't on the edit form either.
+    def routine_fields(fields)
+      sanitize_routine_params(fields).merge("fortnight_from" => valid_iso_date(fields["fortnight_from"]))
     end
 
     def carried(req, sample, statuses)

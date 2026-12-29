@@ -3,6 +3,7 @@
 require_relative "../dedup_policy"
 require_relative "../deduper"
 require_relative "../../field_lookup"
+require_relative "../../routine_days"
 
 module SchoolBell
   module Dedup
@@ -50,7 +51,7 @@ module SchoolBell
           earlier = cand_map[:notices].select do |c|
             c[:idx] < idx && @fallback.within_window?(date, c[:item][:start_date])
           end
-          running = cand_map[:routines].select { |c| Deduper.running_on?(c[:item], notice[:start_date]) }
+          running = cand_map[:routines].select { |c| may_remind?(notice, c[:item]) }
           projected = (earlier + running).map do |cand|
             item = cand[:item]
             { entry: cand, title: item[:title], status: item[:status], start_date: item[:start_date] }
@@ -61,6 +62,12 @@ module SchoolBell
             target_date: date, fallback: @fallback
           )
           ranked.map { |proj| proj[:entry] }.first(DedupPolicy::SHORTLIST_LIMIT)
+        end
+
+        # Nothing shows that an event without a date falls on a fortnightly or monthly routine.
+        def may_remind?(notice, routine)
+          date = notice[:start_date]
+          Deduper.running_on?(routine, date) && (!date.to_s.empty? || RoutineDays.new(routine).weekly?)
         end
 
         def choice_question(id, shortlist)

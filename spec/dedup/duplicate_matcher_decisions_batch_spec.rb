@@ -107,9 +107,16 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
       )
     end
 
+    # A weekly one on another weekday is still offered (ADR-029).
     it "offers the AI only routines that run on the event's date" do
-      routines = [%w[1 2026-09-25], %w[2 2026-12-18]].map do |id, end_date|
-        { "title" => "Swimming #{id}", "days_of_week" => ["TU"], "end_date" => end_date, "fingerprint" => id * 64 }
+      fortnightly = { "repeats" => "fortnightly" }
+      routines = {
+        "1" => { "end_date" => "2026-09-25" }, "2" => { "end_date" => "2026-12-18" },
+        "3" => { "days_of_week" => ["TH"] },
+        "4" => fortnightly.merge("fortnight_from" => "2026-11-09"), "5" => fortnightly,
+        "6" => fortnightly.merge("fortnight_from" => "2026-11-02"), "7" => { "repeats" => "monthly", "month_week" => 1 }
+      }.map do |id, fields|
+        { "title" => "Swimming #{id}", "days_of_week" => ["TU"], "fingerprint" => id * 64 }.merge(fields)
       end
       captured = capture_decide(
         decisions_client, "e0_rel" => score_answer(0.95), "e0_dup" => choice_answer("new_item", 0.9)
@@ -117,7 +124,7 @@ RSpec.describe SchoolBell::Dedup::DuplicateMatcher do
 
       run_matcher(matcher, events: [base_event], existing_routines: routines)
 
-      expect(captured[:input][:candidates].map { |c| c[:title] }).to eq(["Swimming 2"])
+      expect(captured[:input][:candidates].map { |c| c[:title] }).to eq(["Swimming 2", "Swimming 3", "Swimming 4"])
     end
 
     it "ranks a routine and the last saved event into the 250 choices before cutting the list (#33)" do

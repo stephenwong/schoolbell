@@ -11,7 +11,10 @@
   <%# public/js/update-all.js presses each row's button, one at a time. %>
   <div class="update-all">
     <div class="update-all-controls" data-bulk-controls>
-      <button type="button" class="btn btn-primary" data-update-all>Update all <%= @routines.size %></button>
+      <% with_button = @routines.count { |routine| SchoolBell::RoutineDays.new(routine).settled? } %>
+      <% if with_button.positive? %>
+        <button type="button" class="btn btn-primary" data-update-all>Update all <%= with_button %></button>
+      <% end %>
     </div>
     <div class="merge-bar-run" data-bulk-run hidden>
       <p class="merge-bar-status" id="bulk-progress" role="status" data-bulk-progress></p>

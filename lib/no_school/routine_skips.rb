@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "../field_lookup"
+require_relative "../routine_days"
 require_relative "../term_calendar"
-require_relative "../validation_constants"
 
 module SchoolBell
   class NoSchool
@@ -15,7 +15,7 @@ module SchoolBell
       attr_reader :upcoming
 
       def initialize(no_school, routine, today)
-        @wdays = Array(routine[:days_of_week]).filter_map { |day| ValidationConstants::WEEKDAY_TO_WDAY[day] }
+        @days = RoutineDays.new(routine)
         @first_day = first_day(routine, today)
         @last_day = [TermCalendar.parse_iso_date(routine[:end_date]), LAST_DAY].compact.min
         days_off = routine[:runs_without_school] ? [] : days_off(no_school, routine[:year_groups])
@@ -37,12 +37,17 @@ module SchoolBell
       end
 
       # Whether the routine falls on this day at all.
-      def falls_on?(date) = @wdays.include?(date.wday) && date.between?(@first_day, @last_day)
+      def falls_on?(date) = date.between?(@first_day, @last_day) && @days.on?(date)
+
+      # The first day, from today on, that the routine is on and doesn't skip.
+      def next_date(today)
+        ([@first_day, today].max..@last_day).find { |date| @days.on?(date) && !upcoming.include?(date) }
+      end
 
       private
 
       def days_off(no_school, year_groups)
-        (@first_day..@last_day).select { |date| falls_on?(date) && no_school.off?(date, year_groups) }
+        @days.between(@first_day, @last_day).select { |date| no_school.off?(date, year_groups) }
       end
 
       # As RoutineBuilder starts it.

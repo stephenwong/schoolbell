@@ -2,9 +2,11 @@
 
 require "date"
 require "digest"
+require_relative "calendar/errors"
 require_relative "calendar_copy/wording"
 require_relative "field_lookup"
 require_relative "no_school"
+require_relative "routine_days"
 require_relative "validation_constants"
 
 module SchoolBell
@@ -29,18 +31,24 @@ module SchoolBell
       routine[:status] == "synced" && FieldLookup.calendar_linked?(routine)
     end
 
-    # A routine added before copies were saved only asks if it has days to skip, or
-    # another evening reminder than the usual one that it was added with.
+    # A routine added before copies were saved only asks if it has days to skip, or if
+    # it isn't weekly with the usual evening reminder, as it was when it was added.
     def out_of_date?
       return false unless in_calendar?
-      return true if evening_differs?
+      return true if reschedules? || evening_differs?
       return skips.upcoming.any? unless saved
 
-      reschedules? || skips_differ? || more_days_soon?
+      skips_differ? || more_days_soon?
     end
 
     # In the calendar, and known to be the same there.
     def settled? = in_calendar? && !saved.nil? && !out_of_date?
+
+    # Why it can't be sent yet, for a routine whose week isn't known (BL-008).
+    def unsettled_reason
+      days = RoutineDays.new(routine)
+      Calendar::UnsettledError.new(days.repeats).message unless days.settled?
+    end
 
     # Google puts single days that were changed by hand back to normal for these,
     # but not for new skipped days (tested on 2026-12-27).
@@ -48,14 +56,19 @@ module SchoolBell
 
     # Changes whenever the row on the update page would say something else.
     def version
-      Digest::SHA256.hexdigest([*timetable(routine), evening_of(routine), *skips.upcoming.map(&:iso8601)].join("|"))
+      Digest::SHA256.hexdigest([*timetable(routine), *pattern_of(routine), evening_of(routine),
+                                *skips.upcoming.map(&:iso8601)].join("|"))
     end
 
     private
 
     def saved = routine[:calendar_copy]
 
-    def reschedules? = !saved.nil? && timetable(routine) != timetable(saved)
+    def reschedules? = pattern_differs? || (!saved.nil? && timetable(routine) != timetable(saved))
+
+    def pattern_differs? = pattern_of(routine) != pattern_of(saved || {})
+
+    def pattern_of(record) = RoutineDays.new(record).pattern
 
     # Not part of the timetable, because Google leaves single days alone for this
     # (tested on 2026-12-27).

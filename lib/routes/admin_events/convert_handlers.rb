@@ -2,6 +2,7 @@
 
 require_relative "../../dedup/deduper"
 require_relative "../../field_lookup"
+require_relative "../../routine_days"
 require_relative "../../term_calendar"
 require_relative "../../validation_constants"
 
@@ -22,7 +23,7 @@ module SchoolBell
         newsletter_sha256: notice[:newsletter_sha256],
         newsletter_sha256s: Array(notice[:newsletter_sha256s]), needs_review: false
       }
-      saved = save_converted_routine(req, routine, day_code)
+      saved = save_converted_routine(req, routine)
       deps[:repo].bring_back_routine(saved[:fingerprint]) if saved[:status] == "skipped"
       skip_converted_notice(req, notice)
       render_notice_list_or_redirect(req, redirect_to: "/routines", changed: [notice])
@@ -38,10 +39,11 @@ module SchoolBell
     # A routine saved earlier keeps its own dates, and any days a parent typed. If
     # they leave this event out, skipping it would lose its day, so nothing is saved.
     # Its days may be newer than this event, so they stay too until its term is over.
-    def save_converted_routine(req, routine, day_code)
+    def save_converted_routine(req, routine)
       fingerprint = Dedup::Deduper.routine_fingerprint(routine)
       saved = deps[:repo].upsert_routine(fingerprint, routine, keep_days: true) do |merged|
-        merged[:days_of_week].include?(day_code) && Dedup::Deduper.running_on?(merged, routine[:start_date])
+        RoutineDays.new(merged).on?(TermCalendar.parse_iso_date(routine[:start_date])) &&
+          Dedup::Deduper.running_on?(merged, routine[:start_date])
       end
       return saved if saved
 

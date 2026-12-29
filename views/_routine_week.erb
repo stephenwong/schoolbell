@@ -1,0 +1,24 @@
+<%# Asks which week a fortnightly routine is on, or shows its next date with a button to
+    change the week (BL-008). `fortnight` is its FortnightChoice, or nil if it isn't
+    fortnightly or the days off couldn't be read. %>
+<% card_id = routine[:fingerprint] %>
+<% if fortnight ? !fortnight.over? : !pattern.settled? %>
+  <div class="routine-week" role="group" aria-label="Which week">
+    <% if !fortnight %>
+      <p><%= pattern.monthly? ? SchoolBell::Calendar::UnsettledError::REASONS["monthly"] : "Refresh the page to choose which week it is on." %></p>
+    <% elsif fortnight.next_date %>
+      <span>Next: <%= format_day(fortnight.next_date) %></span>
+    <% elsif !fortnight.known? %>
+      <p><%= fortnight.others.any? ? "Which week is it on? Choose its next date." : "It has no school days left before it ends. Edit its dates to choose a week." %></p>
+    <% end %>
+    <% Array(fortnight&.others).each do |date| %>
+      <button type="button" class="btn <%= fortnight.known? ? "btn-ghost" : "btn-primary" %> btn-sm"
+              hx-post="<%= base_path %>/week"
+              hx-vals='{"date": "<%= date.iso8601 %>", "shown": "<%= routine[:fortnight_from] %>"}'
+              hx-target="#routine-<%= card_id %>"
+              hx-swap="outerHTML">
+        <%= "Change to " if fortnight.known? %><%= format_day(date) %>
+      </button>
+    <% end %>
+  </div>
+<% end %>

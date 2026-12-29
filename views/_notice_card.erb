@@ -210,7 +210,7 @@
     <%# A routine needs a weekday to repeat on. %>
     <% if notice[:likely_routine] && !linked_to_calendar && !["", "Sat", "Sun"].include?(date_parts[:weekday]) %>
       <div class="alert alert-warn notice-alert">
-        <span>This looks like a recurring weekly routine.</span>
+        <span>This looks like a recurring routine.</span>
         <button type="button" class="btn btn-secondary btn-sm"
                 hx-post="<%= base_path %>/convert_to_routine"
                 hx-target="#notice-list"

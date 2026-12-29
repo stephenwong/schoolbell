@@ -134,6 +134,15 @@ RSpec.describe SchoolBell::Store::RoutineStore, "saving the same routine again" 
     expect(routines.upsert("fp-1", term_four.merge(later))).to include(later)
   end
 
+  it "never takes a parent's pattern away, in this term or a later one" do
+    pattern = { repeats: "fortnightly", month_week: nil, fortnight_from: "2026-07-20" }
+    routines.update_fields("fp-1", pattern)
+    add_to_calendar
+
+    expect(routines.upsert("fp-1", term_three)).to include(pattern.merge(status: "synced"))
+    expect(routines.upsert("fp-1", term_four)).to include(pattern.merge(status: "pending"))
+  end
+
   describe "in a later term" do
     it "moves to the new dates and goes back to To review, so its calendar copy gets updated" do
       add_to_calendar

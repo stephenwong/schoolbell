@@ -21,7 +21,8 @@ RSpec.describe SchoolBell::CalendarCopy do
   def updated(routine, rule, today: self.today)
     skips = rule.skips_for(routine, today: today)
     routine.merge(calendar_copy: {
-                    **routine.slice(:days_of_week, :start_date, :end_date, :reminder_time, :evening_time),
+                    **routine.slice(:days_of_week, :start_date, :end_date, :reminder_time, :evening_time,
+                                    :repeats, :month_week, :fortnight_from),
                     skip_dates: skips.dates.map(&:iso8601), covered_until: skips.covered_until.iso8601
                   })
   end
@@ -48,6 +49,48 @@ RSpec.describe SchoolBell::CalendarCopy do
       ["new time", "new day", "new evening time", "no evening reminder", "new first day", "no end", "another day off",
        "a day off taken back", "runs without school"]
     )
+  end
+
+  describe "with another pattern" do
+    let(:odd) { { repeats: "fortnightly", fortnight_from: "2027-02-08" } }
+    let(:even) { odd.merge(fortnight_from: "2027-02-15") }
+    let(:first) { { repeats: "monthly", month_week: 1 } }
+    let(:last) { first.merge(month_week: -1) }
+
+    # What it was sent with, or nil for one added before copies were saved, and what it is now.
+    def seen(sent, now)
+      # Its end leaves no day to skip, so only the pattern can differ.
+      saved = routine.merge(end_date: "2027-03-22")
+      saved = updated(saved.merge(sent), rule) if sent
+      found = copy(saved.merge(now), rule)
+      [found.out_of_date?, found.resets_single_days?, *found.changes]
+    end
+
+    it "is out of date, and says how often it is on now", :aggregate_failures do
+      same = [[{}, { repeats: "weekly" }], [nil, { repeats: "weekly", month_week: 3 }], [odd, odd], [first, first],
+              [odd, odd.merge(fortnight_from: "2027-02-22")]]
+      expect(same.map { |pair| seen(*pair) }).to all(eq([false, false]))
+
+      {
+        [{}, odd] => "Now every second Mon", [nil, odd] => "Now every second Mon",
+        [odd, { repeats: "weekly" }] => "Now every Mon",
+        [odd, even] => "Now on the other week", [{}, first] => "Now the first Mon of the month",
+        [nil, last] => "Now the last Mon of the month", [first, last] => "Now the last Mon of the month",
+        [{}, { **odd, days_of_week: %w[MO WE] }] => "Now every second Mon and Wed",
+        [first, { **first, days_of_week: ["TU"] }] => "New days: Tue"
+      }.each { |pair, words| expect(seen(*pair)).to eq([true, true, words]), pair.inspect }
+      expect(seen(odd, { **even, days_of_week: ["TU"] }))
+        .to eq([true, true, "New days: Tue", "Now on the other week"])
+    end
+
+    it "is out of date while its week isn't known, with or without a saved copy" do
+      unsettled = [{ repeats: "fortnightly" }, { repeats: "monthly" }]
+
+      found = unsettled.product([nil, {}, odd, first]).map do |now, sent|
+        seen(sent, { month_week: nil, fortnight_from: nil, **now }).first(2)
+      end
+      expect(found).to all(eq([true, true]))
+    end
   end
 
   it "ignores days that have passed, because old events are deleted" do
@@ -164,10 +207,10 @@ RSpec.describe SchoolBell::CalendarCopy do
   it "has a new version whenever the row would say something else" do
     before = updated(routine, rule)
     versions = [[{}], [{ runs_without_school: true }], [{ reminder_time: "08:00" }], [{}, "2027-03-15"],
-                [{ evening_time: "none" }], [{}]]
+                [{ evening_time: "none" }], [{ repeats: "fortnightly" }], [{}]]
                .map { |changes, *off| copy(before.merge(changes), rule(*off)).version }
 
-    expect(versions.uniq.size).to eq(5)
+    expect(versions.uniq.size).to eq(6)
     expect(versions.first).to eq(versions.last)
   end
 end

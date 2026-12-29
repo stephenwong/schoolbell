@@ -192,6 +192,18 @@
       "confidence": 0.58,
       "source_quote": "Choir rehearses every Tuesday morning in the hall for Years 4 and 5.",
       "section_name": "Music"
+    },
+    {
+      "title": "Chess club",
+      "status": "synced",
+      "year_groups": ["Year 5"],
+      "days_of_week": ["TH"],
+      "repeats": "fortnightly",
+      "fortnight_from": "2030-10-14",
+      "reminder_time": "07:00",
+      "effective_label": "Term 4",
+      "source_quote": null,
+      "section_name": null
     }
   ]
 }

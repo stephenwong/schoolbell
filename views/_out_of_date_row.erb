@@ -1,9 +1,11 @@
 <%# One routine on the update page. `copy` is its CalendarCopy, and `updated` is false if
     this parent's change was left out. Once it is up to date, or no
-    longer in the calendar, only the message is left. The button stays after an error, even
+    longer in the calendar, only the message is left. One whose week isn't known has a
+    link instead of a button (BL-008). The button stays after an error, even
     if ticking the box has left nothing to change. %>
 <% card_id = routine[:fingerprint] %>
 <% to_update = copy.out_of_date? || (copy.in_calendar? && routine[:sync_error]) %>
+<% unsettled = to_update && copy.unsettled_reason %>
 <% changes = to_update ? copy.changes : [] %>
 <article id="routine-<%= card_id %>" class="notice-card out-of-date-row" data-updated="<%= updated && !to_update %>"
          hx-disabled-elt="#routine-<%= card_id %> button, #routine-<%= card_id %> input">
@@ -20,7 +22,10 @@
       <% end %>
     </ul>
   <% end %>
-  <% if to_update %>
+  <% if unsettled %>
+    <p class="out-of-date-message" role="status"><%= unsettled %></p>
+    <a class="btn btn-secondary btn-sm" href="/routines?all=1#routine-<%= card_id %>">Go to this routine</a>
+  <% elsif to_update %>
     <% if copy.resets_single_days? %>
       <p class="form-note">Any single days you changed in Google Calendar may go back to normal.</p>
     <% end %>

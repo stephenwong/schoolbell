@@ -83,6 +83,15 @@ RSpec.describe SchoolBell::ViewHelpers::CardSearchText do
                 "13 October 2026", "18 December 2026", "Term 4 · 2026", "Term 4", "12 October 2026"])
     end
 
+    it "finds a routine by how often it is on, unless that is every week" do
+      said = [{}, { repeats: "fortnightly" }, { repeats: "monthly", month_week: 1 }].map do |fields|
+        routine(days_of_week: ["TU"], **fields) - routine
+      end
+
+      expect(said).to eq([["Tuesday"], ["Tuesday", "Fortnightly", "Every second Tuesday"],
+                          ["Tuesday", "Monthly", "First Tuesday of the month"]])
+    end
+
     # Every school term ends on a Friday, so "friday" would find every routine.
     it "leaves the weekday out of the start and end dates" do
       expect(routine(start_date: "2026-10-13", end_date: "2026-12-18").join(" ")).not_to match(/day (13|18) /)

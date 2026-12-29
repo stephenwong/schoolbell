@@ -113,13 +113,17 @@ RSpec.describe SchoolBell::ViewHelpers::NewsletterLinkingPresenter do
         routine(fp: "r-undated", title: "Zumba"),
         routine(fp: "r-later", title: "Yoga", start_date: "2026-10-21", days: ["MO"]),
         routine(fp: "r-first", title: "Zither", start_date: "2026-10-14"),
-        routine(fp: "r-weekly", title: "Library", days: %w[TU FR])
+        routine(fp: "r-weekly", title: "Library", days: %w[TU FR]),
+        routine(fp: "r-fortnightly", title: "Mandarin", days: ["MO"], start_date: "2026-10-26", repeats: "fortnightly"),
+        routine(fp: "r-monthly", title: "Newsclub", days: ["FR"], repeats: "monthly", month_week: -1)
       ]
       routines = group([], items)["sha-a"][:routines]
 
-      expect(routines.map { |r| r[:fingerprint] }).to eq(%w[r-first r-later r-weekly r-undated])
+      expect(routines.map { |r| r[:fingerprint] }).to eq(%w[r-first r-later r-fortnightly r-weekly r-monthly r-undated])
       expect(routines.find { |r| r[:fingerprint] == "r-weekly" }[:date_label]).to eq("Every Tue, Fri")
       expect(routines.find { |r| r[:fingerprint] == "r-later" }[:date_label]).to eq("Mon · from 21 Oct")
+      expect(%w[r-fortnightly r-monthly].map { |id| routines.find { |r| r[:fingerprint] == id }[:date_label] })
+        .to eq(["Every second Mon · from 26 Oct", "Last Fri of the month"])
     end
 
     it "marks other_years only when a non-empty selection excludes the item (empty selection never tags)" do

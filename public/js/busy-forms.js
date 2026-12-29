@@ -3,18 +3,24 @@
 (function () {
   var filters = window.SchoolBellFilters;
 
-  function guardRoutineWeekdays(event) {
-    var submitForm = event.target;
-    if (submitForm && submitForm.querySelector && submitForm.querySelector('input[name="days_of_week[]"]')) {
-      var checkedDays = submitForm.querySelectorAll('input[name="days_of_week[]"]:checked');
-      if (checkedDays.length === 0) {
-        event.preventDefault();
-        event.stopPropagation();
-        showRoutineWeekdayError(submitForm);
-        return true;
-      }
+  // The server checks these too, in the same words (lib/routes/routine_form.rb).
+  function guardRoutineChoices(event) {
+    var form = event.target;
+    if (!form || !form.querySelector || !form.querySelector('input[name="days_of_week[]"]')) return false;
+    var days = form.querySelectorAll('input[name="days_of_week[]"]:checked').length;
+    var monthly = form.querySelector('input[name="repeats"][value="monthly"]:checked');
+    if (days === 0) {
+      showRoutineChoiceError(form, ".day-picker-fieldset", "Select at least one weekday for the routine");
+    } else if (monthly && !form.querySelector('input[name="month_week"]:checked')) {
+      showRoutineChoiceError(form, ".month-week-fieldset", "Choose which week of the month the routine is on");
+    } else if (monthly && days > 1) {
+      showRoutineChoiceError(form, ".day-picker-fieldset", "Choose only one weekday for a monthly routine");
+    } else {
+      return false;
     }
-    return false;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
   }
 
   function setBusyState(form, active) {
@@ -63,7 +69,7 @@
   }
 
   document.addEventListener("submit", function (event) {
-    if (guardRoutineWeekdays(event)) return;
+    if (guardRoutineChoices(event)) return;
     var form = event.target.closest("[data-busy-form]");
     if (!form) return;
     if (form.getAttribute("data-busy-active") === "true") {
@@ -108,13 +114,13 @@
     });
   }
 
-  function showRoutineWeekdayError(form) {
-    var existing = form.querySelector("[data-routine-weekday-error]");
+  function showRoutineChoiceError(form, choices, text) {
+    var existing = form.querySelector("[data-routine-choice-error]");
     if (existing) filters.removeElements([existing]);
-    var banner = filters.createAlert("Select at least one weekday for the routine", "data-routine-weekday-error", "true");
-    // Beside the days, because the top of the form can be off the screen. Below
-    // them, so a second press of Save lands on the message and not on a day.
-    var fieldset = form.querySelector(".day-picker-fieldset");
+    var banner = filters.createAlert(text, "data-routine-choice-error", "true");
+    // Beside the choices, because the top of the form can be off the screen. Below
+    // them, so a second press of Save lands on the message and not on a choice.
+    var fieldset = form.querySelector(choices);
     fieldset.after(banner);
     fieldset.setAttribute("tabindex", "-1");
     fieldset.focus();

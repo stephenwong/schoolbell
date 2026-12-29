@@ -24,6 +24,11 @@ RSpec.describe SchoolBell::NoSchool, "#skips_for" do
       "two terms" => { end_date: "2027-05-10" },
       "the first day off" => { events: [day_off("2027-02-08")] },
       "runs without school" => { events: [event], runs_without_school: true },
+      "every second Monday, on that week" => { events: [event], repeats: "fortnightly", fortnight_from: "2027-02-08" },
+      "every second Monday, on the other week" => { events: [event], repeats: "fortnightly",
+                                                    fortnight_from: "2027-02-01" },
+      "last Monday" => { repeats: "monthly", month_week: -1 },
+      "a week not known" => { events: [event], repeats: "fortnightly" },
       "one sibling off" => { events: [day_off("2027-03-08", year_groups: ["Year 3"])], end_date: "2027-03-15",
                              children: [{ name: "Mia", year_group: "Year 3" }, { name: "Jo", year_group: "Year 5" }] }
     }.transform_values { |options| isos(skips(**options).dates) }
@@ -31,7 +36,9 @@ RSpec.describe SchoolBell::NoSchool, "#skips_for" do
     expect(lists).to eq(
       "one term" => ["2027-03-29"], "with a pupil-free day" => %w[2027-03-08 2027-03-29], "another weekday" => [],
       "two terms" => %w[2027-03-29 2027-04-12 2027-04-19 2027-04-26],
-      "the first day off" => %w[2027-02-08 2027-03-29], "runs without school" => [], "one sibling off" => []
+      "the first day off" => %w[2027-02-08 2027-03-29], "runs without school" => [],
+      "every second Monday, on that week" => ["2027-03-08"], "every second Monday, on the other week" => ["2027-03-29"],
+      "last Monday" => ["2027-03-29"], "a week not known" => [], "one sibling off" => []
     )
   end
 

@@ -36,6 +36,11 @@ module SchoolBell
       date.year == today.year ? date.strftime("%-d %b") : date.strftime("%-d %b %Y")
     end
 
+    # With its weekday, such as "Mon 18 Oct".
+    def format_day(date, today: Date.today)
+      "#{date.strftime("%a")} #{format_short_date(date.iso8601, today: today)}"
+    end
+
     def format_time_range(notice)
       record = symbolize_record_keys(notice)
       return "All day" if record[:all_day]

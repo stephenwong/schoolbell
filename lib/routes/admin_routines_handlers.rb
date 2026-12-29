@@ -77,11 +77,19 @@ module SchoolBell
         respond_routine(req, deps[:repo].update_routine_fields(fingerprint, edits,
                                                                filled_in: dates_filled_in(req, edits)))
       end
+      req.post("week") { respond_routine(req, choose_week(req, routine)) }
       req.post("sync") { respond_routine(req, track_calendar_save(sync_routine_to_calendar(routine))) }
       req.post("skip") { respond_routine(req, skip_item(:routine, routine)) }
       req.post("calendar_remove") { respond_routine(req, remove_from_calendar(:routine, routine)) }
       req.post("restore") { respond_routine(req, deps[:repo].bring_back_routine(fingerprint)) }
       req.post("delete") { handle_delete_routine(req, routine) }
+    end
+
+    # Changes nothing if the page showed another week than the saved one, because the
+    # other parent has answered since it was opened.
+    def choose_week(req, routine)
+      week = week_chosen(req, routine)
+      week ? deps[:repo].update_routine_fields(routine[:fingerprint], week) : routine
     end
 
     def handle_delete_routine(req, routine)

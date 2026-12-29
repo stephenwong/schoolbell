@@ -112,7 +112,8 @@ module SchoolBell
       respond_card(req, routine, template: "_routine_card",
                                  locals: { routine: routine, demo_mode: false, children: saved_children,
                                            newsletters_by_sha: card_newsletters_by_sha(routine),
-                                           calendar_out_of_date: card_out_of_date?(routine) },
+                                           calendar_out_of_date: card_out_of_date?(routine),
+                                           fortnight: card_fortnight_choice(routine) },
                                  redirect_to: "/routines")
     end
 

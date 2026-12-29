@@ -406,7 +406,7 @@ RSpec.describe "SchoolBell /demo" do
                                     "Daily fruit and water bottle check To review Mia", "Sports Days To review Jack"],
         "Tomorrow, Wednesday 16 Oct" => ["Daily fruit and water bottle check To review Mia", "Library Day Mia"],
         "Thursday 17 Oct" => ["Stage 2 Zoo Excursion Mia Event on Thu 24 Oct Action due Mark done",
-                              "Daily fruit and water bottle check To review Mia"],
+                              "Chess club Jack", "Daily fruit and water bottle check To review Mia"],
         "Friday 18 Oct" => ["Daily fruit and water bottle check To review Mia", "Sports Days To review Jack",
                             "Possible Book Fair Afternoon To review Everyone 2:00 PM School Hall"],
         "Monday 21 Oct" => ["Daily fruit and water bottle check To review Mia"]

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../routine_days"
+require_relative "../routine_words"
 require_relative "../validation_constants"
 require_relative "../view_helpers"
 
@@ -7,7 +9,6 @@ module SchoolBell
   class CalendarCopy
     # Says what an update would change in Google Calendar.
     module Wording
-      DAY_NAMES = { "MO" => "Mon", "TU" => "Tue", "WE" => "Wed", "TH" => "Thu", "FR" => "Fri" }.freeze
       # More days than this for one reason are given as a range.
       LISTED_DAYS = 3
 
@@ -16,7 +17,7 @@ module SchoolBell
          skip_change("Will skip", newly_skipped), skip_change("Will remind you again on", back_on)].compact
       end
 
-      def schedule = "Every #{days_phrase} · #{clock_time}"
+      def schedule = "#{how_often} · #{clock_time}"
 
       private
 
@@ -26,9 +27,25 @@ module SchoolBell
       def back_on = (sent_dates - skips.upcoming).select { |date| skips.falls_on?(date) }
 
       def timetable_changes
-        words = ["New days: #{days_phrase}", date_change("first day", :start_date),
+        days = RoutineDays.new(routine)
+        moved = pattern_differs? && days.week && RoutineDays.new(saved || {}).week
+        new_days = "New days: #{sentence(RoutineWords::DAY_NAMES.values_at(*days.weekdays))}"
+        # A new pattern names its days, unless only its week moved.
+        words = [moved || !pattern_differs? ? new_days : nil, date_change("first day", :start_date),
                  date_change("end date", :end_date), "New time: #{clock_time}"]
-        words.zip(timetable(routine), timetable(saved)).filter_map { |text, now, before| text if now != before }
+        # Nothing else is known about a routine added before copies were saved.
+        changed = words.zip(timetable(routine), timetable(saved || routine))
+                       .filter_map { |text, now, before| text if now != before }
+        return changed unless pattern_differs?
+
+        moved ? [*changed, "Now on the other week"] : ["Now #{how_often_now(days)}", *changed]
+      end
+
+      def how_often = RoutineWords.schedule(routine) { |names| sentence(names) }.to_s
+
+      def how_often_now(days)
+        words = how_often.sub(/\A./, &:downcase)
+        days.monthly? && days.settled? ? "the #{words}" : words
       end
 
       def evening_change
@@ -37,8 +54,6 @@ module SchoolBell
 
         "New evening reminder: #{clock.format_clock_time(time)}"
       end
-
-      def days_phrase = sentence(DAY_NAMES.values_at(*(DAY_NAMES.keys & Array(routine[:days_of_week]))))
 
       def clock_time = clock.format_clock_time(time_of(routine))
 
@@ -76,7 +91,7 @@ module SchoolBell
         days.size <= LISTED_DAYS ? days.map { |date| day(date) } : ["#{days.size} public holidays"]
       end
 
-      def day(date) = date.strftime(date.year == today.year ? "%a %-d %b" : "%a %-d %b %Y")
+      def day(date) = clock.format_day(date, today: today)
 
       def sentence(phrases)
         *others, last = phrases

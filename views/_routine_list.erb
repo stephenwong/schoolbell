@@ -11,7 +11,7 @@
         <% end %>
       </div>
     <% end %>
-    <%== render("_routine_card", locals: { routine: routine, demo_mode: demo_mode, children: children, newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {}), calendar_out_of_date: !demo_mode && calendar_copy(routine).out_of_date? }) %>
+    <%== render("_routine_card", locals: { routine: routine, demo_mode: demo_mode, children: children, newsletters_by_sha: (defined?(newsletters_by_sha) ? newsletters_by_sha : {}), calendar_out_of_date: !demo_mode && calendar_copy(routine).out_of_date?, fortnight: demo_mode ? demo_fortnight_choice(routine) : fortnight_choice(routine) }) %>
   <% end %>
   <div class="empty-filter-state card" data-routine-empty-filter hidden>
     <img src="<%= asset_path("/images/riso-empty.jpg") %>" alt="" width="160" height="120" loading="lazy" class="empty-illustration">

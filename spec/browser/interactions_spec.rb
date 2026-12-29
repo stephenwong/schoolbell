@@ -245,7 +245,7 @@ RSpec.describe "Interactions in a real browser" do
     card.click_button("Edit")
     card.uncheck("Tue")
     card.click_button("Save changes")
-    expect(page.has_css?("[data-routine-weekday-error]")).to be(true)
+    expect(page.has_css?("[data-routine-choice-error]")).to be(true)
     page.driver.browser.network.wait_idle
     expect(page.driver.browser.network.traffic.map(&:url).grep(%r{/edit\z})).to eq([])
   end
